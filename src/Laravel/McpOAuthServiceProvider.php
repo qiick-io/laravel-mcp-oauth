@@ -99,6 +99,27 @@ final class McpOAuthServiceProvider extends ServiceProvider
 
     public function register(): void
     {
+        $this->mergeConfigDefaults();
+
+        // Always, even with OAuth off: the package owns /oauth/*, so Passport must not register its own.
+        Passport::ignoreRoutes();
+        Passport::$deviceCodeGrantEnabled = false;
+
+        $this->registerDefaultBindings();
+        $this->registerPassportRepositories();
+        $this->registerUriGuards();
+        $this->registerServer();
+    }
+
+    /**
+     * A published or cached config from an older release can omit nested keys;
+     * the shipped defaults fill them. Existing values, including invalid ones,
+     * reach validation.
+     *
+     * @throws InvalidMcpOAuthConfigException when the published or shipped config is not an array
+     */
+    private function mergeConfigDefaults(): void
+    {
         $config = $this->app->make(ConfigRepository::class);
         $published = $config->get('mcp-oauth', []);
         $shipped = require __DIR__.'/../../config/mcp-oauth.php';
@@ -107,19 +128,19 @@ final class McpOAuthServiceProvider extends ServiceProvider
             throw InvalidMcpOAuthConfigException::invalidSection('mcp-oauth');
         }
 
-        // A published or cached config from an older release can omit nested
-        // keys. Existing values, including invalid ones, reach validation.
         $config->set('mcp-oauth', array_replace_recursive($shipped, $published));
+    }
 
-        // Always: Passport must not register its own /oauth/* (S4).
-        Passport::ignoreRoutes();
-        Passport::$deviceCodeGrantEnabled = false;
-
+    /**
+     * The product seams with a safe default, and the session guard the authorize controller needs.
+     */
+    private function registerDefaultBindings(): void
+    {
         $this->app->singletonIf(AdminSwitchContract::class, DisabledAdminSwitch::class);
         // Audit is optional: the package always writes, a product binds its sink.
         $this->app->bindIf(AuditLoggerContract::class, NullAuditLogger::class);
 
-        // Design Resolved #9: the default consent page needs Inertia, which is only a suggest.
+        // The default consent page needs Inertia, which is only a suggested dependency.
         if (class_exists(Inertia::class)) {
             $this->app->bindIf(ConsentViewContract::class, InertiaConsentView::class);
         }
@@ -138,10 +159,16 @@ final class McpOAuthServiceProvider extends ServiceProvider
 
                 return $passportGuard;
             });
+    }
 
-        // Design §5.6: Passport resolves these concretes; with OAuth on, products
-        // must bind GrantStoreContract before the AuthorizationServer is first resolved.
-        // Off, Passport stays the product's: its own repositories, and no GrantStoreContract needed (S81).
+    /**
+     * Passport's repositories and the revocation actions on top of them.
+     */
+    private function registerPassportRepositories(): void
+    {
+        // Passport resolves these concretes; with OAuth on, products must bind
+        // GrantStoreContract before the AuthorizationServer is first resolved.
+        // Off, Passport stays the product's: its own repositories, and no GrantStoreContract needed.
         $this->app->bind(PassportRefreshTokenRepository::class, function (Application $app): PassportRefreshTokenRepository {
             if (! $this->isMcpOAuthEnabled()) {
                 return new PassportRefreshTokenRepository($app->make(Dispatcher::class));
@@ -178,7 +205,13 @@ final class McpOAuthServiceProvider extends ServiceProvider
                 Passport::tokenEncryptionKey($app->make(Encrypter::class)),
             );
         });
+    }
 
+    /**
+     * Redirect and client-metadata URI checks, sharing one blocked-host catalogue.
+     */
+    private function registerUriGuards(): void
+    {
         $this->app->singleton(BlockedHostCatalog::class, static fn (): BlockedHostCatalog => new BlockedHostCatalog);
 
         $this->app->singleton(RedirectUriGuard::class, function (Application $app): RedirectUriGuard {
@@ -188,7 +221,13 @@ final class McpOAuthServiceProvider extends ServiceProvider
         $this->app->singleton(ClientMetadataUriGuard::class, function (Application $app): ClientMetadataUriGuard {
             return new ClientMetadataUriGuard($app->make(RedirectUriGuard::class));
         });
+    }
 
+    /**
+     * The server facade and its readiness check.
+     */
+    private function registerServer(): void
+    {
         $this->app->singleton(McpOAuthServer::class, function (Application $app): McpOAuthServer {
             return new McpOAuthServer(
                 $app->make(ConfigRepository::class),
@@ -275,11 +314,7 @@ final class McpOAuthServiceProvider extends ServiceProvider
         $this->configurePassportScopes();
         $this->pinAuthorizationServer();
         Passport::useAuthorizationServerResponseType(new McpBearerTokenResponse);
-        Passport::authorizationView(function (array $parameters): Response {
-            // The shape AuthorizationController passes to withParameters().
-            /** @var array{request: Request, user: Authenticatable, client: Client, scopes: list<Scope>, authToken: string} $parameters */
-            return $this->app->make(ConsentPageService::class)->render($parameters);
-        });
+        $this->renderConsentWithThePackage();
         $this->configureRateLimiters();
         $this->validateRemainingIntegerConfig();
         InstallationGrantLifetimeService::maximumAgeDays($this->app->make(ConfigRepository::class));
@@ -290,9 +325,34 @@ final class McpOAuthServiceProvider extends ServiceProvider
 
         $this->bindAccessTokensOnCreation();
         $this->assertAdaptersBoundWhileEnabled();
-        // After every provider booted, when uncached routes are loaded. Cached
-        // routes are restored later still, so the first routed request checks
-        // again, on the final route collection (route:cache).
+        $this->checkServedRoutesOnce();
+        $this->scheduleRetentionCommands();
+
+        if ($this->app->runningInConsole()) {
+            $this->registerConsole();
+        }
+    }
+
+    /**
+     * Passport's authorize controller renders the package's consent page.
+     */
+    private function renderConsentWithThePackage(): void
+    {
+        Passport::authorizationView(function (array $parameters): Response {
+            // The shape AuthorizationController passes to withParameters().
+            /** @var array{request: Request, user: Authenticatable, client: Client, scopes: list<Scope>, authToken: string} $parameters */
+            return $this->app->make(ConsentPageService::class)->render($parameters);
+        });
+    }
+
+    /**
+     * Refuses laravel/mcp's own OAuth routes while the package serves OAuth:
+     * after every provider booted, when uncached routes are loaded, and again
+     * on the first routed request, because cached routes are restored later
+     * still (route:cache).
+     */
+    private function checkServedRoutesOnce(): void
+    {
         $this->app->booted(fn () => $this->assertNoLaravelMcpOAuthRoutesWhileEnabled());
         $this->app->make(Dispatcher::class)->listen(Routing::class, function (): void {
             if (! $this->hasCheckedServedRoutes) {
@@ -300,25 +360,24 @@ final class McpOAuthServiceProvider extends ServiceProvider
                 $this->hasCheckedServedRoutes = true;
             }
         });
+    }
 
-        $this->scheduleRetentionCommands();
+    private function registerConsole(): void
+    {
+        $this->commands([
+            PruneAuthCodeExchangesCommand::class,
+            PurgeRevokedRecordsCommand::class,
+            PruneUnusedClientsCommand::class,
+            CheckMcpOAuthCommand::class,
+        ]);
 
-        if ($this->app->runningInConsole()) {
-            $this->commands([
-                PruneAuthCodeExchangesCommand::class,
-                PurgeRevokedRecordsCommand::class,
-                PruneUnusedClientsCommand::class,
-                CheckMcpOAuthCommand::class,
-            ]);
+        $this->publishes([
+            __DIR__.'/../../config/mcp-oauth.php' => config_path('mcp-oauth.php'),
+        ], 'mcp-oauth-config');
 
-            $this->publishes([
-                __DIR__.'/../../config/mcp-oauth.php' => config_path('mcp-oauth.php'),
-            ], 'mcp-oauth-config');
-
-            $this->publishesMigrations([
-                __DIR__.'/../../database/migrations' => database_path('migrations'),
-            ], 'mcp-oauth-migrations');
-        }
+        $this->publishesMigrations([
+            __DIR__.'/../../database/migrations' => database_path('migrations'),
+        ], 'mcp-oauth-migrations');
     }
 
     private function validateConfigSwitches(): void
@@ -463,59 +522,75 @@ final class McpOAuthServiceProvider extends ServiceProvider
     {
         $authCodeInterval = CarbonInterval::minutes($authCodeTtlMinutes);
 
-        $harden = function (AuthorizationServer $authorizationServer) use ($authCodeInterval): void {
-            $enabledGrantTypesProperty = new ReflectionProperty($authorizationServer, 'enabledGrantTypes');
-            /** @var array<string, object> $enabledGrantTypes */
-            $enabledGrantTypes = $enabledGrantTypesProperty->getValue($authorizationServer);
-            // Off, Passport stays the product's: its own grants are left as they are.
-            $isMcpOAuthEnabled = $this->isMcpOAuthEnabled();
-            // The MCP grants, and `personal_access`: this hook also runs on the
-            // separate server Passport gives PersonalAccessTokenFactory, so the
-            // product's own createToken() keeps working. A local list, not a
-            // class constant: pcov never covers a constant.
-            $serverGrantTypes = [...McpOAuthServer::supportedGrantTypes(), 'personal_access'];
-            $hasAdditionalResources = $isMcpOAuthEnabled && $this->app->make(McpOAuthServer::class)->registeredResources() !== [];
-
-            foreach ($enabledGrantTypes as $grantIdentifier => $grant) {
-                // Password, implicit, client credentials, device: whatever Passport enables.
-                if ($isMcpOAuthEnabled && ! in_array($grantIdentifier, $serverGrantTypes, true)) {
-                    unset($enabledGrantTypes[$grantIdentifier]);
-
-                    continue;
-                }
-
-                if (! $grant instanceof AuthCodeGrant) {
-                    continue;
-                }
-
-                $authCodeTtlProperty = new ReflectionProperty(AuthCodeGrant::class, 'authCodeTTL');
-                $authCodeTtlProperty->setValue($grant, $authCodeInterval);
-
-                if ($hasAdditionalResources) {
-                    $grant->setScopeRepository($this->app->make(ResourceScopeRepository::class));
-                }
-            }
-
-            $enabledGrantTypesProperty->setValue($authorizationServer, $enabledGrantTypes);
-
-            if ($hasAdditionalResources && isset($enabledGrantTypes['refresh_token'])) {
-                $refreshGrant = new ResourceRefreshGrant(
-                    $this->app->make(PassportRefreshTokenRepository::class),
-                    $this->app->make(ConfigRepository::class),
-                    $this->app->make(ResourceIndicatorsService::class),
-                );
-                $refreshGrant->setRefreshTokenTTL(Passport::refreshTokensExpireIn());
-                $authorizationServer->enableGrantType($refreshGrant, Passport::tokensExpireIn());
-                $refreshGrant->setScopeRepository($this->app->make(ResourceScopeRepository::class));
-                $refreshGrant->setAccessTokenRepository($this->app->make(ResourceAccessTokenRepository::class));
-            }
-        };
+        $harden = fn (AuthorizationServer $authorizationServer) => $this->hardenServer($authorizationServer, $authCodeInterval);
 
         $this->app->afterResolving(AuthorizationServer::class, $harden);
 
         if ($this->app->resolved(AuthorizationServer::class)) {
             $harden($this->app->make(AuthorizationServer::class));
         }
+    }
+
+    /**
+     * With OAuth on, only the MCP grants stay enabled; the auth code grant gets
+     * the package TTL, and with several resources the resource-aware scope and
+     * refresh handling.
+     */
+    private function hardenServer(AuthorizationServer $authorizationServer, CarbonInterval $authCodeInterval): void
+    {
+        $enabledGrantTypesProperty = new ReflectionProperty($authorizationServer, 'enabledGrantTypes');
+        /** @var array<string, object> $enabledGrantTypes */
+        $enabledGrantTypes = $enabledGrantTypesProperty->getValue($authorizationServer);
+        // Off, Passport stays the product's: its own grants are left as they are.
+        $isMcpOAuthEnabled = $this->isMcpOAuthEnabled();
+        // The MCP grants, and `personal_access`: this hook also runs on the
+        // separate server Passport gives PersonalAccessTokenFactory, so the
+        // product's own createToken() keeps working. A local list, not a
+        // class constant: pcov never covers a constant.
+        $serverGrantTypes = [...McpOAuthServer::supportedGrantTypes(), 'personal_access'];
+        $hasAdditionalResources = $isMcpOAuthEnabled && $this->app->make(McpOAuthServer::class)->registeredResources() !== [];
+
+        foreach ($enabledGrantTypes as $grantIdentifier => $grant) {
+            // Password, implicit, client credentials, device: whatever Passport enables.
+            if ($isMcpOAuthEnabled && ! in_array($grantIdentifier, $serverGrantTypes, true)) {
+                unset($enabledGrantTypes[$grantIdentifier]);
+
+                continue;
+            }
+
+            if (! $grant instanceof AuthCodeGrant) {
+                continue;
+            }
+
+            $authCodeTtlProperty = new ReflectionProperty(AuthCodeGrant::class, 'authCodeTTL');
+            $authCodeTtlProperty->setValue($grant, $authCodeInterval);
+
+            if ($hasAdditionalResources) {
+                $grant->setScopeRepository($this->app->make(ResourceScopeRepository::class));
+            }
+        }
+
+        $enabledGrantTypesProperty->setValue($authorizationServer, $enabledGrantTypes);
+
+        if ($hasAdditionalResources && isset($enabledGrantTypes['refresh_token'])) {
+            $this->enableResourceRefreshGrant($authorizationServer);
+        }
+    }
+
+    /**
+     * Replaces Passport's refresh grant with one that keeps each token's resource.
+     */
+    private function enableResourceRefreshGrant(AuthorizationServer $authorizationServer): void
+    {
+        $refreshGrant = new ResourceRefreshGrant(
+            $this->app->make(PassportRefreshTokenRepository::class),
+            $this->app->make(ConfigRepository::class),
+            $this->app->make(ResourceIndicatorsService::class),
+        );
+        $refreshGrant->setRefreshTokenTTL(Passport::refreshTokensExpireIn());
+        $authorizationServer->enableGrantType($refreshGrant, Passport::tokensExpireIn());
+        $refreshGrant->setScopeRepository($this->app->make(ResourceScopeRepository::class));
+        $refreshGrant->setAccessTokenRepository($this->app->make(ResourceAccessTokenRepository::class));
     }
 
     /**
