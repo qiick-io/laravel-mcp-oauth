@@ -131,7 +131,7 @@ final class McpOAuthRoutes
         // AddWwwAuthenticateHeader adds a `resource_metadata` pointer to the
         // /mcp 401 as soon as a route has that name, built from the request
         // host and shown even while OAuth is off (when it would lead to a 404).
-        // The package's own challenge comes with the /mcp door; until then
+        // The package's own challenge comes with the /mcp Bearer authentication; until then
         // clients find these documents at the well-known paths.
         Route::get('.well-known/oauth-protected-resource/'.$mcpPath, ProtectedResourceMetadataController::class)
             ->name('mcp.oauth.protected-resource.mcp');

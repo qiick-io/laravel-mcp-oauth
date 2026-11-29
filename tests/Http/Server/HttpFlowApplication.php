@@ -8,7 +8,7 @@ use Illuminate\Foundation\Application;
 use Laravel\Mcp\Server\McpServiceProvider;
 use Laravel\Passport\PassportServiceProvider;
 use Orchestra\Testbench\Foundation\Application as TestbenchApplication;
-use Qiick\McpOAuth\McpOAuthServiceProvider;
+use Qiick\McpOAuth\Laravel\McpOAuthServiceProvider;
 
 /**
  * The Laravel app the `http` group serves with `php -S` (design §11.1):

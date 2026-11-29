@@ -7,8 +7,8 @@ use Illuminate\Support\Facades\DB;
 use Laravel\Passport\PassportServiceProvider;
 use Orchestra\Testbench\Foundation\Application;
 use Qiick\McpOAuth\Actions\PruneUnusedClientsAction;
-use Qiick\McpOAuth\Contracts\GrantStore;
-use Qiick\McpOAuth\McpOAuthServiceProvider;
+use Qiick\McpOAuth\Contracts\GrantStoreContract;
+use Qiick\McpOAuth\Laravel\McpOAuthServiceProvider;
 use Qiick\McpOAuth\Testing\FakeGrantStore;
 use Qiick\McpOAuth\Tests\Support\TestDatabaseConnection;
 
@@ -33,7 +33,7 @@ $app = Application::create(options: ['extra' => [
 ]]);
 TestDatabaseConnection::configure($app['config'], ':memory:');
 DB::purge();
-$app->instance(GrantStore::class, new FakeGrantStore);
+$app->instance(GrantStoreContract::class, new FakeGrantStore);
 
 if (is_string($signalFile) && $signalFile !== '') {
     DB::listen(static function (QueryExecuted $query) use ($signalFile, $holdSeconds): void {

@@ -6,14 +6,14 @@ namespace Qiick\McpOAuth\Actions;
 
 use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Laravel\Passport\Passport;
-use Qiick\McpOAuth\Contracts\GrantStore;
-use Qiick\McpOAuth\Data\GrantRecord;
+use Qiick\McpOAuth\Contracts\GrantStoreContract;
+use Qiick\McpOAuth\Data\GrantRecordData;
 use Qiick\McpOAuth\Internal\GrantBindingColumn;
 use Qiick\McpOAuth\Models\OAuthAuthCodeExchange;
 
 /**
  * Revokes every access token bound to a grant (the binding column holds
- * GrantStore::bindingKey()) and the refresh tokens issued with them. The
+ * GrantStoreContract::bindingKey()) and the refresh tokens issued with them. The
  * grant itself is the caller's to revoke, first, so a token still being
  * bound finds it revoked (BindAccessTokenAction).
  *
@@ -22,11 +22,11 @@ use Qiick\McpOAuth\Models\OAuthAuthCodeExchange;
 final class RevokeGrantTokensAction
 {
     public function __construct(
-        private readonly GrantStore $grantStore,
+        private readonly GrantStoreContract $grantStore,
         private readonly ConfigRepository $config,
     ) {}
 
-    public function execute(GrantRecord $grant): void
+    public function execute(GrantRecordData $grant): void
     {
         // Ids read first: MySQL refuses an UPDATE whose subquery reads the same table (error 1093).
         $grantAccessTokenIds = Passport::token()->newQuery()

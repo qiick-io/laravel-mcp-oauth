@@ -13,9 +13,9 @@ use Laravel\Passport\RefreshToken;
 use Laravel\Passport\Token;
 use League\OAuth2\Server\Exception\OAuthServerException;
 use Qiick\McpOAuth\Actions\RevokeConnectedAppAction;
-use Qiick\McpOAuth\Contracts\GrantStore;
-use Qiick\McpOAuth\Data\GrantRecord;
-use Qiick\McpOAuth\Data\RevocationReason;
+use Qiick\McpOAuth\Contracts\GrantStoreContract;
+use Qiick\McpOAuth\Data\GrantRecordData;
+use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Events\McpRefreshTokenReusedEvent;
 use Qiick\McpOAuth\Internal\ConsumedAuthCodeGrant;
 use Qiick\McpOAuth\Services\InstallationGrantLifetimeService;
@@ -25,7 +25,7 @@ use Qiick\McpOAuth\Services\InstallationGrantLifetimeService;
  *
  * A successful rotation updates `revoked = false → true` (one row) under
  * `SELECT … FOR UPDATE`. Zero rows means reuse or a race loser: the family
- * (access + refresh + grant) is revoked with {@see RevocationReason::Reuse},
+ * (access + refresh + grant) is revoked with {@see RevocationReasonEnum::Reuse},
  * then this method throws {@see OAuthServerException::invalidRefreshToken()}
  * so League’s RefreshTokenGrant cannot issue a new AT/RT pair afterward.
  * After a CAS win, the bound grant is re-checked (ignoring the AT revoked
@@ -48,7 +48,7 @@ final class FamilyRevokingRefreshTokenRepository extends RefreshTokenRepository
 
     public function __construct(
         Dispatcher $events,
-        private readonly GrantStore $grantStore,
+        private readonly GrantStoreContract $grantStore,
         private readonly ConfigRepository $config,
     ) {
         parent::__construct($events);
@@ -214,11 +214,11 @@ final class FamilyRevokingRefreshTokenRepository extends RefreshTokenRepository
         if ($grantId !== null) {
             $grant = $this->grantStore->find($grantId);
 
-            if ($grant?->revocationReason === RevocationReason::Expired) {
+            if ($grant?->revocationReason === RevocationReasonEnum::Expired) {
                 return;
             }
 
-            $this->grantStore->revoke($grantId, null, RevocationReason::Reuse);
+            $this->grantStore->revoke($grantId, null, RevocationReasonEnum::Reuse);
 
             $eventDispatcher = $this->events;
             $eventUserIdentifier = (string) $userIdentifier;
@@ -244,10 +244,10 @@ final class FamilyRevokingRefreshTokenRepository extends RefreshTokenRepository
 
     /**
      * S59: refresh is usable only while its access token is live and carries
-     * a binding to a grant that {@see GrantStore::find()} still reports as
+     * a binding to a grant that {@see GrantStoreContract::find()} still reports as
      * not revoked.
      */
-    private function activeBoundGrant(mixed $accessTokenId): ?GrantRecord
+    private function activeBoundGrant(mixed $accessTokenId): ?GrantRecordData
     {
         /** @var Token|null $accessToken */
         $accessToken = Passport::token()->newQuery()->whereKey($accessTokenId)->first();
@@ -283,8 +283,8 @@ final class FamilyRevokingRefreshTokenRepository extends RefreshTokenRepository
     }
 
     /**
-     * Products write {@see GrantStore::bindingKey()} into the binding column;
-     * that value must be resolvable with {@see GrantStore::find()} (typically
+     * Products write {@see GrantStoreContract::bindingKey()} into the binding column;
+     * that value must be resolvable with {@see GrantStoreContract::find()} (typically
      * the grant's public UUID, or an integer key).
      */
     private function grantIdFromBinding(mixed $bindingValue): ?string

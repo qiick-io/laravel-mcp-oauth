@@ -11,7 +11,7 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Facades\Schema;
 use Orchestra\Testbench\TestCase;
-use Qiick\McpOAuth\McpOAuthServiceProvider;
+use Qiick\McpOAuth\Laravel\McpOAuthServiceProvider;
 
 /**
  * Boots a Testbench Laravel app with the package provider. CI runs the suite

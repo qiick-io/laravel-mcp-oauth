@@ -5,7 +5,7 @@ declare(strict_types=1);
 use Illuminate\Console\Scheduling\Event as ScheduledEvent;
 use Illuminate\Console\Scheduling\Schedule;
 use Qiick\McpOAuth\Exceptions\InvalidMcpOAuthConfigException;
-use Qiick\McpOAuth\McpOAuthServiceProvider;
+use Qiick\McpOAuth\Laravel\McpOAuthServiceProvider;
 use Qiick\McpOAuth\Tests\Support\AuthorizeFlowTestCase;
 
 uses(AuthorizeFlowTestCase::class);

@@ -11,7 +11,7 @@ use InvalidArgumentException;
 use Laravel\Mcp\Server\Registrar;
 use Laravel\Passport\Passport;
 use League\Uri\UriString;
-use Qiick\McpOAuth\Contracts\AdminSwitch;
+use Qiick\McpOAuth\Contracts\AdminSwitchContract;
 use Qiick\McpOAuth\Contracts\ClientMetadataDocumentFetcherContract;
 use Qiick\McpOAuth\Data\CompanionClientDefinitionData;
 use Qiick\McpOAuth\Data\ProtectedResourceDefinitionData;
@@ -89,7 +89,7 @@ final class McpOAuthServer
 
     public function __construct(
         private readonly ConfigRepository $config,
-        private readonly AdminSwitch $adminSwitch,
+        private readonly AdminSwitchContract $adminSwitch,
         private readonly bool $skipUnixKeyModes = PHP_OS_FAMILY === 'Windows',
         private readonly ?Container $container = null,
     ) {}

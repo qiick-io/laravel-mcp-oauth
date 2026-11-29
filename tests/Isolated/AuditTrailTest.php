@@ -14,10 +14,10 @@ use Qiick\McpOAuth\Actions\BlockRedirectHostAction;
 use Qiick\McpOAuth\Actions\RevokeConnectedAppAction;
 use Qiick\McpOAuth\Actions\SwitchMcpOAuthAction;
 use Qiick\McpOAuth\Actions\UnblockRedirectHostAction;
-use Qiick\McpOAuth\Contracts\AuditLogger;
-use Qiick\McpOAuth\Contracts\GrantStore;
-use Qiick\McpOAuth\Data\GrantRecord;
-use Qiick\McpOAuth\Data\RevocationReason;
+use Qiick\McpOAuth\Contracts\AuditLoggerContract;
+use Qiick\McpOAuth\Contracts\GrantStoreContract;
+use Qiick\McpOAuth\Data\GrantRecordData;
+use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Events\McpClientBlockedEvent;
 use Qiick\McpOAuth\Events\McpConsentApprovedEvent;
 use Qiick\McpOAuth\Events\McpConsentDeniedEvent;
@@ -40,14 +40,14 @@ use Qiick\McpOAuth\Tests\Support\TestUser;
 uses(AuthorizeFlowTestCase::class);
 
 /**
- * The package writes audit entries through the product's AuditLogger
+ * The package writes audit entries through the product's AuditLoggerContract
  * (design §3.1, §4.3, §8.2, S78): ids and hosts only, never token material.
  */
 beforeEach(function (): void {
     $this->enableOAuth();
     McpOAuthRoutes::register();
     $this->auditLogger = new FakeAuditLogger;
-    app()->instance(AuditLogger::class, $this->auditLogger);
+    app()->instance(AuditLoggerContract::class, $this->auditLogger);
 });
 
 it('records a consent approval and a denial, naming the client and its redirect host (S78)', function (): void {
@@ -102,7 +102,7 @@ it('records a client block, a host block and an unblock', function (): void {
 it('records a revoke from Connected apps', function (): void {
     $user = $this->createUser();
     $client = $this->createClient();
-    $grant = new GrantRecord((string) Str::uuid7(), (string) $client->getKey(), (string) $user->getKey(), false, ['mcp:read'], new DateTimeImmutable, null);
+    $grant = new GrantRecordData((string) Str::uuid7(), (string) $client->getKey(), (string) $user->getKey(), false, ['mcp:read'], new DateTimeImmutable, null);
     $this->grantStore()->seed($grant);
 
     app(RevokeConnectedAppAction::class)->execute($grant, $user);
@@ -113,11 +113,11 @@ it('records a revoke from Connected apps', function (): void {
 });
 
 it('writes to a no-op logger when the product binds none', function (): void {
-    app()->forgetInstance(AuditLogger::class);
+    app()->forgetInstance(AuditLoggerContract::class);
 
     app(SwitchMcpOAuthAction::class)->execute(false, null, static fn (): null => null);
 
-    expect(app(AuditLogger::class))->toBeInstanceOf(NullAuditLogger::class);
+    expect(app(AuditLoggerContract::class))->toBeInstanceOf(NullAuditLogger::class);
 });
 
 // --- Failure semantics (Codex review of #60) --------------------------------------
@@ -128,9 +128,9 @@ it('writes to a no-op logger when the product binds none', function (): void {
  * keeps its controllers between requests in a test, so the same sink must
  * serve the retry.
  */
-function throwingAuditLogger(FakeAuditLogger $recorded = new FakeAuditLogger): AuditLogger
+function throwingAuditLogger(FakeAuditLogger $recorded = new FakeAuditLogger): AuditLoggerContract
 {
-    return new class($recorded) implements AuditLogger
+    return new class($recorded) implements AuditLoggerContract
     {
         public bool $isDown = true;
 
@@ -164,7 +164,7 @@ function auditedTokensFor(AuthorizeFlowTestCase $testCase, Client $client): arra
 
 it('leaves the switch unwritten and silent when the audit sink fails', function (): void {
     Event::fake([McpOAuthEnabledEvent::class]);
-    app()->instance(AuditLogger::class, throwingAuditLogger());
+    app()->instance(AuditLoggerContract::class, throwingAuditLogger());
     $writes = new ArrayObject;
 
     expect(fn () => app(SwitchMcpOAuthAction::class)->execute(true, null, static function (bool $isEnabled) use ($writes): void {
@@ -180,7 +180,7 @@ it('keeps a host blocked when the audit of its unblock fails, so the unblock can
     $admin = $this->createUser();
     $blockedHost = app(BlockRedirectHostAction::class)->execute('evil.example', $admin, isSubdomainMatched: false);
     $auditLogger = throwingAuditLogger($this->auditLogger);
-    app()->instance(AuditLogger::class, $auditLogger);
+    app()->instance(AuditLoggerContract::class, $auditLogger);
 
     expect(fn () => app(UnblockRedirectHostAction::class)->execute($blockedHost, $admin))->toThrow(RuntimeException::class);
 
@@ -199,7 +199,7 @@ it('writes no denial evidence when its audit fails, and exactly one on the retry
     $client = $this->createClient();
     $page = $this->actingAs($this->createUser())->get($this->authorizeUrl($client), ['X-Inertia' => 'true'])->assertOk();
     $auditLogger = throwingAuditLogger();
-    app()->instance(AuditLogger::class, $auditLogger);
+    app()->instance(AuditLoggerContract::class, $auditLogger);
 
     $this->delete('/oauth/authorize', ['auth_token' => $page->json('props.authToken')])->assertServerError();
 
@@ -216,7 +216,7 @@ it('records no approval when its audit fails', function (): void {
     Event::fake([McpConsentApprovedEvent::class]);
     $client = $this->createClient();
     $page = $this->actingAs($this->createUser())->get($this->authorizeUrl($client), ['X-Inertia' => 'true'])->assertOk();
-    app()->instance(AuditLogger::class, throwingAuditLogger());
+    app()->instance(AuditLoggerContract::class, throwingAuditLogger());
 
     $this->post('/oauth/authorize', ['auth_token' => $page->json('props.authToken'), 'scopes' => ['mcp:read'], 'role' => 'editor', 'resources' => ['news']])
         ->assertServerError();
@@ -230,7 +230,7 @@ it('blocks nothing when the audit of a client or host block fails', function ():
     Event::fake([McpClientBlockedEvent::class, McpRedirectHostBlockedEvent::class]);
     $admin = $this->createUser();
     $client = $this->createClient();
-    app()->instance(AuditLogger::class, throwingAuditLogger());
+    app()->instance(AuditLoggerContract::class, throwingAuditLogger());
 
     expect(fn () => app(BlockClientAction::class)->execute($client, $admin))->toThrow(RuntimeException::class)
         ->and(fn () => app(BlockRedirectHostAction::class)->execute('evil.example', $admin, isSubdomainMatched: false))->toThrow(RuntimeException::class);
@@ -247,7 +247,7 @@ it('leaves the grant active and the tokens in place when a revoke cannot be audi
     ['refresh_token' => $refreshToken, 'user_id' => $userIdentifier] = auditedTokensFor($this, $client);
     $grant = $this->grantStore()->activeFor((string) $client->getKey(), $userIdentifier);
     $auditLogger = throwingAuditLogger($this->auditLogger);
-    app()->instance(AuditLogger::class, $auditLogger);
+    app()->instance(AuditLoggerContract::class, $auditLogger);
 
     // The in-memory FakeGrantStore never rolls back: it commits on its own.
     expect(fn () => app(RevokeConnectedAppAction::class)->execute($grant, TestUser::query()->findOrFail($userIdentifier)))->toThrow(RuntimeException::class);
@@ -314,9 +314,9 @@ it('takes the client row lock inside the revoke transaction, before any write (C
  * A product sink that writes on Passport's connection: its entry commits or
  * rolls back with the change, as a database activity log would.
  */
-function transactionalAuditLogger(FakeAuditLogger $recorded): AuditLogger
+function transactionalAuditLogger(FakeAuditLogger $recorded): AuditLoggerContract
 {
-    return new class($recorded) implements AuditLogger
+    return new class($recorded) implements AuditLoggerContract
     {
         public function __construct(private readonly FakeAuditLogger $recorded) {}
 
@@ -336,8 +336,8 @@ it('completes a revoke forward when the grant committed on its own connection an
     $hookedGrantStore->afterNextRevoke = static function (): never {
         throw new RuntimeException('The Passport commit failed.');
     };
-    app()->instance(GrantStore::class, $hookedGrantStore);
-    app()->instance(AuditLogger::class, transactionalAuditLogger($this->auditLogger));
+    app()->instance(GrantStoreContract::class, $hookedGrantStore);
+    app()->instance(AuditLoggerContract::class, transactionalAuditLogger($this->auditLogger));
     Exceptions::fake();
 
     match ($path) {
@@ -365,9 +365,9 @@ it('never completes forward a revoke that failed before its grant write, even on
     $grant = $this->grantStore()->activeFor((string) $client->getKey(), (string) $user->getKey());
     $grantStore = $this->grantStore();
     // The sink fails while another request revokes the same grant.
-    app()->instance(AuditLogger::class, new class($grantStore, $grant) implements AuditLogger
+    app()->instance(AuditLoggerContract::class, new class($grantStore, $grant) implements AuditLoggerContract
     {
-        public function __construct(private readonly FakeGrantStore $grantStore, private readonly GrantRecord $grant) {}
+        public function __construct(private readonly FakeGrantStore $grantStore, private readonly GrantRecordData $grant) {}
 
         private bool $hasFailed = false;
 
@@ -376,7 +376,7 @@ it('never completes forward a revoke that failed before its grant write, even on
             // Once: a forward completion would then succeed, and must not run.
             if (! $this->hasFailed) {
                 $this->hasFailed = true;
-                $this->grantStore->revoke($this->grant->id, null, RevocationReason::User);
+                $this->grantStore->revoke($this->grant->id, null, RevocationReasonEnum::User);
 
                 throw new RuntimeException('The audit sink is down.');
             }
@@ -395,7 +395,7 @@ it('rethrows, with the grant still active, when the store fails before writing (
     $hookedGrantStore->beforeRevoke = static function (): never {
         throw new RuntimeException('The grant store is down.');
     };
-    app()->instance(GrantStore::class, $hookedGrantStore);
+    app()->instance(GrantStoreContract::class, $hookedGrantStore);
 
     match ($path) {
         'Connected apps' => expect(fn () => app(RevokeConnectedAppAction::class)->execute($grant, TestUser::query()->findOrFail($userIdentifier)))

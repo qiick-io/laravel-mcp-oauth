@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 use Qiick\McpOAuth\Exceptions\InvalidMcpOAuthConfigException;
 use Qiick\McpOAuth\Internal\BoundedPositiveInt;
-use Qiick\McpOAuth\McpOAuthServiceProvider;
+use Qiick\McpOAuth\Laravel\McpOAuthServiceProvider;
 
 /**
  * Design §6: every integer key fails closed at boot. `(int) env()` in the

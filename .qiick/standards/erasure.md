@@ -161,7 +161,7 @@ Each product owns an `erasure_requests` table:
 | Step | What happens                                                                                                                                                                                                                                                                             |
 | ---- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 0    | Check Art. 17(3), and offer the export first if the person asked for one. Then, in one transaction: write the request and snapshot, set an unusable password, null `remember_token` and delete the user's sessions. From then on, the user provider refuses the user on every login path |
-| 1    | mcp-oauth (`GrantStore::eraseForUser()`), then api-keys: every credential, revoked by owner                                                                                                                                                                                              |
+| 1    | mcp-oauth (`GrantStoreContract::eraseForUser()`), then api-keys: every credential, revoked by owner                                                                                                                                                                                              |
 | 2    | oidc                                                                                                                                                                                                                                                                                     |
 | 3    | outbound: pending deliveries with the person's `subject_public_id` become `Cancelled` with a null payload. Collect the Art. 19 recipients before this step                                                                                                                               |
 | 4    | http-basics, settings, then the product's own tables                                                                                                                                                                                                                                     |
@@ -174,7 +174,7 @@ Each product owns an `erasure_requests` table:
 | Step | What happens                                                  |
 | ---- | ------------------------------------------------------------- |
 | 0    | Write the request and deactivate that principal               |
-| 1    | mcp-oauth (`GrantStore::eraseForPrincipals()`), then api-keys |
+| 1    | mcp-oauth (`GrantStoreContract::eraseForPrincipals()`), then api-keys |
 | 2    | http-basics and the product's organisation tables             |
 | 3    | `AccessEraser`                                                |
 | 4    | audit                                                         |

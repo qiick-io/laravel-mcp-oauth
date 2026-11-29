@@ -9,7 +9,7 @@ use Illuminate\Support\Facades\Route;
 use Qiick\McpOAuth\ClientThrottleKey;
 use Qiick\McpOAuth\Exceptions\InvalidMcpOAuthConfigException;
 use Qiick\McpOAuth\Internal\BoundedPositiveInt;
-use Qiick\McpOAuth\McpOAuthServiceProvider;
+use Qiick\McpOAuth\Laravel\McpOAuthServiceProvider;
 
 /**
  * Design §5.6: DCR / authorize / token / revoke limiters — per-IP and

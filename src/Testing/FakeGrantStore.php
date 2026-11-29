@@ -9,44 +9,44 @@ use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Str;
 use LogicException;
-use Qiick\McpOAuth\Contracts\GrantStore;
+use Qiick\McpOAuth\Contracts\GrantStoreContract;
 use Qiick\McpOAuth\Contracts\InstallationGrantStoreContract;
-use Qiick\McpOAuth\Data\ConsentDecision;
-use Qiick\McpOAuth\Data\GrantRecord;
+use Qiick\McpOAuth\Data\ConsentDecisionData;
+use Qiick\McpOAuth\Data\GrantRecordData;
 use Qiick\McpOAuth\Data\GrantReplacementData;
-use Qiick\McpOAuth\Data\RevocationReason;
+use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 
 /**
- * In-memory {@see GrantStore} for package tests and product fakes.
+ * In-memory {@see GrantStoreContract} for package tests and product fakes.
  *
  * @api
  */
 final class FakeGrantStore implements InstallationGrantStoreContract
 {
-    /** @var array<string, GrantRecord> */
+    /** @var array<string, GrantRecordData> */
     private array $grantsById = [];
 
-    /** @var list<array{grantId: string, actorIdentifier: ?string, reason: RevocationReason}> */
+    /** @var list<array{grantId: string, actorIdentifier: ?string, reason: RevocationReasonEnum}> */
     public array $revocations = [];
 
     /** @var array<string, DateTimeImmutable> when each grant was revoked */
     private array $revokedAtById = [];
 
-    public function seed(GrantRecord $grant): void
+    public function seed(GrantRecordData $grant): void
     {
         $this->grantsById[$grant->id] = $grant;
     }
 
-    public function find(string $grantId): ?GrantRecord
+    public function find(string $grantId): ?GrantRecordData
     {
         return $this->grantsById[$grantId] ?? null;
     }
 
-    public function activeFor(string $clientId, string $userIdentifier): ?GrantRecord
+    public function activeFor(string $clientId, string $userIdentifier): ?GrantRecordData
     {
         $matchingGrants = array_filter(
             $this->grantsById,
-            static fn (GrantRecord $grant): bool => ! $grant->revoked
+            static fn (GrantRecordData $grant): bool => ! $grant->revoked
                 && $grant->clientId === $clientId
                 && $grant->userIdentifier === $userIdentifier,
         );
@@ -54,21 +54,21 @@ final class FakeGrantStore implements InstallationGrantStoreContract
         return $matchingGrants === [] ? null : $matchingGrants[array_key_last($matchingGrants)];
     }
 
-    /** @var list<ConsentDecision> decisions passed to replace(), oldest first */
+    /** @var list<ConsentDecisionData> decisions passed to replace(), oldest first */
     public array $replacedDecisions = [];
 
     /**
-     * Revokes the active grant for (client, user) with RevocationReason::Reconsent,
+     * Revokes the active grant for (client, user) with RevocationReasonEnum::Reconsent,
      * then stores a new active grant built from the decision.
      */
-    public function replace(ConsentDecision $decision): GrantRecord
+    public function replace(ConsentDecisionData $decision): GrantRecordData
     {
         $earlierGrant = $this->activeFor($decision->clientId, $decision->userIdentifier);
 
         return $this->storeReplacement($decision, $earlierGrant);
     }
 
-    public function replaceForInstallation(ConsentDecision $decision): GrantReplacementData
+    public function replaceForInstallation(ConsentDecisionData $decision): GrantReplacementData
     {
         $installation = $decision->installation ?? throw new LogicException('The decision is missing an installation.');
         $priorGrant = null;
@@ -86,15 +86,15 @@ final class FakeGrantStore implements InstallationGrantStoreContract
         return new GrantReplacementData($this->storeReplacement($decision, $priorGrant), $priorGrant);
     }
 
-    private function storeReplacement(ConsentDecision $decision, ?GrantRecord $earlierGrant): GrantRecord
+    private function storeReplacement(ConsentDecisionData $decision, ?GrantRecordData $earlierGrant): GrantRecordData
     {
         $this->replacedDecisions[] = $decision;
 
         if ($earlierGrant !== null) {
-            $this->revoke($earlierGrant->id, $decision->userIdentifier, RevocationReason::Reconsent);
+            $this->revoke($earlierGrant->id, $decision->userIdentifier, RevocationReasonEnum::Reconsent);
         }
 
-        $grant = new GrantRecord(
+        $grant = new GrantRecordData(
             id: (string) Str::uuid7(),
             clientId: $decision->clientId,
             userIdentifier: $decision->userIdentifier,
@@ -111,7 +111,7 @@ final class FakeGrantStore implements InstallationGrantStoreContract
         return $grant;
     }
 
-    public function revoke(string $grantId, ?string $actorIdentifier, RevocationReason $reason): void
+    public function revoke(string $grantId, ?string $actorIdentifier, RevocationReasonEnum $reason): void
     {
         $this->revocations[] = [
             'grantId' => $grantId,
@@ -128,7 +128,7 @@ final class FakeGrantStore implements InstallationGrantStoreContract
         $revokedAt = Date::now()->toDateTimeImmutable();
         $this->revokedAtById[$grantId] = $revokedAt;
 
-        $this->grantsById[$grantId] = new GrantRecord(
+        $this->grantsById[$grantId] = new GrantRecordData(
             id: $existingGrant->id,
             clientId: $existingGrant->clientId,
             userIdentifier: $existingGrant->userIdentifier,
@@ -163,7 +163,7 @@ final class FakeGrantStore implements InstallationGrantStoreContract
     {
         foreach ($this->grantsById as $grant) {
             if ($grant->clientId === $clientId && ! $grant->revoked) {
-                $this->revoke($grant->id, $actorIdentifier, RevocationReason::Admin);
+                $this->revoke($grant->id, $actorIdentifier, RevocationReasonEnum::Admin);
             }
         }
     }
@@ -190,12 +190,12 @@ final class FakeGrantStore implements InstallationGrantStoreContract
 
         return array_values(array_filter(
             $this->grantsById,
-            static fn (GrantRecord $grant): bool => ! $grant->revoked
+            static fn (GrantRecordData $grant): bool => ! $grant->revoked
                 && $grant->userIdentifier === $userIdentifier,
         ));
     }
 
-    public function bindingKey(GrantRecord $grant): string
+    public function bindingKey(GrantRecordData $grant): string
     {
         return $grant->id;
     }

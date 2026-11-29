@@ -12,9 +12,9 @@ use Laravel\Passport\ClientRepository;
 use Laravel\Passport\Passport;
 use Qiick\McpOAuth\AccessTokenAuthenticator;
 use Qiick\McpOAuth\Contracts\ClientMetadataDocumentFetcherContract;
-use Qiick\McpOAuth\Data\AuthorizationDecision;
+use Qiick\McpOAuth\Data\AuthorizationDecisionData;
 use Qiick\McpOAuth\Data\ClientMetadataDocumentData;
-use Qiick\McpOAuth\Data\GrantRecord;
+use Qiick\McpOAuth\Data\GrantRecordData;
 use Qiick\McpOAuth\Enums\ClientMetadataFetchStatusEnum;
 use Qiick\McpOAuth\Exceptions\ClientMetadataUnavailableException;
 use Qiick\McpOAuth\Http\Middleware\ValidateAuthorizationRequestMiddleware;
@@ -679,19 +679,19 @@ it('revokes issued tokens when the refreshed callback policy changes or becomes 
         'grant_types' => ['authorization_code', 'refresh_token'],
     ]));
 
-    expect($authenticator->authenticate($bearerRequest))->toBeInstanceOf(GrantRecord::class);
+    expect($authenticator->authenticate($bearerRequest))->toBeInstanceOf(GrantRecordData::class);
     config()->set('mcp-oauth.cimd.enabled', false);
-    expect($authenticator->authenticate($bearerRequest))->toBeInstanceOf(AuthorizationDecision::class);
+    expect($authenticator->authenticate($bearerRequest))->toBeInstanceOf(AuthorizationDecisionData::class);
     config()->set('mcp-oauth.cimd.enabled', true);
     $metadata->update(['metadata_document_status' => 'invalid']);
-    expect($authenticator->authenticate($bearerRequest))->toBeInstanceOf(AuthorizationDecision::class);
+    expect($authenticator->authenticate($bearerRequest))->toBeInstanceOf(AuthorizationDecisionData::class);
     $metadata->update(['metadata_document_status' => 'valid']);
 
     $this->get(metadataAuthorizeUrl())->assertBadRequest();
 
     expect(Passport::token()->newQuery()->sole()->getAttribute('revoked'))->toBeTrue()
         ->and(Passport::refreshToken()->newQuery()->sole()->getAttribute('revoked'))->toBeTrue()
-        ->and($authenticator->authenticate($bearerRequest))->toBeInstanceOf(AuthorizationDecision::class);
+        ->and($authenticator->authenticate($bearerRequest))->toBeInstanceOf(AuthorizationDecisionData::class);
 })->with(['fetched', 'invalid']);
 
 it('revokes the previous credentials when refreshed metadata removes the refresh grant', function (): void {

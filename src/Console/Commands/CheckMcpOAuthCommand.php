@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Qiick\McpOAuth\Console;
+namespace Qiick\McpOAuth\Console\Commands;
 
 use Illuminate\Console\Command;
 use Illuminate\Contracts\Config\Repository as ConfigRepository;
@@ -25,7 +25,7 @@ use Qiick\McpOAuth\Services\ClientMetadataRegistryService;
  *
  * @internal
  */
-final class McpOAuthCheckCommand extends Command
+final class CheckMcpOAuthCommand extends Command
 {
     protected $signature = 'mcp-oauth:check';
 

@@ -164,7 +164,7 @@ migrations):
 Products that register additional protected resources also store
 `resource_scopes` (JSON) on their grant table. The map copies the approved
 canonical resource identifiers and their wire scopes. Return it in
-`GrantRecord::resourceScopes` on every read and preserve the pairs for the
+`GrantRecordData::resourceScopes` on every read and preserve the pairs for the
 lifetime of the grant. A grant for the default MCP resource may omit the map.
 
 Per-install stores persist the selected `organisation_id` (nullable UUID),

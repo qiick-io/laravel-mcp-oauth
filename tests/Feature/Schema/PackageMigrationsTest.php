@@ -310,7 +310,7 @@ it('S2: CIMD runtime is off by default while schema columns exist', function ():
 
 it('loads core migrations by default and keeps the mcp-oauth-migrations publish tag', function (): void {
     $providerSource = file_get_contents(
-        dirname(__DIR__, 3).'/src/McpOAuthServiceProvider.php',
+        dirname(__DIR__, 3).'/src/Laravel/McpOAuthServiceProvider.php',
     );
 
     expect(config('mcp-oauth.migrations.load'))->toBeTrue()

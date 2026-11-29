@@ -5,7 +5,7 @@ declare(strict_types=1);
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Event;
 use Laravel\Passport\Passport;
-use Qiick\McpOAuth\Contracts\AdminSwitch;
+use Qiick\McpOAuth\Contracts\AdminSwitchContract;
 use Qiick\McpOAuth\Events\McpPassportKeysFoundMissingEvent;
 use Qiick\McpOAuth\Http\Middleware\EnsureMcpOAuthEnabledMiddleware;
 use Qiick\McpOAuth\McpOAuthServer;
@@ -21,7 +21,7 @@ function middlewareServer(): McpOAuthServer
 
 it('aborts 404 when OAuth is off', function (): void {
     config()->set('mcp-oauth.enabled', false);
-    app()->instance(AdminSwitch::class, new FakeAdminSwitch(isEnabled: false));
+    app()->instance(AdminSwitchContract::class, new FakeAdminSwitch(isEnabled: false));
 
     $middleware = new EnsureMcpOAuthEnabledMiddleware(middlewareServer());
 
@@ -36,7 +36,7 @@ it('answers 503 with both wire keys when Passport keys are missing', function ()
     config()->set('mcp-oauth.mcp_enabled', true);
     config()->set('passport.private_key', '');
     config()->set('passport.public_key', '');
-    app()->instance(AdminSwitch::class, new FakeAdminSwitch(isEnabled: true));
+    app()->instance(AdminSwitchContract::class, new FakeAdminSwitch(isEnabled: true));
 
     $missingKeyDirectory = sys_get_temp_dir().'/mcp-oauth-mw-keys-'.uniqid('', true);
     mkdir($missingKeyDirectory, 0700);
@@ -68,7 +68,7 @@ it('passes through when OAuth is on and keys are present', function (): void {
     config()->set('mcp-oauth.mcp_enabled', true);
     config()->set('passport.private_key', $privatePem);
     config()->set('passport.public_key', $details['key']);
-    app()->instance(AdminSwitch::class, new FakeAdminSwitch(isEnabled: true));
+    app()->instance(AdminSwitchContract::class, new FakeAdminSwitch(isEnabled: true));
 
     $middleware = new EnsureMcpOAuthEnabledMiddleware(middlewareServer());
     $response = $middleware->handle(

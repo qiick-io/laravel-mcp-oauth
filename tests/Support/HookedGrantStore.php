@@ -6,10 +6,10 @@ namespace Qiick\McpOAuth\Tests\Support;
 
 use Closure;
 use Illuminate\Contracts\Auth\Authenticatable;
-use Qiick\McpOAuth\Contracts\GrantStore;
-use Qiick\McpOAuth\Data\ConsentDecision;
-use Qiick\McpOAuth\Data\GrantRecord;
-use Qiick\McpOAuth\Data\RevocationReason;
+use Qiick\McpOAuth\Contracts\GrantStoreContract;
+use Qiick\McpOAuth\Data\ConsentDecisionData;
+use Qiick\McpOAuth\Data\GrantRecordData;
+use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Testing\FakeGrantStore;
 
 /**
@@ -18,7 +18,7 @@ use Qiick\McpOAuth\Testing\FakeGrantStore;
  * right after a code is consumed, a replay of the code while the winner binds
  * its token, or a look at the tokens when a grant is revoked.
  */
-final class HookedGrantStore implements GrantStore
+final class HookedGrantStore implements GrantStoreContract
 {
     /** Runs once, after the next activeFor(). */
     public ?Closure $afterNextActiveFor = null;
@@ -42,7 +42,7 @@ final class HookedGrantStore implements GrantStore
         public readonly FakeGrantStore $grantStore,
     ) {}
 
-    public function find(string $grantId): ?GrantRecord
+    public function find(string $grantId): ?GrantRecordData
     {
         $beforeHook = $this->beforeNextFind;
         $this->beforeNextFind = null;
@@ -62,7 +62,7 @@ final class HookedGrantStore implements GrantStore
         return $grant;
     }
 
-    public function activeFor(string $clientId, string $userIdentifier): ?GrantRecord
+    public function activeFor(string $clientId, string $userIdentifier): ?GrantRecordData
     {
         $grant = $this->grantStore->activeFor($clientId, $userIdentifier);
         $hook = $this->afterNextActiveFor;
@@ -78,7 +78,7 @@ final class HookedGrantStore implements GrantStore
     /** Runs once, before the next replace(), inside the approval's transaction. */
     public ?Closure $beforeNextReplace = null;
 
-    public function replace(ConsentDecision $decision): GrantRecord
+    public function replace(ConsentDecisionData $decision): GrantRecordData
     {
         $hook = $this->beforeNextReplace;
         $this->beforeNextReplace = null;
@@ -90,7 +90,7 @@ final class HookedGrantStore implements GrantStore
         return $this->grantStore->replace($decision);
     }
 
-    public function revoke(string $grantId, ?string $actorIdentifier, RevocationReason $reason): void
+    public function revoke(string $grantId, ?string $actorIdentifier, RevocationReasonEnum $reason): void
     {
         if ($this->beforeRevoke !== null) {
             ($this->beforeRevoke)($grantId);
@@ -142,7 +142,7 @@ final class HookedGrantStore implements GrantStore
         return $this->grantStore->activeForUser($user);
     }
 
-    public function bindingKey(GrantRecord $grant): string|int
+    public function bindingKey(GrantRecordData $grant): string|int
     {
         return $this->grantStore->bindingKey($grant);
     }

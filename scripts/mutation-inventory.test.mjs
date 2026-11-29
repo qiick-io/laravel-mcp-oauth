@@ -27,7 +27,7 @@ test('selects executable source outside the former curated list', () => {
         MUTATE_CLASSES: JSON.stringify([
             'src/Erasure/McpOAuthEraser.php',
             'src/Testing/FakeGrantStore.php',
-            'src/Contracts/GrantStore.php',
+            'src/Contracts/GrantStoreContract.php',
         ]),
     });
 

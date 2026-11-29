@@ -6,8 +6,8 @@ namespace Qiick\McpOAuth\Tests\Support;
 
 use Illuminate\Foundation\Application;
 use Laravel\Passport\PassportServiceProvider;
-use Qiick\McpOAuth\Contracts\GrantStore;
-use Qiick\McpOAuth\McpOAuthServiceProvider;
+use Qiick\McpOAuth\Contracts\GrantStoreContract;
+use Qiick\McpOAuth\Laravel\McpOAuthServiceProvider;
 use Qiick\McpOAuth\Testing\FakeGrantStore;
 
 /**
@@ -35,8 +35,8 @@ class PassportBootedTestCase extends PackageTestCase
     {
         parent::defineEnvironment($app);
 
-        // FamilyRevokingRefreshTokenRepository needs GrantStore when Passport
+        // FamilyRevokingRefreshTokenRepository needs GrantStoreContract when Passport
         // resolves the AuthorizationServer.
-        $app->singleton(GrantStore::class, FakeGrantStore::class);
+        $app->singleton(GrantStoreContract::class, FakeGrantStore::class);
     }
 }

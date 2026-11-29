@@ -5,13 +5,14 @@ declare(strict_types=1);
 namespace Qiick\McpOAuth\Data;
 
 use DateTimeImmutable;
+use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 
 /**
  * Product grant as the package sees it. Ids are public UUID strings.
  *
  * @api
  */
-final readonly class GrantRecord
+final readonly class GrantRecordData
 {
     /**
      * @param  list<string>  $scopes
@@ -29,7 +30,7 @@ final readonly class GrantRecord
         public ?DateTimeImmutable $lastUsedAt,
         public array $display = [],
         public ?DateTimeImmutable $revokedAt = null,
-        public ?RevocationReason $revocationReason = null,
+        public ?RevocationReasonEnum $revocationReason = null,
         public array $metadata = [],
         public array $resourceScopes = [],
         public ?GrantInstallationData $installation = null,

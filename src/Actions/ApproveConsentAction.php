@@ -10,13 +10,13 @@ use Illuminate\Database\SQLiteConnection;
 use Illuminate\Http\Request;
 use Laravel\Passport\Passport;
 use LogicException;
-use Qiick\McpOAuth\Contracts\AuditLogger;
-use Qiick\McpOAuth\Contracts\ConsentProvider;
-use Qiick\McpOAuth\Contracts\GrantStore;
+use Qiick\McpOAuth\Contracts\AuditLoggerContract;
+use Qiick\McpOAuth\Contracts\ConsentProviderContract;
+use Qiick\McpOAuth\Contracts\GrantStoreContract;
 use Qiick\McpOAuth\Contracts\InstallationGrantStoreContract;
-use Qiick\McpOAuth\Data\ConsentDecision;
+use Qiick\McpOAuth\Data\ConsentDecisionData;
 use Qiick\McpOAuth\Data\GrantInstallationData;
-use Qiick\McpOAuth\Data\GrantRecord;
+use Qiick\McpOAuth\Data\GrantRecordData;
 use Qiick\McpOAuth\Data\PendingAuthorizationRequestData;
 use Qiick\McpOAuth\Events\McpConsentApprovedEvent;
 use Qiick\McpOAuth\Internal\PassportUserIdentifier;
@@ -34,10 +34,10 @@ use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
  *    PendingAuthorizationRequestService);
  * 2. a consent text version other than the rendered page's is a 409: the
  *    user must see the current text before it is recorded as accepted;
- * 3. the posted choices become a ConsentDecision judged against the offered
- *    options, then by ConsentProvider::validate();
+ * 3. the posted choices become a ConsentDecisionData judged against the offered
+ *    options, then by ConsentProviderContract::validate();
  * 4. in one transaction, holding the client's metadata row lock (a client
- *    pruned meanwhile is refused): GrantStore::replace() (the earlier grant is revoked
+ *    pruned meanwhile is refused): GrantStoreContract::replace() (the earlier grant is revoked
  *    by the product), the earlier auth codes, access tokens and refresh tokens
  *    are revoked, the consent record is written, and the client
  *    is marked authorised the first time (`first_authorized_at`, which
@@ -57,13 +57,13 @@ final class ApproveConsentAction
     public function __construct(
         private readonly ConsentPageService $consentPages,
         private readonly ConsentDecisionService $consentDecisions,
-        private readonly ConsentProvider $consentProvider,
-        private readonly GrantStore $grantStore,
+        private readonly ConsentProviderContract $consentProvider,
+        private readonly GrantStoreContract $grantStore,
         private readonly RecordConsentDecisionAction $recordConsentDecision,
         private readonly RevokeGrantTokensAction $revokeGrantTokens,
         private readonly ConnectionInterface $database,
         private readonly Dispatcher $events,
-        private readonly AuditLogger $auditLogger,
+        private readonly AuditLoggerContract $auditLogger,
     ) {}
 
     /**
@@ -97,8 +97,8 @@ final class ApproveConsentAction
         // committed first leaves no row and the approval is refused; one that
         // comes later sees first_authorized_at and keeps the client. On one
         // connection the inner transaction is a savepoint.
-        /** @var GrantRecord $grant Laravel 12 types transaction() as mixed */
-        $grant = OAuthClientMetadata::query()->getConnection()->transaction(fn (): mixed => $this->database->transaction(function () use ($request, $pendingAuthorizationRequest, $redirectUri, $decision, $clientInfo, $userIdentifier, $user): GrantRecord {
+        /** @var GrantRecordData $grant Laravel 12 types transaction() as mixed */
+        $grant = OAuthClientMetadata::query()->getConnection()->transaction(fn (): mixed => $this->database->transaction(function () use ($request, $pendingAuthorizationRequest, $redirectUri, $decision, $clientInfo, $userIdentifier, $user): GrantRecordData {
             $metadata = OAuthClientMetadata::query()->where('client_id', $clientInfo->id);
 
             if ($decision->installation !== null && $metadata->getConnection() instanceof SQLiteConnection) {
@@ -124,7 +124,7 @@ final class ApproveConsentAction
                 ksort($storedResourceScopes);
 
                 if ($storedResourceScopes !== $approvedResourceScopes) {
-                    throw new LogicException('The GrantStore must preserve the approved resource scopes.');
+                    throw new LogicException('The GrantStoreContract must preserve the approved resource scopes.');
                 }
             }
 
@@ -166,7 +166,7 @@ final class ApproveConsentAction
         $authorizationRequest->setAuthorizationApproved(true);
     }
 
-    private function replaceInstallation(ConsentDecision $decision): GrantRecord
+    private function replaceInstallation(ConsentDecisionData $decision): GrantRecordData
     {
         $installation = $decision->installation;
 
@@ -185,7 +185,7 @@ final class ApproveConsentAction
             || $grant->authorizedAt === null || $grant->installation === null
             || ! $grant->installation->hasSameAccountAs($installation)
             || $grant->installation->keyThumbprint !== $installation->keyThumbprint) {
-            throw new LogicException('The GrantStore must preserve the authorized installation and consent time.');
+            throw new LogicException('The GrantStoreContract must preserve the authorized installation and consent time.');
         }
 
         $priorGrant = $replacement->previousGrant;
@@ -193,7 +193,7 @@ final class ApproveConsentAction
         if ($priorGrant !== null) {
             if ($priorGrant->id === $grant->id || $priorGrant->clientId !== $decision->clientId || $priorGrant->userIdentifier !== $decision->userIdentifier
                 || $priorGrant->installation === null || ! $priorGrant->installation->hasSameAccountAs($installation)) {
-                throw new LogicException('The GrantStore must return the distinct previous grant for this account.');
+                throw new LogicException('The GrantStoreContract must return the distinct previous grant for this account.');
             }
 
             $this->revokeGrantTokens->execute($priorGrant);

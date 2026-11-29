@@ -5,28 +5,28 @@ declare(strict_types=1);
 namespace Qiick\McpOAuth\Contracts;
 
 use Illuminate\Contracts\Auth\Authenticatable;
-use Qiick\McpOAuth\Data\ConsentDecision;
-use Qiick\McpOAuth\Data\GrantRecord;
-use Qiick\McpOAuth\Data\RevocationReason;
+use Qiick\McpOAuth\Data\ConsentDecisionData;
+use Qiick\McpOAuth\Data\GrantRecordData;
+use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 
 /**
  * Product-owned grant rows. Ids are public UUID strings.
  *
  * @api
  */
-interface GrantStore
+interface GrantStoreContract
 {
     /**
      * A fresh read of committed state, from the primary, never cached or
      * memoised: the package reads a grant again right after binding a token
      * to catch a concurrent revocation (BindAccessTokenAction).
      */
-    public function find(string $grantId): ?GrantRecord;
+    public function find(string $grantId): ?GrantRecordData;
 
     /**
      * The newest active grant for this client and user, or null.
      */
-    public function activeFor(string $clientId, string $userIdentifier): ?GrantRecord;
+    public function activeFor(string $clientId, string $userIdentifier): ?GrantRecordData;
 
     /**
      * In one transaction with a row lock: revoke the active grant for
@@ -36,7 +36,7 @@ interface GrantStore
      * Products that register extra protected resources persist the decision's
      * immutable resource-to-scope pairs on the grant and return them on reads.
      */
-    public function replace(ConsentDecision $decision): GrantRecord;
+    public function replace(ConsentDecisionData $decision): GrantRecordData;
 
     /**
      * Idempotent: revoking a revoked grant changes nothing.
@@ -51,7 +51,7 @@ interface GrantStore
      * reports the failure: a revoked grant is never un-revoked, the revoke
      * completes forward. The same connection keeps all of it in one commit.
      */
-    public function revoke(string $grantId, ?string $actorIdentifier, RevocationReason $reason): void;
+    public function revoke(string $grantId, ?string $actorIdentifier, RevocationReasonEnum $reason): void;
 
     public function revokeAllForClient(string $clientId, ?string $actorIdentifier): void;
 
@@ -70,7 +70,7 @@ interface GrantStore
     public function everAuthorized(array $clientIds): array;
 
     /**
-     * @return list<GrantRecord> active grants of this user (Connected apps)
+     * @return list<GrantRecordData> active grants of this user (Connected apps)
      */
     public function activeForUser(Authenticatable $user): array;
 
@@ -79,5 +79,5 @@ interface GrantStore
      * and never leaves the database). Its string value also resolves the
      * grant through find(), so an existing token retains its exact grant.
      */
-    public function bindingKey(GrantRecord $grant): string|int;
+    public function bindingKey(GrantRecordData $grant): string|int;
 }

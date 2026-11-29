@@ -6,7 +6,7 @@ namespace Qiick\McpOAuth\Actions;
 
 use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Http\Request;
-use Qiick\McpOAuth\Contracts\AuditLogger;
+use Qiick\McpOAuth\Contracts\AuditLoggerContract;
 use Qiick\McpOAuth\Data\PendingAuthorizationRequestData;
 use Qiick\McpOAuth\Events\McpConsentDeniedEvent;
 use Qiick\McpOAuth\Internal\PassportUserIdentifier;
@@ -28,7 +28,7 @@ final class DenyConsentAction
         private readonly ConsentPageService $consentPages,
         private readonly RecordConsentDecisionAction $recordConsentDecision,
         private readonly Dispatcher $events,
-        private readonly AuditLogger $auditLogger,
+        private readonly AuditLoggerContract $auditLogger,
     ) {}
 
     public function execute(Request $request, PendingAuthorizationRequestData $pendingAuthorizationRequest): void

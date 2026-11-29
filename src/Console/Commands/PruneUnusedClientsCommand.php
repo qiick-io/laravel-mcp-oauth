@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Qiick\McpOAuth\Console;
+namespace Qiick\McpOAuth\Console\Commands;
 
 use Illuminate\Console\Command;
 use Qiick\McpOAuth\Actions\PruneUnusedClientsAction;

@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Qiick\McpOAuth\Services;
 
-use Qiick\McpOAuth\Data\GrantRecord;
+use Qiick\McpOAuth\Data\GrantRecordData;
 use Qiick\McpOAuth\McpOAuthServer;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
 
@@ -116,7 +116,7 @@ final readonly class ResourceIndicatorsService
         return true;
     }
 
-    public function scopeInGrant(GrantRecord $grant, string $resource): ?string
+    public function scopeInGrant(GrantRecordData $grant, string $resource): ?string
     {
         if ($grant->resourceScopes === [] && $resource === $this->server->resourceIdentifier()) {
             return McpOAuthServer::WIRE_SCOPE;

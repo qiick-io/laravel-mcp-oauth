@@ -11,19 +11,19 @@ use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Laravel\Passport\Client;
 use League\OAuth2\Server\AuthorizationServer;
-use Qiick\McpOAuth\Contracts\AdminSwitch;
-use Qiick\McpOAuth\Contracts\ApiKeyDoor;
-use Qiick\McpOAuth\Contracts\ConsentProvider;
-use Qiick\McpOAuth\Contracts\GrantAuthorizer;
-use Qiick\McpOAuth\Contracts\GrantStore;
-use Qiick\McpOAuth\Contracts\McpCredentialBinder;
-use Qiick\McpOAuth\Data\ConsentOption;
-use Qiick\McpOAuth\Data\ConsentOptions;
+use Qiick\McpOAuth\Contracts\AdminSwitchContract;
+use Qiick\McpOAuth\Contracts\ApiKeyAuthenticatorContract;
+use Qiick\McpOAuth\Contracts\ConsentProviderContract;
+use Qiick\McpOAuth\Contracts\GrantAuthorizerContract;
+use Qiick\McpOAuth\Contracts\GrantStoreContract;
+use Qiick\McpOAuth\Contracts\McpCredentialBinderContract;
+use Qiick\McpOAuth\Data\ConsentOptionData;
+use Qiick\McpOAuth\Data\ConsentOptionsData;
 use Qiick\McpOAuth\McpOAuthServer;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Qiick\McpOAuth\RedirectUriGuard;
 use Qiick\McpOAuth\Testing\FakeAdminSwitch;
-use Qiick\McpOAuth\Testing\FakeApiKeyDoor;
+use Qiick\McpOAuth\Testing\FakeApiKeyAuthenticator;
 use Qiick\McpOAuth\Testing\FakeConsentProvider;
 use Qiick\McpOAuth\Testing\FakeGrantAuthorizer;
 use Qiick\McpOAuth\Testing\FakeGrantStore;
@@ -90,7 +90,7 @@ class AuthorizeFlowTestCase extends PassportBootedTestCase
     /**
      * Turns all three gates on with a usable key pair and binds the fakes.
      */
-    protected function enableOAuth(?ConsentOptions $consentOptions = null): FakeConsentProvider
+    protected function enableOAuth(?ConsentOptionsData $consentOptions = null): FakeConsentProvider
     {
         self::$passportKeyPair ??= self::generatePassportKeyPair();
 
@@ -99,25 +99,25 @@ class AuthorizeFlowTestCase extends PassportBootedTestCase
         config()->set('mcp-oauth.enabled', true);
         config()->set('mcp-oauth.mcp_enabled', true);
 
-        app()->instance(AdminSwitch::class, new FakeAdminSwitch(isEnabled: true));
+        app()->instance(AdminSwitchContract::class, new FakeAdminSwitch(isEnabled: true));
         app()->forgetInstance(McpOAuthServer::class);
         app()->forgetInstance(RedirectUriGuard::class);
         // Its repositories depend on the gate (Passport's own while off).
         app()->forgetInstance(AuthorizationServer::class);
 
         $consentProvider = new FakeConsentProvider($consentOptions ?? self::defaultConsentOptions());
-        app()->instance(ConsentProvider::class, $consentProvider);
+        app()->instance(ConsentProviderContract::class, $consentProvider);
         // The /mcp door's adapters (S81 requires them once OAuth is on).
-        app()->instance(ApiKeyDoor::class, new FakeApiKeyDoor(['ak_valid']));
-        app()->instance(McpCredentialBinder::class, new FakeMcpCredentialBinder);
-        app()->instance(GrantAuthorizer::class, new FakeGrantAuthorizer);
+        app()->instance(ApiKeyAuthenticatorContract::class, new FakeApiKeyAuthenticator(['ak_valid']));
+        app()->instance(McpCredentialBinderContract::class, new FakeMcpCredentialBinder);
+        app()->instance(GrantAuthorizerContract::class, new FakeGrantAuthorizer);
 
         return $consentProvider;
     }
 
     public function grantStore(): FakeGrantStore
     {
-        $grantStore = app(GrantStore::class);
+        $grantStore = app(GrantStoreContract::class);
 
         // A test may have wrapped it to hook into a request.
         if ($grantStore instanceof HookedGrantStore) {
@@ -129,22 +129,22 @@ class AuthorizeFlowTestCase extends PassportBootedTestCase
         return $grantStore;
     }
 
-    public static function defaultConsentOptions(): ConsentOptions
+    public static function defaultConsentOptions(): ConsentOptionsData
     {
-        return new ConsentOptions(
+        return new ConsentOptionsData(
             scopes: [
-                new ConsentOption('mcp:read', 'Read through MCP', grantable: true),
-                new ConsentOption('mcp:write', 'Write through MCP', grantable: true),
-                new ConsentOption('admin', 'Administer', grantable: false),
+                new ConsentOptionData('mcp:read', 'Read through MCP', grantable: true),
+                new ConsentOptionData('mcp:write', 'Write through MCP', grantable: true),
+                new ConsentOptionData('admin', 'Administer', grantable: false),
             ],
             roles: [
-                new ConsentOption('editor', 'Editor', grantable: true),
-                new ConsentOption('owner', 'Owner', grantable: false),
+                new ConsentOptionData('editor', 'Editor', grantable: true),
+                new ConsentOptionData('owner', 'Owner', grantable: false),
             ],
             resources: [
-                new ConsentOption('news', 'News', grantable: true),
-                new ConsentOption('events', 'Events', grantable: true),
-                new ConsentOption('secret', 'Secret', grantable: false),
+                new ConsentOptionData('news', 'News', grantable: true),
+                new ConsentOptionData('events', 'Events', grantable: true),
+                new ConsentOptionData('secret', 'Secret', grantable: false),
             ],
             resourcesRequired: true,
             canGrant: true,

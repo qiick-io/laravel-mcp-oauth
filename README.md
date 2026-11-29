@@ -17,7 +17,7 @@ PHPStan at `max` and the existing CI checks cover PHP. CodeQL covers GitHub Acti
 OAuth authorization server for `laravel/mcp` endpoints in qiick Laravel
 products. Consent plumbing, governed dynamic client registration, redirect URI
 rules, refresh-token family revocation, RFC 6750 errors, fail-closed Passport
-keys, and the `/mcp` Bearer door — built on Passport and `laravel/mcp`.
+keys, and the `/mcp` Bearer authentication — built on Passport and `laravel/mcp`.
 
 Part of the qiick fleet. Binding design:
 `projects/qiick/packages/laravel-mcp-oauth-design.md` in the knowledge base
@@ -37,7 +37,7 @@ maintainer's approval.
   `^12.41.1 \|\| ^13.0` (never `laravel/framework`)
 - `laravel/passport ^13.12`, `laravel/mcp ^1.2`, `league/uri ^7.8`
 - `qiick/laravel-outbound ^0.2.0-beta.4 || ^1.0` for this beta
-- Optional: `inertiajs/inertia-laravel ^3.0` (default `ConsentView`)
+- Optional: `inertiajs/inertia-laravel ^3.0` (default `ConsentViewContract`)
 
 ## Install
 
@@ -56,7 +56,7 @@ version, keep its constraint and omit that argument.
 See [Composer stability flags](https://getcomposer.org/doc/04-schema.md#package-links).
 
 The service provider is auto-discovered. Products implement the contracts
-(`AdminSwitch`, `GrantStore`, `ConsentProvider`, …), call
+(`AdminSwitchContract`, `GrantStoreContract`, `ConsentProviderContract`, …), call
 `McpOAuthRoutes::register()` from their MCP routes file, and keep OAuth off
 until keys exist and the admin switch is flipped.
 
@@ -80,21 +80,21 @@ before routing:
 `mcp` is the MCP endpoint itself (`mcp-oauth.mcp_path`): a browser client
 calls it cross-origin with the token it got.
 
-Mount the package's door and challenge on the product's `/mcp` route. The
-door replaces the product's own `/mcp` authentication middleware and sits
+Mount the package's Bearer authentication and challenge on the product's `/mcp` route. It
+replaces the product's own `/mcp` authentication middleware and sits
 before its throttle; the challenge replaces laravel/mcp's
 `AddWwwAuthenticateHeader`, which would overwrite the RFC 6750 error code:
 
 ```php
 Mcp::web('/mcp', ProductServer::class)
     ->withoutMiddleware(AddWwwAuthenticateHeader::class)
-    ->middleware([McpChallengeMiddleware::class, McpBearerDoorMiddleware::class, 'throttle:mcp']);
+    ->middleware([McpChallengeMiddleware::class, McpBearerAuthenticationMiddleware::class, 'throttle:mcp']);
 ```
 
-The door takes an API key through the product's `ApiKeyDoor` and an OAuth
+The Bearer authentication takes an API key through the product's `ApiKeyAuthenticatorContract` and an OAuth
 access token through `AccessTokenAuthenticator` (audience, client, blocked
-hosts, bound grant, `mcp:use`, then the product's `GrantAuthorizer`, on every
-call), binds either through `McpCredentialBinder`, and answers 429 to an address
+hosts, bound grant, `mcp:use`, then the product's `GrantAuthorizerContract`, on every
+call), binds either through `McpCredentialBinderContract`, and answers 429 to an address
 that failed `mcp_auth_failures_per_minute` times. With OAuth off it behaves as
 before the package: every Bearer is an API key, and a 401 says
 `Bearer realm="mcp", error="invalid_token"`. With OAuth on, every 401 and 403
@@ -103,7 +103,7 @@ points at the protected resource metadata built from `APP_URL`.
 The product's settings page switches OAuth on and off through
 `SwitchMcpOAuthAction`, which refuses to switch on (with a reason to show)
 while OAuth could not serve, and dispatches `McpOAuthEnabledEvent` or
-`McpOAuthDisabledEvent`. The product keeps its own store behind `AdminSwitch`, and
+`McpOAuthDisabledEvent`. The product keeps its own store behind `AdminSwitchContract`, and
 every write to that store must go through the action (behind the product's
 admin permission and CSRF), or the rule can be bypassed:
 
@@ -163,7 +163,7 @@ DynamoDB); with a local store each server runs the jobs.
   time and deleting each with its tokens and codes; the consent records whose
   own `retention_until` has passed, 100 at a time, each delete checking the
   deadline again; and the product's grants through
-  `GrantStore::purgeRevokedBefore()`, which batches as the product chooses and
+  `GrantStoreContract::purgeRevokedBefore()`, which batches as the product chooses and
   may keep rows under a legal hold.
 - `mcp-oauth:prune-unused-clients` deletes the DCR clients nobody authorised
   within `unused_client_retention_hours` (24), reading 100 at a time and
@@ -224,9 +224,9 @@ Full table: design §16.
 
 ## Public API (contracts and data)
 
-Products implement `Qiick\McpOAuth\Contracts\*` (`AdminSwitch`, `GrantStore`,
-`ConsentProvider`, `GrantAuthorizer`, `ApiKeyDoor`, `McpCredentialBinder`,
-`AuditLogger`, `ConsentView`, `OAuthUserResolver`). Wire and consent shapes are
+Products implement `Qiick\McpOAuth\Contracts\*` (`AdminSwitchContract`, `GrantStoreContract`,
+`ConsentProviderContract`, `GrantAuthorizerContract`, `ApiKeyAuthenticatorContract`, `McpCredentialBinderContract`,
+`AuditLoggerContract`, `ConsentViewContract`, `OAuthUserResolverContract`). Wire and consent shapes are
 the `@api` DTOs under `Qiick\McpOAuth\Data` and events under
 `Qiick\McpOAuth\Events`. Package records use UUIDs. CIMD clients use their
 document URL as the OAuth wire identifier.
@@ -242,8 +242,8 @@ The existing `/mcp` configuration works without a definition.
 
 An authorization request may repeat `resource` to ask for several
 audiences. The user sees each audience at consent. The product's
-`GrantStore` copies `ConsentDecision::resourceScopes` to the grant and
-returns the same immutable pairs in `GrantRecord::resourceScopes` on reads.
+`GrantStoreContract` copies `ConsentDecisionData::resourceScopes` to the grant and
+returns the same immutable pairs in `GrantRecordData::resourceScopes` on reads.
 `POST /oauth/token` takes exactly one resource on both the code exchange
 and refresh. A grant may refresh into another approved audience. Rotation
 retires the selected audience's previous access token, and reuse still
@@ -251,7 +251,7 @@ revokes the whole family.
 
 For an additional endpoint, pass its exact registered identifier to
 `AccessTokenAuthenticator::authenticate($request, $resource)`. It verifies
-the audience and scope before calling the product's `GrantAuthorizer`.
+the audience and scope before calling the product's `GrantAuthorizerContract`.
 The authorizer re-checks the principal and the bound organisation using
 current product data on every request.
 

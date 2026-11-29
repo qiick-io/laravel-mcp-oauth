@@ -14,15 +14,15 @@ use Qiick\McpOAuth\Actions\PruneAuthCodeExchangesAction;
 use Qiick\McpOAuth\Actions\RevokeAuthCodeTokensAction;
 use Qiick\McpOAuth\Actions\RevokeConnectedAppAction;
 use Qiick\McpOAuth\Bridge\FamilyRevokingRefreshTokenRepository;
-use Qiick\McpOAuth\Contracts\AuditLogger;
-use Qiick\McpOAuth\Contracts\ConsentProvider;
-use Qiick\McpOAuth\Contracts\GrantStore;
+use Qiick\McpOAuth\Contracts\AuditLoggerContract;
+use Qiick\McpOAuth\Contracts\ConsentProviderContract;
+use Qiick\McpOAuth\Contracts\GrantStoreContract;
 use Qiick\McpOAuth\Contracts\InstallationGrantStoreContract;
-use Qiick\McpOAuth\Data\ConsentDecision;
-use Qiick\McpOAuth\Data\ConsentOption;
-use Qiick\McpOAuth\Data\ConsentOptions;
+use Qiick\McpOAuth\Data\ConsentDecisionData;
+use Qiick\McpOAuth\Data\ConsentOptionData;
+use Qiick\McpOAuth\Data\ConsentOptionsData;
 use Qiick\McpOAuth\Data\GrantInstallationData;
-use Qiick\McpOAuth\Data\GrantRecord;
+use Qiick\McpOAuth\Data\GrantRecordData;
 use Qiick\McpOAuth\Data\GrantReplacementData;
 use Qiick\McpOAuth\Erasure\McpOAuthEraser;
 use Qiick\McpOAuth\Events\McpConsentApprovedEvent;
@@ -105,7 +105,7 @@ it('refuses installation inputs from clients without trusted enrollment', functi
 
 it('includes the pending installation in the consent denial audit', function (): void {
     $audit = new FakeAuditLogger;
-    app()->instance(AuditLogger::class, $audit);
+    app()->instance(AuditLoggerContract::class, $audit);
     Event::fake([McpConsentDeniedEvent::class]);
     $this->enableOAuth();
     McpOAuthRoutes::register();
@@ -128,7 +128,7 @@ it('includes the pending installation in the consent denial audit', function ():
 
 it('preserves product options and notices on the installation consent page', function (): void {
     $options = AuthorizeFlowTestCase::defaultConsentOptions();
-    $this->enableOAuth(new ConsentOptions(
+    $this->enableOAuth(new ConsentOptionsData(
         $options->scopes, $options->roles, $options->resources, $options->resourcesRequired, $options->canGrant,
         notices: ['Access applies to this organisation.'],
     ));
@@ -174,7 +174,7 @@ it('refuses installation approval if the enrollment changes after the consent pa
         AuthorizeFlowTestCase::defaultConsentOptions(),
         $isDuringConsent ? $disableInstallation : null,
     );
-    app()->instance(ConsentProvider::class, $consentProvider);
+    app()->instance(ConsentProviderContract::class, $consentProvider);
     $approvalFields = installationApprovalFields($this, $client, $this->createUser());
 
     if (! $isDuringConsent) {
@@ -189,7 +189,7 @@ it('refuses installation approval if the enrollment changes after the consent pa
 it('refuses invalid installation replacements from the product before issuing a code', function (string $field, bool $isPreviousGrant): void {
     $this->enableOAuth();
     $store = Mockery::mock(InstallationGrantStoreContract::class);
-    $store->shouldReceive('replaceForInstallation')->once()->andReturnUsing(static function (ConsentDecision $decision) use ($field, $isPreviousGrant): GrantReplacementData {
+    $store->shouldReceive('replaceForInstallation')->once()->andReturnUsing(static function (ConsentDecisionData $decision) use ($field, $isPreviousGrant): GrantReplacementData {
         $installation = $decision->installation;
         $fields = [
             'id' => 'new-grant',
@@ -211,10 +211,10 @@ it('refuses invalid installation replacements from the product before issuing a 
         };
 
         return $isPreviousGrant
-            ? new GrantReplacementData(new GrantRecord(...$fields), new GrantRecord(...[...$fields, 'id' => 'prior-grant', ...$values]))
-            : new GrantReplacementData(new GrantRecord(...[...$fields, ...$values]));
+            ? new GrantReplacementData(new GrantRecordData(...$fields), new GrantRecordData(...[...$fields, 'id' => 'prior-grant', ...$values]))
+            : new GrantReplacementData(new GrantRecordData(...[...$fields, ...$values]));
     });
-    app()->instance(GrantStore::class, $store);
+    app()->instance(GrantStoreContract::class, $store);
     McpOAuthRoutes::register();
     $approvalFields = installationApprovalFields($this, createInstallationClient($this), $this->createUser());
     $this->withoutExceptionHandling();
@@ -239,7 +239,7 @@ it('refuses invalid installation replacements from the product before issuing a 
 
 it('requires the installation grant store contract before replacing a grant', function (): void {
     $this->enableOAuth();
-    app()->instance(GrantStore::class, new HookedGrantStore($this->grantStore()));
+    app()->instance(GrantStoreContract::class, new HookedGrantStore($this->grantStore()));
     McpOAuthRoutes::register();
     $approvalFields = installationApprovalFields($this, createInstallationClient($this), $this->createUser());
     $this->withoutExceptionHandling();
@@ -315,7 +315,7 @@ it('rolls back an installation refresh revoke until its product grant was writte
         $hookedStore->beforeRevoke = $failure;
     }
 
-    app()->instance(GrantStore::class, $hookedStore);
+    app()->instance(GrantStoreContract::class, $hookedStore);
     $response = $this->post('/oauth/revoke', ['client_id' => $client->getKey(), 'token' => $tokens->json('refresh_token')]);
     $response->assertStatus($hasWrittenGrant ? 200 : 500);
     expect($grantStore->find($firstGrant->id)?->revoked)->toBe($hasWrittenGrant)
@@ -335,7 +335,7 @@ it('handles a deleted installation grant during revocation and refresh validatio
     $refreshToken = Passport::refreshToken()->newQuery()->sole();
 
     // The product deleted its row after Connected apps read the grant.
-    app()->instance(GrantStore::class, new FakeGrantStore);
+    app()->instance(GrantStoreContract::class, new FakeGrantStore);
     app(RevokeConnectedAppAction::class)->execute($grant, $user);
     Event::assertNotDispatched(McpGrantRevokedEvent::class);
 
@@ -347,14 +347,14 @@ it('handles a deleted installation grant during revocation and refresh validatio
 
 it('pins codes and tokens to the consented installation and organisation', function (): void {
     $audit = new FakeAuditLogger;
-    app()->instance(AuditLogger::class, $audit);
+    app()->instance(AuditLoggerContract::class, $audit);
     Event::fake([McpConsentApprovedEvent::class, McpGrantRevokedEvent::class, McpTokenRevokedEvent::class]);
     $options = AuthorizeFlowTestCase::defaultConsentOptions();
-    $this->enableOAuth(new ConsentOptions(
+    $this->enableOAuth(new ConsentOptionsData(
         $options->scopes, $options->roles, $options->resources, $options->resourcesRequired, $options->canGrant,
         organisations: [
-            new ConsentOption(FIRST_INSTALLATION_ORGANISATION, 'First organisation', grantable: true),
-            new ConsentOption(SECOND_INSTALLATION_ORGANISATION, 'Second organisation', grantable: true),
+            new ConsentOptionData(FIRST_INSTALLATION_ORGANISATION, 'First organisation', grantable: true),
+            new ConsentOptionData(SECOND_INSTALLATION_ORGANISATION, 'Second organisation', grantable: true),
         ],
     ));
     McpOAuthRoutes::register();
@@ -380,7 +380,7 @@ it('pins codes and tokens to the consented installation and organisation', funct
         $tokens = $this->post('/oauth/token', $this->codeExchange($client, $code))->assertOk();
         $bearer = Request::create('/mcp', server: ['HTTP_AUTHORIZATION' => 'Bearer '.$tokens->json('access_token')]);
         $grant = $authenticator->authenticate($bearer);
-        expect($grant)->toBeInstanceOf(GrantRecord::class)
+        expect($grant)->toBeInstanceOf(GrantRecordData::class)
             ->and($grant->installation?->installId)->toBe($installId)
             ->and($grant->installation?->organisationId)->toBe($organisation)
             ->and($grant->installation?->keyThumbprint)->toBe(FIRST_INSTALLATION_THUMBPRINT)
@@ -391,13 +391,13 @@ it('pins codes and tokens to the consented installation and organisation', funct
     }
 
     approveInstallation($this, $client, $user, FIRST_INSTALLATION, FIRST_INSTALLATION_ORGANISATION);
-    expect($authenticator->authenticate($bearers[0]))->not->toBeInstanceOf(GrantRecord::class)
-        ->and($authenticator->authenticate($bearers[1]))->toBeInstanceOf(GrantRecord::class)
-        ->and($authenticator->authenticate($bearers[2]))->toBeInstanceOf(GrantRecord::class);
+    expect($authenticator->authenticate($bearers[0]))->not->toBeInstanceOf(GrantRecordData::class)
+        ->and($authenticator->authenticate($bearers[1]))->toBeInstanceOf(GrantRecordData::class)
+        ->and($authenticator->authenticate($bearers[2]))->toBeInstanceOf(GrantRecordData::class);
 
     app(RevokeConnectedAppAction::class)->execute($grants[1], $user);
     expect($this->grantStore()->find($grants[1]->id)?->revoked)->toBeTrue()
-        ->and($authenticator->authenticate($bearers[2]))->toBeInstanceOf(GrantRecord::class);
+        ->and($authenticator->authenticate($bearers[2]))->toBeInstanceOf(GrantRecordData::class);
 
     $this->post('/oauth/revoke', ['client_id' => $client->getKey(), 'token' => $refreshTokens[2]])->assertOk();
     expect($this->grantStore()->find($grants[2]->id)?->revoked)->toBeTrue();
@@ -413,7 +413,7 @@ it('pins codes and tokens to the consented installation and organisation', funct
 
 it('revokes the grant at the absolute installation age even after rotation', function (?int $configuredAge, int $age, string $attempt): void {
     $audit = new FakeAuditLogger;
-    app()->instance(AuditLogger::class, $audit);
+    app()->instance(AuditLoggerContract::class, $audit);
     Event::fake([McpGrantRevokedEvent::class, McpRefreshTokenReusedEvent::class]);
     $this->enableOAuth();
 
@@ -446,7 +446,7 @@ it('revokes the grant at the absolute installation age even after rotation', fun
     $bearer = Request::create('/mcp', server: ['HTTP_AUTHORIZATION' => 'Bearer '.$rotated->json('access_token')]);
 
     if ($attempt === 'bearer') {
-        expect(app(AccessTokenAuthenticator::class)->authenticate($bearer))->not->toBeInstanceOf(GrantRecord::class)
+        expect(app(AccessTokenAuthenticator::class)->authenticate($bearer))->not->toBeInstanceOf(GrantRecordData::class)
             ->and($this->grantStore()->find($grant->id)?->revoked)->toBeTrue();
     } elseif ($attempt === 'refresh validation') {
         $refreshTokenId = Passport::refreshToken()->newQuery()->where('revoked', false)->sole()->getKey();
@@ -463,7 +463,7 @@ it('revokes the grant at the absolute installation age even after rotation', fun
     $this->post('/oauth/token', [...$parameters, 'refresh_token' => $rotated->json('refresh_token')])
         ->assertBadRequest()->assertJsonPath('error', 'invalid_grant');
     $revokedGrant = $this->grantStore()->find($grant->id);
-    expect(app(AccessTokenAuthenticator::class)->authenticate($bearer))->not->toBeInstanceOf(GrantRecord::class)
+    expect(app(AccessTokenAuthenticator::class)->authenticate($bearer))->not->toBeInstanceOf(GrantRecordData::class)
         ->and($revokedGrant?->authorizedAt)->toEqual($consentedAt)
         ->and($revokedGrant?->revocationReason?->value)->toBe('expired')
         ->and(Passport::token()->newQuery()->where('revoked', false)->exists())->toBeFalse()
@@ -515,7 +515,7 @@ it('revokes only the exchanged installation grant when a credential is replayed'
 
     $bearer = Request::create('/mcp', server: ['HTTP_AUTHORIZATION' => 'Bearer '.$secondTokens->json('access_token')]);
     $grant = app(AccessTokenAuthenticator::class)->authenticate($bearer);
-    expect($grant)->toBeInstanceOf(GrantRecord::class)
+    expect($grant)->toBeInstanceOf(GrantRecordData::class)
         ->and($grant->installation?->installId)->toBe(SECOND_INSTALLATION)
         ->and(Passport::token()->newQuery()->where('revoked', true)->count())->toBe($revokedTokenCount);
 })->with(['authorization code' => [false, 1], 'refresh token' => [true, 2]]);

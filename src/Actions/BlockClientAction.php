@@ -7,8 +7,8 @@ namespace Qiick\McpOAuth\Actions;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Laravel\Passport\Client;
 use Laravel\Passport\Passport;
-use Qiick\McpOAuth\Contracts\AuditLogger;
-use Qiick\McpOAuth\Contracts\GrantStore;
+use Qiick\McpOAuth\Contracts\AuditLoggerContract;
+use Qiick\McpOAuth\Contracts\GrantStoreContract;
 use Qiick\McpOAuth\Events\McpClientBlockedEvent;
 use Qiick\McpOAuth\Internal\PassportUserIdentifier;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
@@ -17,7 +17,7 @@ use Qiick\McpOAuth\Models\OAuthClientMetadata;
  * An admin blocks a client (design §8.2): in one transaction the client is
  * revoked, its metadata row marked (`revocation_reason = admin`, which
  * starts the retention clock), every grant it holds revoked through the
- * product's GrantStore, and every access token, refresh token and auth code
+ * product's GrantStoreContract, and every access token, refresh token and auth code
  * it holds revoked. The next consent, token request and `/mcp` call fail.
  *
  * Dispatches {@see McpClientBlockedEvent} after the commit.
@@ -27,8 +27,8 @@ use Qiick\McpOAuth\Models\OAuthClientMetadata;
 final class BlockClientAction
 {
     public function __construct(
-        private readonly GrantStore $grantStore,
-        private readonly AuditLogger $auditLogger,
+        private readonly GrantStoreContract $grantStore,
+        private readonly AuditLoggerContract $auditLogger,
     ) {}
 
     public function execute(Client $client, ?Authenticatable $actor): void

@@ -10,10 +10,10 @@ use Illuminate\Http\Request;
 use Laravel\Passport\Client;
 use Laravel\Passport\Scope;
 use LogicException;
-use Qiick\McpOAuth\Contracts\ConsentProvider;
-use Qiick\McpOAuth\Contracts\ConsentView;
-use Qiick\McpOAuth\Data\ClientInfo;
-use Qiick\McpOAuth\Data\ConsentPage;
+use Qiick\McpOAuth\Contracts\ConsentProviderContract;
+use Qiick\McpOAuth\Contracts\ConsentViewContract;
+use Qiick\McpOAuth\Data\ClientInfoData;
+use Qiick\McpOAuth\Data\ConsentPageData;
 use Qiick\McpOAuth\Data\GrantInstallationData;
 use Qiick\McpOAuth\McpOAuthServer;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
@@ -22,12 +22,12 @@ use Symfony\Component\HttpFoundation\Response;
 
 /**
  * Builds the consent page from Passport's authorization view parameters and
- * hands it to the product's {@see ConsentView} (design §8.3 step 3, S44).
+ * hands it to the product's {@see ConsentViewContract} (design §8.3 step 3, S44).
  *
  * The client name is the client's own claim, so the page always carries the
  * host the grant returns to: the request's `redirect_uri` (already checked by
  * ValidateAuthorizationRequestMiddleware), or the client's only URI.
- * ConsentProvider and ConsentView are resolved per render, so a product that
+ * ConsentProviderContract and ConsentViewContract are resolved per render, so a product that
  * has not bound them yet still boots while OAuth is off.
  *
  * What the page shows (consent text version, locale, resource) is stored in
@@ -54,7 +54,7 @@ final class ConsentPageService
         $redirectUri = $parameters['request']->query('redirect_uri');
         $clientInfo = $this->clientInfo($parameters['client'], is_string($redirectUri) ? $redirectUri : null);
 
-        $consentOptions = $this->container->make(ConsentProvider::class)
+        $consentOptions = $this->container->make(ConsentProviderContract::class)
             ->options($parameters['request'], $parameters['user'], $clientInfo);
         /** @var array<string, string> $resourceScopes validated by the authorization middleware */
         $resourceScopes = $parameters['request']->attributes->get(ResourceIndicatorsService::REQUEST_ATTRIBUTE, []);
@@ -88,7 +88,7 @@ final class ConsentPageService
 
         $parameters['request']->session()->put(PendingAuthorizationRequestService::RENDERED_CONSENT_SESSION_KEY, $renderedConsent);
 
-        $consentPage = new ConsentPage(
+        $consentPage = new ConsentPageData(
             client: [
                 'id' => $clientInfo->id,
                 'name' => $clientInfo->name,
@@ -108,13 +108,13 @@ final class ConsentPageService
             isInstallationPairing: $installation instanceof GrantInstallationData,
         );
 
-        return $this->container->make(ConsentView::class)->render($parameters, $consentPage);
+        return $this->container->make(ConsentViewContract::class)->render($parameters, $consentPage);
     }
 
     /**
      * @param  string|null  $redirectUri  the request's validated URI; null uses the client's first
      */
-    public function clientInfo(Client $client, ?string $redirectUri): ClientInfo
+    public function clientInfo(Client $client, ?string $redirectUri): ClientInfoData
     {
         // Passport casts redirect_uris to a list of strings; DCR stores at least one.
         /** @var non-empty-list<string> $registeredRedirectUris */
@@ -134,7 +134,7 @@ final class ConsentPageService
             ? $this->mcpOAuthServer->companionClientFor($registered['metadata_document_url'])?->operatorName
             : null;
 
-        return new ClientInfo(
+        return new ClientInfoData(
             id: $clientId,
             name: $clientName,
             redirectHost: $this->redirectUriGuard->displayHostOf($redirectUri ?? $registeredRedirectUris[0]),
@@ -163,7 +163,7 @@ final class ConsentPageService
      *
      * @return list<array{label: string, value: string}>
      */
-    private static function advancedRows(ClientInfo $clientInfo, string $resource, string $returnUri): array
+    private static function advancedRows(ClientInfoData $clientInfo, string $resource, string $returnUri): array
     {
         $software = trim(($clientInfo->softwareId ?? '').' '.($clientInfo->softwareVersion ?? ''));
         $rows = [

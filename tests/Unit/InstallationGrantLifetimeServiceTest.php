@@ -5,7 +5,7 @@ declare(strict_types=1);
 use Illuminate\Config\Repository;
 use Illuminate\Support\Facades\Date;
 use Qiick\McpOAuth\Data\GrantInstallationData;
-use Qiick\McpOAuth\Data\GrantRecord;
+use Qiick\McpOAuth\Data\GrantRecordData;
 use Qiick\McpOAuth\Exceptions\InvalidMcpOAuthConfigException;
 use Qiick\McpOAuth\Services\InstallationGrantLifetimeService;
 
@@ -34,7 +34,7 @@ it('expires installations at the original consent deadline', function (?string $
     Date::setTestNow($now);
 
     try {
-        $grant = new GrantRecord(
+        $grant = new GrantRecordData(
             id: 'grant',
             clientId: 'client',
             userIdentifier: 'user',

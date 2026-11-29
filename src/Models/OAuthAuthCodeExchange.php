@@ -6,7 +6,7 @@ namespace Qiick\McpOAuth\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Carbon;
-use Qiick\McpOAuth\Traits\UsesPassportConnectionTrait;
+use Qiick\McpOAuth\Models\Concerns\UsesPassportConnectionTrait;
 
 /**
  * The grant an authorization code was consumed under, so a code presented

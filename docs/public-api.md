@@ -36,33 +36,33 @@ commands are public by name and signature (below), not as PHP classes.
 
 ### `Qiick\McpOAuth\Contracts`
 
-- `AdminSwitch` (interface)
-- `ApiKeyDoor` (interface)
-- `AuditLogger` (interface)
+- `AdminSwitchContract` (interface)
+- `ApiKeyAuthenticatorContract` (interface)
+- `AuditLoggerContract` (interface)
 - `ClientMetadataDocumentFetcherContract` (interface)
-- `ConsentProvider` (interface)
-- `ConsentView` (interface)
-- `GrantAuthorizer` (interface)
-- `GrantStore` (interface)
+- `ConsentProviderContract` (interface)
+- `ConsentViewContract` (interface)
+- `GrantAuthorizerContract` (interface)
+- `GrantStoreContract` (interface)
 - `InstallationGrantStoreContract` (interface)
-- `McpCredentialBinder` (interface)
-- `OAuthUserResolver` (interface)
+- `McpCredentialBinderContract` (interface)
+- `OAuthUserResolverContract` (interface)
 
 ### `Qiick\McpOAuth\Data`
 
-- `AuthorizationDecision` (class)
-- `ClientInfo` (class)
+- `AuthorizationDecisionData` (class)
+- `ClientInfoData` (class)
 - `ClientMetadataDocumentData` (class)
 - `CompanionClientDefinitionData` (class)
-- `ConsentDecision` (class)
-- `ConsentOption` (class)
-- `ConsentOptions` (class)
-- `ConsentPage` (class)
+- `ConsentDecisionData` (class)
+- `ConsentOptionData` (class)
+- `ConsentOptionsData` (class)
+- `ConsentPageData` (class)
 - `GrantInstallationData` (class)
-- `GrantRecord` (class)
+- `GrantRecordData` (class)
 - `GrantReplacementData` (class)
 - `ProtectedResourceDefinitionData` (class)
-- `RevocationReason` (enum)
+- `RevocationReasonEnum` (enum)
 
 ### `Qiick\McpOAuth\Enums`
 
@@ -100,13 +100,13 @@ commands are public by name and signature (below), not as PHP classes.
 
 ### `Qiick\McpOAuth\Http\Middleware`
 
-- `McpBearerDoorMiddleware` (class)
+- `McpBearerAuthenticationMiddleware` (class)
 - `McpChallengeMiddleware` (class)
 
 ### `Qiick\McpOAuth\Testing`
 
 - `FakeAdminSwitch` (class)
-- `FakeApiKeyDoor` (class)
+- `FakeApiKeyAuthenticator` (class)
 - `FakeAuditLogger` (class)
 - `FakeConsentProvider` (class)
 - `FakeGrantAuthorizer` (class)
@@ -126,8 +126,8 @@ slash and preserves path case. Responses and grant records use the canonical
 registered identifier.
 
 Products that enable an additional resource persist
-`ConsentDecision::resourceScopes` unchanged and return it in
-`GrantRecord::resourceScopes` on all reads. Legacy MCP-only grants may
+`ConsentDecisionData::resourceScopes` unchanged and return it in
+`GrantRecordData::resourceScopes` on all reads. Legacy MCP-only grants may
 return an empty map. Use `AccessTokenAuthenticator::authenticate()` with the
 registered identifier as its second argument at the product endpoint.
 
@@ -158,17 +158,17 @@ requests for the identity. The shipped definition remains reserved.
 An enrolled per-install client sends its random `install_id` as a UUIDv4 and
 `companion_jkt` as the 43-character base64url SHA-256 JWK thumbprint. The
 package normalizes the UUID to lowercase. After consent,
-`ConsentDecision::installation` includes the organisation chosen by the user.
+`ConsentDecisionData::installation` includes the organisation chosen by the user.
 
 Products opt in by binding an `InstallationGrantStoreContract` as their
-`GrantStore`. Its replacement method atomically re-consents the exact
+`GrantStoreContract`. Its replacement method atomically re-consents the exact
 client, user, organisation and installation tuple. The new grant carries
 the same installation and the consent time. Return the prior grant when
 present so the package can retire its credentials. Ordinary clients keep
-the existing `GrantStore::replace()` contract.
+the existing `GrantStoreContract::replace()` contract.
 
 After the absolute grant deadline, the first attempted bearer or refresh use
-revokes the installation grant and its credentials with `RevocationReason::Expired`.
+revokes the installation grant and its credentials with `RevocationReasonEnum::Expired`.
 Return that stored reason on reads of revoked installation grants.
 
 ## Config keys and environment variables
@@ -226,7 +226,7 @@ A present invalid value stops boot with an error naming the key.
 ## Events
 
 Every class in `Qiick\McpOAuth\Events` above. The audit entry names written
-through `AuditLogger` (`oauth_consent_approved`, `oauth_grant_revoked`, …) are
+through `AuditLoggerContract` (`oauth_consent_approved`, `oauth_grant_revoked`, …) are
 public too; `docs/audit.md` lists them with their properties.
 
 ## Routes
@@ -278,7 +278,7 @@ missing.
 
 The token and revocation error descriptions are league's fixed strings. On
 `/mcp`, `insufficient_scope` carries the description the product's
-`GrantAuthorizer` returns.
+`GrantAuthorizerContract` returns.
 
 ## Deprecation policy
 

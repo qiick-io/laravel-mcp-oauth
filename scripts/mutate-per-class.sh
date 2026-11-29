@@ -59,7 +59,7 @@ DEDICATED_FILES=(
   src/RedirectUriGuard.php
   src/McpOAuthServer.php
   src/McpOAuthRoutes.php
-  src/McpOAuthServiceProvider.php
+  src/Laravel/McpOAuthServiceProvider.php
   src/Services/ClientMetadataRegistryService.php
 )
 DEDICATED_COUNT="${#DEDICATED_FILES[@]}"

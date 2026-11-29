@@ -14,7 +14,7 @@ return [
 
     /*
      * Deployment safety gate (MCP_OAUTH_ENABLED). Default off: OAuth routes
-     * answer 404 until this flag, the AdminSwitch and mcp_enabled are all true.
+     * answer 404 until this flag, the AdminSwitchContract and mcp_enabled are all true.
      */
     'enabled' => env('MCP_OAUTH_ENABLED', false),
 
@@ -96,7 +96,7 @@ return [
     'revoked_retention_days' => env('MCP_OAUTH_REVOKED_RETENTION_DAYS', '90'),
 
     /*
-     * /mcp Bearer auth-failure limiter (lands with the door). Raw env string;
+     * /mcp Bearer auth-failure limiter (the /mcp Bearer authentication). Raw env string;
      * boot validates 1..10000 like the other per-minute caps (no (int) cast).
      */
     'mcp_auth_failures_per_minute' => env('MCP_OAUTH_MCP_AUTH_FAILURES_PER_MINUTE', '20'),
@@ -121,7 +121,7 @@ return [
     ],
 
     /*
-     * Column on oauth_access_tokens holding GrantStore::bindingKey().
+     * Column on oauth_access_tokens holding GrantStoreContract::bindingKey().
      */
     'grant_binding_column' => 'api_key_id',
 

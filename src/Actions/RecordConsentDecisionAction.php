@@ -6,8 +6,8 @@ namespace Qiick\McpOAuth\Actions;
 
 use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Http\Request;
-use Qiick\McpOAuth\Data\ConsentDecision;
-use Qiick\McpOAuth\Data\GrantRecord;
+use Qiick\McpOAuth\Data\ConsentDecisionData;
+use Qiick\McpOAuth\Data\GrantRecordData;
 use Qiick\McpOAuth\Data\PendingAuthorizationRequestData;
 use Qiick\McpOAuth\Internal\BoundedPositiveInt;
 use Qiick\McpOAuth\Internal\PassportUserIdentifier;
@@ -31,15 +31,15 @@ final class RecordConsentDecisionAction
     ) {}
 
     /**
-     * @param  ConsentDecision|null  $decision  null for a denial
-     * @param  GrantRecord|null  $grant  the new grant of an approval
+     * @param  ConsentDecisionData|null  $decision  null for a denial
+     * @param  GrantRecordData|null  $grant  the new grant of an approval
      */
     public function execute(
         Request $request,
         PendingAuthorizationRequestData $pendingAuthorizationRequest,
         string $redirectUri,
-        ?ConsentDecision $decision,
-        ?GrantRecord $grant,
+        ?ConsentDecisionData $decision,
+        ?GrantRecordData $grant,
     ): OAuthConsentRecord {
         $authorizationRequest = $pendingAuthorizationRequest->authorizationRequest;
         $isDenied = $decision === null;

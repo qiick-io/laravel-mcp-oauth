@@ -20,18 +20,18 @@ use Lcobucci\JWT\Signer\Key\InMemory;
 use Lcobucci\JWT\Signer\Rsa\Sha256;
 use League\OAuth2\Server\CryptKey;
 use Qiick\McpOAuth\AccessTokenAuthenticator;
-use Qiick\McpOAuth\Contracts\ApiKeyDoor;
-use Qiick\McpOAuth\Contracts\GrantAuthorizer;
-use Qiick\McpOAuth\Contracts\McpCredentialBinder;
-use Qiick\McpOAuth\Data\AuthorizationDecision;
-use Qiick\McpOAuth\Data\GrantRecord;
-use Qiick\McpOAuth\Data\RevocationReason;
-use Qiick\McpOAuth\Http\Middleware\McpBearerDoorMiddleware;
+use Qiick\McpOAuth\Contracts\ApiKeyAuthenticatorContract;
+use Qiick\McpOAuth\Contracts\GrantAuthorizerContract;
+use Qiick\McpOAuth\Contracts\McpCredentialBinderContract;
+use Qiick\McpOAuth\Data\AuthorizationDecisionData;
+use Qiick\McpOAuth\Data\GrantRecordData;
+use Qiick\McpOAuth\Enums\RevocationReasonEnum;
+use Qiick\McpOAuth\Http\Middleware\McpBearerAuthenticationMiddleware;
 use Qiick\McpOAuth\Http\Middleware\McpChallengeMiddleware;
 use Qiick\McpOAuth\McpOAuthRoutes;
 use Qiick\McpOAuth\Models\OAuthBlockedRedirectHost;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
-use Qiick\McpOAuth\Testing\FakeApiKeyDoor;
+use Qiick\McpOAuth\Testing\FakeApiKeyAuthenticator;
 use Qiick\McpOAuth\Testing\FakeGrantAuthorizer;
 use Qiick\McpOAuth\Testing\FakeMcpCredentialBinder;
 use Qiick\McpOAuth\Tests\Support\AuthorizeFlowTestCase;
@@ -57,7 +57,7 @@ function registerMcpRoute(): void
 {
     Route::post('mcp', static fn (Request $request) => response()->json([
         'credential' => get_debug_type($request->attributes->get('mcp_credential')),
-    ]))->middleware([McpChallengeMiddleware::class, McpBearerDoorMiddleware::class]);
+    ]))->middleware([McpChallengeMiddleware::class, McpBearerAuthenticationMiddleware::class]);
 }
 
 function callMcp(AuthorizeFlowTestCase $testCase, ?string $bearer): TestResponse
@@ -74,7 +74,7 @@ function callMcp(AuthorizeFlowTestCase $testCase, ?string $bearer): TestResponse
 /**
  * A real token through consent and the token endpoint.
  *
- * @return array{access_token: string, grant: GrantRecord, client: Client}
+ * @return array{access_token: string, grant: GrantRecordData, client: Client}
  */
 function mcpAccessToken(AuthorizeFlowTestCase $testCase): array
 {
@@ -154,8 +154,8 @@ function refusedChallenge(string $description): string
 
 it('with OAuth off keeps the plain challenge and the API-key door (S5, S6)', function (?string $bearer, int $status): void {
     config()->set('mcp-oauth.enabled', false);
-    app()->instance(ApiKeyDoor::class, new FakeApiKeyDoor(['ak_valid']));
-    app()->instance(McpCredentialBinder::class, $binder = new FakeMcpCredentialBinder);
+    app()->instance(ApiKeyAuthenticatorContract::class, new FakeApiKeyAuthenticator(['ak_valid']));
+    app()->instance(McpCredentialBinderContract::class, $binder = new FakeMcpCredentialBinder);
     McpOAuthRoutes::register();
     registerMcpRoute();
 
@@ -196,12 +196,12 @@ it('lets a valid OAuth token in and binds its grant', function (): void {
 
     callMcp($this, $accessToken)
         ->assertOk()
-        ->assertJsonPath('credential', GrantRecord::class)
+        ->assertJsonPath('credential', GrantRecordData::class)
         ->assertHeaderMissing('WWW-Authenticate');
 
-    expect(app(McpCredentialBinder::class)->boundGrants)->toHaveCount(1)
-        ->and(app(McpCredentialBinder::class)->boundGrants[0]->id)->toBe($grant->id)
-        ->and(app(GrantAuthorizer::class)->authorizedGrants)->toHaveCount(1);
+    expect(app(McpCredentialBinderContract::class)->boundGrants)->toHaveCount(1)
+        ->and(app(McpCredentialBinderContract::class)->boundGrants[0]->id)->toBe($grant->id)
+        ->and(app(GrantAuthorizerContract::class)->authorizedGrants)->toHaveCount(1);
 });
 
 it('keeps API keys working with OAuth on', function (): void {
@@ -243,7 +243,7 @@ it('refuses a token with a description that says why (S60)', function (Closure $
         ->assertHeader('WWW-Authenticate', refusedChallenge($description))
         ->assertJsonPath('error', 'invalid_token');
 
-    expect(app(McpCredentialBinder::class)->boundGrants)->toBe([]);
+    expect(app(McpCredentialBinderContract::class)->boundGrants)->toBe([]);
 })->with([
     'garbage' => [static fn ($testCase, array $issued): string => 'not-a-jwt', 'The access token is not valid.'],
     'expired' => [static fn ($testCase, array $issued): string => signedAccessTokenLike($issued['access_token'], ['mcp:use'], CarbonImmutable::now()->subMinute()), 'The access token expired.'],
@@ -293,7 +293,7 @@ it('refuses a token with a description that says why (S60)', function (Closure $
         return $issued['access_token'];
     }, 'The access token is not valid.'],
     'a revoked grant, token row untouched (S65)' => [static function ($testCase, array $issued): string {
-        $testCase->grantStore()->revoke($issued['grant']->id, null, RevocationReason::User);
+        $testCase->grantStore()->revoke($issued['grant']->id, null, RevocationReasonEnum::User);
 
         return $issued['access_token'];
     }, 'The access token was revoked.'],
@@ -311,16 +311,16 @@ it('validates the Bearer of the request it is given, not the current one (#22 re
 
     app()->instance('request', $requestWith($accessToken));
 
-    expect($authenticator->authenticate($requestWith('not-a-token')))->toBeInstanceOf(AuthorizationDecision::class);
+    expect($authenticator->authenticate($requestWith('not-a-token')))->toBeInstanceOf(AuthorizationDecisionData::class);
 
     app()->instance('request', $requestWith('not-a-token'));
 
-    expect($authenticator->authenticate($requestWith($accessToken)))->toBeInstanceOf(GrantRecord::class);
+    expect($authenticator->authenticate($requestWith($accessToken)))->toBeInstanceOf(GrantRecordData::class);
 });
 
-it('renders the product\'s refusal: 403 insufficient_scope or 401 invalid_token', function (AuthorizationDecision $decision, int $status, string $challenge): void {
+it('renders the product\'s refusal: 403 insufficient_scope or 401 invalid_token', function (AuthorizationDecisionData $decision, int $status, string $challenge): void {
     $this->enableOAuth();
-    app()->instance(GrantAuthorizer::class, new FakeGrantAuthorizer($decision));
+    app()->instance(GrantAuthorizerContract::class, new FakeGrantAuthorizer($decision));
     McpOAuthRoutes::register();
     registerMcpRoute();
     ['access_token' => $accessToken] = mcpAccessToken($this);
@@ -330,16 +330,16 @@ it('renders the product\'s refusal: 403 insufficient_scope or 401 invalid_token'
         ->assertHeader('WWW-Authenticate', $challenge)
         ->assertExactJson(['error' => $decision->error, 'error_description' => $decision->description]);
 })->with([
-    'insufficient scope' => [AuthorizationDecision::insufficientScope('mcp:write', 'Writing needs mcp:write.'), 403, 'Bearer realm="mcp", error="insufficient_scope", error_description="Writing needs mcp:write.", scope="mcp:write", resource_metadata="'.RESOURCE_METADATA_URL.'"'],
-    'owner lost access' => [AuthorizationDecision::invalidToken('The owner no longer holds this grant.'), 401, 'Bearer realm="mcp", error="invalid_token", error_description="The owner no longer holds this grant.", resource_metadata="'.RESOURCE_METADATA_URL.'"'],
-    'a description with quotes (RFC 6750 §3)' => [AuthorizationDecision::invalidToken('Ask the "owner" \\ admin.'), 401, 'Bearer realm="mcp", error="invalid_token", error_description="Ask the \'owner\' \' admin.", resource_metadata="'.RESOURCE_METADATA_URL.'"'],
+    'insufficient scope' => [AuthorizationDecisionData::insufficientScope('mcp:write', 'Writing needs mcp:write.'), 403, 'Bearer realm="mcp", error="insufficient_scope", error_description="Writing needs mcp:write.", scope="mcp:write", resource_metadata="'.RESOURCE_METADATA_URL.'"'],
+    'owner lost access' => [AuthorizationDecisionData::invalidToken('The owner no longer holds this grant.'), 401, 'Bearer realm="mcp", error="invalid_token", error_description="The owner no longer holds this grant.", resource_metadata="'.RESOURCE_METADATA_URL.'"'],
+    'a description with quotes (RFC 6750 §3)' => [AuthorizationDecisionData::invalidToken('Ask the "owner" \\ admin.'), 401, 'Bearer realm="mcp", error="invalid_token", error_description="Ask the \'owner\' \' admin.", resource_metadata="'.RESOURCE_METADATA_URL.'"'],
 ]);
 
 // --- The failure brake (S74) --------------------------------------------------------
 
 it('answers 429 before reading the credential once an address has failed too often (S74)', function (?string $failingBearer): void {
     $this->enableOAuth();
-    app()->instance(ApiKeyDoor::class, new FakeApiKeyDoor(['ak_valid'], ['ak_forbidden']));
+    app()->instance(ApiKeyAuthenticatorContract::class, new FakeApiKeyAuthenticator(['ak_valid'], ['ak_forbidden']));
     config()->set('mcp-oauth.mcp_auth_failures_per_minute', 3);
     McpOAuthRoutes::register();
     registerMcpRoute();
@@ -355,7 +355,7 @@ it('answers 429 before reading the credential once an address has failed too oft
     // The key the design names: one counter per address, whatever the credential.
     expect(RateLimiter::attempts('mcp-auth-failures:127.0.0.1'))->toBe(3)
         ->and((int) $brakeResponse->headers->get('Retry-After'))->toBeGreaterThan(0)
-        ->and(app(ApiKeyDoor::class)->authenticatedBearers)->not->toContain('ak_valid');
+        ->and(app(ApiKeyAuthenticatorContract::class)->authenticatedBearers)->not->toContain('ak_valid');
 })->with([
     'unknown API keys (the product\'s 401)' => ['ak_unknown'],
     'forbidden API keys (the product\'s 403)' => ['ak_forbidden'],
@@ -387,8 +387,8 @@ it('answers a Bearer with no token like no credentials', function (): void {
 
 it('with OAuth off takes any Bearer the product accepts, API-key-shaped or not', function (): void {
     config()->set('mcp-oauth.enabled', false);
-    app()->instance(ApiKeyDoor::class, new FakeApiKeyDoor(['legacy-opaque-key']));
-    app()->instance(McpCredentialBinder::class, $binder = new FakeMcpCredentialBinder);
+    app()->instance(ApiKeyAuthenticatorContract::class, new FakeApiKeyAuthenticator(['legacy-opaque-key']));
+    app()->instance(McpCredentialBinderContract::class, $binder = new FakeMcpCredentialBinder);
     McpOAuthRoutes::register();
     registerMcpRoute();
 
@@ -399,7 +399,7 @@ it('with OAuth off takes any Bearer the product accepts, API-key-shaped or not',
 
 it('names insufficient_scope when the product refuses an API key with 403', function (): void {
     $this->enableOAuth();
-    app()->instance(ApiKeyDoor::class, new FakeApiKeyDoor([], ['ak_forbidden']));
+    app()->instance(ApiKeyAuthenticatorContract::class, new FakeApiKeyAuthenticator([], ['ak_forbidden']));
     McpOAuthRoutes::register();
     registerMcpRoute();
 
@@ -425,7 +425,7 @@ it('judges the wire scopes as a set: repeated mcp:use is fine, none is not', fun
 it('refuses a signed-in browser session without a Bearer, even on a route inside web (S73)', function (bool $isInsideWeb): void {
     $this->enableOAuth();
     McpOAuthRoutes::register();
-    $middleware = [McpChallengeMiddleware::class, McpBearerDoorMiddleware::class];
+    $middleware = [McpChallengeMiddleware::class, McpBearerAuthenticationMiddleware::class];
     Route::post('mcp', static fn (): string => 'reached the server')
         ->middleware($isInsideWeb ? ['web', ...$middleware] : $middleware);
 
@@ -441,8 +441,8 @@ it('refuses a signed-in browser session without a Bearer, even on a route inside
     $response->assertUnauthorized()
         ->assertHeader('WWW-Authenticate', 'Bearer realm="mcp", scope="mcp:use", resource_metadata="'.RESOURCE_METADATA_URL.'"');
 
-    expect(app(McpCredentialBinder::class)->boundApiKeys)->toBe([])
-        ->and(app(McpCredentialBinder::class)->boundGrants)->toBe([]);
+    expect(app(McpCredentialBinderContract::class)->boundApiKeys)->toBe([])
+        ->and(app(McpCredentialBinderContract::class)->boundGrants)->toBe([]);
 })->with([
     'outside web' => [false],
     'inside web' => [true],

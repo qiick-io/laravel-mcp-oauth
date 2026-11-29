@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Qiick\McpOAuth\Traits;
+namespace Qiick\McpOAuth\Models\Concerns;
 
 /**
  * For package models written beside Passport's rows (a client's metadata, a

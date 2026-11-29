@@ -9,7 +9,7 @@ use Laravel\Passport\ClientRepository;
 use League\OAuth2\Server\Entities\ClientEntityInterface;
 use League\OAuth2\Server\Entities\ScopeEntityInterface;
 use League\OAuth2\Server\Exception\OAuthServerException;
-use Qiick\McpOAuth\Contracts\GrantStore;
+use Qiick\McpOAuth\Contracts\GrantStoreContract;
 use Qiick\McpOAuth\Data\TokenResourceSelectionData;
 use Qiick\McpOAuth\McpOAuthServer;
 use Qiick\McpOAuth\Models\OAuthAuthCodeExchange;
@@ -54,7 +54,7 @@ final class ResourceScopeRepository extends ScopeRepository
 
         if ($grantType === 'authorization_code' && $authCodeId !== null) {
             $exchange = OAuthAuthCodeExchange::query()->find($authCodeId);
-            $grant = $exchange === null ? null : app(GrantStore::class)->find($exchange->grant_id);
+            $grant = $exchange === null ? null : app(GrantStoreContract::class)->find($exchange->grant_id);
 
             if ($grant === null && $selection->identifier === $this->server->resourceIdentifier()
                 && $finalizedScopes === $scopes && count($scopes) === 1

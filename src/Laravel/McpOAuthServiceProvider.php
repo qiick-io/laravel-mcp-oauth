@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Qiick\McpOAuth;
+namespace Qiick\McpOAuth\Laravel;
 
 use Carbon\CarbonInterval;
 use Closure;
@@ -39,19 +39,21 @@ use Qiick\McpOAuth\Bridge\OneShotAuthCodeRepository;
 use Qiick\McpOAuth\Bridge\ResourceAccessTokenRepository;
 use Qiick\McpOAuth\Bridge\ResourceRefreshGrant;
 use Qiick\McpOAuth\Bridge\ResourceScopeRepository;
-use Qiick\McpOAuth\Console\McpOAuthCheckCommand;
-use Qiick\McpOAuth\Console\PruneAuthCodeExchangesCommand;
-use Qiick\McpOAuth\Console\PruneUnusedClientsCommand;
-use Qiick\McpOAuth\Console\PurgeRevokedRecordsCommand;
-use Qiick\McpOAuth\Contracts\AdminSwitch;
-use Qiick\McpOAuth\Contracts\ApiKeyDoor;
-use Qiick\McpOAuth\Contracts\AuditLogger;
+use Qiick\McpOAuth\ClientMetadataUriGuard;
+use Qiick\McpOAuth\ClientThrottleKey;
+use Qiick\McpOAuth\Console\Commands\CheckMcpOAuthCommand;
+use Qiick\McpOAuth\Console\Commands\PruneAuthCodeExchangesCommand;
+use Qiick\McpOAuth\Console\Commands\PruneUnusedClientsCommand;
+use Qiick\McpOAuth\Console\Commands\PurgeRevokedRecordsCommand;
+use Qiick\McpOAuth\Contracts\AdminSwitchContract;
+use Qiick\McpOAuth\Contracts\ApiKeyAuthenticatorContract;
+use Qiick\McpOAuth\Contracts\AuditLoggerContract;
 use Qiick\McpOAuth\Contracts\ClientMetadataDocumentFetcherContract;
-use Qiick\McpOAuth\Contracts\ConsentProvider;
-use Qiick\McpOAuth\Contracts\ConsentView;
-use Qiick\McpOAuth\Contracts\GrantAuthorizer;
-use Qiick\McpOAuth\Contracts\GrantStore;
-use Qiick\McpOAuth\Contracts\McpCredentialBinder;
+use Qiick\McpOAuth\Contracts\ConsentProviderContract;
+use Qiick\McpOAuth\Contracts\ConsentViewContract;
+use Qiick\McpOAuth\Contracts\GrantAuthorizerContract;
+use Qiick\McpOAuth\Contracts\GrantStoreContract;
+use Qiick\McpOAuth\Contracts\McpCredentialBinderContract;
 use Qiick\McpOAuth\Exceptions\InvalidMcpOAuthConfigException;
 use Qiick\McpOAuth\Http\Controllers\AuthorizeClientController;
 use Qiick\McpOAuth\Internal\BlockedHostCatalog;
@@ -61,6 +63,11 @@ use Qiick\McpOAuth\Internal\DisabledAdminSwitch;
 use Qiick\McpOAuth\Internal\GrantBindingColumn;
 use Qiick\McpOAuth\Internal\NullAuditLogger;
 use Qiick\McpOAuth\Internal\OutboundClientMetadataDocumentFetcher;
+use Qiick\McpOAuth\McpBearerTokenResponse;
+use Qiick\McpOAuth\McpOAuthReadiness;
+use Qiick\McpOAuth\McpOAuthRoutes;
+use Qiick\McpOAuth\McpOAuthServer;
+use Qiick\McpOAuth\RedirectUriGuard;
 use Qiick\McpOAuth\Services\ConsentPageService;
 use Qiick\McpOAuth\Services\InstallationGrantLifetimeService;
 use Qiick\McpOAuth\Services\ResourceIndicatorsService;
@@ -79,8 +86,8 @@ use Symfony\Component\HttpFoundation\Response;
  * revoke (per-IP via ClientThrottleKey and per-client when known; 429 with
  * Retry-After), and the family-revoking refresh-token repository binding
  * land in `register()` / `boot()`, with the AccessTokenCreated binding. With
- * `mcp-oauth.enabled` on, boot fails closed when ConsentView, ConsentProvider
- * or GrantStore is not bound (S81); while it is false (the default), missing
+ * `mcp-oauth.enabled` on, boot fails closed when ConsentViewContract, ConsentProviderContract
+ * or GrantStoreContract is not bound (S81); while it is false (the default), missing
  * product adapters are allowed so products can install before writing them.
  *
  * @api
@@ -94,7 +101,7 @@ final class McpOAuthServiceProvider extends ServiceProvider
     {
         $config = $this->app->make(ConfigRepository::class);
         $published = $config->get('mcp-oauth', []);
-        $shipped = require __DIR__.'/../config/mcp-oauth.php';
+        $shipped = require __DIR__.'/../../config/mcp-oauth.php';
 
         if (! is_array($published) || ! is_array($shipped)) {
             throw InvalidMcpOAuthConfigException::invalidSection('mcp-oauth');
@@ -108,13 +115,13 @@ final class McpOAuthServiceProvider extends ServiceProvider
         Passport::ignoreRoutes();
         Passport::$deviceCodeGrantEnabled = false;
 
-        $this->app->singletonIf(AdminSwitch::class, DisabledAdminSwitch::class);
+        $this->app->singletonIf(AdminSwitchContract::class, DisabledAdminSwitch::class);
         // Audit is optional: the package always writes, a product binds its sink.
-        $this->app->bindIf(AuditLogger::class, NullAuditLogger::class);
+        $this->app->bindIf(AuditLoggerContract::class, NullAuditLogger::class);
 
         // Design Resolved #9: the default consent page needs Inertia, which is only a suggest.
         if (class_exists(Inertia::class)) {
-            $this->app->bindIf(ConsentView::class, InertiaConsentView::class);
+            $this->app->bindIf(ConsentViewContract::class, InertiaConsentView::class);
         }
 
         // Passport gives its own AuthorizationController the session guard; the subclass needs it too.
@@ -133,8 +140,8 @@ final class McpOAuthServiceProvider extends ServiceProvider
             });
 
         // Design §5.6: Passport resolves these concretes; with OAuth on, products
-        // must bind GrantStore before the AuthorizationServer is first resolved.
-        // Off, Passport stays the product's: its own repositories, and no GrantStore needed (S81).
+        // must bind GrantStoreContract before the AuthorizationServer is first resolved.
+        // Off, Passport stays the product's: its own repositories, and no GrantStoreContract needed (S81).
         $this->app->bind(PassportRefreshTokenRepository::class, function (Application $app): PassportRefreshTokenRepository {
             if (! $this->isMcpOAuthEnabled()) {
                 return new PassportRefreshTokenRepository($app->make(Dispatcher::class));
@@ -142,7 +149,7 @@ final class McpOAuthServiceProvider extends ServiceProvider
 
             return new FamilyRevokingRefreshTokenRepository(
                 $app->make(Dispatcher::class),
-                $app->make(GrantStore::class),
+                $app->make(GrantStoreContract::class),
                 $app->make(ConfigRepository::class),
             );
         });
@@ -155,18 +162,18 @@ final class McpOAuthServiceProvider extends ServiceProvider
         });
         $this->app->bind(RevokeTokenAction::class, static function (Application $app): RevokeTokenAction {
             return new RevokeTokenAction(
-                $app->make(GrantStore::class),
+                $app->make(GrantStoreContract::class),
                 $app->make(FamilyRevokingRefreshTokenRepository::class),
                 $app->make(ResourceServer::class),
                 $app->make(ConfigRepository::class),
                 $app->make(Dispatcher::class),
-                $app->make(AuditLogger::class),
+                $app->make(AuditLoggerContract::class),
                 Passport::tokenEncryptionKey($app->make(Encrypter::class)),
             );
         });
         $this->app->bind(RevokeAuthCodeTokensAction::class, static function (Application $app): RevokeAuthCodeTokensAction {
             return new RevokeAuthCodeTokensAction(
-                $app->make(GrantStore::class),
+                $app->make(GrantStoreContract::class),
                 $app->make(RevokeGrantTokensAction::class),
                 Passport::tokenEncryptionKey($app->make(Encrypter::class)),
             );
@@ -185,7 +192,7 @@ final class McpOAuthServiceProvider extends ServiceProvider
         $this->app->singleton(McpOAuthServer::class, function (Application $app): McpOAuthServer {
             return new McpOAuthServer(
                 $app->make(ConfigRepository::class),
-                $app->make(AdminSwitch::class),
+                $app->make(AdminSwitchContract::class),
                 container: $app,
             );
         });
@@ -261,7 +268,7 @@ final class McpOAuthServiceProvider extends ServiceProvider
         // Core side tables load with the package (same pattern as laravel-oidc).
         // Opt out via mcp-oauth.migrations.load when the app owns the files.
         if ($this->app->make('config')->get('mcp-oauth.migrations.load', true)) {
-            $this->loadMigrationsFrom(__DIR__.'/../database/migrations');
+            $this->loadMigrationsFrom(__DIR__.'/../../database/migrations');
         }
 
         $this->configurePassportTokenLifetimes();
@@ -300,15 +307,15 @@ final class McpOAuthServiceProvider extends ServiceProvider
                 PruneAuthCodeExchangesCommand::class,
                 PurgeRevokedRecordsCommand::class,
                 PruneUnusedClientsCommand::class,
-                McpOAuthCheckCommand::class,
+                CheckMcpOAuthCommand::class,
             ]);
 
             $this->publishes([
-                __DIR__.'/../config/mcp-oauth.php' => config_path('mcp-oauth.php'),
+                __DIR__.'/../../config/mcp-oauth.php' => config_path('mcp-oauth.php'),
             ], 'mcp-oauth-config');
 
             $this->publishesMigrations([
-                __DIR__.'/../database/migrations' => database_path('migrations'),
+                __DIR__.'/../../database/migrations' => database_path('migrations'),
             ], 'mcp-oauth-migrations');
         }
     }
@@ -386,12 +393,12 @@ final class McpOAuthServiceProvider extends ServiceProvider
         }
 
         $remediesByContract = [
-            ConsentView::class => 'Install inertiajs/inertia-laravel for the default consent page, or bind your own ConsentView.',
-            ConsentProvider::class => 'Bind the product ConsentProvider that says what a user may grant.',
-            GrantStore::class => 'Bind the product GrantStore that stores consented grants.',
-            GrantAuthorizer::class => 'Bind the product GrantAuthorizer that decides what an OAuth grant may do at /mcp.',
-            ApiKeyDoor::class => 'Bind the product ApiKeyDoor that authenticates its API keys at /mcp.',
-            McpCredentialBinder::class => 'Bind the product McpCredentialBinder that puts the credential on the /mcp request.',
+            ConsentViewContract::class => 'Install inertiajs/inertia-laravel for the default consent page, or bind your own ConsentViewContract.',
+            ConsentProviderContract::class => 'Bind the product ConsentProviderContract that says what a user may grant.',
+            GrantStoreContract::class => 'Bind the product GrantStoreContract that stores consented grants.',
+            GrantAuthorizerContract::class => 'Bind the product GrantAuthorizerContract that decides what an OAuth grant may do at /mcp.',
+            ApiKeyAuthenticatorContract::class => 'Bind the product ApiKeyAuthenticatorContract that authenticates its API keys at /mcp.',
+            McpCredentialBinderContract::class => 'Bind the product McpCredentialBinderContract that puts the credential on the /mcp request.',
         ];
 
         foreach ($remediesByContract as $contract => $remedy) {

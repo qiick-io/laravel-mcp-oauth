@@ -6,7 +6,7 @@ use Carbon\CarbonInterval;
 use Laravel\Passport\Passport;
 use Qiick\McpOAuth\Exceptions\InvalidMcpOAuthConfigException;
 use Qiick\McpOAuth\Internal\BoundedPositiveInt;
-use Qiick\McpOAuth\McpOAuthServiceProvider;
+use Qiick\McpOAuth\Laravel\McpOAuthServiceProvider;
 
 /**
  * S4 / design §5.6: Passport routes stay off, device grant stays off, TTLs

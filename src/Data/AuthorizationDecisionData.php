@@ -9,7 +9,7 @@ namespace Qiick\McpOAuth\Data;
  *
  * @api
  */
-final readonly class AuthorizationDecision
+final readonly class AuthorizationDecisionData
 {
     private function __construct(
         public bool $isAllowed,

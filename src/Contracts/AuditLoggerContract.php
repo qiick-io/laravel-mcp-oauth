@@ -24,9 +24,9 @@ use Illuminate\Contracts\Auth\Authenticatable;
  *   file) keeps an entry written before a later rollback; it should defer
  *   its write to the commit when that matters.
  *
- * A grant revoke writes the product's GrantStore last, after its entry, so
+ * A grant revoke writes the product's GrantStoreContract last, after its entry, so
  * a failing sink leaves the grant active even in a store that commits on its
- * own (GrantStore::revoke()); should Passport's commit fail after such a
+ * own (GrantStoreContract::revoke()); should Passport's commit fail after such a
  * store committed, the tokens and the entry are written again so the revoke
  * completes; two concurrent revokes of one grant record one entry.
  *
@@ -38,7 +38,7 @@ use Illuminate\Contracts\Auth\Authenticatable;
  *
  * @api
  */
-interface AuditLogger
+interface AuditLoggerContract
 {
     /**
      * @param  array<string, scalar|list<scalar>|null>  $properties

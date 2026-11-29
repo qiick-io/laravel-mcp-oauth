@@ -10,7 +10,7 @@ namespace Qiick\McpOAuth\Data;
  *
  * @api
  */
-final readonly class ConsentDecision
+final readonly class ConsentDecisionData
 {
     /**
      * @param  list<string>  $scopes

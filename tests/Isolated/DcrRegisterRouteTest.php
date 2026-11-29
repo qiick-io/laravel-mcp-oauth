@@ -16,7 +16,7 @@ use Laravel\Passport\Client;
 use Laravel\Passport\ClientRepository;
 use Laravel\Passport\Passport;
 use Qiick\McpOAuth\ClientThrottleKey;
-use Qiick\McpOAuth\Contracts\AdminSwitch;
+use Qiick\McpOAuth\Contracts\AdminSwitchContract;
 use Qiick\McpOAuth\Events\McpClientRegisteredEvent;
 use Qiick\McpOAuth\Events\McpPassportKeysFoundMissingEvent;
 use Qiick\McpOAuth\McpOAuthRoutes;
@@ -65,7 +65,7 @@ function enableMcpOAuthWithKeys(): void
     config()->set('mcp.redirect_domains', ['*']);
     config()->set('mcp.custom_schemes', ['cursor']);
 
-    app()->instance(AdminSwitch::class, new FakeAdminSwitch(isEnabled: true));
+    app()->instance(AdminSwitchContract::class, new FakeAdminSwitch(isEnabled: true));
     app()->forgetInstance(McpOAuthServer::class);
     app()->forgetInstance(RedirectUriGuard::class);
 }
@@ -128,7 +128,7 @@ it('answers 503 temporarily_unavailable when Passport keys are missing', functio
     // Empty env keys must not fall through to readable files.
     config()->set('passport.private_key', '');
     config()->set('passport.public_key', '');
-    app()->instance(AdminSwitch::class, new FakeAdminSwitch(isEnabled: true));
+    app()->instance(AdminSwitchContract::class, new FakeAdminSwitch(isEnabled: true));
     app()->forgetInstance(McpOAuthServer::class);
 
     $missingKeyDirectory = sys_get_temp_dir().'/mcp-oauth-missing-keys-'.uniqid('', true);

@@ -9,15 +9,15 @@ use Illuminate\Contracts\Validation\Factory as ValidationFactory;
 use Illuminate\Contracts\Validation\Validator;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
-use Qiick\McpOAuth\Data\ConsentDecision;
-use Qiick\McpOAuth\Data\ConsentOption;
-use Qiick\McpOAuth\Data\ConsentOptions;
+use Qiick\McpOAuth\Data\ConsentDecisionData;
+use Qiick\McpOAuth\Data\ConsentOptionData;
+use Qiick\McpOAuth\Data\ConsentOptionsData;
 use Qiick\McpOAuth\Data\GrantInstallationData;
 use Qiick\McpOAuth\Data\PendingAuthorizationRequestData;
 
 /**
- * Turns the posted consent form into a {@see ConsentDecision}, judged against
- * the {@see ConsentOptions} the product offered for this user and client,
+ * Turns the posted consent form into a {@see ConsentDecisionData}, judged against
+ * the {@see ConsentOptionsData} the product offered for this user and client,
  * never against what the form claims (design §8.3 step 4, S46–S48):
  *
  * - `scopes[]`: at least one, each offered and grantable;
@@ -33,7 +33,7 @@ use Qiick\McpOAuth\Data\PendingAuthorizationRequestData;
  * The resource, consent text version and locale are those of the rendered
  * page, never read again on submit.
  *
- * The product's own checks run afterwards in ConsentProvider::validate().
+ * The product's own checks run afterwards in ConsentProviderContract::validate().
  *
  * @internal
  */
@@ -46,7 +46,7 @@ final class ConsentDecisionService
     /**
      * @throws ValidationException 422 field errors
      */
-    public function fromRequest(Request $request, ConsentOptions $consentOptions, PendingAuthorizationRequestData $pendingAuthorizationRequest, string $clientId, string $userIdentifier, string $redirectUri): ConsentDecision
+    public function fromRequest(Request $request, ConsentOptionsData $consentOptions, PendingAuthorizationRequestData $pendingAuthorizationRequest, string $clientId, string $userIdentifier, string $redirectUri): ConsentDecisionData
     {
         $organisations = $consentOptions->organisations;
         // Closure rules compare strictly against the grantable values, so they
@@ -84,7 +84,7 @@ final class ConsentDecisionService
         $organisation = count($organisations) === 1 ? $organisations[0]->value : ($validated['organisation'] ?? null);
         $pendingInstallation = $pendingAuthorizationRequest->installation;
 
-        return new ConsentDecision(
+        return new ConsentDecisionData(
             clientId: $clientId,
             userIdentifier: $userIdentifier,
             redirectUri: $redirectUri,
@@ -105,14 +105,14 @@ final class ConsentDecisionService
     }
 
     /**
-     * @param  list<ConsentOption>  $offeredOptions
+     * @param  list<ConsentOptionData>  $offeredOptions
      * @return Closure(string, mixed, Closure(string): mixed): void
      */
     private function mustBeGrantable(array $offeredOptions): Closure
     {
         $grantableValues = array_map(
-            static fn (ConsentOption $consentOption): string => $consentOption->value,
-            array_filter($offeredOptions, static fn (ConsentOption $consentOption): bool => $consentOption->grantable),
+            static fn (ConsentOptionData $consentOption): string => $consentOption->value,
+            array_filter($offeredOptions, static fn (ConsentOptionData $consentOption): bool => $consentOption->grantable),
         );
 
         return static function (string $attribute, mixed $value, Closure $fail) use ($grantableValues): void {

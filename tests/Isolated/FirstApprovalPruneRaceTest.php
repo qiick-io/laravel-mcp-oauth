@@ -7,11 +7,11 @@ use Illuminate\Http\Request;
 use Illuminate\Testing\TestResponse;
 use Laravel\Passport\Client;
 use Qiick\McpOAuth\Actions\DeleteClientAction;
-use Qiick\McpOAuth\Contracts\ConsentProvider;
-use Qiick\McpOAuth\Contracts\GrantStore;
-use Qiick\McpOAuth\Data\ClientInfo;
-use Qiick\McpOAuth\Data\ConsentDecision;
-use Qiick\McpOAuth\Data\ConsentOptions;
+use Qiick\McpOAuth\Contracts\ConsentProviderContract;
+use Qiick\McpOAuth\Contracts\GrantStoreContract;
+use Qiick\McpOAuth\Data\ClientInfoData;
+use Qiick\McpOAuth\Data\ConsentDecisionData;
+use Qiick\McpOAuth\Data\ConsentOptionsData;
 use Qiick\McpOAuth\McpOAuthRoutes;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Qiick\McpOAuth\Tests\Support\AuthorizeFlowTestCase;
@@ -86,18 +86,18 @@ beforeEach(function (): void {
 it('refuses an approval whose client was pruned after the consent page was read', function (): void {
     $client = $this->createClient();
     $hookedGrantStore = new HookedGrantStore($this->grantStore());
-    app()->instance(GrantStore::class, $hookedGrantStore);
+    app()->instance(GrantStoreContract::class, $hookedGrantStore);
     // The prune commits between the approval's checks and its transaction.
-    app()->instance(ConsentProvider::class, new class(AuthorizeFlowTestCase::defaultConsentOptions(), (string) $client->getKey()) implements ConsentProvider
+    app()->instance(ConsentProviderContract::class, new class(AuthorizeFlowTestCase::defaultConsentOptions(), (string) $client->getKey()) implements ConsentProviderContract
     {
-        public function __construct(private readonly ConsentOptions $consentOptions, private readonly string $clientId) {}
+        public function __construct(private readonly ConsentOptionsData $consentOptions, private readonly string $clientId) {}
 
-        public function options(Request $request, Authenticatable $user, ClientInfo $client): ConsentOptions
+        public function options(Request $request, Authenticatable $user, ClientInfoData $client): ConsentOptionsData
         {
             return $this->consentOptions;
         }
 
-        public function validate(Request $request, Authenticatable $user, ConsentDecision $decision): void
+        public function validate(Request $request, Authenticatable $user, ConsentDecisionData $decision): void
         {
             app(DeleteClientAction::class)->execute($this->clientId);
         }
@@ -128,7 +128,7 @@ it('makes a prune wait for an approval holding the client, then keeps it (two se
     $client = $this->createClient();
     $client->forceFill(['created_at' => now()->subHours(25)])->save();
     $hookedGrantStore = new HookedGrantStore($this->grantStore());
-    app()->instance(GrantStore::class, $hookedGrantStore);
+    app()->instance(GrantStoreContract::class, $hookedGrantStore);
     $prune = null;
     $selectionFile = sys_get_temp_dir().'/mcp-oauth-prune-race-'.bin2hex(random_bytes(6));
     // Inside the approval's transaction, holding the client's row: the prune

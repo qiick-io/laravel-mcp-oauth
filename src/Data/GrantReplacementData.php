@@ -11,5 +11,5 @@ namespace Qiick\McpOAuth\Data;
  */
 final readonly class GrantReplacementData
 {
-    public function __construct(public GrantRecord $grant, public ?GrantRecord $previousGrant = null) {}
+    public function __construct(public GrantRecordData $grant, public ?GrantRecordData $previousGrant = null) {}
 }

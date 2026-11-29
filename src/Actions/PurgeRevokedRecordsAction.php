@@ -9,7 +9,7 @@ use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\Date;
-use Qiick\McpOAuth\Contracts\GrantStore;
+use Qiick\McpOAuth\Contracts\GrantStoreContract;
 use Qiick\McpOAuth\Data\RevokedRecordsPurgeData;
 use Qiick\McpOAuth\Events\McpRevokedRecordsPurgedEvent;
 use Qiick\McpOAuth\Internal\BoundedPositiveInt;
@@ -24,11 +24,11 @@ use Qiick\McpOAuth\Models\OAuthConsentRecord;
  * - **Clients** the package registered whose `revoked_at` is past the cutoff,
  *   with their codes and tokens. A product's own Passport client (no
  *   metadata row) is never touched.
- * - **Grants**, through GrantStore::purgeRevokedBefore(): the product deletes
+ * - **Grants**, through GrantStoreContract::purgeRevokedBefore(): the product deletes
  *   its own rows and may keep those it holds for its own reasons.
  * - **Consent records** past their `retention_until`. An approval whose grant
  *   is revoked or gone gets its clock started now (revocation + 90 days once
- *   GrantRecord carries the revocation time).
+ *   GrantRecordData carries the revocation time).
  *
  * A dry run counts the package's rows and leaves the product's grants alone.
  *
@@ -37,7 +37,7 @@ use Qiick\McpOAuth\Models\OAuthConsentRecord;
 final class PurgeRevokedRecordsAction
 {
     public function __construct(
-        private readonly GrantStore $grantStore,
+        private readonly GrantStoreContract $grantStore,
         private readonly DeleteClientAction $deleteClient,
         private readonly ConfigRepository $config,
         private readonly Dispatcher $events,

@@ -11,13 +11,13 @@ use League\OAuth2\Server\AuthorizationServer;
 use League\OAuth2\Server\Grant\AuthCodeGrant;
 use League\OAuth2\Server\Grant\ClientCredentialsGrant;
 use League\OAuth2\Server\Grant\RefreshTokenGrant;
-use Qiick\McpOAuth\Contracts\ApiKeyDoor;
-use Qiick\McpOAuth\Contracts\ConsentProvider;
-use Qiick\McpOAuth\Contracts\GrantAuthorizer;
-use Qiick\McpOAuth\Contracts\GrantStore;
-use Qiick\McpOAuth\Contracts\McpCredentialBinder;
-use Qiick\McpOAuth\McpOAuthServiceProvider;
-use Qiick\McpOAuth\Testing\FakeApiKeyDoor;
+use Qiick\McpOAuth\Contracts\ApiKeyAuthenticatorContract;
+use Qiick\McpOAuth\Contracts\ConsentProviderContract;
+use Qiick\McpOAuth\Contracts\GrantAuthorizerContract;
+use Qiick\McpOAuth\Contracts\GrantStoreContract;
+use Qiick\McpOAuth\Contracts\McpCredentialBinderContract;
+use Qiick\McpOAuth\Laravel\McpOAuthServiceProvider;
+use Qiick\McpOAuth\Testing\FakeApiKeyAuthenticator;
 use Qiick\McpOAuth\Testing\FakeConsentProvider;
 use Qiick\McpOAuth\Testing\FakeGrantAuthorizer;
 use Qiick\McpOAuth\Testing\FakeMcpCredentialBinder;
@@ -120,10 +120,10 @@ it('retrofits auth_code_ttl when AuthorizationServer was already resolved', func
 
 it('disables ClientCredentialsGrant with OAuth on so Passport star scope cannot be issued', function (): void {
     // OAuth on needs every adapter bound (S81).
-    app()->instance(ConsentProvider::class, new FakeConsentProvider(AuthorizeFlowTestCase::defaultConsentOptions()));
-    app()->instance(GrantAuthorizer::class, new FakeGrantAuthorizer);
-    app()->instance(ApiKeyDoor::class, new FakeApiKeyDoor);
-    app()->instance(McpCredentialBinder::class, new FakeMcpCredentialBinder);
+    app()->instance(ConsentProviderContract::class, new FakeConsentProvider(AuthorizeFlowTestCase::defaultConsentOptions()));
+    app()->instance(GrantAuthorizerContract::class, new FakeGrantAuthorizer);
+    app()->instance(ApiKeyAuthenticatorContract::class, new FakeApiKeyAuthenticator);
+    app()->instance(McpCredentialBinderContract::class, new FakeMcpCredentialBinder);
     config([
         // Grants are stripped only while OAuth is on.
         'mcp-oauth.enabled' => true,
@@ -153,10 +153,10 @@ it('disables ClientCredentialsGrant with OAuth on so Passport star scope cannot 
 
 it('keeps only the MCP grants on the server, and personal access on its own, whatever Passport enables', function (): void {
     // OAuth on needs every adapter bound (S81).
-    app()->instance(ConsentProvider::class, new FakeConsentProvider(AuthorizeFlowTestCase::defaultConsentOptions()));
-    app()->instance(GrantAuthorizer::class, new FakeGrantAuthorizer);
-    app()->instance(ApiKeyDoor::class, new FakeApiKeyDoor);
-    app()->instance(McpCredentialBinder::class, new FakeMcpCredentialBinder);
+    app()->instance(ConsentProviderContract::class, new FakeConsentProvider(AuthorizeFlowTestCase::defaultConsentOptions()));
+    app()->instance(GrantAuthorizerContract::class, new FakeGrantAuthorizer);
+    app()->instance(ApiKeyAuthenticatorContract::class, new FakeApiKeyAuthenticator);
+    app()->instance(McpCredentialBinderContract::class, new FakeMcpCredentialBinder);
     config([
         // Grants are stripped only while OAuth is on.
         'mcp-oauth.enabled' => true,
@@ -208,13 +208,13 @@ it('leaves the product\'s Passport grants alone while OAuth is off', function ()
         ->and(array_keys($enabledGrantTypes))->toContain('client_credentials');
 });
 
-it('leaves Passport\'s repositories alone and needs no GrantStore while OAuth is off (S2)', function (): void {
+it('leaves Passport\'s repositories alone and needs no GrantStoreContract while OAuth is off (S2)', function (): void {
     config([
         'mcp-oauth.enabled' => false,
         'passport.private_key' => passportTestKeyContents('oauth-private.key'),
         'passport.public_key' => passportTestKeyContents('oauth-public.key'),
     ]);
-    $this->app->offsetUnset(GrantStore::class);
+    $this->app->offsetUnset(GrantStoreContract::class);
     $this->app->forgetInstance(AuthorizationServer::class);
 
     $authCodeRepository = $this->app->make(AuthCodeRepository::class);

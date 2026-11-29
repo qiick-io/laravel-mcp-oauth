@@ -19,7 +19,7 @@ use Symfony\Component\HttpFoundation\Response;
  * - **OAuth on:** every 401 and 403 points at the protected resource metadata,
  *   built from APP_URL. A request without credentials gets no error code and
  *   the scope to ask for (`mcp:use`); a refused credential keeps
- *   `invalid_token` (or the door's code and description); a 403 keeps
+ *   `invalid_token` (or the authenticator's code and description); a 403 keeps
  *   `insufficient_scope` with its scope.
  *
  * @api
@@ -52,7 +52,7 @@ final class McpChallengeMiddleware
 
         $parameters = self::parametersOf($response->headers->get('WWW-Authenticate'));
 
-        // An empty `Bearer` is no credential, as for the door.
+        // An empty `Bearer` is no credential, as for the Bearer authentication.
         if (! isset($parameters['error']) && (string) $request->bearerToken() !== '') {
             $parameters['error'] = $status === 403 ? 'insufficient_scope' : 'invalid_token';
         }
@@ -89,7 +89,7 @@ final class McpChallengeMiddleware
     }
 
     /**
-     * The parameters of a Bearer challenge the door already set.
+     * The parameters of a Bearer challenge the Bearer authentication already set.
      *
      * @return array<string, string>
      */

@@ -10,7 +10,7 @@ namespace Qiick\McpOAuth\Contracts;
  *
  * @api
  */
-interface AdminSwitch
+interface AdminSwitchContract
 {
     /**
      * Must return false (not throw) when its store cannot be read.

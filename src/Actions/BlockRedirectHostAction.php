@@ -10,7 +10,7 @@ use Illuminate\Support\Collection;
 use InvalidArgumentException;
 use Laravel\Passport\Client;
 use Laravel\Passport\Passport;
-use Qiick\McpOAuth\Contracts\AuditLogger;
+use Qiick\McpOAuth\Contracts\AuditLoggerContract;
 use Qiick\McpOAuth\Events\McpRedirectHostBlockedEvent;
 use Qiick\McpOAuth\Internal\BoundedPositiveInt;
 use Qiick\McpOAuth\Internal\PassportUserIdentifier;
@@ -40,7 +40,7 @@ final class BlockRedirectHostAction
         private readonly RedirectUriGuard $redirectUriGuard,
         private readonly BlockClientAction $blockClientAction,
         private readonly ConfigRepository $config,
-        private readonly AuditLogger $auditLogger,
+        private readonly AuditLoggerContract $auditLogger,
     ) {}
 
     /**

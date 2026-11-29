@@ -12,7 +12,7 @@ namespace Qiick\McpOAuth\Data;
  *
  * @api
  */
-final readonly class ClientInfo
+final readonly class ClientInfoData
 {
     /**
      * @param  list<string>  $redirectUris
