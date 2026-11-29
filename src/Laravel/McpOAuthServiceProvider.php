@@ -80,7 +80,7 @@ use Symfony\Component\HttpFoundation\Response;
  * `extra.laravel.providers` in composer.json.
  *
  * Always calls `Passport::ignoreRoutes()` and turns the device grant off in
- * `register()` (#4). Token TTLs, the wire scope
+ * `register()`, even with OAuth off: the package owns `/oauth/*`. Token TTLs, the wire scope
  * (`tokensCan` / `defaultScopes`), stripping ClientCredentialsGrant,
  * `McpBearerTokenResponse`, rate limiters for DCR / authorize / token /
  * revoke (per-IP via ClientThrottleKey and per-client when known; 429 with
