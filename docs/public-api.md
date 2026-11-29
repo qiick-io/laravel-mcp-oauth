@@ -39,10 +39,12 @@ commands are public by name and signature (below), not as PHP classes.
 - `AdminSwitch` (interface)
 - `ApiKeyDoor` (interface)
 - `AuditLogger` (interface)
+- `ClientMetadataDocumentFetcherContract` (interface)
 - `ConsentProvider` (interface)
 - `ConsentView` (interface)
 - `GrantAuthorizer` (interface)
 - `GrantStore` (interface)
+- `InstallationGrantStoreContract` (interface)
 - `McpCredentialBinder` (interface)
 - `OAuthUserResolver` (interface)
 
@@ -50,12 +52,21 @@ commands are public by name and signature (below), not as PHP classes.
 
 - `AuthorizationDecision` (class)
 - `ClientInfo` (class)
+- `ClientMetadataDocumentData` (class)
+- `CompanionClientDefinitionData` (class)
 - `ConsentDecision` (class)
 - `ConsentOption` (class)
 - `ConsentOptions` (class)
 - `ConsentPage` (class)
+- `GrantInstallationData` (class)
 - `GrantRecord` (class)
+- `GrantReplacementData` (class)
+- `ProtectedResourceDefinitionData` (class)
 - `RevocationReason` (enum)
+
+### `Qiick\McpOAuth\Enums`
+
+- `ClientMetadataFetchStatusEnum` (enum)
 
 ### `Qiick\McpOAuth\Erasure`
 
@@ -102,10 +113,71 @@ commands are public by name and signature (below), not as PHP classes.
 - `FakeGrantStore` (class)
 - `FakeMcpCredentialBinder` (class)
 
+## Additional protected resources
+
+Register each `ProtectedResourceDefinitionData` with
+`McpOAuthServer::registerResource()` before `McpOAuthRoutes::register()` or
+the first resolution of Passport's authorization server. Each definition has
+an exact path under the issuer, one distinct wire scope and server-assigned client
+classes. The matching nested RFC 9728 route serves its metadata.
+
+An indicator compares scheme and host case-insensitively, permits one trailing
+slash and preserves path case. Responses and grant records use the canonical
+registered identifier.
+
+Products that enable an additional resource persist
+`ConsentDecision::resourceScopes` unchanged and return it in
+`GrantRecord::resourceScopes` on all reads. Legacy MCP-only grants may
+return an empty map. Use `AccessTokenAuthenticator::authenticate()` with the
+registered identifier as its second argument at the product endpoint.
+
+## Server metadata builders
+
+`McpOAuthServer::authorizationServerMetadata()` and
+`McpOAuthServer::protectedResourceMetadata()` build the discovery documents
+served by the package controllers. Their issuer comes from the configured
+`APP_URL`. The protected-resource builder accepts a registered identifier and
+defaults to the MCP resource.
+
+`specRevision()` returns the configured MCP revision stamped on new client
+registrations. `revocationEndpointUrl()` returns the RFC 7009 endpoint while
+enabled and null otherwise. `supportsClientIdMetadataDocuments()` reports
+whether live CIMD discovery is enabled and has a fetcher.
+
+## Companion installation grants
+
+Register a first-party Companion identity during product boot using
+`McpOAuthServer::registerCompanionClient(CompanionClientDefinitionData)`.
+The server reserves its exact CIMD identifier for the shipped name,
+operator and claimed HTTPS callbacks. The constructor rejects invalid shipped
+metadata. Its exact callback list is subject to the instance host blocklist.
+The pinned client is public and uses authorization code with PKCE and
+refresh. Turning off `companion.enabled` refuses authorize, token and bearer
+requests for the identity. The shipped definition remains reserved.
+
+An enrolled per-install client sends its random `install_id` as a UUIDv4 and
+`companion_jkt` as the 43-character base64url SHA-256 JWK thumbprint. The
+package normalizes the UUID to lowercase. After consent,
+`ConsentDecision::installation` includes the organisation chosen by the user.
+
+Products opt in by binding an `InstallationGrantStoreContract` as their
+`GrantStore`. Its replacement method atomically re-consents the exact
+client, user, organisation and installation tuple. The new grant carries
+the same installation and the consent time. Return the prior grant when
+present so the package can retire its credentials. Ordinary clients keep
+the existing `GrantStore::replace()` contract.
+
+After the absolute grant deadline, the first attempted bearer or refresh use
+revokes the installation grant and its credentials with `RevocationReason::Expired`.
+Return that stored reason on reads of revoked installation grants.
+
 ## Config keys and environment variables
 
 Every key of `config/mcp-oauth.php` (published with the `mcp-oauth-config` tag),
 with the variable that sets it where there is one:
+
+Older published copies inherit missing keys, including inside nested sections.
+A present invalid value stops boot with an error naming the key.
 
 | Key | Variable |
 | --- | --- |
@@ -115,6 +187,8 @@ with the variable that sets it where there is one:
 | `access_token_ttl_minutes` | `MCP_OAUTH_ACCESS_TOKEN_TTL_MINUTES` |
 | `refresh_token_ttl_days` | `MCP_OAUTH_REFRESH_TOKEN_TTL_DAYS` |
 | `auth_code_ttl_minutes` | `MCP_OAUTH_AUTH_CODE_TTL_MINUTES` |
+| `companion.enabled` | `MCP_OAUTH_COMPANION_ENABLED` (false by default) |
+| `companion.grant_max_age_days` | `MCP_OAUTH_COMPANION_GRANT_MAX_AGE_DAYS` (180 by default, 1–3650) |
 | `registrations_per_minute` | `MCP_OAUTH_REGISTRATIONS_PER_MINUTE` |
 | `authorize_requests_per_minute` | `MCP_OAUTH_AUTHORIZE_REQUESTS_PER_MINUTE` |
 | `authorize_requests_per_client_per_minute` | `MCP_OAUTH_AUTHORIZE_REQUESTS_PER_CLIENT_PER_MINUTE` |
@@ -140,10 +214,11 @@ with the variable that sets it where there is one:
 
 ## Commands
 
-- `mcp-oauth:check`: reports the switch, issuer, resource, keys and routes. It
-  exits 1 beside a foreign Passport route or one of laravel/mcp's OAuth routes,
-  whatever the switch, and when OAuth is on but not ready or not served at the
-  origin; with OAuth off it exits 0 otherwise.
+- `mcp-oauth:check` reports the switch, issuer, resource, keys and routes. It
+  exits 1 beside a foreign Passport or laravel/mcp OAuth route, or when
+  enabled OAuth is unready or unavailable at the origin. With Companion
+  enabled, it exits 1 and warns when a shipped definition is missing,
+  blocked by a host rule or its host policy cannot be read.
 - `mcp-oauth:prune-auth-code-exchanges {--dry-run}`
 - `mcp-oauth:prune-unused-clients {--dry-run}`
 - `mcp-oauth:purge-revoked {--dry-run}`

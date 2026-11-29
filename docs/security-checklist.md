@@ -95,9 +95,58 @@ Paths are under `tests/`; `Http/RealHttpFlowTest` runs over real HTTP (`php -S`)
 | S80 | No bigint in contracts, events, route keys, props | `Unit/Data/GrantRecordTest`; `Unit/Events/McpEventsCarryUuidsOnlyTest`; admin and settings routes use UUIDs and `public_id` | Covered |
 | S81 | Without Inertia boots; enabled without a `ConsentView` fails clearly | `Feature/AdapterBootTest` | Covered |
 
+## CIMD (standards review S2)
+
+`Isolated/ClientMetadataDocumentsTest` covers truthful discovery, exact URL
+identity, the public client lifecycle, configured callback domains, and
+revalidation before consent. `Unit/OutboundClientMetadataDocumentFetcherTest`
+checks a changed DNS answer, no redirect following and conditional requests.
+`Http/RealHttpFlowTest` exercises the CIMD login and token lifecycle over HTTP
+with a deterministic outbound transport fixture.
+
+## Additional protected resources (Companion CMP3 and CMP4)
+
+The CMP3 flows in `Http/RealHttpFlowTest` prove the browser returns with
+both resource indicators, the user sees both audiences, each token has one
+approved scope, and rotation retires only the selected audience's token.
+The race uses two PHP processes and independent database connections,
+including on PostgreSQL and MySQL. Reuse makes every issued credential
+unusable. `Isolated/RegisteredResourcesTest` covers the stored audience
+and scope, immutable grant pairs and rejection of ambiguous fields.
+
+CMP4 exercises real DCR and fetched CIMD identities, a browser session and
+an API key against the restricted resource. The test fixture assigns the
+trusted Companion class during setup. The product's live principal and
+organisation checks run through `GrantAuthorizer` and are exercised by
+changing its decision between HTTP requests.
+
+## First-party Companion identity and issuer (MO4)
+
+`Isolated/PreRegisteredCompanionClientTest` proves the shipped callback policy,
+reservation from dynamic and fetched registrations, refusal while disabled,
+and issuer equality on approval and denial. It exercises DTO validation,
+the shipped callback list under the instance host blocklist and the deploy
+check for a missing definition or unavailable host policy.
+
+## Published configuration (F1)
+
+`Feature/PublishedConfigBootTest` loads older sections with missing nested
+keys and checks the shipped defaults and existing overrides. It exercises
+invalid sections, switches and adapter values at boot.
+
 ## Open items
 
 None.
+
+## Pre-stable schema and API verification
+
+| Issue | Contract | Evidence |
+| --- | --- | --- |
+| [#23](https://github.com/qiick-io/laravel-mcp-oauth/issues/23) | Retain through day 90, then purge in chunks. Provide dry runs, a readiness command and single-server scheduling. | `Isolated/RetentionCommandsTest`, `Isolated/RetentionScheduleTest` |
+| [#24](https://github.com/qiick-io/laravel-mcp-oauth/issues/24) | The 201 response gives epoch seconds and the validated public registration fields. Native clients can register loopback and private-use callbacks. | `Isolated/DcrRegisterRouteTest` |
+| [#25](https://github.com/qiick-io/laravel-mcp-oauth/issues/25) | Auth-code exchanges keep the Passport code as their key with nullable JSON metadata and schema version 1. | `Feature/Schema/PackageMigrationsTest` on SQLite, PostgreSQL, MySQL and MariaDB |
+| [#26](https://github.com/qiick-io/laravel-mcp-oauth/issues/26) | Discovery goes through the public server builders and the configured issuer. | `Unit/McpOAuthServerTest`, `Unit/McpOAuthRoutesTest`, `Http/RealHttpFlowTest` |
+| [#27](https://github.com/qiick-io/laravel-mcp-oauth/issues/27) | Product permission gates client administration. Actions emit their events and the consent client props identify loopback returns. | `Isolated/AdminBlockActionsTest`, `Isolated/ConnectedAppsTest`, `Isolated/AuthorizeConsentRouteTest` |
 
 ## Closed since the first pass
 

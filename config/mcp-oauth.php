@@ -16,7 +16,7 @@ return [
      * Deployment safety gate (MCP_OAUTH_ENABLED). Default off: OAuth routes
      * answer 404 until this flag, the AdminSwitch and mcp_enabled are all true.
      */
-    'enabled' => (bool) env('MCP_OAUTH_ENABLED', false),
+    'enabled' => env('MCP_OAUTH_ENABLED', false),
 
     /*
      * Product MCP flag (gate 3). Config key string or closure bound by the
@@ -44,6 +44,13 @@ return [
 
     'auth_code_ttl_minutes' => env('MCP_OAUTH_AUTH_CODE_TTL_MINUTES', '10'),
 
+    // First-party Companion clients remain reserved when disabled.
+    'companion' => [
+        'enabled' => env('MCP_OAUTH_COMPANION_ENABLED', false),
+        // Absolute time since consent for this installation.
+        'grant_max_age_days' => env('MCP_OAUTH_COMPANION_GRANT_MAX_AGE_DAYS', '180'),
+    ],
+
     /*
      * Named rate limiters (design §5.6): throttle:mcp-oauth-{register,authorize,
      * token,revoke}. Per-IP via ClientThrottleKey; per-client when client_id
@@ -70,8 +77,7 @@ return [
     /*
      * RFC 7009 revocation at POST oauth/revoke, advertised as
      * `revocation_endpoint`. A boolean, unlike the integer keys below:
-     * `true`, `1`, `on` or `yes` keeps both on; anything else (`false`, `0`,
-     * a typo) turns both off.
+     * `true`, `1`, `on` or `yes` keeps both on. Invalid values fail boot.
      */
     'revocation_enabled' => env('MCP_OAUTH_REVOCATION_ENABLED', true),
 
@@ -107,7 +113,7 @@ return [
      * columns ship in oauth_client_metadata regardless.
      */
     'cimd' => [
-        'enabled' => (bool) env('MCP_OAUTH_CIMD_ENABLED', false),
+        'enabled' => env('MCP_OAUTH_CIMD_ENABLED', false),
         'max_document_bytes' => env('MCP_OAUTH_CIMD_MAX_DOCUMENT_BYTES', '65536'),
         'timeout_seconds' => env('MCP_OAUTH_CIMD_TIMEOUT_SECONDS', '5'),
         'cache_min_seconds' => env('MCP_OAUTH_CIMD_CACHE_MIN_SECONDS', '60'),
@@ -126,10 +132,6 @@ return [
     'user_model' => null,
 
     /*
-     * When true (default), the provider loadMigrationsFrom the core side
-     * tables. Set false when the app publishes and owns the migration files.
-     */
-    /*
      * The package schedules its retention commands itself (fleet convention
      * F9), on one server and never overlapping, while `enabled` is on:
      * prune-unused-clients hourly, purge-revoked and prune-auth-code-exchanges
@@ -141,8 +143,12 @@ return [
         'schedule' => env('MCP_OAUTH_RETENTION_SCHEDULE', true),
     ],
 
+    /*
+     * When true (default), the provider loads the core side table migrations.
+     * Set false when the app publishes and owns the migration files.
+     */
     'migrations' => [
-        'load' => (bool) env('MCP_OAUTH_LOAD_MIGRATIONS', true),
+        'load' => env('MCP_OAUTH_LOAD_MIGRATIONS', true),
     ],
 
 ];

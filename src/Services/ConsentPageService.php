@@ -14,6 +14,7 @@ use Qiick\McpOAuth\Contracts\ConsentProvider;
 use Qiick\McpOAuth\Contracts\ConsentView;
 use Qiick\McpOAuth\Data\ClientInfo;
 use Qiick\McpOAuth\Data\ConsentPage;
+use Qiick\McpOAuth\Data\GrantInstallationData;
 use Qiick\McpOAuth\McpOAuthServer;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Qiick\McpOAuth\RedirectUriGuard;
@@ -55,7 +56,10 @@ final class ConsentPageService
 
         $consentOptions = $this->container->make(ConsentProvider::class)
             ->options($parameters['request'], $parameters['user'], $clientInfo);
-        $resource = $this->mcpOAuthServer->resourceIdentifier();
+        /** @var array<string, string> $resourceScopes validated by the authorization middleware */
+        $resourceScopes = $parameters['request']->attributes->get(ResourceIndicatorsService::REQUEST_ATTRIBUTE, []);
+        $installation = $parameters['request']->attributes->get(GrantInstallationData::REQUEST_ATTRIBUTE);
+        $resource = array_key_first($resourceScopes) ?? $this->mcpOAuthServer->resourceIdentifier();
         $locale = app()->getLocale();
 
         // The oauth_consent_records columns: string(32) and string(16).
@@ -67,24 +71,41 @@ final class ConsentPageService
             throw new LogicException('The application locale must be at most 16 characters to be recorded with consent.');
         }
 
-        $parameters['request']->session()->put(PendingAuthorizationRequestService::RENDERED_CONSENT_SESSION_KEY, [
+        $renderedConsent = [
             'authToken' => $parameters['authToken'],
             'consentVersion' => $consentOptions->consentVersion,
             'locale' => $locale,
             'resource' => $resource,
-        ]);
+        ];
+
+        if ($resourceScopes !== []) {
+            $renderedConsent['resourceScopes'] = $resourceScopes;
+        }
+
+        if ($installation instanceof GrantInstallationData) {
+            $renderedConsent['installation'] = ['installId' => $installation->installId, 'keyThumbprint' => $installation->keyThumbprint];
+        }
+
+        $parameters['request']->session()->put(PendingAuthorizationRequestService::RENDERED_CONSENT_SESSION_KEY, $renderedConsent);
 
         $consentPage = new ConsentPage(
             client: [
                 'id' => $clientInfo->id,
                 'name' => $clientInfo->name,
                 'redirectHost' => $clientInfo->redirectHost,
-                'nameIsSelfAsserted' => true,
+                'nameIsSelfAsserted' => $clientInfo->nameIsSelfAsserted,
                 'isRedirectLoopback' => $clientInfo->isRedirectLoopback,
+                ...($clientInfo->operatorName === null ? [] : ['operatorName' => $clientInfo->operatorName]),
             ],
             authToken: $parameters['authToken'],
             options: $consentOptions,
-            advanced: self::advancedRows($clientInfo, $resource, is_string($redirectUri) ? $redirectUri : $clientInfo->redirectUris[0]),
+            advanced: self::advancedRows(
+                $clientInfo,
+                $resourceScopes === [] ? $resource : implode(', ', array_keys($resourceScopes)),
+                is_string($redirectUri) ? $redirectUri : $clientInfo->redirectUris[0],
+            ),
+            resourceScopes: $resourceScopes,
+            isInstallationPairing: $installation instanceof GrantInstallationData,
         );
 
         return $this->container->make(ConsentView::class)->render($parameters, $consentPage);
@@ -109,6 +130,9 @@ final class ConsentPageService
             'registration_source', 'client_uri', 'logo_uri', 'policy_uri', 'tos_uri',
             'contacts', 'software_id', 'software_version', 'metadata_document_url',
         ]);
+        $operator = $registered['registration_source'] === 'companion' && $registered['metadata_document_url'] !== null
+            ? $this->mcpOAuthServer->companionClientFor($registered['metadata_document_url'])?->operatorName
+            : null;
 
         return new ClientInfo(
             id: $clientId,
@@ -127,6 +151,8 @@ final class ConsentPageService
             // The callback this approval returns to, not the whole registration:
             // a client with an https and a loopback callback still warns (S3).
             isRedirectLoopback: $this->redirectUriGuard->isLoopbackRedirectUri($redirectUri ?? $registeredRedirectUris[0]),
+            nameIsSelfAsserted: $operator === null,
+            operatorName: $operator,
         );
     }
 
@@ -141,7 +167,7 @@ final class ConsentPageService
     {
         $software = trim(($clientInfo->softwareId ?? '').' '.($clientInfo->softwareVersion ?? ''));
         $rows = [
-            'Client ID' => $clientInfo->id,
+            'Client ID' => $clientInfo->metadataDocumentUrl ?? $clientInfo->id,
             'Registered through' => $clientInfo->registrationSource,
             'Resource' => $resource,
             'Returns to' => $returnUri,

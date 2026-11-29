@@ -5,6 +5,7 @@ declare(strict_types=1);
 use GuzzleHttp\Client as HttpClient;
 use GuzzleHttp\Cookie\CookieJar;
 use GuzzleHttp\Promise\Utils;
+use GuzzleHttp\Psr7\Request as HttpRequest;
 use Psr\Http\Message\ResponseInterface;
 use Qiick\McpOAuth\Tests\Http\Server\HttpFlowServiceProvider;
 use Qiick\McpOAuth\Tests\Support\AuthorizeFlowTestCase;
@@ -106,13 +107,13 @@ function writeHttpFlowPassportKeys(string $storage): void
     }
 }
 
-function httpFlowClient(string $baseUrl): HttpClient
+function httpFlowClient(string $baseUrl, ?CookieJar $cookieJar = null): HttpClient
 {
     return new HttpClient([
         'base_uri' => $baseUrl,
         'http_errors' => false,
         'allow_redirects' => false,
-        'cookies' => new CookieJar,
+        'cookies' => $cookieJar ?? new CookieJar,
         'timeout' => 20,
     ]);
 }
@@ -138,43 +139,42 @@ function registerHttpFlowClient(HttpClient $client, string $redirectUri = HTTP_F
 }
 
 /**
- * Authorize → login → consent → approve → token, as a browser and an MCP
- * client do it.
- *
- * @return array{access_token: string, refresh_token: string, client_id: string}
+ * @param  list<string>  $additionalResources  Further resource indicators sent as separate query fields.
  */
-function obtainHttpFlowTokens(string $baseUrl, string $redirectUri = HTTP_FLOW_REDIRECT_URI): array
+function httpFlowAuthorizeUrl(string $baseUrl, string $clientId, string $redirectUri, array $additionalResources = [], string $scope = 'mcp:use'): string
 {
-    $client = httpFlowClient($baseUrl);
-    $clientId = registerHttpFlowClient($client, $redirectUri);
     $authorizeUrl = '/oauth/authorize?'.http_build_query([
         'response_type' => 'code',
         'client_id' => $clientId,
         'redirect_uri' => $redirectUri,
         'state' => 'state-1234',
-        'scope' => 'mcp:use',
+        'scope' => $scope,
         'code_challenge' => AuthorizeFlowTestCase::CODE_CHALLENGE,
         'code_challenge_method' => 'S256',
         'resource' => "{$baseUrl}/mcp",
     ]);
 
-    expect($client->get($authorizeUrl)->getHeaderLine('Location'))->toEndWith('/login');
+    foreach ($additionalResources as $resource) {
+        $authorizeUrl .= '&resource='.rawurlencode($resource);
+    }
 
-    $loginCsrfToken = preg_replace('/^.*name="_token" value="([^"]+)".*$/s', '$1', (string) $client->get('/login')->getBody());
-    $client->post('/login', ['form_params' => ['_token' => $loginCsrfToken, 'user_id' => 1]]);
+    return $authorizeUrl;
+}
 
-    $consentPage = (string) $client->get($authorizeUrl)->getBody();
-    preg_match('/name="_token" value="([^"]+)".*name="auth_token" value="([^"]+)"/s', $consentPage, $tokens);
-
-    expect($tokens)->toHaveCount(3);
-
-    $approval = $client->post('/oauth/authorize', ['form_params' => [
-        '_token' => $tokens[1],
-        'auth_token' => $tokens[2],
-        'scopes' => ['mcp:read'],
-        'role' => 'editor',
-        'resources' => ['news'],
-    ]]);
+/**
+ * Authorize → login → consent → approve → token, as a browser and an MCP
+ * client do it.
+ *
+ * @param  list<string>  $additionalResources
+ * @return array{access_token: string, refresh_token: string, client_id: string, scope: string}
+ */
+function obtainHttpFlowTokens(string $baseUrl, string $redirectUri = HTTP_FLOW_REDIRECT_URI, ?string $clientId = null, array $additionalResources = []): array
+{
+    $client = httpFlowClient($baseUrl);
+    $clientId ??= registerHttpFlowClient($client, $redirectUri);
+    $authorizeUrl = httpFlowAuthorizeUrl($baseUrl, $clientId, $redirectUri, $additionalResources);
+    $displayedResources = $additionalResources === [] ? [] : ["{$baseUrl}/mcp", ...$additionalResources];
+    $approval = $client->post('/oauth/authorize', ['form_params' => prepareHttpFlowConsent($client, $authorizeUrl, $displayedResources)]);
     parse_str((string) parse_url($approval->getHeaderLine('Location'), PHP_URL_QUERY), $redirectParameters);
 
     expect($approval->getStatusCode())->toBe(302)
@@ -192,10 +192,41 @@ function obtainHttpFlowTokens(string $baseUrl, string $redirectUri = HTTP_FLOW_R
 
     expect($tokenResponse->getStatusCode())->toBe(200);
 
-    /** @var array{access_token: string, refresh_token: string} $tokenPair */
+    /** @var array{access_token: string, refresh_token: string, scope: string} $tokenPair */
     $tokenPair = jsonOf($tokenResponse);
 
     return [...$tokenPair, 'client_id' => $clientId];
+}
+
+/**
+ * @param  list<string>  $displayedResources
+ * @return array{_token: string, auth_token: string, scopes: list<string>, role: string, resources: list<string>}
+ */
+function prepareHttpFlowConsent(HttpClient $client, string $authorizeUrl, array $displayedResources = []): array
+{
+    expect($client->get($authorizeUrl)->getHeaderLine('Location'))->toEndWith('/login');
+
+    $loginCsrfToken = preg_replace('/^.*name="_token" value="([^"]+)".*$/s', '$1', (string) $client->get('/login')->getBody());
+    $login = $client->post('/login', ['form_params' => ['_token' => $loginCsrfToken, 'user_id' => 1]]);
+
+    $consentResponse = $client->get($login->getHeaderLine('Location'));
+    expect($consentResponse->getStatusCode())->toBe(200);
+    $consentPage = (string) $consentResponse->getBody();
+    preg_match('/name="_token" value="([^"]+)".*name="auth_token" value="([^"]+)"/s', $consentPage, $tokens);
+
+    expect($tokens)->toHaveCount(3);
+
+    foreach ($displayedResources as $resource) {
+        expect($consentPage)->toContain($resource);
+    }
+
+    return [
+        '_token' => $tokens[1],
+        'auth_token' => $tokens[2],
+        'scopes' => ['mcp:read'],
+        'role' => 'editor',
+        'resources' => ['news'],
+    ];
 }
 
 function listMcpTools(string $baseUrl, string $accessToken): ResponseInterface
@@ -206,13 +237,13 @@ function listMcpTools(string $baseUrl, string $accessToken): ResponseInterface
     ]);
 }
 
-function refreshHttpFlowTokens(HttpClient $client, string $baseUrl, string $clientId, string $refreshToken): ResponseInterface
+function refreshHttpFlowTokens(HttpClient $client, string $baseUrl, string $clientId, string $refreshToken, ?string $resource = null): ResponseInterface
 {
     return $client->post('/oauth/token', ['form_params' => [
         'grant_type' => 'refresh_token',
         'client_id' => $clientId,
         'refresh_token' => $refreshToken,
-        'resource' => "{$baseUrl}/mcp",
+        'resource' => $resource ?? "{$baseUrl}/mcp",
     ]]);
 }
 
@@ -320,13 +351,252 @@ function withHttpFlowFlags(string $storage, array $flags, Closure $scenario): vo
     }
 }
 
+it('runs consent, token exchange, refresh and the bearer check using a CIMD URL over HTTP', function () use (&$httpFlowServer): void {
+    $baseUrl = $httpFlowServer['baseUrl'];
+
+    withHttpFlowFlags($httpFlowServer['storage'], [HttpFlowServiceProvider::CIMD_ENABLED_FLAG], static function () use ($baseUrl): void {
+        $client = httpFlowClient($baseUrl);
+        $discovery = $client->get('/.well-known/oauth-authorization-server');
+        expect($discovery->getStatusCode())->toBe(200);
+        expect(jsonOf($discovery)['client_id_metadata_document_supported'])->toBeTrue();
+
+        $tokens = obtainHttpFlowTokens($baseUrl, clientId: HttpFlowServiceProvider::CIMD_CLIENT_IDENTIFIER);
+        $rotation = refreshHttpFlowTokens($client, $baseUrl, $tokens['client_id'], $tokens['refresh_token']);
+
+        expect($rotation->getStatusCode())->toBe(200)
+            ->and(listMcpTools($baseUrl, (string) jsonOf($rotation)['access_token'])->getStatusCode())->toBe(200);
+    });
+});
+
 /**
  * @param  array{environment: array<string, string>}  $httpFlowServer
  */
-function runHttpFlowCommand(array $httpFlowServer, string $action, string $host): void
+function runHttpFlowCommand(array $httpFlowServer, string $action, string $subject): string
 {
-    (new Process([PHP_BINARY, 'tests/Http/Server/command.php', $action, $host], dirname(__DIR__, 2), $httpFlowServer['environment']))->mustRun();
+    return (new Process([PHP_BINARY, 'tests/Http/Server/command.php', $action, $subject], dirname(__DIR__, 2), $httpFlowServer['environment']))->mustRun()->getOutput();
 }
+
+function requestCompanion(HttpClient $client, string $accessToken): ResponseInterface
+{
+    return $client->get('/companion', ['headers' => ['Authorization' => "Bearer {$accessToken}"]]);
+}
+
+it('CMP3: consents to both resources and rotates only the selected audience', function () use (&$httpFlowServer): void {
+    $baseUrl = $httpFlowServer['baseUrl'];
+    $resource = "{$baseUrl}/companion";
+
+    withHttpFlowFlags($httpFlowServer['storage'], [HttpFlowServiceProvider::COMPANION_ENABLED_FLAG], function () use ($httpFlowServer, $baseUrl, $resource): void {
+        $client = httpFlowClient($baseUrl);
+        $clientId = registerHttpFlowClient($client);
+        runHttpFlowCommand($httpFlowServer, 'classify-companion', $clientId);
+        $mcp = obtainHttpFlowTokens($baseUrl, clientId: $clientId, additionalResources: [$resource]);
+
+        $duplicateResource = $client->post('/oauth/token', [
+            'headers' => ['Content-Type' => 'application/x-www-form-urlencoded'],
+            'body' => http_build_query([
+                'grant_type' => 'refresh_token', 'client_id' => $clientId, 'refresh_token' => $mcp['refresh_token'], 'resource' => $resource,
+            ]).'&resource='.rawurlencode("{$baseUrl}/mcp"),
+        ]);
+        expect($duplicateResource->getStatusCode())->toBe(400)
+            ->and(jsonOf($duplicateResource)['error'])->toBe('invalid_target');
+
+        $duplicateScope = $client->post('/oauth/token', [
+            'headers' => ['Content-Type' => 'application/x-www-form-urlencoded'],
+            'body' => http_build_query([
+                'grant_type' => 'refresh_token', 'client_id' => $clientId, 'refresh_token' => $mcp['refresh_token'],
+                'resource' => $resource, 'scope' => 'mcp:use',
+            ]).'&scope=companion%3Adevice',
+        ]);
+        expect($duplicateScope->getStatusCode())->toBe(400)
+            ->and(jsonOf($duplicateScope)['error'])->toBe('invalid_scope');
+
+        $companion = refreshHttpFlowTokens($client, $baseUrl, $clientId, $mcp['refresh_token'], $resource);
+        expect($companion->getStatusCode())->toBe(200);
+        $companion = jsonOf($companion);
+        expect($mcp['scope'])->toBe('mcp:use')
+            ->and($companion['scope'])->toBe('companion:device')
+            ->and(listMcpTools($baseUrl, $mcp['access_token'])->getStatusCode())->toBe(200)
+            ->and(requestCompanion($client, $companion['access_token'])->getStatusCode())->toBe(200)
+            ->and(listMcpTools($baseUrl, $companion['access_token'])->getStatusCode())->toBe(401)
+            ->and(requestCompanion($client, $mcp['access_token'])->getStatusCode())->toBe(401);
+
+        $rotatedMcp = refreshHttpFlowTokens($client, $baseUrl, $clientId, $companion['refresh_token']);
+        expect($rotatedMcp->getStatusCode())->toBe(200)
+            ->and(listMcpTools($baseUrl, $mcp['access_token'])->getStatusCode())->toBe(401)
+            ->and(requestCompanion($client, $companion['access_token'])->getStatusCode())->toBe(200);
+
+        withHttpFlowFlags($httpFlowServer['storage'], [HttpFlowServiceProvider::GRANT_DENIED_FLAG], static function () use ($client, $baseUrl, $companion, $rotatedMcp): void {
+            expect(requestCompanion($client, $companion['access_token'])->getStatusCode())->toBe(403)
+                ->and(listMcpTools($baseUrl, jsonOf($rotatedMcp)['access_token'])->getStatusCode())->toBe(403);
+        });
+
+        expect(refreshHttpFlowTokens($client, $baseUrl, $clientId, $mcp['refresh_token'], $resource)->getStatusCode())->toBe(400)
+            ->and(requestCompanion($client, $companion['access_token'])->getStatusCode())->toBe(401)
+            ->and(listMcpTools($baseUrl, jsonOf($rotatedMcp)['access_token'])->getStatusCode())->toBe(401);
+    });
+});
+
+it('CMP4: refuses the restricted resource to DCR and fetched CIMD clients, API keys and a web session', function () use (&$httpFlowServer): void {
+    $baseUrl = $httpFlowServer['baseUrl'];
+    $resource = "{$baseUrl}/companion";
+
+    withHttpFlowFlags($httpFlowServer['storage'], [HttpFlowServiceProvider::COMPANION_ENABLED_FLAG, HttpFlowServiceProvider::CIMD_ENABLED_FLAG], static function () use ($baseUrl, $resource): void {
+        $client = httpFlowClient($baseUrl);
+
+        foreach ([registerHttpFlowClient($client), HttpFlowServiceProvider::CIMD_CLIENT_IDENTIFIER] as $clientId) {
+            $authorize = $client->get(httpFlowAuthorizeUrl($baseUrl, $clientId, HTTP_FLOW_REDIRECT_URI, [$resource]));
+            $scope = $client->get(httpFlowAuthorizeUrl($baseUrl, $clientId, HTTP_FLOW_REDIRECT_URI, scope: 'companion:device'));
+            $token = refreshHttpFlowTokens($client, $baseUrl, $clientId, 'unused', $resource);
+            expect($authorize->getStatusCode())->toBe(400)
+                ->and(jsonOf($authorize)['error'])->toBe('invalid_target')
+                ->and($scope->getStatusCode())->toBe(400)
+                ->and(jsonOf($scope)['error'])->toBe('invalid_scope')
+                ->and($token->getStatusCode())->toBe(400)
+                ->and(jsonOf($token)['error'])->toBe('invalid_target');
+        }
+
+        $metadataClientTokens = obtainHttpFlowTokens($baseUrl, clientId: HttpFlowServiceProvider::CIMD_CLIENT_IDENTIFIER);
+        expect($metadataClientTokens['scope'])->toBe('mcp:use')
+            ->and(listMcpTools($baseUrl, $metadataClientTokens['access_token'])->getStatusCode())->toBe(200)
+            ->and(requestCompanion($client, $metadataClientTokens['access_token'])->getStatusCode())->toBe(401);
+
+        $loginCsrfToken = preg_replace('/^.*name="_token" value="([^"]+)".*$/s', '$1', (string) $client->get('/login')->getBody());
+        expect($client->post('/login', ['form_params' => ['_token' => $loginCsrfToken, 'user_id' => 1]])->getStatusCode())->toBe(302)
+            ->and($client->get('/companion')->getStatusCode())->toBe(401)
+            ->and(requestCompanion($client, 'ak_valid')->getStatusCode())->toBe(401);
+    });
+});
+
+it('CMP3: races one refresh on two database connections across both audiences', function () use (&$httpFlowServer): void {
+    $baseUrl = $httpFlowServer['baseUrl'];
+    $storage = $httpFlowServer['storage'];
+    $flags = [HttpFlowServiceProvider::COMPANION_ENABLED_FLAG, HttpFlowServiceProvider::REFRESH_RACE_FLAG];
+
+    withHttpFlowFlags($storage, $flags, static function () use ($httpFlowServer, $baseUrl, $storage): void {
+        $client = httpFlowClient($baseUrl);
+        $clientId = registerHttpFlowClient($client);
+        runHttpFlowCommand($httpFlowServer, 'classify-companion', $clientId);
+        $mcp = obtainHttpFlowTokens($baseUrl, clientId: $clientId, additionalResources: ["{$baseUrl}/companion"]);
+        $refresh = ['grant_type' => 'refresh_token', 'client_id' => $clientId, 'refresh_token' => $mcp['refresh_token']];
+
+        // One curl_multi handler drives both requests. Each server has its own database connection.
+        $responses = Utils::unwrap([
+            $client->postAsync('/oauth/token', [
+                'headers' => ['X-Refresh-Race' => 'mcp'],
+                'form_params' => [...$refresh, 'resource' => "{$baseUrl}/mcp"],
+            ]),
+            $client->postAsync($httpFlowServer['secondBaseUrl'].'/oauth/token', [
+                'headers' => ['X-Refresh-Race' => 'companion'],
+                'form_params' => [...$refresh, 'resource' => "{$baseUrl}/companion"],
+            ]),
+        ]);
+        expect(is_file($storage.'/refresh-arrived-mcp'))->toBeTrue()
+            ->and(is_file($storage.'/refresh-arrived-companion'))->toBeTrue();
+        $issued = [];
+
+        foreach ($responses as $response) {
+            expect($response->getStatusCode())->toBeIn([200, 400]);
+            $result = jsonOf($response);
+
+            if ($response->getStatusCode() === 200) {
+                $issued[] = $result;
+            } else {
+                expect($result['error'])->toBe('invalid_grant');
+            }
+        }
+
+        expect(count($issued))->toBeLessThanOrEqual(1)
+            ->and(listMcpTools($baseUrl, $mcp['access_token'])->getStatusCode())->toBe(401);
+
+        foreach ($issued as $result) {
+            expect(listMcpTools($baseUrl, $result['access_token'])->getStatusCode())->toBe(401)
+                ->and(requestCompanion($client, $result['access_token'])->getStatusCode())->toBe(401)
+                ->and(refreshHttpFlowTokens($client, $baseUrl, $clientId, $result['refresh_token'])->getStatusCode())->toBe(400);
+        }
+    });
+});
+
+it('races two installation approvals on independent database connections', function (string $secondInstallId, int $expectedActive) use (&$httpFlowServer): void {
+    $baseUrl = $httpFlowServer['baseUrl'];
+    $storage = $httpFlowServer['storage'];
+    $transport = httpFlowClient($baseUrl);
+    $clientId = registerHttpFlowClient($transport);
+    runHttpFlowCommand($httpFlowServer, 'classify-installation', $clientId);
+    $flags = [HttpFlowServiceProvider::COMPANION_ENABLED_FLAG, HttpFlowServiceProvider::CONSENT_RACE_FLAG];
+
+    withHttpFlowFlags($storage, $flags, static function () use ($httpFlowServer, $baseUrl, $storage, $transport, $clientId, $secondInstallId, $expectedActive): void {
+        $companionResource = "{$baseUrl}/companion";
+        $targets = [
+            'first' => ['installId' => 'edb06dcc-75b5-4af4-b08e-25393e025fa2', 'origin' => $baseUrl],
+            'second' => ['installId' => $secondInstallId, 'origin' => $httpFlowServer['secondBaseUrl']],
+        ];
+        $forms = [];
+
+        foreach ($targets as $participant => $target) {
+            $marker = $storage.'/consent-arrived-'.$participant;
+
+            if (is_file($marker)) {
+                unlink($marker);
+            }
+
+            $cookieJar = new CookieJar;
+            $browser = httpFlowClient($baseUrl, $cookieJar);
+            $authorizeUrl = httpFlowAuthorizeUrl($baseUrl, $clientId, HTTP_FLOW_REDIRECT_URI, [$companionResource]).'&'.http_build_query([
+                'install_id' => $target['installId'],
+                'companion_jkt' => '0vx7agoebGcQSuuPiLJXZptN9nndrQmbXEps2ai4EcM',
+            ]);
+            $approvalUrl = $target['origin'].'/oauth/authorize';
+            $consentForm = prepareHttpFlowConsent($browser, $authorizeUrl, ["{$baseUrl}/mcp", $companionResource]);
+            $cookieHeader = $cookieJar->withCookieHeader(new HttpRequest('POST', $approvalUrl))->getHeaderLine('Cookie');
+            $forms[] = [$approvalUrl, [
+                'cookies' => false,
+                'headers' => ['Cookie' => $cookieHeader, 'X-Consent-Race' => $participant],
+                'form_params' => $consentForm,
+            ]];
+        }
+
+        // A single curl_multi handler sends both independent browser sessions together.
+        $approvals = Utils::unwrap(array_map(
+            static fn (array $form) => $transport->postAsync($form[0], $form[1]),
+            $forms,
+        ));
+        expect(is_file($storage.'/consent-arrived-first'))->toBeTrue()
+            ->and(is_file($storage.'/consent-arrived-second'))->toBeTrue()
+            ->and(trim(runHttpFlowCommand($httpFlowServer, 'count-active-installations', $clientId)))->toBe((string) $expectedActive);
+        $successfulExchanges = 0;
+
+        foreach ($approvals as $approval) {
+            expect($approval->getStatusCode())->toBe(302);
+            parse_str((string) parse_url($approval->getHeaderLine('Location'), PHP_URL_QUERY), $redirect);
+            expect($redirect)->toHaveKey('code');
+            $exchange = $transport->post('/oauth/token', ['form_params' => [
+                'grant_type' => 'authorization_code',
+                'client_id' => $clientId,
+                'redirect_uri' => HTTP_FLOW_REDIRECT_URI,
+                'code' => $redirect['code'],
+                'code_verifier' => AuthorizeFlowTestCase::CODE_VERIFIER,
+                'resource' => "{$baseUrl}/mcp",
+            ]]);
+
+            if ($exchange->getStatusCode() === 200) {
+                $mcpTokens = jsonOf($exchange);
+                $companion = refreshHttpFlowTokens($transport, $baseUrl, $clientId, $mcpTokens['refresh_token'], $companionResource);
+                expect($companion->getStatusCode())->toBe(200)
+                    ->and(requestCompanion($transport, jsonOf($companion)['access_token'])->getStatusCode())->toBe(200)
+                    ->and(listMcpTools($baseUrl, $mcpTokens['access_token'])->getStatusCode())->toBe(200);
+                $successfulExchanges++;
+            } else {
+                expect($exchange->getStatusCode())->toBe(400)
+                    ->and(jsonOf($exchange)['error'])->toBe('invalid_grant');
+            }
+        }
+
+        expect($successfulExchanges)->toBe($expectedActive);
+    });
+})->with([
+    'different installations' => ['f3add97d-af1e-4169-b778-65ad96ba090f', 2],
+    'the same installation' => ['edb06dcc-75b5-4af4-b08e-25393e025fa2', 1],
+]);
 
 it('refuses an existing token once its redirect host is blocked (step 5)', function () use (&$httpFlowServer): void {
     $baseUrl = $httpFlowServer['baseUrl'];

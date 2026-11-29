@@ -39,11 +39,13 @@ interface ConsentOption {
 interface OAuthAuthorizePageProps {
     client: {
         id: string; // Passport client UUID
-        /** The client's own claim: always show it as such */
+        /** Show the name as a claim whenever nameIsSelfAsserted is true */
         name: string;
         /** The host the grant returns to (or the scheme of a private-use URI) */
         redirectHost: string;
-        nameIsSelfAsserted: true;
+        nameIsSelfAsserted: boolean;
+        /** Present for first-party Companion clients enrolled by the server */
+        operatorName?: string;
         /**
          * The callback this request returns to is loopback http (127.0.0.1,
          * localhost, [::1]): warn that the code goes to a program on this
@@ -57,12 +59,16 @@ interface OAuthAuthorizePageProps {
     authToken: string;
     /**
      * The Advanced section, closed by default: the client id, registration
-     * source, the resource, the callback this approval returns to, then what
+     * source, the requested protocol resources, the callback this approval returns to, then what
      * the client registered (callbacks, website, terms, privacy policy,
      * contacts, software), each row only when it has a value. The registered
      * fields are the client's own claim.
      */
     advanced: { label: string; value: string }[];
+    /** Present when consent covers an additional RFC 8707 resource. */
+    resourceScopes?: Record<string, string>;
+    /** Present for a consent that authorizes pairing with this installation. */
+    isInstallationPairing?: true;
     options: {
         scopes: ConsentOption[];
         /** Empty: the product has no role choice; post no `role` */
@@ -82,12 +88,22 @@ interface OAuthAuthorizePageProps {
 
 What the page must show:
 
-- the client name, marked as the client's own claim (for example "Cursor
-  (name chosen by the app)"), and `redirectHost` next to it, prominently: the
-  host is the fact, the name is not;
+- the client name and `redirectHost` prominently alongside it. When
+  `nameIsSelfAsserted` is true, label the name as the client's own claim.
+  For a first-party client, display its `operatorName`;
 - the scopes, roles, resources and organisations, with non-grantable options
   visible but disabled;
+- each requested protocol resource in `resourceScopes`, which is independent
+  of the product permissions in `options.resources`;
 - every entry of `notices`.
+
+When `isInstallationPairing` is true, display “Pair this phone”. The
+authorization request's installation id and key thumbprint stay in the
+server session and travel to the grant without being posted by the form.
+
+For registered resources, the append-only record captures the entire displayed
+map in `oauth_consent_records.resource_scopes` for either decision.
+`McpConsentApprovedEvent::resourceScopes` carries the same approved pairs.
 
 ## Form
 

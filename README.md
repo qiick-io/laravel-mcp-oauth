@@ -8,6 +8,10 @@
 
 # qiick/laravel-mcp-oauth
 
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/qiick-io/laravel-mcp-oauth/badge)](https://scorecard.dev/viewer/?uri=github.com/qiick-io/laravel-mcp-oauth)
+
+PHPStan at `max` and the existing CI checks cover PHP. CodeQL covers GitHub Actions and JavaScript/TypeScript.
+
 > **In development. Not released and not on Packagist yet: do not depend on it.**
 
 OAuth authorization server for `laravel/mcp` endpoints in qiick Laravel
@@ -21,10 +25,10 @@ Part of the qiick fleet. Binding design:
 
 ## Status
 
-`1.0.0-beta.1`, the first beta. A beta may still change the public API and the
-migrations; see [UPGRADING.md](./UPGRADING.md) and pin an exact version. Packagist
-publishing and `1.0.0` (which also needs an adopter besides externa) wait for
-the maintainer's go.
+This guide targets `1.0.0-beta.2`. The public API and migrations may still
+change during the beta. Pin an exact version and check [UPGRADING.md](./UPGRADING.md)
+before updating. Stable `1.0.0` requires an adopter besides externa and the
+maintainer's approval.
 
 ## Requirements
 
@@ -32,18 +36,24 @@ the maintainer's go.
 - illuminate/console, contracts, database, http, routing, support
   `^12.41.1 \|\| ^13.0` (never `laravel/framework`)
 - `laravel/passport ^13.12`, `laravel/mcp ^1.2`, `league/uri ^7.8`
+- `qiick/laravel-outbound ^0.2.0-beta.4 || ^1.0` for this beta
 - Optional: `inertiajs/inertia-laravel ^3.0` (default `ConsentView`)
 
 ## Install
 
 ```bash
-composer require qiick/laravel-mcp-oauth:1.0.0-beta.1
+composer require qiick/laravel-mcp-oauth:1.0.0-beta.2 'qiick/laravel-outbound:@beta'
 php artisan vendor:publish --tag=mcp-oauth-config
 php artisan vendor:publish --tag=passport-migrations
 php artisan vendor:publish --tag=mcp-oauth-migrations
 php artisan vendor:publish --tag=mcp-oauth-binding-stub
 php artisan passport:keys
 ```
+
+The Outbound argument allows a compatible beta while keeping the project's
+minimum stability. If your project already allows a compatible Outbound
+version, keep its constraint and omit that argument.
+See [Composer stability flags](https://getcomposer.org/doc/04-schema.md#package-links).
 
 The service provider is auto-discovered. Products implement the contracts
 (`AdminSwitch`, `GrantStore`, `ConsentProvider`, …), call
@@ -218,13 +228,97 @@ Products implement `Qiick\McpOAuth\Contracts\*` (`AdminSwitch`, `GrantStore`,
 `ConsentProvider`, `GrantAuthorizer`, `ApiKeyDoor`, `McpCredentialBinder`,
 `AuditLogger`, `ConsentView`, `OAuthUserResolver`). Wire and consent shapes are
 the `@api` DTOs under `Qiick\McpOAuth\Data` and events under
-`Qiick\McpOAuth\Events`. Public ids are UUID strings only.
+`Qiick\McpOAuth\Events`. Package records use UUIDs. CIMD clients use their
+document URL as the OAuth wire identifier.
+
+## Additional protected resources
+
+Register each product resource with `McpOAuthServer::registerResource()`
+before registering the OAuth routes or resolving Passport's authorization
+server. A definition pairs a canonical URL under `APP_URL` with one wire
+scope unique to the audience and a list of server-assigned client classes. Each resource has its
+own RFC 9728 metadata document under `/.well-known/oauth-protected-resource/`.
+The existing `/mcp` configuration works without a definition.
+
+An authorization request may repeat `resource` to ask for several
+audiences. The user sees each audience at consent. The product's
+`GrantStore` copies `ConsentDecision::resourceScopes` to the grant and
+returns the same immutable pairs in `GrantRecord::resourceScopes` on reads.
+`POST /oauth/token` takes exactly one resource on both the code exchange
+and refresh. A grant may refresh into another approved audience. Rotation
+retires the selected audience's previous access token, and reuse still
+revokes the whole family.
+
+For an additional endpoint, pass its exact registered identifier to
+`AccessTokenAuthenticator::authenticate($request, $resource)`. It verifies
+the audience and scope before calling the product's `GrantAuthorizer`.
+The authorizer re-checks the principal and the bound organisation using
+current product data on every request.
 
 ## Config
 
 Publishable `config/mcp-oauth.php` (tag `mcp-oauth-config`). Env prefix
-`MCP_OAUTH_*`. Redirect allowlists stay in `laravel/mcp`’s `mcp.redirect_domains`
-and `mcp.custom_schemes`. Issuer is always `APP_URL`.
+`MCP_OAUTH_*`. Dynamic clients use the redirect policy from
+`laravel/mcp`’s `mcp.redirect_domains` and `mcp.custom_schemes`. Issuer is
+always `APP_URL`.
+
+### Client ID Metadata Documents
+
+Set `MCP_OAUTH_CIMD_ENABLED=true` to accept public HTTPS `client_id` URLs
+at authorize, token and revocation. The discovery flag is omitted by default.
+The document's `client_id` must match the URL byte for byte. The URL needs a
+non-root path without dot segments. The package resolves it to a Passport UUID internally and
+requires an exact registered callback for CIMD authorization and code exchange.
+Only public clients using authorization code with PKCE are supported. A
+document may omit its authentication method or declare `none`.
+
+CIMD uses an isolated Outbound transport with HTTPS, pinned public DNS answers,
+no redirects, and the timeout and byte ceilings in `cimd.*`. Document
+freshness is bounded by `cache_min_seconds` and `cache_max_seconds`.
+`max-age=0`, `no-cache` and `no-store` all use the minimum interval before the
+next fetch. `no-store` retains only the validated fields needed for the client
+registration. It keeps neither the cached document nor its ETag. A 304 renews
+a previously validated entry. Fetch failures are remembered for the minimum
+interval using a status under the URL's digest in the application's cache.
+Use a shared cache for multiple servers to apply the same limit across them.
+
+An unavailable client document returns 503 and preserves the last good entry.
+It cannot be used for an authorization or token request until revalidated.
+Invalid documents return `invalid_client` locally. Terminal failures and
+changes to callbacks or grant types revoke the client's issued credentials.
+
+Applications using Outbound solely for CIMD can add `qiick/laravel-outbound`
+to their own Composer `extra.laravel.dont-discover` list to omit its webhook
+provider, migrations and scheduled jobs. The CIMD transport uses the library
+factory directly.
+
+### Pre-registered Companion clients
+
+The product or Companion service provider supplies the shipped identity during
+boot. Pass the claimed HTTPS callback URLs from the mobile build to
+`McpOAuthServer::registerCompanionClient()`.
+
+```php
+use Qiick\McpOAuth\Data\CompanionClientDefinitionData;
+use Qiick\McpOAuth\McpOAuthServer;
+
+app(McpOAuthServer::class)->registerCompanionClient(new CompanionClientDefinitionData(
+    identifier: 'https://companion.qiick.io/oauth/client-metadata.json',
+    name: 'qiick Companion',
+    redirectUris: ['https://companion.qiick.io/oauth/callback'],
+    operatorName: 'qiick',
+));
+```
+
+Bind an `InstallationGrantStoreContract` and set
+`MCP_OAUTH_COMPANION_ENABLED=true` to enable the client. The reservation holds
+regardless of this setting or the live CIMD switch. The definition validates
+the identifier and HTTPS callback list when constructed. The shipped list
+authorizes exact callbacks for this identity, subject to the instance's host
+blocklist. Run `mcp-oauth:check` to check the enabled definition before deploy.
+The consent page identifies the operator. The authorization server advertises
+RFC 9207 support and every redirect with an authorization result includes the
+issuer as `iss`.
 
 ## Testing
 
@@ -233,11 +327,22 @@ node tests/Erasure/run.mjs
 composer test
 composer lint
 composer analyse
-bash scripts/mutate-per-class.sh   # per-class MSI ≥ 95 once targets land
+node --test scripts/mutation-inventory.test.mjs
+bash scripts/mutate-per-class.sh   # per-source mutation score ≥ 95
+node --test scripts/mutation-declarations.test.mjs
+php scripts/mutate-declarations.php
 ```
 
 [docs/security-checklist.md](./docs/security-checklist.md) maps every design scenario
 (S1–S81) to the tests that prove it, and lists what is still open.
+
+The mutation gate derives its targets from `src/`, including erasure and
+the shipped test fakes. Pest enforces 95% per source path with executable
+mutants. PHP declaration initializers with a reasoned directive are linted
+and mutated in an isolated copy. The contract tests must detect every one.
+The required CI aggregate includes both runs. See the
+[declaration mutation decision](docs/decisions/2026-11-28-declaration-mutation-gate.md).
+Release-preparation changes to the changelog run the full gate on the PR head.
 
 CI runs the PHP 8.3/8.4/8.5 × Laravel 12/13 × lowest/stable matrix, Pint,
 PHPStan max, Pest, Composer validation and audit, real HTTP tests, and qiick

@@ -43,7 +43,7 @@ return new class implements ErasureFixture
                 'metadata_document_url', 'metadata_document_url_sha256', 'metadata_document', 'metadata_document_sha256',
                 'metadata_document_etag', 'metadata_document_fetched_at', 'metadata_document_expires_at',
                 'metadata_document_status', 'metadata_document_error', 'require_pushed_authorization_requests',
-                'dpop_bound_access_tokens', 'revoked_at', 'revocation_reason', 'retention_until', 'metadata',
+                'dpop_bound_access_tokens', 'has_per_install_grants', 'revoked_at', 'revocation_reason', 'retention_until', 'metadata',
                 'schema_version', 'created_at', 'updated_at',
             ], 'other'),
             'oauth_clients' => array_fill_keys([
@@ -53,7 +53,7 @@ return new class implements ErasureFixture
             'oauth_consent_records' => [
                 ...array_fill_keys(['id', 'client_id', 'decision', 'all_resources', 'retention_until', 'schema_version', 'created_at'], 'other'),
                 ...array_fill_keys([
-                    'user_identifier', 'grant_id', 'redirect_uri', 'redirect_host', 'resource', 'requested_scopes',
+                    'user_identifier', 'grant_id', 'redirect_uri', 'redirect_host', 'resource', 'resource_scopes', 'requested_scopes',
                     'granted_scopes', 'role', 'resources', 'attributes', 'consent_version', 'locale', 'ip_address',
                     'user_agent', 'correlation_id', 'metadata',
                 ], 'personal'),
@@ -67,7 +67,7 @@ return new class implements ErasureFixture
                 ...array_fill_keys(['id', 'user_id', 'scopes'], 'personal'),
             ],
             'oauth_auth_code_exchanges' => [
-                ...array_fill_keys(['schema_version', 'created_at'], 'other'),
+                ...array_fill_keys(['schema_version', 'created_at', 'expires_at'], 'other'),
                 ...array_fill_keys(['auth_code_id', 'grant_id', 'user_identifier', 'metadata'], 'personal'),
             ],
             'oauth_access_tokens' => [
@@ -120,6 +120,7 @@ return new class implements ErasureFixture
             'redirect_uri' => 'https://client.example.test/callback?login_hint='.rawurlencode($email),
             'redirect_host' => "{$username}.example.test",
             'resource' => "https://example.test/{$username}",
+            'resource_scopes' => json_encode(["https://example.test/{$username}" => 'mcp:use'], JSON_THROW_ON_ERROR),
             'requested_scopes' => $personalScopes,
             'granted_scopes' => $personalScopes,
             'role' => $username,

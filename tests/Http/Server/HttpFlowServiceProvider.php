@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Qiick\McpOAuth\Tests\Http\Server;
 
+use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Http\Client\Factory;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -12,16 +14,23 @@ use Illuminate\Support\ServiceProvider;
 use Laravel\Mcp\Facades\Mcp;
 use Laravel\Mcp\Server\Middleware\AddWwwAuthenticateHeader;
 use Laravel\Passport\Passport;
+use Qiick\McpOAuth\AccessTokenAuthenticator;
 use Qiick\McpOAuth\Contracts\AdminSwitch;
 use Qiick\McpOAuth\Contracts\ApiKeyDoor;
+use Qiick\McpOAuth\Contracts\ClientMetadataDocumentFetcherContract;
 use Qiick\McpOAuth\Contracts\ConsentProvider;
 use Qiick\McpOAuth\Contracts\ConsentView;
 use Qiick\McpOAuth\Contracts\GrantAuthorizer;
 use Qiick\McpOAuth\Contracts\GrantStore;
 use Qiick\McpOAuth\Contracts\McpCredentialBinder;
+use Qiick\McpOAuth\Data\AuthorizationDecision;
+use Qiick\McpOAuth\Data\GrantRecord;
+use Qiick\McpOAuth\Data\ProtectedResourceDefinitionData;
 use Qiick\McpOAuth\Http\Middleware\McpBearerDoorMiddleware;
 use Qiick\McpOAuth\Http\Middleware\McpChallengeMiddleware;
+use Qiick\McpOAuth\Internal\OutboundClientMetadataDocumentFetcher;
 use Qiick\McpOAuth\McpOAuthRoutes;
+use Qiick\McpOAuth\McpOAuthServer;
 use Qiick\McpOAuth\Testing\FakeAdminSwitch;
 use Qiick\McpOAuth\Testing\FakeApiKeyDoor;
 use Qiick\McpOAuth\Testing\FakeConsentProvider;
@@ -30,6 +39,10 @@ use Qiick\McpOAuth\Testing\FakeMcpCredentialBinder;
 use Qiick\McpOAuth\Tests\Support\AuthorizeFlowTestCase;
 use Qiick\McpOAuth\Tests\Support\TestDatabaseConnection;
 use Qiick\McpOAuth\Tests\Support\TestUser;
+use Qiick\Outbound\Http\OutboundHttpStackData;
+use Qiick\Outbound\Testing\FakeHostResolver;
+use Qiick\Outbound\Testing\FakeOutboundHttpFactory;
+use RuntimeException;
 
 /**
  * The product side of the `http` group: what an adopting app wires (design
@@ -56,6 +69,18 @@ final class HttpFlowServiceProvider extends ServiceProvider
     /** Passport finds no key files. */
     public const string KEYS_MISSING_FLAG = 'keys-missing';
 
+    public const string CIMD_ENABLED_FLAG = 'cimd-enabled';
+
+    public const string CIMD_CLIENT_IDENTIFIER = 'https://client.example/oauth-client.json';
+
+    public const string COMPANION_ENABLED_FLAG = 'companion-enabled';
+
+    public const string GRANT_DENIED_FLAG = 'grant-denied';
+
+    public const string REFRESH_RACE_FLAG = 'refresh-race';
+
+    public const string CONSENT_RACE_FLAG = 'consent-race';
+
     public function register(): void
     {
         $storagePath = (string) getenv('MCP_HTTP_STORAGE');
@@ -76,12 +101,35 @@ final class HttpFlowServiceProvider extends ServiceProvider
         $config->set('mcp.redirect_domains', ['*']);
         $config->set('mcp-oauth.enabled', ! is_file($storagePath.'/'.self::CONFIG_OFF_FLAG));
         $config->set('mcp-oauth.mcp_enabled', true);
+        // All browser scenarios share loopback and this cache until the group ends.
+        $config->set('mcp-oauth.registrations_per_minute', 60);
+        $config->set('mcp-oauth.authorize_requests_per_minute', 120);
+
+        if (is_file($storagePath.'/'.self::CIMD_ENABLED_FLAG)) {
+            $factory = FakeOutboundHttpFactory::fake([
+                self::CIMD_CLIENT_IDENTIFIER => Factory::response([
+                    'client_id' => self::CIMD_CLIENT_IDENTIFIER,
+                    'client_name' => 'CIMD HTTP client',
+                    'redirect_uris' => ['http://127.0.0.1:9/callback'],
+                    'grant_types' => ['authorization_code', 'refresh_token'],
+                ]),
+            ]);
+            $factory->preventStrayRequests();
+            $resolver = (new FakeHostResolver)->with('client.example', ['8.8.8.8']);
+            $this->app->instance(ClientMetadataDocumentFetcherContract::class, new OutboundClientMetadataDocumentFetcher(
+                $config,
+                OutboundHttpStackData::make($resolver, httpFactory: $factory),
+            ));
+        }
 
         $this->app->instance(AdminSwitch::class, new FakeAdminSwitch(isEnabled: ! is_file($storagePath.'/'.self::ADMIN_SWITCH_OFF_FLAG)));
         $this->app->instance(ConsentProvider::class, new FakeConsentProvider(AuthorizeFlowTestCase::defaultConsentOptions()));
         $this->app->bind(ConsentView::class, HtmlConsentView::class);
         $this->app->bind(GrantStore::class, DatabaseGrantStore::class);
-        $this->app->instance(GrantAuthorizer::class, new FakeGrantAuthorizer);
+        $denial = is_file($storagePath.'/'.self::GRANT_DENIED_FLAG)
+            ? AuthorizationDecision::insufficientScope('mcp:read', 'The product no longer permits this grant.')
+            : null;
+        $this->app->instance(GrantAuthorizer::class, new FakeGrantAuthorizer($denial));
         $this->app->instance(ApiKeyDoor::class, new FakeApiKeyDoor(['ak_valid']));
         $this->app->instance(McpCredentialBinder::class, new FakeMcpCredentialBinder);
 
@@ -91,6 +139,31 @@ final class HttpFlowServiceProvider extends ServiceProvider
 
     public function boot(): void
     {
+        // The package has merged its shipped CIMD settings by this point.
+        $storagePath = (string) getenv('MCP_HTTP_STORAGE');
+        $this->app['config']->set('mcp-oauth.cimd.enabled', is_file($storagePath.'/'.self::CIMD_ENABLED_FLAG));
+
+        if (is_file($storagePath.'/'.self::COMPANION_ENABLED_FLAG)) {
+            $server = $this->app->make(McpOAuthServer::class);
+            $resource = $server->issuer().'/companion';
+            $server->registerResource(new ProtectedResourceDefinitionData($resource, 'companion:device', ['companion']));
+
+            Route::get('/companion', static function (Request $request, AccessTokenAuthenticator $authenticator) use ($resource) {
+                $outcome = $authenticator->authenticate($request, $resource);
+
+                return $outcome instanceof GrantRecord ? response()->json(['grant_id' => $outcome->id])
+                    : response()->json(['error' => $outcome->error], $outcome->error === 'insufficient_scope' ? 403 : 401);
+            });
+        }
+
+        if (is_file($storagePath.'/'.self::REFRESH_RACE_FLAG)) {
+            $this->synchroniseRefreshValidation($storagePath);
+        }
+
+        if (is_file($storagePath.'/'.self::CONSENT_RACE_FLAG)) {
+            $this->synchroniseConsentValidation($storagePath);
+        }
+
         McpOAuthRoutes::register();
 
         Route::middleware('web')->group(static function (): void {
@@ -109,5 +182,64 @@ final class HttpFlowServiceProvider extends ServiceProvider
         Mcp::web('mcp', HttpFlowMcpServer::class)
             ->withoutMiddleware(AddWwwAuthenticateHeader::class)
             ->middleware([McpChallengeMiddleware::class, McpBearerDoorMiddleware::class]);
+    }
+
+    /**
+     * Park each server after reading the same grant in ResourceRefreshGrant,
+     * after the family repository's initial read and before either CAS.
+     */
+    private function synchroniseRefreshValidation(string $storagePath): void
+    {
+        $grantReads = 0;
+
+        $this->app['events']->listen(QueryExecuted::class, static function (QueryExecuted $query) use ($storagePath, &$grantReads): void {
+            $participant = request()->header('X-Refresh-Race');
+
+            if (! in_array($participant, ['mcp', 'companion'], true) || ! request()->is('oauth/token')
+                || preg_match('/^select \* from ["`]http_flow_grants["`] where /i', $query->sql) !== 1
+                || ++$grantReads !== 2) {
+                return;
+            }
+
+            self::waitForRacePeer($storagePath.'/refresh-arrived-', $participant, $participant === 'mcp' ? 'companion' : 'mcp');
+        });
+    }
+
+    /**
+     * Stop both consent requests after reading the pending client and before
+     * approval takes its metadata row lock, then release them together.
+     */
+    private function synchroniseConsentValidation(string $storagePath): void
+    {
+        $hasArrived = false;
+
+        $this->app['events']->listen(QueryExecuted::class, static function (QueryExecuted $query) use ($storagePath, &$hasArrived): void {
+            $participant = request()->header('X-Consent-Race');
+
+            if ($hasArrived || ! in_array($participant, ['first', 'second'], true)
+                || ! request()->isMethod('POST') || ! request()->is('oauth/authorize')
+                || preg_match('/^select \* from ["`]oauth_clients["`] where /i', $query->sql) !== 1) {
+                return;
+            }
+
+            $hasArrived = true;
+            self::waitForRacePeer($storagePath.'/consent-arrived-', $participant, $participant === 'first' ? 'second' : 'first');
+        });
+    }
+
+    private static function waitForRacePeer(string $prefix, string $participant, string $peer): void
+    {
+        touch($prefix.$participant);
+        $peerMarker = $prefix.$peer;
+        $deadline = microtime(true) + 5;
+
+        while (! is_file($peerMarker)) {
+            if (microtime(true) >= $deadline) {
+                throw new RuntimeException('Both HTTP workers must reach the database race barrier.');
+            }
+
+            usleep(5_000);
+            clearstatcache(true, $peerMarker);
+        }
     }
 }
