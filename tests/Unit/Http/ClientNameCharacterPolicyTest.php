@@ -7,6 +7,7 @@ use Illuminate\Http\Request;
 use Qiick\McpOAuth\ClientMetadataUriGuard;
 use Qiick\McpOAuth\Http\Controllers\RegisterClientController;
 use Qiick\McpOAuth\Internal\BlockedHostCatalog;
+use Qiick\McpOAuth\McpOAuthServer;
 use Qiick\McpOAuth\RedirectUriGuard;
 
 /**
@@ -20,6 +21,7 @@ function clientNameIsDisallowed(): callable
         new RedirectUriGuard(new BlockedHostCatalog([])),
         new ClientMetadataUriGuard,
         $config,
+        app(McpOAuthServer::class),
     );
     $method = new ReflectionMethod($controller, 'clientNameContainsDisallowedCharacters');
     $method->setAccessible(true);
@@ -108,6 +110,7 @@ function registrationNamesAreDisallowed(array $registrationPayload): bool
         new RedirectUriGuard(new BlockedHostCatalog([])),
         new ClientMetadataUriGuard,
         $config,
+        app(McpOAuthServer::class),
     );
     $method = new ReflectionMethod($controller, 'clientNameContainsDisallowedCharacters');
 

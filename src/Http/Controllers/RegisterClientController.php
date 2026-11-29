@@ -20,9 +20,10 @@ use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Qiick\McpOAuth\RedirectUriGuard;
 
 /**
- * Dynamic client registration (RFC 7591 / design §8.1). Extends laravel/mcp's
+ * Dynamic client registration (RFC 7591). Extends laravel/mcp's
  * controller so every redirect_uri decision goes through {@see RedirectUriGuard}
- * (B3) before the parent validation and Passport create.
+ * before the parent validation and Passport create: the parent alone would
+ * accept schemes and hosts this package refuses.
  *
  * @internal
  */
@@ -31,8 +32,10 @@ final class RegisterClientController extends OAuthRegisterController
     /**
      * The RFC 7591 client fields laravel/mcp does not validate, checked in
      * __invoke and written by persistClientMetadata() in the same request.
-     * Reset on every call before the parent runs, so a controller instance
-     * the route caches never carries one request's fields into the next.
+     * laravel/mcp's persistClientMetadata() hook receives no request, so the
+     * fields travel on the instance. Reset on every call before the parent
+     * runs, so a controller instance the route caches never carries one
+     * request's fields into the next.
      *
      * @var array<string, mixed>
      */
@@ -42,42 +45,83 @@ final class RegisterClientController extends OAuthRegisterController
         private readonly RedirectUriGuard $redirectUriGuard,
         private readonly ClientMetadataUriGuard $clientMetadataUriGuard,
         private readonly ConfigRepository $config,
+        private readonly McpOAuthServer $server,
     ) {}
 
+    /**
+     * Refuses what laravel/mcp would accept but this package must not (size,
+     * reserved ids, unsafe URIs and names, extra RFC 7591 fields, the global
+     * cap), then registers through the parent in one transaction.
+     */
     public function __invoke(Request $request): JsonResponse
     {
+        $refusal = $this->refusalOfRegistration($request);
+
+        if ($refusal !== null) {
+            return $refusal;
+        }
+
+        return $this->registerInTransaction($request);
+    }
+
+    /**
+     * The first reason to refuse the registration, as its OAuth error response;
+     * null when the parent may run. Stores the extra RFC 7591 fields it accepts
+     * in {@see $additionalClientFields}.
+     */
+    private function refusalOfRegistration(Request $request): ?JsonResponse
+    {
         if ($this->bodyExceedsLimit($request)) {
-            return response()->json([
-                'error' => 'invalid_request',
-                'error_description' => 'The request body exceeds the registration size limit.',
-            ], 413);
+            return $this->oauthError('invalid_request', 'The request body exceeds the registration size limit.', 413);
         }
 
         $requestedIdentifier = $request->input('client_id');
 
-        if (is_string($requestedIdentifier) && app(McpOAuthServer::class)->companionClientFor($requestedIdentifier) !== null) {
-            return response()->json([
-                'error' => 'invalid_client_metadata',
-                'error_description' => 'The client identifier is reserved.',
-            ], 400);
+        if (is_string($requestedIdentifier) && $this->server->companionClientFor($requestedIdentifier) !== null) {
+            return $this->oauthError('invalid_client_metadata', 'The client identifier is reserved.');
         }
 
         $redirectUris = $request->input('redirect_uris');
 
         if ($redirectUris !== null && (! is_array($redirectUris) || ! array_is_list($redirectUris))) {
-            return response()->json([
-                'error' => 'invalid_redirect_uri',
-                'error_description' => 'redirect_uris must be a JSON array.',
-            ], 400);
+            return $this->oauthError('invalid_redirect_uri', 'redirect_uris must be a JSON array.');
         }
 
         if ($this->clientNameContainsDisallowedCharacters($request)) {
-            return response()->json([
-                'error' => 'invalid_client_metadata',
-                'error_description' => 'client_name must be valid UTF-8 with visible text and no control, separator or formatting characters.',
-            ], 400);
+            return $this->oauthError('invalid_client_metadata', 'client_name must be valid UTF-8 with visible text and no control, separator or formatting characters.');
         }
 
+        $refusal = $this->refusalOfMetadataUris($request) ?? $this->acceptAdditionalClientFields($request);
+
+        if ($refusal !== null) {
+            return $refusal;
+        }
+
+        foreach ($this->stringRedirectUris($redirectUris) as $redirectUri) {
+            if (! $this->isRedirectUriAllowedForRegistration($redirectUri)) {
+                return $this->oauthError('invalid_redirect_uri', 'One or more redirect_uris are not allowed.');
+            }
+        }
+
+        $globalCap = BoundedPositiveInt::require(
+            $this->config->get('mcp-oauth.registrations_global_cap'),
+            'registrations_global_cap',
+            BoundedPositiveInt::REGISTRATIONS_GLOBAL_CAP_MAX,
+        );
+
+        if ($this->nonRevokedClientCount() >= $globalCap) {
+            return $this->oauthError('temporarily_unavailable', 'The global OAuth client registration cap has been reached.', 503);
+        }
+
+        return null;
+    }
+
+    /**
+     * The consent page may show these URIs, so each one must be https and
+     * pass the metadata URI guard.
+     */
+    private function refusalOfMetadataUris(Request $request): ?JsonResponse
+    {
         foreach (['logo_uri', 'client_uri', 'tos_uri', 'policy_uri'] as $metadataUriField) {
             $metadataUri = $request->input($metadataUriField);
 
@@ -85,18 +129,23 @@ final class RegisterClientController extends OAuthRegisterController
                 continue;
             }
 
-            // https only: a consent page may show these.
             if (! is_string($metadataUri)
                 || ! str_starts_with(strtolower($metadataUri), 'https://')
                 || ! $this->clientMetadataUriGuard->isAcceptable($metadataUri)) {
-                return response()->json([
-                    'error' => 'invalid_client_metadata',
-                    'error_description' => $metadataUriField.' is not an allowed URI.',
-                ], 400);
+                return $this->oauthError('invalid_client_metadata', $metadataUriField.' is not an allowed URI.');
             }
         }
 
-        // The URI loop above already refused a non-string URI, and `in`
+        return null;
+    }
+
+    /**
+     * Validates the RFC 7591 fields laravel/mcp ignores and keeps the ones
+     * sent with a value. Returns the refusal when one is invalid.
+     */
+    private function acceptAdditionalClientFields(Request $request): ?JsonResponse
+    {
+        // refusalOfMetadataUris() already refused a non-string URI, and `in`
         // refuses an array, so no `string` rule is needed on those fields.
         $additionalFieldsValidator = Validator::make($request->all(), [
             'application_type' => ['nullable', 'in:web,native'],
@@ -109,10 +158,7 @@ final class RegisterClientController extends OAuthRegisterController
         ]);
 
         if ($additionalFieldsValidator->fails()) {
-            return response()->json([
-                'error' => 'invalid_client_metadata',
-                'error_description' => $additionalFieldsValidator->errors()->first(),
-            ], 400);
+            return $this->oauthError('invalid_client_metadata', $additionalFieldsValidator->errors()->first());
         }
 
         $validatedFields = $additionalFieldsValidator->validated();
@@ -125,31 +171,16 @@ final class RegisterClientController extends OAuthRegisterController
             }
         }
 
-        foreach ($this->stringRedirectUris($redirectUris) as $redirectUri) {
-            if (! $this->isRedirectUriAllowedForRegistration($redirectUri)) {
-                return response()->json([
-                    'error' => 'invalid_redirect_uri',
-                    'error_description' => 'One or more redirect_uris are not allowed.',
-                ], 400);
-            }
-        }
+        return null;
+    }
 
-        $globalCap = BoundedPositiveInt::require(
-            $this->config->get('mcp-oauth.registrations_global_cap'),
-            'registrations_global_cap',
-            BoundedPositiveInt::REGISTRATIONS_GLOBAL_CAP_MAX,
-        );
-
-        if ($this->nonRevokedClientCount() >= $globalCap) {
-            return response()->json([
-                'error' => 'temporarily_unavailable',
-                'error_description' => 'The global OAuth client registration cap has been reached.',
-            ], 503);
-        }
-
-        // laravel/mcp creates the client, then calls persistClientMetadata(), and
-        // answers 500 when anything throws: one transaction, so a failure never
-        // leaves a client without its metadata row (an unregistered client).
+    /**
+     * laravel/mcp creates the client, then calls persistClientMetadata(), and
+     * answers 500 when anything throws: one transaction, so a failure never
+     * leaves a client without its metadata row (an unregistered client).
+     */
+    private function registerInTransaction(Request $request): JsonResponse
+    {
         $passportConnection = Passport::client()->getConnection();
         $passportConnection->beginTransaction();
         $isRegistered = false;
@@ -172,16 +203,24 @@ final class RegisterClientController extends OAuthRegisterController
         return $response;
     }
 
+    private function oauthError(string $error, string $description, int $status = 400): JsonResponse
+    {
+        return response()->json([
+            'error' => $error,
+            'error_description' => $description,
+        ], $status);
+    }
+
     /**
      * Records the client in `oauth_client_metadata`: that row is what makes a
      * Passport client an MCP client (BindAccessTokenAction binds only those
-     * tokens). `token_endpoint_auth_method` is written explicitly (standards
-     * review Resolved #2): laravel/mcp registers public clients only. The
+     * tokens). `token_endpoint_auth_method` is written explicitly: laravel/mcp
+     * registers public clients only. The
      * client fields (laravel/mcp's `logo_uri` and `client_uri`, and the ones
      * __invoke validated) are kept here, never on Passport's table, and
      * returned in the registration response with `client_id_issued_at`, as
      * RFC 7591 §3.2.1 requires. `application_type` is always stored: when
-     * the client sends none it is inferred from the redirect URIs (S7).
+     * the client sends none it is inferred from the redirect URIs.
      *
      * @param  Client  $client  laravel/mcp passes the Passport client it just created
      * @param  array<string, mixed>  $validated
@@ -206,7 +245,7 @@ final class RegisterClientController extends OAuthRegisterController
             'client_id' => $client->getKey(),
             'registration_source' => 'dcr',
             'token_endpoint_auth_method' => 'none',
-            'spec_revision' => app(McpOAuthServer::class)->specRevision(),
+            'spec_revision' => $this->server->specRevision(),
             'client_id_issued_at' => $issuedAt,
             ...$registeredFields,
         ]);
