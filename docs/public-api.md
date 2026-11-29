@@ -22,7 +22,6 @@ commands are public by name and signature (below), not as PHP classes.
 - `McpOAuthReadiness` (class)
 - `McpOAuthRoutes` (class)
 - `McpOAuthServer` (class)
-- `McpOAuthServiceProvider` (class)
 - `McpOAuthSettingsRoutes` (class)
 - `RedirectUriGuard` (class)
 
@@ -62,11 +61,11 @@ commands are public by name and signature (below), not as PHP classes.
 - `GrantRecordData` (class)
 - `GrantReplacementData` (class)
 - `ProtectedResourceDefinitionData` (class)
-- `RevocationReasonEnum` (enum)
 
 ### `Qiick\McpOAuth\Enums`
 
 - `ClientMetadataFetchStatusEnum` (enum)
+- `RevocationReasonEnum` (enum)
 
 ### `Qiick\McpOAuth\Erasure`
 
@@ -102,6 +101,10 @@ commands are public by name and signature (below), not as PHP classes.
 
 - `McpBearerAuthenticationMiddleware` (class)
 - `McpChallengeMiddleware` (class)
+
+### `Qiick\McpOAuth\Laravel`
+
+- `McpOAuthServiceProvider` (class)
 
 ### `Qiick\McpOAuth\Testing`
 

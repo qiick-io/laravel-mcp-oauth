@@ -12,7 +12,45 @@ Products pin an exact beta (`qiick/laravel-mcp-oauth:1.0.0-beta.2`) until `1.0.0
 
 ## Unreleased
 
-Nothing yet.
+### Role suffixes and clearer names
+
+Every public type now ends with its role suffix, the "door" jargon is gone, and
+the provider and commands sit where the other qiick packages keep them.
+Nothing else changed: routes, payloads, events, config keys, enum values and
+Artisan names are the same. There are no aliases: update imports, bindings,
+type hints and the provider name in any manual registration with the table
+below (a search and replace on the short name is enough), then clear the
+config, route and event caches.
+
+| Previous class | Current class |
+| --- | --- |
+| `Contracts\AdminSwitch` | `Contracts\AdminSwitchContract` |
+| `Contracts\ApiKeyDoor` | `Contracts\ApiKeyAuthenticatorContract` |
+| `Contracts\AuditLogger` | `Contracts\AuditLoggerContract` |
+| `Contracts\ConsentProvider` | `Contracts\ConsentProviderContract` |
+| `Contracts\ConsentView` | `Contracts\ConsentViewContract` |
+| `Contracts\GrantAuthorizer` | `Contracts\GrantAuthorizerContract` |
+| `Contracts\GrantStore` | `Contracts\GrantStoreContract` |
+| `Contracts\McpCredentialBinder` | `Contracts\McpCredentialBinderContract` |
+| `Contracts\OAuthUserResolver` | `Contracts\OAuthUserResolverContract` |
+| `Data\AuthorizationDecision` | `Data\AuthorizationDecisionData` |
+| `Data\ClientInfo` | `Data\ClientInfoData` |
+| `Data\ConsentDecision` | `Data\ConsentDecisionData` |
+| `Data\ConsentOption` | `Data\ConsentOptionData` |
+| `Data\ConsentOptions` | `Data\ConsentOptionsData` |
+| `Data\ConsentPage` | `Data\ConsentPageData` |
+| `Data\GrantRecord` | `Data\GrantRecordData` |
+| `Data\RevocationReason` | `Enums\RevocationReasonEnum` |
+| `Http\Middleware\McpBearerDoorMiddleware` | `Http\Middleware\McpBearerAuthenticationMiddleware` |
+| `Testing\FakeApiKeyDoor` | `Testing\FakeApiKeyAuthenticator` |
+| `McpOAuthServiceProvider` | `Laravel\McpOAuthServiceProvider` |
+| `Console\McpOAuthCheckCommand` | `Console\Commands\CheckMcpOAuthCommand` |
+| `Console\Prune*Command`, `Console\PurgeRevokedRecordsCommand` | `Console\Commands\…` (same class names) |
+| `Traits\UsesPassportConnectionTrait` | `Models\Concerns\UsesPassportConnectionTrait` |
+
+All names are under `Qiick\McpOAuth\`. Package discovery picks up the moved
+provider; an app that lists it in `bootstrap/providers.php` updates that line.
+Drain queued jobs that serialise a renamed DTO or the enum before deploying.
 
 ## 1.0.0-beta.2
 
