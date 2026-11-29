@@ -16,12 +16,11 @@ use Qiick\McpOAuth\McpOAuthServer;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
- * Turns a decided authorization request into the redirect back to the client
- * (design §8.3 steps 4–5):
+ * Turns a decided authorization request into the redirect back to the client:
  *
  * - approved: league issues the code; denied: league's `access_denied`;
- * - every redirect to the client carries `iss` = the issuer (RFC 9207 §2,
- *   standards review M1), error redirects included;
+ * - every redirect to the client carries `iss` = the issuer (RFC 9207 §2),
+ *   error redirects included;
  * - an Inertia visit gets a 409 `X-Inertia-Location` so the browser leaves
  *   for the client's origin with a full page load (S51), without the package
  *   depending on Inertia.

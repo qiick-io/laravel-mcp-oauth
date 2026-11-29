@@ -9,7 +9,7 @@ use Qiick\McpOAuth\Http\Controllers\ClientAdminController;
 use Qiick\McpOAuth\Http\Controllers\PruneUnusedClientsController;
 
 /**
- * The admin routes for MCP clients and blocked hosts (design §5.2). The
+ * The admin routes for MCP clients and blocked hosts. The
  * product calls this inside its own admin group (`web`, `auth`, …) and names
  * the permission middleware every route also needs. They stay up while OAuth
  * is off, so an admin can still clean up.

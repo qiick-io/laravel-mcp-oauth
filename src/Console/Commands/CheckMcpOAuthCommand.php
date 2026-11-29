@@ -12,9 +12,9 @@ use Qiick\McpOAuth\McpOAuthServer;
 use Qiick\McpOAuth\Services\ClientMetadataRegistryService;
 
 /**
- * `mcp-oauth:check` (design §5.4): reports whether OAuth is on, the issuer
+ * `mcp-oauth:check`: reports whether OAuth is on, the issuer
  * and resource it advertises, where the Passport keys come from and whether
- * they are usable, any foreign `passport.*` route (design §3.3), and whether
+ * they are usable, any foreign `passport.*` route, and whether
  * the package alone serves its routes at the origin, the same check the
  * admin switch makes. It exits 1 beside a foreign Passport or laravel/mcp
  * OAuth route, when OAuth is on but not ready or not served, or when the

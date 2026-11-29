@@ -16,8 +16,8 @@ use Qiick\McpOAuth\RedirectUriGuard;
 
 /**
  * Writes one append-only `oauth_consent_records` row per consent decision,
- * approved or denied (standards review S4, decision 5: a denial leaves
- * evidence too). An approval keeps `retention_until` null while its grant is
+ * approved or denied (S4): a denial leaves evidence too, so a refused
+ * phishing attempt can be traced. An approval keeps `retention_until` null while its grant is
  * active; a denial is kept `revoked_retention_days` (90) from now.
  * The IP address and user agent are personal data, purged with the row.
  *

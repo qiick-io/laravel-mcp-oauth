@@ -10,7 +10,7 @@ use Qiick\McpOAuth\McpOAuthServer;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
- * The RFC 6750 challenge of `/mcp` (design §5.3). It replaces laravel/mcp's
+ * The RFC 6750 challenge of `/mcp`. It replaces laravel/mcp's
  * AddWwwAuthenticateHeader (`->withoutMiddleware(AddWwwAuthenticateHeader::class)`),
  * which overwrites the error code and builds its pointer from the request host.
  *

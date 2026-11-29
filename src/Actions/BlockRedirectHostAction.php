@@ -18,7 +18,7 @@ use Qiick\McpOAuth\Models\OAuthBlockedRedirectHost;
 use Qiick\McpOAuth\RedirectUriGuard;
 
 /**
- * An admin blocks a redirect host (design §8.2, S39). The host is normalised
+ * An admin blocks a redirect host (S39). The host is normalised
  * to ASCII (UTS #46; Unicode input accepted) and stored once; blocking it
  * again keeps the first row, its match mode and reason included: unblock,
  * then block again, to change them. Then, outside any transaction, so a large client
@@ -50,7 +50,7 @@ final class BlockRedirectHostAction
     {
         $normalizedHost = $this->redirectUriGuard->normalizeHost($host);
 
-        // One short transaction for the row and its audit entry (design §8.2).
+        // One short transaction for the row and its audit entry.
         /** @var OAuthBlockedRedirectHost $blockedHost Laravel 12 types transaction() as mixed */
         $blockedHost = OAuthBlockedRedirectHost::query()->getConnection()->transaction(function () use ($normalizedHost, $host, $actor, $isSubdomainMatched, $reason): OAuthBlockedRedirectHost {
             $blockedHost = OAuthBlockedRedirectHost::query()->firstOrCreate(['host' => $normalizedHost], [

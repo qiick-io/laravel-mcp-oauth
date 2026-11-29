@@ -14,7 +14,7 @@ use Qiick\McpOAuth\Internal\PassportUserIdentifier;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
 
 /**
- * An admin blocks a client (design §8.2): in one transaction the client is
+ * An admin blocks a client: in one transaction the client is
  * revoked, its metadata row marked (`revocation_reason = admin`, which
  * starts the retention clock), every grant it holds revoked through the
  * product's GrantStoreContract, and every access token, refresh token and auth code

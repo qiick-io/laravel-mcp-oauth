@@ -16,7 +16,7 @@ use Qiick\McpOAuth\Models\OAuthClientMetadata;
 
 /**
  * Binds a freshly issued access token to the grant it acts under and to its
- * audience (design §8.4). Runs synchronously on Passport's
+ * audience. Runs synchronously on Passport's
  * AccessTokenCreated, for the code exchange and every refresh alike, so the
  * token is bound before the response reaches the client.
  *

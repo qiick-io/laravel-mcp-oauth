@@ -80,7 +80,7 @@ use Symfony\Component\HttpFoundation\Response;
  * `extra.laravel.providers` in composer.json.
  *
  * Always calls `Passport::ignoreRoutes()` and turns the device grant off in
- * `register()` (design Resolved #3 / #4). Token TTLs, the wire scope
+ * `register()` (#4). Token TTLs, the wire scope
  * (`tokensCan` / `defaultScopes`), stripping ClientCredentialsGrant,
  * `McpBearerTokenResponse`, rate limiters for DCR / authorize / token /
  * revoke (per-IP via ClientThrottleKey and per-client when known; 429 with
@@ -423,7 +423,7 @@ final class McpOAuthServiceProvider extends ServiceProvider
     }
 
     /**
-     * Design §8.4: every token Passport mints is bound before the response
+     * Every token Passport mints is bound to its grant before the response
      * leaves. Synchronous on purpose; never queue this listener.
      */
     private function bindAccessTokensOnCreation(): void
@@ -439,7 +439,7 @@ final class McpOAuthServiceProvider extends ServiceProvider
     }
 
     /**
-     * S81 / design §5.6: with `mcp-oauth.enabled` on, the OAuth endpoints
+     * S81: with `mcp-oauth.enabled` on, the OAuth endpoints
      * cannot work without these adapters, so boot fails with a clear message
      * instead of a 500 on the first request. Off, a product may install the
      * package before writing its adapters.
@@ -480,8 +480,8 @@ final class McpOAuthServiceProvider extends ServiceProvider
     /**
      * Applies access, refresh and auth-code TTLs from mcp-oauth config onto
      * Passport (global per app; products that already own Passport as an IdP
-     * are out of scope for 1.x — design §3.3 Signaculum row). Invalid values
-     * fail closed at boot (design §6); they are never floored or replaced.
+     * are out of scope for 1.x). Invalid values
+     * fail closed at boot; they are never floored or replaced.
      */
     private function configurePassportTokenLifetimes(): void
     {
@@ -613,7 +613,7 @@ final class McpOAuthServiceProvider extends ServiceProvider
      * laravel/mcp builds its own discovery documents (`Mcp::oauthRoutes()`)
      * from `mcp.authorization_server`, else from url('/'), the request Host.
      * The package never mounts them, but a product that also calls it gets
-     * the issuer (APP_URL), never a Host-derived one (design §5.2, S13). A
+     * the issuer (APP_URL), never a Host-derived one (S13). A
      * value the product set is kept.
      */
     private function pinAuthorizationServer(): void
@@ -626,7 +626,7 @@ final class McpOAuthServiceProvider extends ServiceProvider
     }
 
     /**
-     * Registers the wire scope descriptions and default scope (design §5.6).
+     * Registers the wire scope descriptions and default scope.
      */
     private function configurePassportScopes(): void
     {
@@ -638,7 +638,7 @@ final class McpOAuthServiceProvider extends ServiceProvider
     }
 
     /**
-     * Named limiters for DCR, authorize, token and revoke (design §5.6).
+     * Named limiters for DCR, authorize, token and revoke.
      * Routes attach `throttle:mcp-oauth-*` when those endpoints land.
      * Per-IP keys use ClientThrottleKey (S29 / S30); per-client keys use
      * `client_id` or HTTP Basic username when present. Exceeded limits

@@ -21,7 +21,7 @@ use Qiick\McpOAuth\Internal\ConsumedAuthCodeGrant;
 use Qiick\McpOAuth\Services\InstallationGrantLifetimeService;
 
 /**
- * Passport refresh-token bridge with atomic reuse detection (design §8.4).
+ * Passport refresh-token bridge with atomic reuse detection.
  *
  * A successful rotation updates `revoked = false → true` (one row) under
  * `SELECT … FOR UPDATE`. Zero rows means reuse or a race loser: the family

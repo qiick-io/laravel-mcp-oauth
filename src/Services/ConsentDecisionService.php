@@ -18,7 +18,7 @@ use Qiick\McpOAuth\Data\PendingAuthorizationRequestData;
 /**
  * Turns the posted consent form into a {@see ConsentDecisionData}, judged against
  * the {@see ConsentOptionsData} the product offered for this user and client,
- * never against what the form claims (design §8.3 step 4, S46–S48):
+ * never against what the form claims (S46–S48):
  *
  * - `scopes[]`: at least one, each offered and grantable;
  * - `role`: required and grantable when roles are offered, refused otherwise;

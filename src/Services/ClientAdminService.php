@@ -15,7 +15,7 @@ use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Qiick\McpOAuth\RedirectUriGuard;
 
 /**
- * What the admin clients page reads (design §5.2): the clients this package
+ * What the admin clients page reads: the clients this package
  * registered, newest first and paginated, and the blocked hosts. Public ids
  * and display hosts only; never a secret.
  *

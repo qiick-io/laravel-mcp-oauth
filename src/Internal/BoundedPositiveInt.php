@@ -7,7 +7,7 @@ namespace Qiick\McpOAuth\Internal;
 use Qiick\McpOAuth\Exceptions\InvalidMcpOAuthConfigException;
 
 /**
- * Fail-closed positive integers for every mcp-oauth integer key (design §6).
+ * Fail-closed positive integers for every mcp-oauth integer key.
  *
  * Documented maxima keep a typo’d env from issuing near-permanent tokens
  * or over-long auth codes. Invalid values throw; they are never floored

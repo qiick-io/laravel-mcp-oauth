@@ -56,7 +56,7 @@ interface GrantStoreContract
     public function revokeAllForClient(string $clientId, ?string $actorIdentifier): void;
 
     /**
-     * Retention (standards review M5): delete the grants revoked before the
+     * Retention: delete the grants revoked before the
      * cutoff (90 days ago by default) and return how many went. The product
      * may keep rows it holds for its own reasons, such as a legal hold; the
      * package never decides that.

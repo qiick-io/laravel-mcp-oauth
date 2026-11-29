@@ -100,7 +100,7 @@ final class McpOAuthServer
             return false;
         }
 
-        // Design §4.2 / S11: a throwing admin switch counts as OFF, never 500.
+        // S11: a throwing admin switch counts as OFF, never 500.
         try {
             if (! $this->adminSwitch->enabled()) {
                 return false;
@@ -282,7 +282,7 @@ final class McpOAuthServer
     }
 
     /**
-     * The MCP authorization spec revision this server implements (M8), a
+     * The MCP authorization spec revision this server implements, a
      * `YYYY-MM-DD` date. Fails closed on anything else rather than stamp a
      * client row with a revision nobody can compare.
      *
@@ -302,7 +302,7 @@ final class McpOAuthServer
     /**
      * RFC 7009 endpoint, or null when `revocation_enabled` reads as false:
      * then McpOAuthRoutes registers no `oauth/revoke` and the metadata does
-     * not advertise it (M2). A boolean, read like PHP's FILTER_VALIDATE_BOOLEAN:
+     * not advertise it. A boolean, read like PHP's FILTER_VALIDATE_BOOLEAN:
      * `true`, `1`, `on` and `yes` are on. The provider validates the switch at
      * boot. A config file without the key keeps revocation on.
      */
@@ -325,7 +325,7 @@ final class McpOAuthServer
     /**
      * RFC 8414 authorization server metadata, served at the root and nested
      * well-known paths. Every URL comes from the issuer (APP_URL), never the
-     * request Host, and only what is switched on is advertised (M2).
+     * request Host, and only what is switched on is advertised.
      *
      * @return array<string, mixed>
      */

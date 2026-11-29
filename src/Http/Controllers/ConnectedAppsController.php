@@ -13,7 +13,7 @@ use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 /**
- * Connected apps for the signed-in user (design §5.2), mounted by
+ * Connected apps for the signed-in user, mounted by
  * McpOAuthSettingsRoutes inside the product's auth middleware. A user only
  * ever sees and revokes their own active grants; anything else is a 404.
  * The product owns the page: the list answers JSON, and a revoke answers 204

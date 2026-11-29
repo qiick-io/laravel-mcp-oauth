@@ -17,7 +17,7 @@ use Qiick\McpOAuth\Models\OAuthClientMetadata;
 
 /**
  * Deletes dynamically registered DCR and CIMD clients older than `unused_client_retention_hours`
- * (24) ago that no user ever authorised, in chunks (design §5.4, S31). A
+ * (24) ago that no user ever authorised, in chunks (S31). A
  * client counts as authorised when its metadata row has
  * `first_authorized_at`, which the retention purge never clears, or when the
  * product still lists a grant for it (GrantStoreContract::everAuthorized(), a revoked

@@ -23,8 +23,8 @@ use Symfony\Component\HttpKernel\Exception\ServiceUnavailableHttpException;
 
 /**
  * The authorization request the consent page was rendered for, as Passport
- * left it in the session (`authToken`, `authRequest`), design §8.3 step 4
- * and S45.
+ * left it in the session (`authToken`, `authRequest`)
+ * (S45).
  *
  * The consent page also stores what it showed under
  * {@see self::RENDERED_CONSENT_SESSION_KEY}, tied to the same `authToken`.

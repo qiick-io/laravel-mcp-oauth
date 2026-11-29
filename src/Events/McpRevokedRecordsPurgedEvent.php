@@ -6,7 +6,7 @@ namespace Qiick\McpOAuth\Events;
 
 /**
  * Dispatched after `mcp-oauth:purge-revoked` deleted what was past the
- * 90-day retention (standards review M5). Counts and the cutoff only.
+ * 90-day retention. Counts and the cutoff only.
  *
  * @api
  */

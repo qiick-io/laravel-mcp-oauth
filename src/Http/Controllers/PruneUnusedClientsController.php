@@ -10,7 +10,7 @@ use Qiick\McpOAuth\Actions\PruneUnusedClientsAction;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
- * `POST mcp-oauth-clients/prune-unused` (design §5.2): an admin runs the
+ * `POST mcp-oauth-clients/prune-unused`: an admin runs the
  * unused-client prune now instead of waiting for the hourly schedule. Same
  * rules as `mcp-oauth:prune-unused-clients`. Answers the count to a JSON
  * call and redirects back for a form or Inertia post.

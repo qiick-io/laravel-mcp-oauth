@@ -13,7 +13,7 @@ use Symfony\Component\HttpFoundation\Response;
 
 /**
  * Default {@see ConsentViewContract}: the Inertia page `oauth/authorize`, the app-ui
- * registry consent component (design Resolved #9). Bound only when
+ * registry consent component. Bound only when
  * inertiajs/inertia-laravel is installed. The props mirror {@see ConsentPageData}
  * one to one; docs/consent-page.md documents them and the form the page posts.
  *

@@ -28,7 +28,7 @@ use Symfony\Component\HttpFoundation\Response;
  * with league, sends a guest to login (the full URL survives as intended)
  * and renders the consent page through ConsentPageService.
  *
- * Two changes (design §5.2 item 7, S43, M1):
+ * Two changes (S43):
  * - consent is asked every time: a grant narrows scopes, role and resources,
  *   and only the consent screen can ask for that again, so neither earlier
  *   tokens nor a client model's `skipsAuthorization()` approve on their own;

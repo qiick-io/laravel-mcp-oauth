@@ -22,7 +22,7 @@ use Symfony\Component\HttpFoundation\Response;
 
 /**
  * Builds the consent page from Passport's authorization view parameters and
- * hands it to the product's {@see ConsentViewContract} (design §8.3 step 3, S44).
+ * hands it to the product's {@see ConsentViewContract} (S44).
  *
  * The client name is the client's own claim, so the page always carries the
  * host the grant returns to: the request's `redirect_uri` (already checked by
@@ -157,7 +157,7 @@ final class ConsentPageService
     }
 
     /**
-     * The page's Advanced section (closed by default, standards review §4):
+     * The page's Advanced section (closed by default):
      * the resource and the callback this approval returns to, then what the
      * client registered, each row only when it has a value.
      *

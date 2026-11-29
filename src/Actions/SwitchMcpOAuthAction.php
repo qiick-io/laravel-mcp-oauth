@@ -18,7 +18,7 @@ use Qiick\McpOAuth\McpOAuthRoutes;
 use Qiick\McpOAuth\McpOAuthServer;
 
 /**
- * An admin flips the product's OAuth switch (design §4.3). The product owns
+ * An admin flips the product's OAuth switch. The product owns
  * the store behind {@see AdminSwitchContract} and writes it through `$persist`; the
  * package owns the rules around it:
  *

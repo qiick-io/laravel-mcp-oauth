@@ -21,7 +21,7 @@ use Symfony\Component\HttpFoundation\Response;
 
 /**
  * What `GET oauth/authorize` requires before Passport and league see the
- * request (design §8.3 step 1, S16, S17, S20, S37):
+ * request (S16, S17, S20, S37):
  *
  * - `response_type=code`, a `code_challenge` and `code_challenge_method=S256`
  *   (OAuth 2.1; `plain` and missing PKCE are refused even for confidential

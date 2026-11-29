@@ -21,7 +21,7 @@ use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
 /**
- * The `/mcp` Bearer authentication (design §5.3): one selection algorithm for the
+ * The `/mcp` Bearer authentication: one selection algorithm for the
  * product's API keys and the package's OAuth tokens, placed where a product
  * authenticates `/mcp`, before its own throttle:
  *
@@ -98,7 +98,7 @@ final class McpBearerAuthenticationMiddleware
             return $next($request);
         }
 
-        // Not a failure for the brake, unlike design §5.3 step 4 says: the
+        // Not a failure for the failed-attempt limit: the
         // credential was never judged, and counting it would let anyone drain
         // the brake with junk tokens while the keys are missing and then lock
         // the address's API-key users out.

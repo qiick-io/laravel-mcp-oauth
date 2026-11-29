@@ -27,8 +27,7 @@ use Qiick\McpOAuth\Models\OAuthConsentRecord;
 use Throwable;
 
 /**
- * A client revokes one of its tokens (RFC 7009 §2.1; standards review
- * Resolved #5, with the 2026-11-23 decision on access tokens):
+ * A client revokes one of its tokens (RFC 7009 §2.1):
  *
  * - **refresh token:** every access token of its family (same client, user
  *   and grant binding) is revoked, the family's refresh tokens are removed,

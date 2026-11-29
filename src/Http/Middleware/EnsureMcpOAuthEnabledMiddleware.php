@@ -12,7 +12,7 @@ use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 /**
- * Per-request gate for package OAuth routes (design Resolved #3 / S1–S3 / S7).
+ * Per-request gate for package OAuth routes (S1–S3, S7).
  * Off → the same 404 the router would emit for an unknown path (status, body
  * and Allow). On without usable Passport keys → 503 temporarily_unavailable
  * (an HTML page for a browser on the consent flow) and
@@ -46,7 +46,7 @@ final class EnsureMcpOAuthEnabledMiddleware
                 reason: 'unreadable',
             ));
 
-            // A browser on the consent flow gets a page, not JSON (design §4.2).
+            // A browser on the consent flow gets a page, not JSON.
             if ($request->routeIs('passport.authorizations.*') && ! $request->expectsJson()) {
                 // This group runs before the route's framing middleware, so the page sets its own.
                 return response(

@@ -6,7 +6,7 @@ declare(strict_types=1);
  * qiick/laravel-mcp-oauth configuration.
  *
  * Defaults match the binding design (projects/qiick/packages/laravel-mcp-oauth-design.md).
- * Every integer key is validated at boot (design §6); an invalid value fails
+ * Every integer key is validated at boot; an invalid value fails
  * closed with a message instead of being cast or replaced.
  */
 
@@ -52,7 +52,7 @@ return [
     ],
 
     /*
-     * Named rate limiters (design §5.6): throttle:mcp-oauth-{register,authorize,
+     * Named rate limiters: throttle:mcp-oauth-{register,authorize,
      * token,revoke}. Per-IP via ClientThrottleKey; per-client when client_id
      * (or HTTP Basic user) is present. DCR is IP-only (no client yet). Raw
      * env strings; boot validates 1..10000. 429 responses include Retry-After.
@@ -104,7 +104,7 @@ return [
     'host_block_chunk_size' => 100,
 
     /*
-     * MCP authorization spec revision pinned for new registrations (M8).
+     * MCP authorization spec revision pinned for new registrations.
      */
     'spec_revision' => env('MCP_OAUTH_SPEC_REVISION', '2026-07-28'),
 
