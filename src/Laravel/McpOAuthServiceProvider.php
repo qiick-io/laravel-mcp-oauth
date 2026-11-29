@@ -283,6 +283,7 @@ final class McpOAuthServiceProvider extends ServiceProvider
         $this->configureRateLimiters();
         $this->validateRemainingIntegerConfig();
         InstallationGrantLifetimeService::maximumAgeDays($this->app->make(ConfigRepository::class));
+
         if ($this->app->make(ConfigRepository::class)->get('mcp-oauth.cimd.enabled')) {
             $this->app->bindIf(ClientMetadataDocumentFetcherContract::class, OutboundClientMetadataDocumentFetcher::class);
         }

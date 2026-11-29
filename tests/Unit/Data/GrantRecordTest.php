@@ -23,6 +23,7 @@ it('carries public UUID strings and never a bigint id property', function (): vo
         ->and($grant->display)->toBe(['role' => 'editor']);
 
     $reflection = new ReflectionClass($grant);
+
     foreach ($reflection->getProperties() as $property) {
         expect($property->getName())->not->toBe('pk')
             ->and($property->getName())->not->toBe('primaryKey');

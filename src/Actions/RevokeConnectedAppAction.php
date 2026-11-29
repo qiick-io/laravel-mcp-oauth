@@ -134,6 +134,7 @@ final class RevokeConnectedAppAction
     private function revokeCredentialsAndRecord(GrantRecordData $grant, ?Authenticatable $user, RevocationReasonEnum $reason, CarbonInterface $revokeStartedAt, int $authCodeTtlMinutes): void
     {
         $this->revokeGrantTokens->execute($grant);
+
         if ($grant->installation === null) {
             // Legacy codes are inferred from the client, user and issue time.
             Passport::authCode()->newQuery()

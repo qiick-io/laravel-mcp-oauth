@@ -553,6 +553,7 @@ it('limits the code exchange in Passport to the approved audience and its grant'
     $codeId = str_repeat('c', 80);
     $selection = new TokenResourceSelectionData(COMPANION_RESOURCE, $scope->getIdentifier());
     request()->attributes->set(TokenResourceSelectionData::REQUEST_ATTRIBUTE, $selection);
+
     if ($state !== 'no exchange') {
         OAuthAuthCodeExchange::query()->create(['auth_code_id' => $codeId, 'grant_id' => $grantId]);
     }
