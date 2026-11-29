@@ -241,9 +241,11 @@ final class McpOAuthServer
     {
         $issuerPrefix = $this->issuer().'/';
         $identifier = $resource->identifier;
+        // The `resource` parameter clients send back must fit the columns that store it.
+        $maximumIdentifierLength = 512;
         $resourcePath = substr($identifier, strlen($issuerPrefix));
 
-        if (! str_starts_with($identifier, $issuerPrefix) || strlen($identifier) > 512
+        if (! str_starts_with($identifier, $issuerPrefix) || strlen($identifier) > $maximumIdentifierLength
             || preg_match('~\A[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*\z~', $resourcePath) !== 1
             || $this->acceptsResource($identifier) || isset($this->registeredResources[$identifier])) {
             throw new InvalidArgumentException('A protected resource needs a distinct canonical path under the issuer.');

@@ -192,12 +192,25 @@ final class FamilyRevokingRefreshTokenRepository extends RefreshTokenRepository
         }
 
         // The access token matches its own family query, so the list is never empty.
-        $familyAccessTokenIds = $familyQuery->pluck('id')->all();
+        $revokedTokenCount = $this->revokeFamilyTokens($familyQuery->pluck('id')->all());
+        $grantId = $this->grantIdFromBinding($bindingValue);
 
+        if ($grantId !== null) {
+            $this->revokeGrantForReuse($grantId, $clientId, (string) $userIdentifier, $revokedTokenCount);
+        }
+    }
+
+    /**
+     * Revokes the family's access tokens and their refresh tokens in one
+     * transaction, and returns how many were still live.
+     *
+     * @param  array<array-key, mixed>  $familyAccessTokenIds
+     */
+    private function revokeFamilyTokens(array $familyAccessTokenIds): int
+    {
         $revokedTokenCount = 0;
-        $passportConnection = Passport::token()->getConnection();
 
-        $passportConnection->transaction(function () use ($familyAccessTokenIds, &$revokedTokenCount): void {
+        Passport::token()->getConnection()->transaction(function () use ($familyAccessTokenIds, &$revokedTokenCount): void {
             $revokedTokenCount += Passport::token()->newQuery()
                 ->whereIn('id', $familyAccessTokenIds)
                 ->where('revoked', false)
@@ -209,37 +222,41 @@ final class FamilyRevokingRefreshTokenRepository extends RefreshTokenRepository
                 ->update(['revoked' => true]);
         });
 
-        $grantId = $this->grantIdFromBinding($bindingValue);
+        return $revokedTokenCount;
+    }
 
-        if ($grantId !== null) {
-            $grant = $this->grantStore->find($grantId);
+    /**
+     * A reused refresh token means its grant leaked: the grant is revoked as
+     * `reuse`, unless it already expired, and the event follows the commit.
+     */
+    private function revokeGrantForReuse(string $grantId, string $clientId, string $userIdentifier, int $revokedTokenCount): void
+    {
+        $grant = $this->grantStore->find($grantId);
 
-            if ($grant?->revocationReason === RevocationReasonEnum::Expired) {
-                return;
-            }
-
-            $this->grantStore->revoke($grantId, null, RevocationReasonEnum::Reuse);
-
-            $eventDispatcher = $this->events;
-            $eventUserIdentifier = (string) $userIdentifier;
-
-            $passportConnection->afterCommit(static function () use (
-                $eventDispatcher,
-                $clientId,
-                $eventUserIdentifier,
-                $grantId,
-                $revokedTokenCount,
-                $grant,
-            ): void {
-                $eventDispatcher->dispatch(new McpRefreshTokenReusedEvent(
-                    clientId: $clientId,
-                    userIdentifier: $eventUserIdentifier,
-                    grantId: $grantId,
-                    revokedTokenCount: $revokedTokenCount,
-                    installId: $grant?->installation?->installId,
-                ));
-            });
+        if ($grant?->revocationReason === RevocationReasonEnum::Expired) {
+            return;
         }
+
+        $this->grantStore->revoke($grantId, null, RevocationReasonEnum::Reuse);
+
+        $eventDispatcher = $this->events;
+
+        Passport::token()->getConnection()->afterCommit(static function () use (
+            $eventDispatcher,
+            $clientId,
+            $userIdentifier,
+            $grantId,
+            $revokedTokenCount,
+            $grant,
+        ): void {
+            $eventDispatcher->dispatch(new McpRefreshTokenReusedEvent(
+                clientId: $clientId,
+                userIdentifier: $userIdentifier,
+                grantId: $grantId,
+                revokedTokenCount: $revokedTokenCount,
+                installId: $grant?->installation?->installId,
+            ));
+        });
     }
 
     /**

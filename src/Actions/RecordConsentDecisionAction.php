@@ -44,6 +44,8 @@ final class RecordConsentDecisionAction
         $authorizationRequest = $pendingAuthorizationRequest->authorizationRequest;
         $isDenied = $decision === null;
         $userAgent = $request->userAgent();
+        // The width of oauth_consent_records.user_agent, cut on a UTF-8 boundary.
+        $userAgentMaxBytes = 512;
 
         return OAuthConsentRecord::query()->create([
             'client_id' => $authorizationRequest->getClient()->getIdentifier(),
@@ -65,7 +67,7 @@ final class RecordConsentDecisionAction
             'consent_version' => $pendingAuthorizationRequest->renderedConsentVersion,
             'locale' => $pendingAuthorizationRequest->renderedLocale,
             'ip_address' => $request->ip(),
-            'user_agent' => $userAgent === null ? null : mb_strcut($userAgent, 0, 512),
+            'user_agent' => $userAgent === null ? null : mb_strcut($userAgent, 0, $userAgentMaxBytes),
             'retention_until' => $isDenied
                 ? now()->addDays(BoundedPositiveInt::require(
                     $this->config->get('mcp-oauth.revoked_retention_days'),

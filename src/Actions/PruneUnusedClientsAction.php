@@ -46,11 +46,14 @@ final class PruneUnusedClientsAction
         $cutoff = CarbonImmutable::instance(Date::now())->subHours($retentionHours);
         $unusedClientIds = [];
 
+        // A page of rows at a time, so a large backlog never holds every client in memory.
+        $rowsPerChunk = 100;
+
         OAuthClientMetadata::query()
             ->whereIn('registration_source', ['dcr', 'cimd'])
             ->whereNull('revoked_at')
             ->whereNull('first_authorized_at')
-            ->chunkById(100, function ($metadataRows) use ($cutoff, &$unusedClientIds): void {
+            ->chunkById($rowsPerChunk, function ($metadataRows) use ($cutoff, &$unusedClientIds): void {
                 /** @var list<string> $clientIds client ids are UUID strings */
                 $clientIds = $metadataRows->pluck('client_id')->all();
                 /** @var list<string> $oldClientIds */

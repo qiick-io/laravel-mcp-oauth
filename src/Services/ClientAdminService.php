@@ -48,7 +48,8 @@ final class ClientAdminService
     public function clients(): LengthAwarePaginator
     {
         // shortcut: a fixed page size; add a validated ?per_page when a page needs one.
-        $clientPage = self::packageClients()->orderByDesc('created_at')->orderByDesc('id')->paginate(50);
+        $clientsPerPage = 50;
+        $clientPage = self::packageClients()->orderByDesc('created_at')->orderByDesc('id')->paginate($clientsPerPage);
         /** @var list<string> $clientIdsOnPage Passport client ids are UUID strings */
         $clientIdsOnPage = $clientPage->getCollection()->modelKeys();
         // The product's grants, or the approval mark that outlives their purge.

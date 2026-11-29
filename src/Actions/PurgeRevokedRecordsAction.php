@@ -82,9 +82,11 @@ final class PurgeRevokedRecordsAction
 
         $deletedCount = 0;
 
+        $rowsPerChunk = 100;
+
         // A page at a time (F9): deleting behind the key cursor is safe. The
         // count is of the clients deleted, not of those counted beforehand.
-        $expiredClients->select(['id', 'client_id'])->chunkById(100, function (Collection $metadataRows) use (&$deletedCount): void {
+        $expiredClients->select(['id', 'client_id'])->chunkById($rowsPerChunk, function (Collection $metadataRows) use (&$deletedCount): void {
             foreach ($metadataRows as $metadataRow) {
                 /** @var string $clientId client ids are UUID strings */
                 $clientId = $metadataRow->getAttribute('client_id');
@@ -107,10 +109,12 @@ final class PurgeRevokedRecordsAction
 
         $expiredCount = 0;
 
+        $rowsPerChunk = 100;
+
         // A page of keys at a time (F9), so a backlog never locks the table.
         // Each delete checks the deadline again: one extended since the page
         // was read keeps its evidence.
-        $expiredRecords->select('id')->chunkById(100, static function (Collection $expiredPage) use ($now, &$expiredCount): void {
+        $expiredRecords->select('id')->chunkById($rowsPerChunk, static function (Collection $expiredPage) use ($now, &$expiredCount): void {
             $expiredCount += OAuthConsentRecord::query()
                 ->whereKey($expiredPage->modelKeys())
                 ->where('retention_until', '<', $now)
