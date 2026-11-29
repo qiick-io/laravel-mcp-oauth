@@ -15,10 +15,10 @@ use Laravel\Passport\Client;
 use Laravel\Passport\Passport;
 use League\OAuth2\Server\RequestTypes\AuthorizationRequest;
 use League\Uri\UriString;
-use Qiick\McpOAuth\Contracts\ConsentProvider;
-use Qiick\McpOAuth\Data\ConsentDecision;
-use Qiick\McpOAuth\Data\ConsentOption;
-use Qiick\McpOAuth\Data\ConsentOptions;
+use Qiick\McpOAuth\Contracts\ConsentProviderContract;
+use Qiick\McpOAuth\Data\ConsentDecisionData;
+use Qiick\McpOAuth\Data\ConsentOptionData;
+use Qiick\McpOAuth\Data\ConsentOptionsData;
 use Qiick\McpOAuth\Events\McpConsentApprovedEvent;
 use Qiick\McpOAuth\Events\McpConsentDeniedEvent;
 use Qiick\McpOAuth\Exceptions\InvalidMcpOAuthConfigException;
@@ -436,7 +436,7 @@ it('approves: narrowed grant, consent record, event, then the code with state an
     $decision = $this->grantStore()->replacedDecisions[0];
     $grant = $this->grantStore()->activeFor((string) $client->getKey(), (string) $user->getKey());
 
-    expect($decision)->toEqual(new ConsentDecision(
+    expect($decision)->toEqual(new ConsentDecisionData(
         clientId: (string) $client->getKey(),
         userIdentifier: (string) $user->getKey(),
         redirectUri: AuthorizeFlowTestCase::REGISTERED_REDIRECT_URI,
@@ -585,13 +585,13 @@ it('refuses an approval without the pending request it was rendered for', functi
 
 it('accepts explicit nulls for an optional resources list and the only organisation', function (): void {
     $defaultOptions = AuthorizeFlowTestCase::defaultConsentOptions();
-    $this->enableOAuth(new ConsentOptions(
+    $this->enableOAuth(new ConsentOptionsData(
         scopes: $defaultOptions->scopes,
         roles: $defaultOptions->roles,
         resources: $defaultOptions->resources,
         resourcesRequired: true,
         canGrant: true,
-        organisations: [new ConsentOption('acme', 'Acme', grantable: true)],
+        organisations: [new ConsentOptionData('acme', 'Acme', grantable: true)],
     ));
     McpOAuthRoutes::register();
     $client = $this->createClient();
@@ -666,8 +666,8 @@ it('consumes the pending request so an approval cannot be replayed', function ()
 });
 
 it('refuses an approval when the user may not grant anything', function (): void {
-    $this->enableOAuth(new ConsentOptions(
-        scopes: [new ConsentOption('mcp:read', 'Read', grantable: true)],
+    $this->enableOAuth(new ConsentOptionsData(
+        scopes: [new ConsentOptionData('mcp:read', 'Read', grantable: true)],
         roles: [],
         resources: [],
         resourcesRequired: false,
@@ -722,8 +722,8 @@ it('judges the posted choices against the offered options, never the form', func
 ]);
 
 it('refuses a role when the product offers no role choice', function (): void {
-    $this->enableOAuth(new ConsentOptions(
-        scopes: [new ConsentOption('mcp:read', 'Read', grantable: true)],
+    $this->enableOAuth(new ConsentOptionsData(
+        scopes: [new ConsentOptionData('mcp:read', 'Read', grantable: true)],
         roles: [],
         resources: [],
         resourcesRequired: false,
@@ -749,16 +749,16 @@ it('refuses a role when the product offers no role choice', function (): void {
 
 it('asks for the organisation when the user belongs to more than one', function (array $posted, ?string $errorField, ?string $organisation): void {
     $defaultOptions = AuthorizeFlowTestCase::defaultConsentOptions();
-    $this->enableOAuth(new ConsentOptions(
+    $this->enableOAuth(new ConsentOptionsData(
         scopes: $defaultOptions->scopes,
         roles: $defaultOptions->roles,
         resources: $defaultOptions->resources,
         resourcesRequired: true,
         canGrant: true,
         organisations: [
-            new ConsentOption('0193b6a4-0000-7000-8000-00000000000a', 'Acme', grantable: true),
-            new ConsentOption('0193b6a4-0000-7000-8000-00000000000b', 'Globex', grantable: true),
-            new ConsentOption('0193b6a4-0000-7000-8000-00000000000c', 'Initech', grantable: false),
+            new ConsentOptionData('0193b6a4-0000-7000-8000-00000000000a', 'Acme', grantable: true),
+            new ConsentOptionData('0193b6a4-0000-7000-8000-00000000000b', 'Globex', grantable: true),
+            new ConsentOptionData('0193b6a4-0000-7000-8000-00000000000c', 'Initech', grantable: false),
         ],
     ));
     McpOAuthRoutes::register();
@@ -790,13 +790,13 @@ it('asks for the organisation when the user belongs to more than one', function 
 
 it('uses the only organisation without asking, and refuses one it was not offered', function (): void {
     $defaultOptions = AuthorizeFlowTestCase::defaultConsentOptions();
-    $this->enableOAuth(new ConsentOptions(
+    $this->enableOAuth(new ConsentOptionsData(
         scopes: $defaultOptions->scopes,
         roles: $defaultOptions->roles,
         resources: $defaultOptions->resources,
         resourcesRequired: true,
         canGrant: true,
-        organisations: [new ConsentOption('acme', 'Acme', grantable: true)],
+        organisations: [new ConsentOptionData('acme', 'Acme', grantable: true)],
     ));
     McpOAuthRoutes::register();
     $client = $this->createClient();
@@ -813,13 +813,13 @@ it('uses the only organisation without asking, and refuses one it was not offere
 
 it('refuses the only organisation when it is not grantable', function (): void {
     $defaultOptions = AuthorizeFlowTestCase::defaultConsentOptions();
-    $this->enableOAuth(new ConsentOptions(
+    $this->enableOAuth(new ConsentOptionsData(
         scopes: $defaultOptions->scopes,
         roles: $defaultOptions->roles,
         resources: $defaultOptions->resources,
         resourcesRequired: true,
         canGrant: true,
-        organisations: [new ConsentOption('acme', 'Acme', grantable: false)],
+        organisations: [new ConsentOptionData('acme', 'Acme', grantable: false)],
     ));
     McpOAuthRoutes::register();
     $client = $this->createClient();
@@ -832,9 +832,9 @@ it('refuses the only organisation when it is not grantable', function (): void {
 
 it('lets the product refuse the decision after the package checks', function (): void {
     $this->enableOAuth();
-    app()->instance(ConsentProvider::class, new FakeConsentProvider(
+    app()->instance(ConsentProviderContract::class, new FakeConsentProvider(
         AuthorizeFlowTestCase::defaultConsentOptions(),
-        static function (ConsentDecision $decision): void {
+        static function (ConsentDecisionData $decision): void {
             throw ValidationException::withMessages(['scopes' => 'The product refuses this combination.']);
         },
     ));

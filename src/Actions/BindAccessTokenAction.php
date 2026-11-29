@@ -6,8 +6,8 @@ namespace Qiick\McpOAuth\Actions;
 
 use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Laravel\Passport\Passport;
-use Qiick\McpOAuth\Contracts\GrantStore;
-use Qiick\McpOAuth\Data\GrantRecord;
+use Qiick\McpOAuth\Contracts\GrantStoreContract;
+use Qiick\McpOAuth\Data\GrantRecordData;
 use Qiick\McpOAuth\Data\TokenResourceSelectionData;
 use Qiick\McpOAuth\Internal\ConsumedAuthCodeGrant;
 use Qiick\McpOAuth\Internal\GrantBindingColumn;
@@ -16,15 +16,15 @@ use Qiick\McpOAuth\Models\OAuthClientMetadata;
 
 /**
  * Binds a freshly issued access token to the grant it acts under and to its
- * audience (design §8.4). Runs synchronously on Passport's
+ * audience. Runs synchronously on Passport's
  * AccessTokenCreated, for the code exchange and every refresh alike, so the
  * token is bound before the response reaches the client.
  *
  * Only tokens of MCP clients (those with an `oauth_client_metadata` row, which
  * DCR writes) are bound; the product's own Passport clients, personal access
  * or not, are left alone. The code exchange or installation refresh supplies
- * the exact grant, and legacy refresh can use {@see GrantStore::activeFor()}
- * for the token's client and user. The grant's {@see GrantStore::bindingKey()}
+ * the exact grant, and legacy refresh can use {@see GrantStoreContract::activeFor()}
+ * for the token's client and user. The grant's {@see GrantStoreContract::bindingKey()}
  * goes into the configured binding
  * column. The audience is the validated RFC 8707 resource selected at the
  * token endpoint, or the MCP identifier for the MCP-only flow.
@@ -33,7 +33,7 @@ use Qiick\McpOAuth\Models\OAuthClientMetadata;
  * exchange, S54, or by a concurrent replay of its code) is revoked at once:
  * it could never authorize a call, and FamilyRevokingRefreshTokenRepository
  * refuses its refresh token (S59). The grant sits behind the product's
- * GrantStore, so no lock can be held on it; the order (bind, then read the
+ * GrantStoreContract, so no lock can be held on it; the order (bind, then read the
  * grant again) is what closes the race with a replay, because the replay
  * revokes the grant before it selects the grant's tokens.
  *
@@ -42,7 +42,7 @@ use Qiick\McpOAuth\Models\OAuthClientMetadata;
 final class BindAccessTokenAction
 {
     public function __construct(
-        private readonly GrantStore $grantStore,
+        private readonly GrantStoreContract $grantStore,
         private readonly McpOAuthServer $mcpOAuthServer,
         private readonly ConfigRepository $config,
         private readonly ConsumedAuthCodeGrant $consumedAuthCodeGrant,
@@ -82,7 +82,7 @@ final class BindAccessTokenAction
      * A code exchange or refresh of a bound credential keeps its exact grant.
      * A legacy refresh without an explicit selection uses the active grant.
      */
-    private function grantFor(string $clientId, ?string $userIdentifier, ?string $selectedGrantId): ?GrantRecord
+    private function grantFor(string $clientId, ?string $userIdentifier, ?string $selectedGrantId): ?GrantRecordData
     {
         if ($this->consumedAuthCodeGrant->isRecorded()) {
             $consumedGrantId = $this->consumedAuthCodeGrant->take();

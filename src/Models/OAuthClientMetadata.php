@@ -7,7 +7,7 @@ namespace Qiick\McpOAuth\Models;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 use Laravel\Passport\Client;
-use Qiick\McpOAuth\Traits\UsesPassportConnectionTrait;
+use Qiick\McpOAuth\Models\Concerns\UsesPassportConnectionTrait;
 
 /**
  * Eloquent row for oauth_client_metadata (RFC 7591 side table). UUID v7 primary

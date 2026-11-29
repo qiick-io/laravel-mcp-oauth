@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Qiick\McpOAuth\Data;
+namespace Qiick\McpOAuth\Enums;
 
 /**
  * Why a grant was revoked. Carried on events and audit only as this string.
@@ -10,7 +10,7 @@ namespace Qiick\McpOAuth\Data;
  *
  * @api
  */
-enum RevocationReason: string
+enum RevocationReasonEnum: string
 {
     case User = 'user';
     case Admin = 'admin';

@@ -12,12 +12,12 @@ The page component itself belongs to the app-ui registry (decision
    Every refusal before this point is a JSON 400, never a redirect.
 2. A guest is sent to the `login` route; the full authorize URL is kept as the
    intended URL, so the user comes back here after password or passkey login.
-3. `ConsentPageService` asks the product's `ConsentProvider::options()` what
-   this user may grant this client, builds a `ConsentPage` and passes it to the
-   bound `ConsentView`.
+3. `ConsentPageService` asks the product's `ConsentProviderContract::options()` what
+   this user may grant this client, builds a `ConsentPageData` and passes it to the
+   bound `ConsentViewContract`.
 4. With `inertiajs/inertia-laravel` installed the default view is
    `InertiaConsentView`, which renders the Inertia page **`oauth/authorize`**.
-   A product without Inertia binds its own `ConsentView`.
+   A product without Inertia binds its own `ConsentViewContract`.
 
 The page is shown on every authorization: a grant narrows scopes, role and
 resources, and only the user can choose that again. It is served with
@@ -25,10 +25,10 @@ resources, and only the user can choose that again. It is served with
 
 ## Props
 
-The props mirror `Qiick\McpOAuth\Data\ConsentPage` one to one. As TypeScript:
+The props mirror `Qiick\McpOAuth\Data\ConsentPageData` one to one. As TypeScript:
 
 ```ts
-interface ConsentOption {
+interface ConsentOptionData {
     value: string;
     label: string;
     /** false: show it, disabled, so the user sees what they cannot give */
@@ -70,13 +70,13 @@ interface OAuthAuthorizePageProps {
     /** Present for a consent that authorizes pairing with this installation. */
     isInstallationPairing?: true;
     options: {
-        scopes: ConsentOption[];
+        scopes: ConsentOptionData[];
         /** Empty: the product has no role choice; post no `role` */
-        roles: ConsentOption[];
+        roles: ConsentOptionData[];
         /** Collections, areas, …; may be empty */
-        resources: ConsentOption[];
+        resources: ConsentOptionData[];
         /** More than one: the user must pick one (instituta); one: preselected; none: hidden */
-        organisations: ConsentOption[];
+        organisations: ConsentOptionData[];
         /** true: at least one resource, or an explicit "all resources" */
         resourcesRequired: boolean;
         /** false: explain why and offer only "Deny" */
@@ -116,7 +116,7 @@ What the package does not decide, and the product must:
 
 - **Deactivated accounts.** The package checks only `auth` and `verified`.
   A user who may sign in but must not connect apps gets `canGrant: false` from
-  `ConsentProvider::options()`, or is stopped by middleware the product appends
+  `ConsentProviderContract::options()`, or is stopped by middleware the product appends
   to its `web` group (the same goes for enforcing two-factor enrolment).
 - **Email verification.** `verified` sends an unverified browser approval to
   the `verification.notice` route; without that route the request is a 500.
@@ -137,7 +137,7 @@ Approve, `POST /oauth/authorize`:
 
 Errors come back as normal Laravel validation errors (422, or the Inertia
 error bag) on those field names; the pending request stays in the session, so
-the user can correct and post again. The product's `ConsentProvider::validate()`
+the user can correct and post again. The product's `ConsentProviderContract::validate()`
 runs after these checks and may add its own field errors.
 
 Deny, `DELETE /oauth/authorize` with `auth_token` only.
@@ -146,7 +146,7 @@ Both answer with a redirect to the client: the code (approve) or
 `error=access_denied` (deny), with `state` and `iss`. An Inertia visit gets a
 409 with `X-Inertia-Location`, so the browser leaves with a full page load.
 
-An approval posted after `ConsentOptions::$consentVersion` changed (a deploy
+An approval posted after `ConsentOptionsData::$consentVersion` changed (a deploy
 or a policy change since the page was shown) answers 409 without a location
 and drops the pending request: the user must start again and see the current
 text before it is recorded as accepted.

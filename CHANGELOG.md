@@ -8,6 +8,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** every public type carries its role suffix: the nine contracts
+  end with `Contract` (`ApiKeyDoor` becomes `ApiKeyAuthenticatorContract`), the
+  DTOs in `Data\` end with `Data`, and `RevocationReason` moves to
+  `Enums\RevocationReasonEnum`. `McpBearerDoorMiddleware` becomes
+  `McpBearerAuthenticationMiddleware`, the provider moves to
+  `Laravel\McpOAuthServiceProvider`, the commands move to `Console\Commands`
+  (`McpOAuthCheckCommand` becomes `CheckMcpOAuthCommand`) and the trait to
+  `Models\Concerns`. Routes, payloads, events and Artisan names are unchanged;
+  UPGRADING.md maps every name (#99).
+- Client registration, consent approval, the refresh-token family revoke and
+  the provider are split into named steps. `RegisterClientController` takes
+  `McpOAuthServer` through its constructor instead of `app()`. Size limits are
+  named, and comments give the reason instead of a private design id; the
+  Signaculum-guard error no longer cites one. No behaviour changes (#99).
+- Pint now requires a blank line before control-flow statements (#99).
+
 ## [1.0.0-beta.2] - 2026-11-28
 
 ### Added

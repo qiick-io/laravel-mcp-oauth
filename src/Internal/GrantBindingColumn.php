@@ -8,8 +8,8 @@ use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Qiick\McpOAuth\Exceptions\InvalidMcpOAuthConfigException;
 
 /**
- * The `oauth_access_tokens` column that holds GrantStore::bindingKey()
- * (`mcp-oauth.grant_binding_column`, design §6). Read where a token is bound
+ * The `oauth_access_tokens` column that holds GrantStoreContract::bindingKey()
+ * (`mcp-oauth.grant_binding_column`). Read where a token is bound
  * and where the tokens of a grant are revoked, so both name the same column.
  *
  * @internal

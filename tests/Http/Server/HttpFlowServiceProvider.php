@@ -15,24 +15,24 @@ use Laravel\Mcp\Facades\Mcp;
 use Laravel\Mcp\Server\Middleware\AddWwwAuthenticateHeader;
 use Laravel\Passport\Passport;
 use Qiick\McpOAuth\AccessTokenAuthenticator;
-use Qiick\McpOAuth\Contracts\AdminSwitch;
-use Qiick\McpOAuth\Contracts\ApiKeyDoor;
+use Qiick\McpOAuth\Contracts\AdminSwitchContract;
+use Qiick\McpOAuth\Contracts\ApiKeyAuthenticatorContract;
 use Qiick\McpOAuth\Contracts\ClientMetadataDocumentFetcherContract;
-use Qiick\McpOAuth\Contracts\ConsentProvider;
-use Qiick\McpOAuth\Contracts\ConsentView;
-use Qiick\McpOAuth\Contracts\GrantAuthorizer;
-use Qiick\McpOAuth\Contracts\GrantStore;
-use Qiick\McpOAuth\Contracts\McpCredentialBinder;
-use Qiick\McpOAuth\Data\AuthorizationDecision;
-use Qiick\McpOAuth\Data\GrantRecord;
+use Qiick\McpOAuth\Contracts\ConsentProviderContract;
+use Qiick\McpOAuth\Contracts\ConsentViewContract;
+use Qiick\McpOAuth\Contracts\GrantAuthorizerContract;
+use Qiick\McpOAuth\Contracts\GrantStoreContract;
+use Qiick\McpOAuth\Contracts\McpCredentialBinderContract;
+use Qiick\McpOAuth\Data\AuthorizationDecisionData;
+use Qiick\McpOAuth\Data\GrantRecordData;
 use Qiick\McpOAuth\Data\ProtectedResourceDefinitionData;
-use Qiick\McpOAuth\Http\Middleware\McpBearerDoorMiddleware;
+use Qiick\McpOAuth\Http\Middleware\McpBearerAuthenticationMiddleware;
 use Qiick\McpOAuth\Http\Middleware\McpChallengeMiddleware;
 use Qiick\McpOAuth\Internal\OutboundClientMetadataDocumentFetcher;
 use Qiick\McpOAuth\McpOAuthRoutes;
 use Qiick\McpOAuth\McpOAuthServer;
 use Qiick\McpOAuth\Testing\FakeAdminSwitch;
-use Qiick\McpOAuth\Testing\FakeApiKeyDoor;
+use Qiick\McpOAuth\Testing\FakeApiKeyAuthenticator;
 use Qiick\McpOAuth\Testing\FakeConsentProvider;
 use Qiick\McpOAuth\Testing\FakeGrantAuthorizer;
 use Qiick\McpOAuth\Testing\FakeMcpCredentialBinder;
@@ -122,16 +122,16 @@ final class HttpFlowServiceProvider extends ServiceProvider
             ));
         }
 
-        $this->app->instance(AdminSwitch::class, new FakeAdminSwitch(isEnabled: ! is_file($storagePath.'/'.self::ADMIN_SWITCH_OFF_FLAG)));
-        $this->app->instance(ConsentProvider::class, new FakeConsentProvider(AuthorizeFlowTestCase::defaultConsentOptions()));
-        $this->app->bind(ConsentView::class, HtmlConsentView::class);
-        $this->app->bind(GrantStore::class, DatabaseGrantStore::class);
+        $this->app->instance(AdminSwitchContract::class, new FakeAdminSwitch(isEnabled: ! is_file($storagePath.'/'.self::ADMIN_SWITCH_OFF_FLAG)));
+        $this->app->instance(ConsentProviderContract::class, new FakeConsentProvider(AuthorizeFlowTestCase::defaultConsentOptions()));
+        $this->app->bind(ConsentViewContract::class, HtmlConsentView::class);
+        $this->app->bind(GrantStoreContract::class, DatabaseGrantStore::class);
         $denial = is_file($storagePath.'/'.self::GRANT_DENIED_FLAG)
-            ? AuthorizationDecision::insufficientScope('mcp:read', 'The product no longer permits this grant.')
+            ? AuthorizationDecisionData::insufficientScope('mcp:read', 'The product no longer permits this grant.')
             : null;
-        $this->app->instance(GrantAuthorizer::class, new FakeGrantAuthorizer($denial));
-        $this->app->instance(ApiKeyDoor::class, new FakeApiKeyDoor(['ak_valid']));
-        $this->app->instance(McpCredentialBinder::class, new FakeMcpCredentialBinder);
+        $this->app->instance(GrantAuthorizerContract::class, new FakeGrantAuthorizer($denial));
+        $this->app->instance(ApiKeyAuthenticatorContract::class, new FakeApiKeyAuthenticator(['ak_valid']));
+        $this->app->instance(McpCredentialBinderContract::class, new FakeMcpCredentialBinder);
 
         // A directory without keys stands for keys deleted or never generated.
         Passport::loadKeysFrom(is_file($storagePath.'/'.self::KEYS_MISSING_FLAG) ? $storagePath.'/cache' : $storagePath);
@@ -151,7 +151,7 @@ final class HttpFlowServiceProvider extends ServiceProvider
             Route::get('/companion', static function (Request $request, AccessTokenAuthenticator $authenticator) use ($resource) {
                 $outcome = $authenticator->authenticate($request, $resource);
 
-                return $outcome instanceof GrantRecord ? response()->json(['grant_id' => $outcome->id])
+                return $outcome instanceof GrantRecordData ? response()->json(['grant_id' => $outcome->id])
                     : response()->json(['error' => $outcome->error], $outcome->error === 'insufficient_scope' ? 403 : 401);
             });
         }
@@ -181,7 +181,7 @@ final class HttpFlowServiceProvider extends ServiceProvider
 
         Mcp::web('mcp', HttpFlowMcpServer::class)
             ->withoutMiddleware(AddWwwAuthenticateHeader::class)
-            ->middleware([McpChallengeMiddleware::class, McpBearerDoorMiddleware::class]);
+            ->middleware([McpChallengeMiddleware::class, McpBearerAuthenticationMiddleware::class]);
     }
 
     /**

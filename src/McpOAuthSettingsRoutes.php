@@ -8,9 +8,9 @@ use Illuminate\Support\Facades\Route;
 use Qiick\McpOAuth\Http\Controllers\ConnectedAppsController;
 
 /**
- * The signed-in user's Connected apps routes (design §5.2). The product
+ * The signed-in user's Connected apps routes. The product
  * calls this inside its own authenticated group (`web`, `auth`). They stay up
- * while OAuth is off (design §4.2), so leftover grants can still be revoked.
+ * while OAuth is off, so leftover grants can still be revoked.
  *
  * @api
  */

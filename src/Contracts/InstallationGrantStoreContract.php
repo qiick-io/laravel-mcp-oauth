@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Qiick\McpOAuth\Contracts;
 
-use Qiick\McpOAuth\Data\ConsentDecision;
+use Qiick\McpOAuth\Data\ConsentDecisionData;
 use Qiick\McpOAuth\Data\GrantReplacementData;
 
 /**
@@ -12,7 +12,7 @@ use Qiick\McpOAuth\Data\GrantReplacementData;
  *
  * @api
  */
-interface InstallationGrantStoreContract extends GrantStore
+interface InstallationGrantStoreContract extends GrantStoreContract
 {
     /**
      * Atomically replace only the active grant for the decision's exact
@@ -22,5 +22,5 @@ interface InstallationGrantStoreContract extends GrantStore
      * grants created through this extension. Reads of revoked grants include
      * the stored reason, so an expiry can be distinguished from reuse.
      */
-    public function replaceForInstallation(ConsentDecision $decision): GrantReplacementData;
+    public function replaceForInstallation(ConsentDecisionData $decision): GrantReplacementData;
 }

@@ -5,11 +5,11 @@ declare(strict_types=1);
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Str;
 use Qiick\McpOAuth\Contracts\ClientMetadataDocumentFetcherContract;
-use Qiick\McpOAuth\Contracts\ConsentProvider;
+use Qiick\McpOAuth\Contracts\ConsentProviderContract;
 use Qiick\McpOAuth\Data\ClientMetadataDocumentData;
-use Qiick\McpOAuth\Data\ConsentDecision;
-use Qiick\McpOAuth\Data\ConsentOptions;
-use Qiick\McpOAuth\Data\RevocationReason;
+use Qiick\McpOAuth\Data\ConsentDecisionData;
+use Qiick\McpOAuth\Data\ConsentOptionsData;
+use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Events\McpConsentApprovedEvent;
 use Qiick\McpOAuth\McpOAuthRoutes;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
@@ -32,7 +32,7 @@ beforeEach(function (): void {
 it('carries the resource, the consent text version and the locale on the decision, the record and the event', function (): void {
     Event::fake([McpConsentApprovedEvent::class]);
     $defaults = AuthorizeFlowTestCase::defaultConsentOptions();
-    $this->enableOAuth(new ConsentOptions(
+    $this->enableOAuth(new ConsentOptionsData(
         scopes: $defaults->scopes,
         roles: $defaults->roles,
         resources: $defaults->resources,
@@ -106,21 +106,21 @@ it('leaves out the advanced rows a client did not register', function (): void {
 
 it('tells when and why a grant was revoked', function (): void {
     $grantStore = new FakeGrantStore;
-    $grant = $grantStore->replace(new ConsentDecision((string) Str::uuid7(), '1', 'https://app.example/callback', ['mcp:read'], null, [], false));
+    $grant = $grantStore->replace(new ConsentDecisionData((string) Str::uuid7(), '1', 'https://app.example/callback', ['mcp:read'], null, [], false));
 
     expect($grant->revokedAt)->toBeNull()
         ->and($grant->revocationReason)->toBeNull()
         ->and($grant->metadata)->toBe([]);
 
-    $grantStore->revoke($grant->id, '1', RevocationReason::Security);
+    $grantStore->revoke($grant->id, '1', RevocationReasonEnum::Security);
     $revokedGrant = $grantStore->find($grant->id);
 
     expect($revokedGrant?->revokedAt)->not->toBeNull()
-        ->and($revokedGrant?->revocationReason)->toBe(RevocationReason::Security);
+        ->and($revokedGrant?->revocationReason)->toBe(RevocationReasonEnum::Security);
 });
 
 it('names security as a revocation reason', function (): void {
-    expect(RevocationReason::Security->value)->toBe('security');
+    expect(RevocationReasonEnum::Security->value)->toBe('security');
 });
 
 it('publishes the typed CIMD fetcher contract', function (): void {
@@ -134,11 +134,11 @@ it('publishes the typed CIMD fetcher contract', function (): void {
 /**
  * The default consent options with another consent text version.
  */
-function consentOptionsWithVersion(?string $consentVersion): ConsentOptions
+function consentOptionsWithVersion(?string $consentVersion): ConsentOptionsData
 {
     $defaults = AuthorizeFlowTestCase::defaultConsentOptions();
 
-    return new ConsentOptions(
+    return new ConsentOptionsData(
         scopes: $defaults->scopes,
         roles: $defaults->roles,
         resources: $defaults->resources,
@@ -171,7 +171,7 @@ it('refuses an approval once the consent text changed after the page was shown (
     $client = $this->createClient();
     $page = $this->actingAs($this->createUser())->get($this->authorizeUrl($client), ['X-Inertia' => 'true'])->assertOk();
 
-    app()->instance(ConsentProvider::class, new FakeConsentProvider(consentOptionsWithVersion('2026-12')));
+    app()->instance(ConsentProviderContract::class, new FakeConsentProvider(consentOptionsWithVersion('2026-12')));
     $this->post('/oauth/authorize', ['auth_token' => $page->json('props.authToken'), 'scopes' => ['mcp:read'], 'role' => 'editor', 'resources' => ['news']])
         ->assertStatus(409);
 
@@ -187,7 +187,7 @@ it('records the version and locale of the page the user saw on a denial (Codex r
     $page = $this->actingAs($this->createUser())->get($this->authorizeUrl($client), ['X-Inertia' => 'true'])->assertOk();
 
     app()->setLocale('de');
-    app()->instance(ConsentProvider::class, new FakeConsentProvider(consentOptionsWithVersion('2026-12')));
+    app()->instance(ConsentProviderContract::class, new FakeConsentProvider(consentOptionsWithVersion('2026-12')));
     $this->delete('/oauth/authorize', ['auth_token' => $page->json('props.authToken')])->assertRedirect();
 
     $consentRecord = OAuthConsentRecord::query()->sole();

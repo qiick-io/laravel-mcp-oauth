@@ -9,16 +9,16 @@ namespace Qiick\McpOAuth\Data;
  *
  * @api
  */
-final readonly class ConsentOptions
+final readonly class ConsentOptionsData
 {
     /**
-     * @param  list<ConsentOption>  $scopes
-     * @param  list<ConsentOption>  $roles
-     * @param  list<ConsentOption>  $resources
+     * @param  list<ConsentOptionData>  $scopes
+     * @param  list<ConsentOptionData>  $roles
+     * @param  list<ConsentOptionData>  $resources
      * @param  list<string>  $notices
-     * @param  list<ConsentOption>  $organisations  tenants the grant may belong
-     *                                              to; with more than one the
-     *                                              user must pick one (instituta)
+     * @param  list<ConsentOptionData>  $organisations  tenants the grant may belong
+     *                                                  to; with more than one the
+     *                                                  user must pick one (instituta)
      * @param  string|null  $consentVersion  the version of the consent text, recorded with the decision
      */
     public function __construct(

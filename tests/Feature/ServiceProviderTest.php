@@ -6,7 +6,7 @@ use Illuminate\Support\ServiceProvider;
 use Qiick\McpOAuth\Contracts\ClientMetadataDocumentFetcherContract;
 use Qiick\McpOAuth\Exceptions\InvalidMcpOAuthConfigException;
 use Qiick\McpOAuth\Internal\OutboundClientMetadataDocumentFetcher;
-use Qiick\McpOAuth\McpOAuthServiceProvider;
+use Qiick\McpOAuth\Laravel\McpOAuthServiceProvider;
 
 it('merges the package defaults into the mcp-oauth config', function (): void {
     expect(config('mcp-oauth.enabled'))->toBeFalse();

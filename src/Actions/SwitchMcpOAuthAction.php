@@ -8,8 +8,8 @@ use Closure;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Database\ConnectionInterface;
-use Qiick\McpOAuth\Contracts\AdminSwitch;
-use Qiick\McpOAuth\Contracts\AuditLogger;
+use Qiick\McpOAuth\Contracts\AdminSwitchContract;
+use Qiick\McpOAuth\Contracts\AuditLoggerContract;
 use Qiick\McpOAuth\Events\McpOAuthDisabledEvent;
 use Qiick\McpOAuth\Events\McpOAuthEnabledEvent;
 use Qiick\McpOAuth\Exceptions\McpOAuthCannotBeEnabledException;
@@ -18,8 +18,8 @@ use Qiick\McpOAuth\McpOAuthRoutes;
 use Qiick\McpOAuth\McpOAuthServer;
 
 /**
- * An admin flips the product's OAuth switch (design §4.3). The product owns
- * the store behind {@see AdminSwitch} and writes it through `$persist`; the
+ * An admin flips the product's OAuth switch. The product owns
+ * the store behind {@see AdminSwitchContract} and writes it through `$persist`; the
  * package owns the rules around it:
  *
  * - switching on is refused, with a reason to show, while OAuth could not
@@ -29,7 +29,7 @@ use Qiick\McpOAuth\McpOAuthServer;
  * - switching off is always allowed and leaves grants, clients and blocked
  *   hosts in place;
  * - either way the audit entry is recorded first, then the store written,
- *   in one transaction ({@see AuditLogger}: a failing sink leaves the store
+ *   in one transaction ({@see AuditLoggerContract}: a failing sink leaves the store
  *   untouched), and {@see McpOAuthEnabledEvent} or {@see McpOAuthDisabledEvent} is
  *   dispatched, with the actor, after the commit.
  *
@@ -40,7 +40,7 @@ final class SwitchMcpOAuthAction
     public function __construct(
         private readonly McpOAuthServer $mcpOAuthServer,
         private readonly Dispatcher $events,
-        private readonly AuditLogger $auditLogger,
+        private readonly AuditLoggerContract $auditLogger,
         private readonly ConnectionInterface $database,
     ) {}
 

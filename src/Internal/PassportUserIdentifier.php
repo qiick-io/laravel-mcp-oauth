@@ -9,8 +9,8 @@ use LogicException;
 
 /**
  * The user identifier Passport writes on auth codes and tokens
- * (`Bridge\User` = the auth identifier), as the string GrantStore,
- * ConsentDecision and consent records use.
+ * (`Bridge\User` = the auth identifier), as the string GrantStoreContract,
+ * ConsentDecisionData and consent records use.
  *
  * @internal
  */

@@ -16,10 +16,10 @@ use League\OAuth2\Server\Exception\OAuthServerException;
 use League\OAuth2\Server\ResourceServer;
 use Psr\Http\Message\ServerRequestInterface;
 use Qiick\McpOAuth\Bridge\FamilyRevokingRefreshTokenRepository;
-use Qiick\McpOAuth\Contracts\AuditLogger;
-use Qiick\McpOAuth\Contracts\GrantStore;
-use Qiick\McpOAuth\Data\GrantRecord;
-use Qiick\McpOAuth\Data\RevocationReason;
+use Qiick\McpOAuth\Contracts\AuditLoggerContract;
+use Qiick\McpOAuth\Contracts\GrantStoreContract;
+use Qiick\McpOAuth\Data\GrantRecordData;
+use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Events\McpTokenRevokedEvent;
 use Qiick\McpOAuth\Internal\GrantBindingColumn;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
@@ -27,26 +27,25 @@ use Qiick\McpOAuth\Models\OAuthConsentRecord;
 use Throwable;
 
 /**
- * A client revokes one of its tokens (RFC 7009 §2.1; standards review
- * Resolved #5, with the 2026-11-23 decision on access tokens):
+ * A client revokes one of its tokens (RFC 7009 §2.1):
  *
  * - **refresh token:** every access token of its family (same client, user
  *   and grant binding) is revoked, the family's refresh tokens are removed,
- *   and the grant is revoked with {@see RevocationReason::Client}, in one
+ *   and the grant is revoked with {@see RevocationReasonEnum::Client}, in one
  *   transaction on Passport's connection with its `oauth_grant_revoked`
- *   audit entry ({@see AuditLogger});
+ *   audit entry ({@see AuditLoggerContract});
  * - **access token:** that token is revoked and the refresh tokens issued
  *   with it are removed (RFC 7009 allows it); the grant stays.
  *
  * Refresh tokens are removed rather than marked revoked: a revoked refresh
  * token presented later is read as reuse by FamilyRevokingRefreshTokenRepository
- * and would revoke the family again under RevocationReason::Reuse. A removed
+ * and would revoke the family again under RevocationReasonEnum::Reuse. A removed
  * one is simply unknown (S58), so the client's own revocation is never
  * mistaken for theft.
  *
  * A refresh token is judged as the token endpoint would judge it: expired or
  * unknown changes nothing (RFC 7009 §2.2); a rotated one, already revoked,
- * is reuse and revokes its family under RevocationReason::Reuse through
+ * is reuse and revokes its family under RevocationReasonEnum::Reuse through
  * FamilyRevokingRefreshTokenRepository, so presenting a stolen token here
  * leaves the same theft signal as presenting it at `oauth/token`. Any other
  * token that is unknown, dead, forged or another client's changes nothing,
@@ -60,12 +59,12 @@ final class RevokeTokenAction
     use CryptTrait;
 
     public function __construct(
-        private readonly GrantStore $grantStore,
+        private readonly GrantStoreContract $grantStore,
         private readonly FamilyRevokingRefreshTokenRepository $familyRevokingRefreshTokens,
         private readonly ResourceServer $resourceServer,
         private readonly ConfigRepository $config,
         private readonly Dispatcher $events,
-        private readonly AuditLogger $auditLogger,
+        private readonly AuditLoggerContract $auditLogger,
         string $tokenEncryptionKey,
     ) {
         $this->setEncryptionKey($tokenEncryptionKey);
@@ -103,7 +102,7 @@ final class RevokeTokenAction
         }
 
         // A rotated token coming back is reuse here too, as at the token endpoint:
-        // the theft signal (RevocationReason::Reuse, McpRefreshTokenReusedEvent) is kept.
+        // the theft signal (RevocationReasonEnum::Reuse, McpRefreshTokenReusedEvent) is kept.
         if ($refreshToken->getAttribute('revoked') === true) {
             $this->familyRevokingRefreshTokens->revokeFamilyForRefreshToken($refreshTokenPayload['refresh_token_id']);
 
@@ -119,13 +118,13 @@ final class RevokeTokenAction
         // The family, the audit entry and the grant together or not at all,
         // holding the client's row lock so a concurrent revoke of the same
         // family runs after this one and finds its refresh token gone. The
-        // grant is written last (AuditLogger): a failure before it leaves the
-        // grant active, even in a GrantStore that commits on its own, so a
+        // grant is written last (AuditLoggerContract): a failure before it leaves the
+        // grant active, even in a GrantStoreContract that commits on its own, so a
         // retry finds and records it. The event follows the commit.
         $grantBeingRevoked = null;
 
         try {
-            /** @var array{grant: GrantRecord|null, revokedTokenCount: int}|null $revocation Laravel 12 types transaction() as mixed */
+            /** @var array{grant: GrantRecordData|null, revokedTokenCount: int}|null $revocation Laravel 12 types transaction() as mixed */
             $revocation = Passport::token()->getConnection()->transaction(function () use ($accessToken, $refreshTokenPayload, &$grantBeingRevoked): ?array {
                 Passport::client()->newQuery()->whereKey($accessToken->getAttribute('client_id'))->lockForUpdate()->first();
 
@@ -139,13 +138,13 @@ final class RevokeTokenAction
                 if ($grant !== null) {
                     $this->recordGrantRevokedByClient($grant);
                     $grantBeingRevoked = $grant;
-                    $this->grantStore->revoke($grant->id, null, RevocationReason::Client);
+                    $this->grantStore->revoke($grant->id, null, RevocationReasonEnum::Client);
                 }
 
                 return ['grant' => $grant, 'revokedTokenCount' => $revokedTokenCount];
             });
         } catch (Throwable $transactionFailure) {
-            // A GrantStore on a connection of its own committed the revoke,
+            // A GrantStoreContract on a connection of its own committed the revoke,
             // then Passport's transaction failed (its commit): the grant cannot
             // be un-revoked, so its family and its one entry are written again
             // and the revoke completes. Anything else is rethrown untouched.
@@ -155,7 +154,7 @@ final class RevokeTokenAction
 
             app(ExceptionHandler::class)->report($transactionFailure);
             $revokedGrant = $grantBeingRevoked;
-            /** @var array{grant: GrantRecord, revokedTokenCount: int} $revocation */
+            /** @var array{grant: GrantRecordData, revokedTokenCount: int} $revocation */
             $revocation = Passport::token()->getConnection()->transaction(function () use ($accessToken, $revokedGrant): array {
                 $revokedTokenCount = $this->revokeFamilyTokens($accessToken);
                 $this->recordGrantRevokedByClient($revokedGrant);
@@ -194,12 +193,12 @@ final class RevokeTokenAction
             + Passport::token()->newQuery()->whereIn('id', $familyAccessTokenIds)->where('revoked', false)->update(['revoked' => true]);
     }
 
-    private function recordGrantRevokedByClient(GrantRecord $grant): void
+    private function recordGrantRevokedByClient(GrantRecordData $grant): void
     {
         $this->auditLogger->record('oauth_grant_revoked', null, $grant->id, [
             'client_id' => $grant->clientId,
             'redirect_host' => OAuthConsentRecord::redirectHostOfGrant($grant->id),
-            'reason' => RevocationReason::Client->value,
+            'reason' => RevocationReasonEnum::Client->value,
             ...($grant->installation === null ? [] : ['install_id' => $grant->installation->installId]),
         ]);
     }
@@ -235,7 +234,7 @@ final class RevokeTokenAction
     /**
      * The client's active grant for this user, when the token is bound to it.
      */
-    private function boundGrantOf(Token $accessToken): ?GrantRecord
+    private function boundGrantOf(Token $accessToken): ?GrantRecordData
     {
         ['client_id' => $clientId, 'user_id' => $userIdentifier] = self::ownerOf($accessToken);
         $bindingColumn = GrantBindingColumn::from($this->config);
@@ -253,7 +252,7 @@ final class RevokeTokenAction
         return $isBoundToGrant ? $grant : null;
     }
 
-    private function hasActiveGrant(GrantRecord $grant): bool
+    private function hasActiveGrant(GrantRecordData $grant): bool
     {
         return $grant->installation === null
             ? $this->grantStore->activeFor($grant->clientId, $grant->userIdentifier)?->id === $grant->id
@@ -274,7 +273,7 @@ final class RevokeTokenAction
     /**
      * @param  'access_token'|'refresh_token'  $tokenType
      */
-    private function dispatchRevoked(Token $accessToken, ?GrantRecord $grant, string $tokenType, int $revokedTokenCount): void
+    private function dispatchRevoked(Token $accessToken, ?GrantRecordData $grant, string $tokenType, int $revokedTokenCount): void
     {
         ['client_id' => $clientId, 'user_id' => $userIdentifier] = self::ownerOf($accessToken);
 

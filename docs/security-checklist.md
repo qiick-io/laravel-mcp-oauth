@@ -6,7 +6,7 @@ Status:
 
 - **Covered**: package tests prove it;
 - **Partial**: the package side is proved, part of the scenario is not;
-- **Product**: the scenario lives behind a product adapter (`ConsentProvider`, `GrantAuthorizer`, `ApiKeyDoor`, `McpCredentialBinder`, `AuditLogger`) and belongs in the product's suite;
+- **Product**: the scenario lives behind a product adapter (`ConsentProviderContract`, `GrantAuthorizerContract`, `ApiKeyAuthenticatorContract`, `McpCredentialBinderContract`, `AuditLoggerContract`) and belongs in the product's suite;
 - **Gap**: not proved yet.
 
 Paths are under `tests/`; `Http/RealHttpFlowTest` runs over real HTTP (`php -S`) on all four database engines.
@@ -17,7 +17,7 @@ Paths are under `tests/`; `Http/RealHttpFlowTest` runs over real HTTP (`php -S`)
 | S2 | Admin switch off while config is on: 404 | `Unit/McpOAuthServerTest` "is off unless config, admin switch and product MCP flag are all true"; `Http/RealHttpFlowTest` step 6 (admin switch) | Covered |
 | S3 | MCP off with OAuth on: OAuth routes and `/mcp` 404 | OAuth routes: `Unit/McpOAuthServerTest` (product MCP flag gate). `/mcp` is the product's route | Partial |
 | S4 | Passport's own routes never registered | `Feature/PassportBootTest` "always ignores Passport routes"; `Isolated/PassportRoutesAbsentTest` | Covered |
-| S5 | Off: `/mcp` challenge unchanged, no metadata link | `Isolated/McpDoorRouteTest` "with OAuth off keeps the plain challenge and the API-key door"; `Isolated/DiscoveryRouteTest` "leaves the /mcp challenge of laravel/mcp as if the package were absent" | Covered |
+| S5 | Off: `/mcp` challenge unchanged, no metadata link | `Isolated/McpDoorRouteTest` "with OAuth off keeps the plain challenge and the API-key authenticator"; `Isolated/DiscoveryRouteTest` "leaves the /mcp challenge of laravel/mcp as if the package were absent" | Covered |
 | S6 | Off: non-key Bearer is an unknown API key; API keys work | `Isolated/McpDoorRouteTest` "with OAuth off takes any Bearer the product accepts"; `Http/RealHttpFlowTest` step 6 | Covered |
 | S7 | Keys missing: OAuth routes 503; HTML 503 for a browser authorize | `Isolated/AuthorizeConsentRouteTest` "answers a browser 503 page and a JSON 503"; the 503 tests in `DcrRegisterRouteTest` and `TokenEndpointRouteTest`; `Http/RealHttpFlowTest` step 7 | Covered |
 | S8 | Keys missing: non-key Bearer 503 on `/mcp`; API key still works | `Isolated/McpDoorRouteTest` "answers 503 for an OAuth token while the keys are missing"; `Http/RealHttpFlowTest` step 7 | Covered |
@@ -61,13 +61,13 @@ Paths are under `tests/`; `Http/RealHttpFlowTest` runs over real HTTP (`php -S`)
 | S46 | Approval checked as an act: only grantable offered values | `Isolated/AuthorizeConsentRouteTest` "judges the posted choices against the offered options, never the form", "refuses an approval when the user may not grant anything" | Covered |
 | S47 | Silence never means "all"; at least one MCP scope | `Isolated/AuthorizeConsentRouteTest` "approves with every resource only when the user says so explicitly" | Covered |
 | S48 | The grant holds what the user approved | `Isolated/AuthorizeConsentRouteTest` "approves: narrowed grant, consent record, event" | Covered |
-| S49 | Super-admin role rules | `ConsentProvider` | Product |
+| S49 | Super-admin role rules | `ConsentProviderContract` | Product |
 | S50 | Deny sends `access_denied` | `Isolated/AuthorizeConsentRouteTest` "denies: access_denied with state and iss…". A denial is recorded (90 days), per standards decision 5, which supersedes "records nothing" | Covered |
 | S51 | An Inertia approve leaves with a full-page redirect | `Isolated/AuthorizeConsentRouteTest` "leaves an Inertia approval with a full-page location"; `Unit/Services/AuthorizationResponseServiceTest` | Covered |
 | S52 | Re-consent: new grant; old one and its tokens and codes revoked | `Isolated/AuthorizeConsentRouteTest` "revokes the earlier codes and tokens of the same client and user on a new consent" | Covered |
 | S53 | Old refresh token after re-consent does not revoke the new grant | `Isolated/FamilyRevokingRefreshTokenRepositoryTest` "does not revoke a newer grant…"; `Isolated/RevocationRouteTest` "never revokes a newer consent" | Covered |
 | S54 | Token minted for a grant revoked before the exchange revoked at once | `Isolated/TokenEndpointRouteTest` "revokes at once a token minted for a grant revoked before the exchange" | Covered |
-| S55 | A grant row never authenticates as an API key | `ApiKeyDoor` | Product |
+| S55 | A grant row never authenticates as an API key | `ApiKeyAuthenticatorContract` | Product |
 | S56 | Atomic rotation; reuse revokes the family | `Isolated/TokenEndpointRouteTest` "revokes the family and the grant when a used refresh token comes back"; `Isolated/FamilyRevokingRefreshTokenRepositoryTest`; `Http/RealHttpFlowTest` step 4 | Covered |
 | S57 | Parallel refresh from two processes: at most one usable pair | `Http/RealHttpFlowTest` "S57" (two `php -S` processes; SQLite, PostgreSQL, MySQL, MariaDB) | Covered |
 | S58 | A purged refresh token is refused | `Isolated/FamilyRevokingRefreshTokenRepositoryTest` "treats a missing refresh token as revoked" | Covered |
@@ -78,13 +78,13 @@ Paths are under `tests/`; `Http/RealHttpFlowTest` runs over real HTTP (`php -S`)
 | S63 | Unbound or other-grant tokens refused | `Isolated/McpDoorRouteTest` (no binding, bound to another grant) | Covered |
 | S64 | Wire scopes exactly `[mcp:use]` | `Isolated/McpDoorRouteTest` "judges the wire scopes as a set", scopes other than `mcp:use`, no or null `scopes` claim | Covered |
 | S65 | Revoked grant refuses its tokens with live token rows | `Isolated/McpDoorRouteTest` (a revoked grant, token row untouched) | Covered |
-| S66 | Grant without the product's MCP scope: 403 naming it | `Isolated/McpDoorRouteTest` "renders the product's refusal: 403 insufficient_scope or 401 invalid_token" (the decision is the product's `GrantAuthorizer`) | Covered |
-| S67 | Owner deactivation revokes grants | `GrantAuthorizer`, `GrantStore` | Product |
-| S68 | Demoted owner loses access on the next call | `GrantAuthorizer` | Product |
-| S69 | externa 1.x: plain `mcp:read` key keeps working | `ApiKeyDoor` | Product |
+| S66 | Grant without the product's MCP scope: 403 naming it | `Isolated/McpDoorRouteTest` "renders the product's refusal: 403 insufficient_scope or 401 invalid_token" (the decision is the product's `GrantAuthorizerContract`) | Covered |
+| S67 | Owner deactivation revokes grants | `GrantAuthorizerContract`, `GrantStoreContract` | Product |
+| S68 | Demoted owner loses access on the next call | `GrantAuthorizerContract` | Product |
+| S69 | externa 1.x: plain `mcp:read` key keeps working | `ApiKeyAuthenticatorContract` | Product |
 | S70 | Bare challenge; RFC 6750 codes survive; `resource_metadata` when on | `Isolated/McpDoorRouteTest` "asks for credentials with the resource metadata and the scope, without an error code", "renders the product's refusal"; `Http/RealHttpFlowTest` step 3 | Covered |
 | S71 | API keys keep their wording when OAuth is on | `Isolated/McpDoorRouteTest` "keeps API keys working with OAuth on", "names insufficient_scope when the product refuses an API key with 403" | Covered |
-| S72 | Both doors bind identically | `McpCredentialBinder` | Product |
+| S72 | Both authentication paths bind identically | `McpCredentialBinderContract` | Product |
 | S73 | `/mcp` outside `web`: a session cookie never authenticates | `Isolated/McpDoorRouteTest` "refuses a signed-in browser session without a Bearer, even on a route inside web" (a control route proves the session is live) | Covered |
 | S74 | Failure brake 429 before the per-key throttle | `Isolated/McpDoorRouteTest` "answers 429 before reading the credential once an address has failed too often" | Covered |
 | S75 | Connected apps lists only the user's own active grants | `Isolated/ConnectedAppsTest` (API keys are the product's) | Covered |
@@ -93,7 +93,7 @@ Paths are under `tests/`; `Http/RealHttpFlowTest` runs over real HTTP (`php -S`)
 | S78 | Audit entries name client and redirect host | `Isolated/AuditTrailTest` (every entry, its host and its failure semantics; mapping in `docs/audit.md`); the events carry the ids and hosts (`Unit/Events/McpEventsCarryUuidsOnlyTest`) | Covered |
 | S79 | Token material never in logs, exceptions, events, audit | `Isolated/SecretsStayOutOfLogsTest` (every log line and package event across exchange, rotation, reuse, replay and revocation); `Unit/Events/McpEventsCarryUuidsOnlyTest`; token error bodies are fixed strings (`Unit/Services/TokenErrorResponseServiceTest`) | Covered |
 | S80 | No bigint in contracts, events, route keys, props | `Unit/Data/GrantRecordTest`; `Unit/Events/McpEventsCarryUuidsOnlyTest`; admin and settings routes use UUIDs and `public_id` | Covered |
-| S81 | Without Inertia boots; enabled without a `ConsentView` fails clearly | `Feature/AdapterBootTest` | Covered |
+| S81 | Without Inertia boots; enabled without a `ConsentViewContract` fails clearly | `Feature/AdapterBootTest` | Covered |
 
 ## CIMD (standards review S2)
 
@@ -117,7 +117,7 @@ and scope, immutable grant pairs and rejection of ambiguous fields.
 CMP4 exercises real DCR and fetched CIMD identities, a browser session and
 an API key against the restricted resource. The test fixture assigns the
 trusted Companion class during setup. The product's live principal and
-organisation checks run through `GrantAuthorizer` and are exercised by
+organisation checks run through `GrantAuthorizerContract` and are exercised by
 changing its decision between HTTP requests.
 
 ## First-party Companion identity and issuer (MO4)

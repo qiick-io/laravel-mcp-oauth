@@ -9,13 +9,13 @@ use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder;
 use Laravel\Passport\Client;
 use Laravel\Passport\Passport;
-use Qiick\McpOAuth\Contracts\GrantStore;
+use Qiick\McpOAuth\Contracts\GrantStoreContract;
 use Qiick\McpOAuth\Models\OAuthBlockedRedirectHost;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Qiick\McpOAuth\RedirectUriGuard;
 
 /**
- * What the admin clients page reads (design §5.2): the clients this package
+ * What the admin clients page reads: the clients this package
  * registered, newest first and paginated, and the blocked hosts. Public ids
  * and display hosts only; never a secret.
  *
@@ -24,7 +24,7 @@ use Qiick\McpOAuth\RedirectUriGuard;
 final class ClientAdminService
 {
     public function __construct(
-        private readonly GrantStore $grantStore,
+        private readonly GrantStoreContract $grantStore,
         private readonly RedirectUriGuard $redirectUriGuard,
     ) {}
 
@@ -48,7 +48,8 @@ final class ClientAdminService
     public function clients(): LengthAwarePaginator
     {
         // shortcut: a fixed page size; add a validated ?per_page when a page needs one.
-        $clientPage = self::packageClients()->orderByDesc('created_at')->orderByDesc('id')->paginate(50);
+        $clientsPerPage = 50;
+        $clientPage = self::packageClients()->orderByDesc('created_at')->orderByDesc('id')->paginate($clientsPerPage);
         /** @var list<string> $clientIdsOnPage Passport client ids are UUID strings */
         $clientIdsOnPage = $clientPage->getCollection()->modelKeys();
         // The product's grants, or the approval mark that outlives their purge.

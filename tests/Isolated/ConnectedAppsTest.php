@@ -8,9 +8,9 @@ use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Str;
 use Laravel\Passport\Client;
 use Qiick\McpOAuth\Actions\RevokeConnectedAppAction;
-use Qiick\McpOAuth\Contracts\GrantStore;
-use Qiick\McpOAuth\Data\GrantRecord;
-use Qiick\McpOAuth\Data\RevocationReason;
+use Qiick\McpOAuth\Contracts\GrantStoreContract;
+use Qiick\McpOAuth\Data\GrantRecordData;
+use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Events\McpGrantRevokedEvent;
 use Qiick\McpOAuth\McpOAuthSettingsRoutes;
 use Qiick\McpOAuth\Tests\Support\AuthorizeFlowTestCase;
@@ -29,13 +29,13 @@ uses(AuthorizeFlowTestCase::class);
  * A grant of `$user` for a new client, with an access token and its refresh
  * token bound to it.
  *
- * @return array{grant: GrantRecord, client: Client, accessTokenId: string}
+ * @return array{grant: GrantRecordData, client: Client, accessTokenId: string}
  */
 function connectedApp(AuthorizeFlowTestCase $testCase, TestUser $user, string $clientName = 'Cursor'): array
 {
     $client = $testCase->createClient(['https://app.example/callback', 'https://app.example/second']);
     $client->forceFill(['name' => $clientName])->save();
-    $grant = new GrantRecord((string) Str::uuid7(), (string) $client->getKey(), (string) $user->getKey(), false, ['mcp:read'], new DateTimeImmutable('2026-11-20 10:00:00'), null, ['role' => 'editor']);
+    $grant = new GrantRecordData((string) Str::uuid7(), (string) $client->getKey(), (string) $user->getKey(), false, ['mcp:read'], new DateTimeImmutable('2026-11-20 10:00:00'), null, ['role' => 'editor']);
     $testCase->grantStore()->seed($grant);
     $accessTokenId = Str::random(80);
 
@@ -61,7 +61,7 @@ it('lists the signed-in user\'s own active grants, with OAuth off too', function
     ['grant' => $grant, 'client' => $client] = connectedApp($this, $user);
     connectedApp($this, $this->createUser(), 'Someone else\'s app');
     ['grant' => $revokedGrant] = connectedApp($this, $user, 'Revoked app');
-    $this->grantStore()->revoke($revokedGrant->id, null, RevocationReason::User);
+    $this->grantStore()->revoke($revokedGrant->id, null, RevocationReasonEnum::User);
 
     $response = $this->actingAs($user)->getJson('/settings/connected-apps')->assertOk();
 
@@ -94,7 +94,7 @@ it('revokes a grant and every token bound to it, then tells the product', functi
         ->and(collect($this->grantStore()->revocations)->firstWhere('grantId', $grant->id))->toBe([
             'grantId' => $grant->id,
             'actorIdentifier' => (string) $user->getKey(),
-            'reason' => RevocationReason::User,
+            'reason' => RevocationReasonEnum::User,
         ])
         ->and(DB::table('oauth_access_tokens')->where('id', $accessTokenId)->value('revoked'))->toBeTruthy()
         ->and(DB::table('oauth_refresh_tokens')->where('access_token_id', $accessTokenId)->value('revoked'))->toBeTruthy()
@@ -104,7 +104,7 @@ it('revokes a grant and every token bound to it, then tells the product', functi
         && $event->clientId === (string) $client->getKey()
         && $event->userIdentifier === (string) $user->getKey()
         && $event->actorIdentifier === (string) $user->getKey()
-        && $event->reason === RevocationReason::User);
+        && $event->reason === RevocationReasonEnum::User);
 });
 
 it('answers 404 for a grant that is not the user\'s own active one', function (string $whose): void {
@@ -113,7 +113,7 @@ it('answers 404 for a grant that is not the user\'s own active one', function (s
     ['grant' => $grant] = connectedApp($this, $whose === 'another user' ? $this->createUser() : $user);
 
     if ($whose === 'already revoked') {
-        $this->grantStore()->revoke($grant->id, null, RevocationReason::User);
+        $this->grantStore()->revoke($grant->id, null, RevocationReasonEnum::User);
     }
 
     $grantId = $whose === 'unknown' ? (string) Str::uuid7() : $grant->id;
@@ -135,8 +135,8 @@ it('redirects back after a form or Inertia post', function (): void {
 it('lists a grant whose client is gone, or that has no dates, so it can still be revoked', function (): void {
     $user = $this->createUser();
     $client = $this->createClient(['https://app.example/callback', 'https://app.example/second', 'https://other.example/callback']);
-    $grant = new GrantRecord((string) Str::uuid7(), (string) $client->getKey(), (string) $user->getKey(), false, ['mcp:read'], null, null);
-    $orphanGrant = new GrantRecord((string) Str::uuid7(), (string) Str::uuid7(), (string) $user->getKey(), false, ['mcp:read'], null, null);
+    $grant = new GrantRecordData((string) Str::uuid7(), (string) $client->getKey(), (string) $user->getKey(), false, ['mcp:read'], null, null);
+    $orphanGrant = new GrantRecordData((string) Str::uuid7(), (string) Str::uuid7(), (string) $user->getKey(), false, ['mcp:read'], null, null);
     $this->grantStore()->seed($grant);
     $this->grantStore()->seed($orphanGrant);
 
@@ -178,7 +178,7 @@ it('leaves the code of a newer consent alone when an older grant is revoked (#49
     $user = $this->createUser();
     ['grant' => $olderGrant, 'client' => $client] = connectedApp($this, $user);
     // The user approved again meanwhile: a newer active grant, and its fresh code.
-    $this->grantStore()->seed(new GrantRecord((string) Str::uuid7(), (string) $client->getKey(), (string) $user->getKey(), false, ['mcp:read'], new DateTimeImmutable, null));
+    $this->grantStore()->seed(new GrantRecordData((string) Str::uuid7(), (string) $client->getKey(), (string) $user->getKey(), false, ['mcp:read'], new DateTimeImmutable, null));
     $newerCode = unexchangedCode($client, (string) $user->getKey(), 10);
 
     app(RevokeConnectedAppAction::class)->execute($olderGrant, $user);
@@ -191,7 +191,7 @@ it('leaves a code issued while the revoke runs alone (#49 review)', function ():
     ['grant' => $grant, 'client' => $client] = connectedApp($this, $user);
     $olderCode = unexchangedCode($client, (string) $user->getKey());
     $hookedGrantStore = new HookedGrantStore($this->grantStore());
-    app()->instance(GrantStore::class, $hookedGrantStore);
+    app()->instance(GrantStoreContract::class, $hookedGrantStore);
     $codeIssuedDuringTheRevoke = null;
     // Two seconds into the revoke, a new approval's code lands with the full TTL.
     $hookedGrantStore->beforeRevoke = function () use ($client, $user, &$codeIssuedDuringTheRevoke): void {
@@ -210,7 +210,7 @@ it('rolls the whole revoke back, and tells no one, when a step fails (Devin revi
     $user = $this->createUser();
     ['grant' => $grant, 'accessTokenId' => $accessTokenId] = connectedApp($this, $user);
     $hookedGrantStore = new HookedGrantStore($this->grantStore());
-    app()->instance(GrantStore::class, $hookedGrantStore);
+    app()->instance(GrantStoreContract::class, $hookedGrantStore);
     // The step after the token revocation fails (a deadlock, a dropped connection).
     $hookedGrantStore->afterNextActiveFor = static function (): never {
         throw new RuntimeException('The database went away.');

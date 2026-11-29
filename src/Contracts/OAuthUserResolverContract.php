@@ -11,7 +11,7 @@ use Illuminate\Contracts\Auth\Authenticatable;
  *
  * @api
  */
-interface OAuthUserResolver
+interface OAuthUserResolverContract
 {
     public function find(string $identifier): ?Authenticatable;
 

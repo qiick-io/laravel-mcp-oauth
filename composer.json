@@ -48,12 +48,12 @@
         "phpstan/phpstan": "^2.1"
     },
     "suggest": {
-        "inertiajs/inertia-laravel": "Default ConsentView (^3.0)"
+        "inertiajs/inertia-laravel": "Default ConsentViewContract (^3.0)"
     },
     "extra": {
         "laravel": {
             "providers": [
-                "Qiick\\McpOAuth\\McpOAuthServiceProvider"
+                "Qiick\\McpOAuth\\Laravel\\McpOAuthServiceProvider"
             ]
         }
     },

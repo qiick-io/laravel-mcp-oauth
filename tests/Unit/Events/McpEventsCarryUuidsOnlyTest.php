@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-use Qiick\McpOAuth\Data\RevocationReason;
+use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Events\McpClientBlockedEvent;
 use Qiick\McpOAuth\Events\McpClientRegisteredEvent;
 use Qiick\McpOAuth\Events\McpConsentApprovedEvent;
@@ -34,8 +34,8 @@ it('builds every design event with string ids and hosts only', function (): void
             'client-uuid',
             'user-uuid',
             'admin-uuid',
-            RevocationReason::Admin,
-        ))->reason->toBe(RevocationReason::Admin)
+            RevocationReasonEnum::Admin,
+        ))->reason->toBe(RevocationReasonEnum::Admin)
         ->and(new McpRefreshTokenReusedEvent('client-uuid', 'user-uuid', 'grant-uuid', 3))->revokedTokenCount->toBe(3)
         ->and(new McpClientBlockedEvent('client-uuid', 'admin-uuid'))->clientId->toBe('client-uuid')
         ->and(new McpRedirectHostBlockedEvent('evil.test', 'admin-uuid'))->host->toBe('evil.test')

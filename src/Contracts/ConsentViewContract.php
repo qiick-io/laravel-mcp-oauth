@@ -8,7 +8,7 @@ use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Http\Request;
 use Laravel\Passport\Client;
 use Laravel\Passport\Scope;
-use Qiick\McpOAuth\Data\ConsentPage;
+use Qiick\McpOAuth\Data\ConsentPageData;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
@@ -16,7 +16,7 @@ use Symfony\Component\HttpFoundation\Response;
  *
  * @api
  */
-interface ConsentView
+interface ConsentViewContract
 {
     /**
      * @param  array{
@@ -27,5 +27,5 @@ interface ConsentView
      *     authToken: string
      * }  $parameters
      */
-    public function render(array $parameters, ConsentPage $page): Response;
+    public function render(array $parameters, ConsentPageData $page): Response;
 }

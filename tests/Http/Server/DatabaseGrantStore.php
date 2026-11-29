@@ -10,11 +10,11 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use LogicException;
 use Qiick\McpOAuth\Contracts\InstallationGrantStoreContract;
-use Qiick\McpOAuth\Data\ConsentDecision;
+use Qiick\McpOAuth\Data\ConsentDecisionData;
 use Qiick\McpOAuth\Data\GrantInstallationData;
-use Qiick\McpOAuth\Data\GrantRecord;
+use Qiick\McpOAuth\Data\GrantRecordData;
 use Qiick\McpOAuth\Data\GrantReplacementData;
-use Qiick\McpOAuth\Data\RevocationReason;
+use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 
 /**
  * A product's grant table, as small as the contract allows. The `php -S`
@@ -25,14 +25,14 @@ final class DatabaseGrantStore implements InstallationGrantStoreContract
 {
     public const string TABLE = 'http_flow_grants';
 
-    public function find(string $grantId): ?GrantRecord
+    public function find(string $grantId): ?GrantRecordData
     {
         $row = DB::table(self::TABLE)->where('id', $grantId)->first();
 
         return $row === null ? null : self::recordFrom($row);
     }
 
-    public function activeFor(string $clientId, string $userIdentifier): ?GrantRecord
+    public function activeFor(string $clientId, string $userIdentifier): ?GrantRecordData
     {
         $row = DB::table(self::TABLE)
             ->where('client_id', $clientId)
@@ -44,21 +44,21 @@ final class DatabaseGrantStore implements InstallationGrantStoreContract
         return $row === null ? null : self::recordFrom($row);
     }
 
-    public function replace(ConsentDecision $decision): GrantRecord
+    public function replace(ConsentDecisionData $decision): GrantRecordData
     {
-        return DB::transaction(function () use ($decision): GrantRecord {
+        return DB::transaction(function () use ($decision): GrantRecordData {
             DB::table(self::TABLE)
                 ->where('client_id', $decision->clientId)
                 ->where('user_identifier', $decision->userIdentifier)
                 ->where('revoked', false)
                 ->lockForUpdate()
-                ->update(['revoked' => true, 'revocation_reason' => RevocationReason::Reconsent->value, 'revoked_at' => now()]);
+                ->update(['revoked' => true, 'revocation_reason' => RevocationReasonEnum::Reconsent->value, 'revoked_at' => now()]);
 
             return $this->insertDecision($decision);
         });
     }
 
-    public function replaceForInstallation(ConsentDecision $decision): GrantReplacementData
+    public function replaceForInstallation(ConsentDecisionData $decision): GrantReplacementData
     {
         $installation = $decision->installation ?? throw new LogicException('The decision requires an installation.');
 
@@ -75,14 +75,14 @@ final class DatabaseGrantStore implements InstallationGrantStoreContract
             $previousGrant = $previousRow === null ? null : self::recordFrom($previousRow);
 
             if ($previousGrant !== null) {
-                $this->revoke($previousGrant->id, $decision->userIdentifier, RevocationReason::Reconsent);
+                $this->revoke($previousGrant->id, $decision->userIdentifier, RevocationReasonEnum::Reconsent);
             }
 
             return new GrantReplacementData($this->insertDecision($decision), $previousGrant);
         });
     }
 
-    private function insertDecision(ConsentDecision $decision): GrantRecord
+    private function insertDecision(ConsentDecisionData $decision): GrantRecordData
     {
         $grantId = (string) Str::uuid7();
         DB::table(self::TABLE)->insert([
@@ -101,7 +101,7 @@ final class DatabaseGrantStore implements InstallationGrantStoreContract
         return $this->find($grantId) ?? throw new LogicException('The grant just written is missing.');
     }
 
-    public function revoke(string $grantId, ?string $actorIdentifier, RevocationReason $reason): void
+    public function revoke(string $grantId, ?string $actorIdentifier, RevocationReasonEnum $reason): void
     {
         DB::table(self::TABLE)
             ->where('id', $grantId)
@@ -114,7 +114,7 @@ final class DatabaseGrantStore implements InstallationGrantStoreContract
         DB::table(self::TABLE)
             ->where('client_id', $clientId)
             ->where('revoked', false)
-            ->update(['revoked' => true, 'revocation_reason' => RevocationReason::Admin->value, 'revoked_at' => now()]);
+            ->update(['revoked' => true, 'revocation_reason' => RevocationReasonEnum::Admin->value, 'revoked_at' => now()]);
     }
 
     public function everAuthorized(array $clientIds): array
@@ -134,7 +134,7 @@ final class DatabaseGrantStore implements InstallationGrantStoreContract
             ->where('user_identifier', (string) $authIdentifier)
             ->where('revoked', false)
             ->get()
-            ->map(static fn (object $row): GrantRecord => self::recordFrom($row))
+            ->map(static fn (object $row): GrantRecordData => self::recordFrom($row))
             ->values()
             ->all();
     }
@@ -144,12 +144,12 @@ final class DatabaseGrantStore implements InstallationGrantStoreContract
         return DB::table(self::TABLE)->where('revoked', true)->where('revoked_at', '<', $cutoff)->delete();
     }
 
-    public function bindingKey(GrantRecord $grant): string
+    public function bindingKey(GrantRecordData $grant): string
     {
         return $grant->id;
     }
 
-    private static function recordFrom(object $row): GrantRecord
+    private static function recordFrom(object $row): GrantRecordData
     {
         /** @var object{id: string, client_id: string, user_identifier: string, revoked: bool|int|string, scopes: string, resource_scopes: string, authorized_at: string, organisation_id: ?string, install_id: ?string, companion_jkt: string, revocation_reason: ?string} $row */
         /** @var list<string> $scopes */
@@ -159,7 +159,7 @@ final class DatabaseGrantStore implements InstallationGrantStoreContract
         // A product's JSON storage may return the same pairs in a different order.
         ksort($resourceScopes);
 
-        return new GrantRecord(
+        return new GrantRecordData(
             id: $row->id,
             clientId: $row->client_id,
             userIdentifier: $row->user_identifier,
@@ -167,7 +167,7 @@ final class DatabaseGrantStore implements InstallationGrantStoreContract
             scopes: $scopes,
             authorizedAt: new DateTimeImmutable($row->authorized_at),
             lastUsedAt: null,
-            revocationReason: $row->revocation_reason === null ? null : RevocationReason::from($row->revocation_reason),
+            revocationReason: $row->revocation_reason === null ? null : RevocationReasonEnum::from($row->revocation_reason),
             resourceScopes: $resourceScopes,
             installation: $row->install_id === null ? null : new GrantInstallationData($row->install_id, $row->companion_jkt, $row->organisation_id),
         );

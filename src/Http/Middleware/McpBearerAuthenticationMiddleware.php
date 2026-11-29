@@ -12,38 +12,38 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\RateLimiter;
 use Qiick\McpOAuth\AccessTokenAuthenticator;
 use Qiick\McpOAuth\ClientThrottleKey;
-use Qiick\McpOAuth\Contracts\ApiKeyDoor;
-use Qiick\McpOAuth\Contracts\McpCredentialBinder;
-use Qiick\McpOAuth\Data\AuthorizationDecision;
+use Qiick\McpOAuth\Contracts\ApiKeyAuthenticatorContract;
+use Qiick\McpOAuth\Contracts\McpCredentialBinderContract;
+use Qiick\McpOAuth\Data\AuthorizationDecisionData;
 use Qiick\McpOAuth\Internal\BoundedPositiveInt;
 use Qiick\McpOAuth\McpOAuthServer;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
 /**
- * The `/mcp` Bearer door (design §5.3): one selection algorithm for the
+ * The `/mcp` Bearer authentication: one selection algorithm for the
  * product's API keys and the package's OAuth tokens, placed where a product
  * authenticates `/mcp`, before its own throttle:
  *
  * 1. the per-address failure brake answers 429 before the credential is read;
  * 2. no Bearer: 401 (McpChallengeMiddleware asks for credentials);
- * 3. an API-key-shaped Bearer goes to the product's ApiKeyDoor;
+ * 3. an API-key-shaped Bearer goes to the product's ApiKeyAuthenticatorContract;
  * 4. OAuth on without usable Passport keys: 503 `temporarily_unavailable`;
  * 5. OAuth ready: AccessTokenAuthenticator, then the grant is bound;
- * 6. OAuth off: the token goes to the ApiKeyDoor, an unknown API key as before.
+ * 6. OAuth off: the token goes to the ApiKeyAuthenticatorContract, an unknown API key as before.
  *
- * Every 401 and 403, the product's included, counts one failure. Both doors
- * bind through the product's McpCredentialBinder, so a tool sees the same
+ * Every 401 and 403, the product's included, counts one failure. Both authentication paths
+ * bind through the product's McpCredentialBinderContract, so a tool sees the same
  * shape of credential either way.
  *
  * @api
  */
-final class McpBearerDoorMiddleware
+final class McpBearerAuthenticationMiddleware
 {
     public function __construct(
         private readonly McpOAuthServer $mcpOAuthServer,
-        private readonly ApiKeyDoor $apiKeyDoor,
-        private readonly McpCredentialBinder $credentialBinder,
+        private readonly ApiKeyAuthenticatorContract $apiKeyAuthenticator,
+        private readonly McpCredentialBinderContract $credentialBinder,
         private readonly ConfigRepository $config,
         private readonly Container $container,
     ) {}
@@ -92,13 +92,13 @@ final class McpBearerDoorMiddleware
             return new JsonResponse(['message' => 'Authentication required.'], 401);
         }
 
-        if ($this->apiKeyDoor->isApiKeyShaped($bearer)) {
-            $this->credentialBinder->bindApiKey($request, $this->apiKeyDoor->authenticate($request, $bearer));
+        if ($this->apiKeyAuthenticator->isApiKeyShaped($bearer)) {
+            $this->credentialBinder->bindApiKey($request, $this->apiKeyAuthenticator->authenticate($request, $bearer));
 
             return $next($request);
         }
 
-        // Not a failure for the brake, unlike design §5.3 step 4 says: the
+        // Not a failure for the failed-attempt limit: the
         // credential was never judged, and counting it would let anyone drain
         // the brake with junk tokens while the keys are missing and then lock
         // the address's API-key users out.
@@ -110,7 +110,7 @@ final class McpBearerDoorMiddleware
         }
 
         if (! $this->mcpOAuthServer->isReady()) {
-            $this->credentialBinder->bindApiKey($request, $this->apiKeyDoor->authenticate($request, $bearer));
+            $this->credentialBinder->bindApiKey($request, $this->apiKeyAuthenticator->authenticate($request, $bearer));
 
             return $next($request);
         }
@@ -119,7 +119,7 @@ final class McpBearerDoorMiddleware
         // may be missing, or unused, while OAuth is off.
         $grantOrRefusal = $this->container->make(AccessTokenAuthenticator::class)->authenticate($request);
 
-        if ($grantOrRefusal instanceof AuthorizationDecision) {
+        if ($grantOrRefusal instanceof AuthorizationDecisionData) {
             return self::refusal($grantOrRefusal);
         }
 
@@ -133,7 +133,7 @@ final class McpBearerDoorMiddleware
      * error code (403 `insufficient_scope`, 401 `invalid_token`), which
      * McpChallengeMiddleware writes with the resource metadata.
      */
-    private static function refusal(AuthorizationDecision $decision): JsonResponse
+    private static function refusal(AuthorizationDecisionData $decision): JsonResponse
     {
         $status = $decision->error === 'insufficient_scope' ? 403 : 401;
         $challenge = McpChallengeMiddleware::challenge([

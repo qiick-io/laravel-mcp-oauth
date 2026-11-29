@@ -8,13 +8,13 @@ use DateTimeInterface;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Laravel\Passport\Client;
 use Laravel\Passport\Passport;
-use Qiick\McpOAuth\Contracts\GrantStore;
-use Qiick\McpOAuth\Data\GrantRecord;
+use Qiick\McpOAuth\Contracts\GrantStoreContract;
+use Qiick\McpOAuth\Data\GrantRecordData;
 use Qiick\McpOAuth\RedirectUriGuard;
 
 /**
  * What the Connected apps page reads: the signed-in user's active grants
- * (GrantStore::activeForUser()), each with the client it was given to. A
+ * (GrantStoreContract::activeForUser()), each with the client it was given to. A
  * grant whose client no longer exists is still listed, so the user can
  * revoke it.
  *
@@ -23,7 +23,7 @@ use Qiick\McpOAuth\RedirectUriGuard;
 final class ConnectedAppsService
 {
     public function __construct(
-        private readonly GrantStore $grantStore,
+        private readonly GrantStoreContract $grantStore,
         private readonly RedirectUriGuard $redirectUriGuard,
     ) {}
 
@@ -34,11 +34,11 @@ final class ConnectedAppsService
     {
         $grants = $this->grantStore->activeForUser($user);
         $clientsById = Passport::client()->newQuery()
-            ->whereKey(array_map(static fn (GrantRecord $grant): string => $grant->clientId, $grants))
+            ->whereKey(array_map(static fn (GrantRecordData $grant): string => $grant->clientId, $grants))
             ->get()
             ->keyBy('id');
 
-        return array_map(fn (GrantRecord $grant): array => [
+        return array_map(fn (GrantRecordData $grant): array => [
             'id' => $grant->id,
             'client' => $this->clientSummary($grant->clientId, $clientsById->get($grant->clientId)),
             'scopes' => $grant->scopes,
@@ -51,7 +51,7 @@ final class ConnectedAppsService
     /**
      * The user's own active grant with this id, or null.
      */
-    public function activeGrantOf(Authenticatable $user, string $grantId): ?GrantRecord
+    public function activeGrantOf(Authenticatable $user, string $grantId): ?GrantRecordData
     {
         foreach ($this->grantStore->activeForUser($user) as $grant) {
             if ($grant->id === $grantId) {

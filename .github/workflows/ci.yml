@@ -421,7 +421,7 @@ jobs:
         if: needs.package-matrix.outputs.docs-only != 'true'
         run: |
           composer update --no-interaction --prefer-dist --no-dev
-          php -r 'require "vendor/autoload.php"; echo class_exists("Qiick\\McpOAuth\\McpOAuthServiceProvider") ? "ok\n" : exit(1);'
+          php -r 'require "vendor/autoload.php"; echo class_exists("Qiick\McpOAuth\Laravel\McpOAuthServiceProvider") ? "ok\n" : exit(1);'
 
   standards:
     # qiick-io/app-ui@v0.15.0

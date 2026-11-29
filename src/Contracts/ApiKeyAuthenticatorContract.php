@@ -7,11 +7,11 @@ namespace Qiick\McpOAuth\Contracts;
 use Illuminate\Http\Request;
 
 /**
- * The product's API-key door, so both doors share one selection algorithm.
+ * The product's API-key authenticator, so both authentication paths share one selection algorithm.
  *
  * @api
  */
-interface ApiKeyDoor
+interface ApiKeyAuthenticatorContract
 {
     /**
      * True when the token has the product's API-key shape (`ext_…`, `ek_…`, …).

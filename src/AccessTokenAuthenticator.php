@@ -13,10 +13,10 @@ use Lcobucci\JWT\Validation\RequiredConstraintsViolated;
 use League\OAuth2\Server\Exception\OAuthServerException;
 use League\OAuth2\Server\ResourceServer;
 use Qiick\McpOAuth\Actions\RevokeConnectedAppAction;
-use Qiick\McpOAuth\Contracts\GrantAuthorizer;
-use Qiick\McpOAuth\Contracts\GrantStore;
-use Qiick\McpOAuth\Data\AuthorizationDecision;
-use Qiick\McpOAuth\Data\GrantRecord;
+use Qiick\McpOAuth\Contracts\GrantAuthorizerContract;
+use Qiick\McpOAuth\Contracts\GrantStoreContract;
+use Qiick\McpOAuth\Data\AuthorizationDecisionData;
+use Qiick\McpOAuth\Data\GrantRecordData;
 use Qiick\McpOAuth\Data\ProtectedResourceDefinitionData;
 use Qiick\McpOAuth\Internal\GrantBindingColumn;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
@@ -35,7 +35,7 @@ use Symfony\Bridge\PsrHttpMessage\Factory\PsrHttpFactory;
  * 4. none of the client's redirect hosts is blocked;
  * 5. the client and user have an active grant, and the token is bound to it;
  * 6. the scope is the one approved for that audience;
- * 7. the product's GrantAuthorizer allows.
+ * 7. the product's GrantAuthorizerContract allows.
  *
  * A refusal is `invalid_token` with one of three descriptions (S60): expired,
  * revoked (the token, its client or its grant) or not valid; or the product's
@@ -55,8 +55,8 @@ final class AccessTokenAuthenticator
         private readonly ResourceServer $resourceServer,
         private readonly McpOAuthServer $mcpOAuthServer,
         private readonly RedirectUriGuard $redirectUriGuard,
-        private readonly GrantStore $grantStore,
-        private readonly GrantAuthorizer $grantAuthorizer,
+        private readonly GrantStoreContract $grantStore,
+        private readonly GrantAuthorizerContract $grantAuthorizer,
         private readonly ConfigRepository $config,
     ) {}
 
@@ -66,14 +66,14 @@ final class AccessTokenAuthenticator
      * product calling this with a request of its own gets that request's
      * token checked. Omit the resource identifier to check the MCP endpoint.
      */
-    public function authenticate(Request $request, ?string $resource = null): GrantRecord|AuthorizationDecision
+    public function authenticate(Request $request, ?string $resource = null): GrantRecordData|AuthorizationDecisionData
     {
         $mcpResource = $this->mcpOAuthServer->resourceIdentifier();
         $resource ??= $mcpResource;
         $definition = $this->mcpOAuthServer->registeredResources()[$resource] ?? null;
 
         if ($resource !== $mcpResource && $definition === null) {
-            return AuthorizationDecision::invalidToken(self::NOT_VALID);
+            return AuthorizationDecisionData::invalidToken(self::NOT_VALID);
         }
 
         try {
@@ -81,7 +81,7 @@ final class AccessTokenAuthenticator
                 (new PsrHttpFactory)->createRequest($request),
             );
         } catch (OAuthServerException $exception) {
-            return AuthorizationDecision::invalidToken(self::descriptionOf($exception));
+            return AuthorizationDecisionData::invalidToken(self::descriptionOf($exception));
         }
 
         // The row for this resource only (RFC 8707). Missing also when the row
@@ -93,7 +93,7 @@ final class AccessTokenAuthenticator
             ->first();
 
         if ($accessToken === null || $accessToken->getAttribute('audience') !== $resource) {
-            return AuthorizationDecision::invalidToken(self::NOT_VALID);
+            return AuthorizationDecisionData::invalidToken(self::NOT_VALID);
         }
 
         /** @var Client|null $client */
@@ -105,7 +105,7 @@ final class AccessTokenAuthenticator
         if ($client === null
             || ! $this->hasUsableClientMetadata($client, $definition)
             || $this->redirectUriGuard->clientHasBlockedRedirectHost($client)) {
-            return AuthorizationDecision::invalidToken(self::REVOKED);
+            return AuthorizationDecisionData::invalidToken(self::REVOKED);
         }
 
         /** @var array{client_id: string, user_id: int|string} $owner Passport writes both on every token */
@@ -113,7 +113,7 @@ final class AccessTokenAuthenticator
         $grant = $this->grantFor($accessToken, $owner['client_id'], (string) $owner['user_id']);
 
         if ($grant === null) {
-            return AuthorizationDecision::invalidToken(self::REVOKED);
+            return AuthorizationDecisionData::invalidToken(self::REVOKED);
         }
 
         // The JWT `scopes` claim: league always writes a list, but a token
@@ -127,13 +127,13 @@ final class AccessTokenAuthenticator
             : $scopes === [$scope] && ($grant->resourceScopes[$resource] ?? null) === $scope;
 
         if (! $this->isBoundTo($accessToken, $grant) || ! $hasApprovedScope) {
-            return AuthorizationDecision::invalidToken(self::NOT_VALID);
+            return AuthorizationDecisionData::invalidToken(self::NOT_VALID);
         }
 
         if (InstallationGrantLifetimeService::hasExpired($grant, $this->config)) {
             app(RevokeConnectedAppAction::class)->expire($grant);
 
-            return AuthorizationDecision::invalidToken(self::REVOKED);
+            return AuthorizationDecisionData::invalidToken(self::REVOKED);
         }
 
         $decision = $this->grantAuthorizer->authorize($request, $grant);
@@ -167,7 +167,7 @@ final class AccessTokenAuthenticator
         return $this->mcpOAuthServer->supportsClientIdMetadataDocuments() && $metadata->getAttribute('metadata_document_status') !== 'invalid';
     }
 
-    private function grantFor(Token $accessToken, string $clientId, string $userIdentifier): ?GrantRecord
+    private function grantFor(Token $accessToken, string $clientId, string $userIdentifier): ?GrantRecordData
     {
         if ($this->mcpOAuthServer->registeredResources() === [] && ! OAuthClientMetadata::isPerInstallClient($clientId)) {
             return $this->grantStore->activeFor($clientId, $userIdentifier);
@@ -184,7 +184,7 @@ final class AccessTokenAuthenticator
     /**
      * The database compares the binding, whatever type the product's key has.
      */
-    private function isBoundTo(Token $accessToken, GrantRecord $grant): bool
+    private function isBoundTo(Token $accessToken, GrantRecordData $grant): bool
     {
         return Passport::token()->newQuery()
             ->whereKey($accessToken->getKey())

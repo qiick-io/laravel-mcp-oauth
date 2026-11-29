@@ -25,15 +25,15 @@ use Symfony\Component\HttpKernel\Exception\HttpException;
 use Symfony\Component\HttpKernel\Exception\MethodNotAllowedHttpException;
 
 /**
- * Registers the package OAuth HTTP surface the product calls from routes/mcp.php
- * (design §5.2): DCR, the token, revocation and authorization endpoints with
+ * Registers the package OAuth HTTP surface the product calls from routes/mcp.php:
+ * DCR, the token, revocation and authorization endpoints with
  * consent, and the RFC 8414 / RFC 9728 discovery documents. It replaces
  * `Mcp::oauthRoutes()`; the product does not call that. Throws when a foreign `passport.*` route is
- * already present (Signaculum guard, design §3.3).
+ * already present (Signaculum guard).
  *
  * Every route, every HTTP method of `oauth/*` included, sits behind
  * {@see EnsureMcpOAuthEnabledMiddleware} so that, with OAuth off, the path is
- * indistinguishable from a route that was never registered (design §4.2).
+ * indistinguishable from a route that was never registered.
  *
  * @api
  */
@@ -74,7 +74,7 @@ final class McpOAuthRoutes
     }
 
     /**
-     * Token endpoint (design §5.2 item 6). Stateless: no `web` group, so no
+     * Token endpoint. Stateless: no `web` group, so no
      * session and no CSRF, as RFC 6749 §3.2 expects of a client-facing API.
      * The throttle runs before the request checks, so refusals count too.
      */
@@ -90,7 +90,7 @@ final class McpOAuthRoutes
     }
 
     /**
-     * RFC 7009 revocation (standards review S1). Stateless like the token
+     * RFC 7009 revocation. Stateless like the token
      * endpoint, with its own `mcp-oauth-revoke` limiter.
      */
     private static function registerRevocationRoutes(): void
@@ -105,7 +105,7 @@ final class McpOAuthRoutes
     }
 
     /**
-     * RFC 8414 and RFC 9728 documents (design §5.2 items 2–4). They replace
+     * RFC 8414 and RFC 9728 documents. They replace
      * `Mcp::oauthRoutes()`, which a product must not call: its documents are
      * built from the request Host and sit outside the off-gate. The root
      * serves the MCP defaults. Each registered resource gets its own nested
@@ -131,7 +131,7 @@ final class McpOAuthRoutes
         // AddWwwAuthenticateHeader adds a `resource_metadata` pointer to the
         // /mcp 401 as soon as a route has that name, built from the request
         // host and shown even while OAuth is off (when it would lead to a 404).
-        // The package's own challenge comes with the /mcp door; until then
+        // The package's own challenge comes with the /mcp Bearer authentication; until then
         // clients find these documents at the well-known paths.
         Route::get('.well-known/oauth-protected-resource/'.$mcpPath, ProtectedResourceMetadataController::class)
             ->name('mcp.oauth.protected-resource.mcp');
@@ -144,7 +144,7 @@ final class McpOAuthRoutes
     }
 
     /**
-     * Authorization endpoint and consent (design §5.2 item 7). Inside the
+     * Authorization endpoint and consent. Inside the
      * off-gate, so `web` (session, CSRF) and the framing headers only run once
      * OAuth is on: off, the path answers exactly like a missing route.
      * AddAuthorizationFramingHeaders sets `X-Frame-Options: DENY` and
@@ -177,7 +177,7 @@ final class McpOAuthRoutes
 
     /**
      * What stops the package from serving the endpoints its metadata
-     * advertises (design §4.3), for switch-on and `mcp-oauth:check`. Each
+     * advertises, for switch-on and `mcp-oauth:check`. Each
      * advertised URL (authorize, approve, deny, token, register, revoke when
      * it is advertised, both metadata documents, and the nested protected
      * resource URL of the WWW-Authenticate challenge) is matched against the live
@@ -254,7 +254,7 @@ final class McpOAuthRoutes
      * laravel/mcp's own OAuth routes (`Mcp::oauthRoutes()`): its nested
      * discovery documents build every endpoint and the resource from the
      * request Host, and its registration has none of the package's guards.
-     * The package's routes replace them (design §5.2, S13), so beside OAuth
+     * The package's routes replace them (S13), so beside OAuth
      * they must not be mounted. The root documents share the package's names
      * and are skipped by laravel/mcp once the package registered them.
      *
@@ -277,8 +277,8 @@ final class McpOAuthRoutes
     }
 
     /**
-     * `passport.*` routes registered by someone else, such as a Passport IdP
-     * (design §3.3), for `mcp-oauth:check`.
+     * `passport.*` routes registered by someone else, such as a Passport IdP,
+     * for `mcp-oauth:check`.
      *
      * @return list<string>
      */
@@ -310,7 +310,7 @@ final class McpOAuthRoutes
     /**
      * Until this package registers its own `passport.*` names (token /
      * authorize / revoke), any existing `passport.*` route means a foreign
-     * Passport IdP is already wired (Signaculum guard, design §3.3).
+     * Passport IdP is already wired (Signaculum guard).
      *
      * @throws LogicException
      */
@@ -325,7 +325,7 @@ final class McpOAuthRoutes
 
             throw new LogicException(
                 "McpOAuthRoutes::register() refuses to run beside foreign Passport route [{$routeName}]. ".
-                'This package is not an adopter for Signaculum-style Passport IdPs (design §3.3).',
+                'This package is not an adopter for Signaculum-style Passport IdPs.',
             );
         }
     }

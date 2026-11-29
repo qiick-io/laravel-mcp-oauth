@@ -5,11 +5,11 @@ declare(strict_types=1);
 namespace Qiick\McpOAuth\Data;
 
 /**
- * Prop shape the default ConsentView renders for the authorize page.
+ * Prop shape the default ConsentViewContract renders for the authorize page.
  *
  * @api
  */
-final readonly class ConsentPage
+final readonly class ConsentPageData
 {
     /**
      * @param  list<array{label: string, value: string}>  $advanced  the Advanced section's rows, closed by default
@@ -19,7 +19,7 @@ final readonly class ConsentPage
     public function __construct(
         public array $client,
         public string $authToken,
-        public ConsentOptions $options,
+        public ConsentOptionsData $options,
         public array $advanced = [],
         public array $resourceScopes = [],
         public bool $isInstallationPairing = false,

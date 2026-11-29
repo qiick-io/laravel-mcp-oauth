@@ -1,7 +1,7 @@
 # Audit entries
 
 The package writes one audit entry per security change through the product's
-`AuditLogger` (design §3.1, standards review §5, S78). Without a product sink
+`AuditLoggerContract` (design §3.1, standards review §5, S78). Without a product sink
 a no-op logger takes them; `FakeAuditLogger` records them in tests.
 
 ## When an entry is written
@@ -16,13 +16,13 @@ before the change's event:
   (a denial leaves no evidence row, an unblock leaves the host blocked);
 - a sink on another connection or outside the database should defer its
   write to the commit if an entry for a rolled-back change matters;
-- a grant revoke writes the product's `GrantStore` last, after the token
+- a grant revoke writes the product's `GrantStoreContract` last, after the token
   changes and the entry, holding the client's row lock: a failing sink
   leaves the grant active even in a store that commits on its own, and two
   concurrent revokes of one grant record one entry and one event. If
   Passport's transaction fails after such a store committed (its commit),
   the tokens and the entry are written again in a new transaction and the
-  failure is reported: the revoke completes forward. A `GrantStore` on
+  failure is reported: the revoke completes forward. A `GrantStoreContract` on
   Passport's connection keeps all of it in one commit.
 
 | Change | Transaction on | Then dispatched |

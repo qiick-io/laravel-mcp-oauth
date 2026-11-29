@@ -13,8 +13,8 @@ use Qiick\McpOAuth\Actions\BlockClientAction;
 use Qiick\McpOAuth\Actions\BlockRedirectHostAction;
 use Qiick\McpOAuth\Actions\BulkBlockClientsAction;
 use Qiick\McpOAuth\Actions\UnblockRedirectHostAction;
-use Qiick\McpOAuth\Data\GrantRecord;
-use Qiick\McpOAuth\Data\RevocationReason;
+use Qiick\McpOAuth\Data\GrantRecordData;
+use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Events\McpClientBlockedEvent;
 use Qiick\McpOAuth\Events\McpRedirectHostBlockedEvent;
 use Qiick\McpOAuth\Events\McpRedirectHostUnblockedEvent;
@@ -46,7 +46,7 @@ function clientWithCredentials(AuthorizeFlowTestCase $testCase): array
 {
     $client = $testCase->createClient();
     $user = (new ReflectionMethod($testCase, 'createUser'))->invoke($testCase);
-    $grant = new GrantRecord((string) Str::uuid7(), (string) $client->getKey(), (string) $user->getKey(), false, ['mcp:read'], new DateTimeImmutable, null);
+    $grant = new GrantRecordData((string) Str::uuid7(), (string) $client->getKey(), (string) $user->getKey(), false, ['mcp:read'], new DateTimeImmutable, null);
     $testCase->grantStore()->seed($grant);
     $accessTokenId = Str::random(80);
     $owner = ['user_id' => $user->getKey(), 'client_id' => $client->getKey(), 'scopes' => '["mcp:use"]', 'revoked' => false, 'expires_at' => now()->addHour()];
@@ -93,7 +93,7 @@ it('blocks a client: revokes it, its grants, tokens and codes, and marks its met
     expect(isClientFullyRevoked($client))->toBeTrue()
         ->and(DB::table('oauth_access_tokens')->where('client_id', $otherClient->getKey())->where('revoked', false)->exists())->toBeTrue()
         ->and($this->grantStore()->activeFor((string) $client->getKey(), (string) $user->getKey()))->toBeNull()
-        ->and(collect($this->grantStore()->revocations)->pluck('reason')->unique()->all())->toBe([RevocationReason::Admin])
+        ->and(collect($this->grantStore()->revocations)->pluck('reason')->unique()->all())->toBe([RevocationReasonEnum::Admin])
         ->and($metadata->revoked_at)->not->toBeNull()
         ->and($metadata->revocation_reason)->toBe('admin');
 

@@ -6,8 +6,8 @@ namespace Qiick\McpOAuth\Actions;
 
 use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Http\Request;
-use Qiick\McpOAuth\Data\ConsentDecision;
-use Qiick\McpOAuth\Data\GrantRecord;
+use Qiick\McpOAuth\Data\ConsentDecisionData;
+use Qiick\McpOAuth\Data\GrantRecordData;
 use Qiick\McpOAuth\Data\PendingAuthorizationRequestData;
 use Qiick\McpOAuth\Internal\BoundedPositiveInt;
 use Qiick\McpOAuth\Internal\PassportUserIdentifier;
@@ -16,8 +16,8 @@ use Qiick\McpOAuth\RedirectUriGuard;
 
 /**
  * Writes one append-only `oauth_consent_records` row per consent decision,
- * approved or denied (standards review S4, decision 5: a denial leaves
- * evidence too). An approval keeps `retention_until` null while its grant is
+ * approved or denied (S4): a denial leaves evidence too, so a refused
+ * phishing attempt can be traced. An approval keeps `retention_until` null while its grant is
  * active; a denial is kept `revoked_retention_days` (90) from now.
  * The IP address and user agent are personal data, purged with the row.
  *
@@ -31,19 +31,21 @@ final class RecordConsentDecisionAction
     ) {}
 
     /**
-     * @param  ConsentDecision|null  $decision  null for a denial
-     * @param  GrantRecord|null  $grant  the new grant of an approval
+     * @param  ConsentDecisionData|null  $decision  null for a denial
+     * @param  GrantRecordData|null  $grant  the new grant of an approval
      */
     public function execute(
         Request $request,
         PendingAuthorizationRequestData $pendingAuthorizationRequest,
         string $redirectUri,
-        ?ConsentDecision $decision,
-        ?GrantRecord $grant,
+        ?ConsentDecisionData $decision,
+        ?GrantRecordData $grant,
     ): OAuthConsentRecord {
         $authorizationRequest = $pendingAuthorizationRequest->authorizationRequest;
         $isDenied = $decision === null;
         $userAgent = $request->userAgent();
+        // The width of oauth_consent_records.user_agent, cut on a UTF-8 boundary.
+        $userAgentMaxBytes = 512;
 
         return OAuthConsentRecord::query()->create([
             'client_id' => $authorizationRequest->getClient()->getIdentifier(),
@@ -65,7 +67,7 @@ final class RecordConsentDecisionAction
             'consent_version' => $pendingAuthorizationRequest->renderedConsentVersion,
             'locale' => $pendingAuthorizationRequest->renderedLocale,
             'ip_address' => $request->ip(),
-            'user_agent' => $userAgent === null ? null : mb_strcut($userAgent, 0, 512),
+            'user_agent' => $userAgent === null ? null : mb_strcut($userAgent, 0, $userAgentMaxBytes),
             'retention_until' => $isDenied
                 ? now()->addDays(BoundedPositiveInt::require(
                     $this->config->get('mcp-oauth.revoked_retention_days'),

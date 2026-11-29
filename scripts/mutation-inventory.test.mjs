@@ -27,7 +27,7 @@ test('selects executable source outside the former curated list', () => {
         MUTATE_CLASSES: JSON.stringify([
             'src/Erasure/McpOAuthEraser.php',
             'src/Testing/FakeGrantStore.php',
-            'src/Contracts/GrantStore.php',
+            'src/Contracts/GrantStoreContract.php',
         ]),
     });
 
@@ -57,9 +57,10 @@ test('every source path belongs to exactly one shard', (context) => {
     context.after(() => rmSync(fixture, { recursive: true, force: true }));
     mkdirSync(join(fixture, 'scripts'));
     mkdirSync(join(fixture, 'src', 'Services'), { recursive: true });
+    mkdirSync(join(fixture, 'src', 'Laravel'), { recursive: true });
     cpSync('scripts/mutate-per-class.sh', join(fixture, 'scripts/mutate-per-class.sh'));
-    for (const name of ['McpOAuthServer', 'RedirectUriGuard', 'McpOAuthRoutes', 'McpOAuthServiceProvider', 'SampleAction', 'AnotherAction']) {
-        writeFileSync(join(fixture, 'src', name + '.php'), '<?php\nfinal class ' + name + ' {}\n');
+    for (const name of ['McpOAuthServer', 'RedirectUriGuard', 'McpOAuthRoutes', 'Laravel/McpOAuthServiceProvider', 'SampleAction', 'AnotherAction']) {
+        writeFileSync(join(fixture, 'src', name + '.php'), '<?php\nfinal class ' + name.split('/').pop() + ' {}\n');
     }
     writeFileSync(join(fixture, 'src', 'Services', 'ClientMetadataRegistryService.php'), '<?php\nfinal class ClientMetadataRegistryService {}\n');
 

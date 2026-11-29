@@ -19,11 +19,11 @@ use League\OAuth2\Server\Exception\OAuthServerException;
 use Qiick\McpOAuth\AccessTokenAuthenticator;
 use Qiick\McpOAuth\Bridge\ResourceAccessTokenRepository;
 use Qiick\McpOAuth\Bridge\ResourceScopeRepository;
-use Qiick\McpOAuth\Contracts\GrantStore;
-use Qiick\McpOAuth\Data\GrantRecord;
+use Qiick\McpOAuth\Contracts\GrantStoreContract;
+use Qiick\McpOAuth\Data\GrantRecordData;
 use Qiick\McpOAuth\Data\ProtectedResourceDefinitionData;
-use Qiick\McpOAuth\Data\RevocationReason;
 use Qiick\McpOAuth\Data\TokenResourceSelectionData;
+use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Events\McpConsentApprovedEvent;
 use Qiick\McpOAuth\Http\Controllers\ProtectedResourceMetadataController;
 use Qiick\McpOAuth\Http\Middleware\ValidateAuthorizationRequestMiddleware;
@@ -102,8 +102,8 @@ it('reads literal protocol fields without using PHP parameter coercion', functio
 it('limits legacy scope compatibility to the MCP audience', function (): void {
     $service = app(ResourceIndicatorsService::class);
     $mcpResource = app(McpOAuthServer::class)->resourceIdentifier();
-    $legacyGrant = new GrantRecord('grant', 'client', 'user', false, [], null, null);
-    $companionGrant = new GrantRecord('companion-grant', 'client', 'user', false, [], null, null, resourceScopes: [COMPANION_RESOURCE => 'companion:device']);
+    $legacyGrant = new GrantRecordData('grant', 'client', 'user', false, [], null, null);
+    $companionGrant = new GrantRecordData('companion-grant', 'client', 'user', false, [], null, null, resourceScopes: [COMPANION_RESOURCE => 'companion:device']);
 
     expect($service->allowsRequestedScope('mcp:use unadvertised', [$mcpResource => 'mcp:use']))->toBeTrue()
         ->and($service->allowsRequestedScope('companion:device unadvertised', $companionGrant->resourceScopes))->toBeFalse()
@@ -318,8 +318,8 @@ it('exchanges a one-shot code for exactly one audience and refreshes the other w
 
     $mcpToken = $this->post('/oauth/token', $this->codeExchange($client, $responseParameters['code']))->assertOk();
     $boundGrant = $this->grantStore()->find(Passport::token()->newQuery()->sole()->api_key_id);
-    expect($boundGrant)->toBeInstanceOf(GrantRecord::class);
-    $this->grantStore()->seed(new GrantRecord(
+    expect($boundGrant)->toBeInstanceOf(GrantRecordData::class);
+    $this->grantStore()->seed(new GrantRecordData(
         (string) Str::uuid7(), $boundGrant->clientId, $boundGrant->userIdentifier, false,
         $boundGrant->scopes, $boundGrant->authorizedAt, null, resourceScopes: $boundGrant->resourceScopes,
     ));
@@ -336,28 +336,28 @@ it('exchanges a one-shot code for exactly one audience and refreshes the other w
     $authenticate = app(AccessTokenAuthenticator::class);
     $mcpRequest = Request::create('/mcp', server: ['HTTP_AUTHORIZATION' => 'Bearer '.$mcpToken->json('access_token')]);
     $companionRequest = Request::create('/companion', server: ['HTTP_AUTHORIZATION' => 'Bearer '.$companionToken->json('access_token')]);
-    expect($authenticate->authenticate($mcpRequest))->toBeInstanceOf(GrantRecord::class)
-        ->and($authenticate->authenticate($companionRequest, COMPANION_RESOURCE))->toBeInstanceOf(GrantRecord::class)
-        ->and($authenticate->authenticate($mcpRequest, COMPANION_RESOURCE))->not->toBeInstanceOf(GrantRecord::class)
-        ->and($authenticate->authenticate($companionRequest))->not->toBeInstanceOf(GrantRecord::class);
+    expect($authenticate->authenticate($mcpRequest))->toBeInstanceOf(GrantRecordData::class)
+        ->and($authenticate->authenticate($companionRequest, COMPANION_RESOURCE))->toBeInstanceOf(GrantRecordData::class)
+        ->and($authenticate->authenticate($mcpRequest, COMPANION_RESOURCE))->not->toBeInstanceOf(GrantRecordData::class)
+        ->and($authenticate->authenticate($companionRequest))->not->toBeInstanceOf(GrantRecordData::class);
     expect(Passport::token()->newQuery()->where('audience', COMPANION_RESOURCE)->sole()->scopes)->toBe(['companion:device'])
         ->and(Passport::token()->newQuery()->where('audience', AuthorizeFlowTestCase::RESOURCE)->sole()->scopes)->toBe(['mcp:use']);
 
-    expect($authenticate->authenticate($companionRequest, 'https://unknown.example'))->not->toBeInstanceOf(GrantRecord::class);
+    expect($authenticate->authenticate($companionRequest, 'https://unknown.example'))->not->toBeInstanceOf(GrantRecordData::class);
     $metadata = OAuthClientMetadata::query()->where('client_id', $client->getKey())->sole();
     $metadata->update(['registration_source' => 'dcr']);
-    expect($authenticate->authenticate($companionRequest, COMPANION_RESOURCE))->not->toBeInstanceOf(GrantRecord::class);
+    expect($authenticate->authenticate($companionRequest, COMPANION_RESOURCE))->not->toBeInstanceOf(GrantRecordData::class);
     $metadata->update(['registration_source' => 'companion']);
 
     // A corrupted audience column cannot turn a signed MCP scope into a Companion credential.
     $mcpRow = Passport::token()->newQuery()->where('audience', AuthorizeFlowTestCase::RESOURCE)->sole();
     $mcpRow->forceFill(['audience' => COMPANION_RESOURCE])->save();
-    expect($authenticate->authenticate($mcpRequest, COMPANION_RESOURCE))->not->toBeInstanceOf(GrantRecord::class);
+    expect($authenticate->authenticate($mcpRequest, COMPANION_RESOURCE))->not->toBeInstanceOf(GrantRecordData::class);
     $mcpRow->forceFill(['audience' => AuthorizeFlowTestCase::RESOURCE])->save();
 
     $this->post('/oauth/token', $refreshRequest)->assertBadRequest()->assertJsonPath('error', 'invalid_grant');
-    expect($authenticate->authenticate($mcpRequest))->not->toBeInstanceOf(GrantRecord::class)
-        ->and($authenticate->authenticate($companionRequest, COMPANION_RESOURCE))->not->toBeInstanceOf(GrantRecord::class);
+    expect($authenticate->authenticate($mcpRequest))->not->toBeInstanceOf(GrantRecordData::class)
+        ->and($authenticate->authenticate($companionRequest, COMPANION_RESOURCE))->not->toBeInstanceOf(GrantRecordData::class);
 });
 
 it('cannot refresh into another resource unless the user approved the corresponding pair', function (): void {
@@ -419,7 +419,7 @@ it('refuses refresh before rotating credentials when its grant context changed a
     $this->enableOAuth();
     registerCompanionResource();
     $store = new HookedGrantStore($this->grantStore());
-    app()->instance(GrantStore::class, $store);
+    app()->instance(GrantStoreContract::class, $store);
     McpOAuthRoutes::register();
     $client = $this->createClient();
     ['code' => $code] = $this->obtainAuthorizationCode($client);
@@ -430,8 +430,8 @@ it('refuses refresh before rotating credentials when its grant context changed a
         match ($change) {
             'access token gone' => $accessToken->delete(),
             'grant gone' => $store->isGrantGone = true,
-            'revoked' => $store->grantStore->revoke($grant->id, null, RevocationReason::User),
-            default => $store->grantStore->seed(new GrantRecord(
+            'revoked' => $store->grantStore->revoke($grant->id, null, RevocationReasonEnum::User),
+            default => $store->grantStore->seed(new GrantRecordData(
                 $grant->id,
                 $change === 'client' ? (string) Str::uuid7() : $grant->clientId,
                 $change === 'principal' ? 'another-user' : $grant->userIdentifier,
@@ -460,7 +460,7 @@ it('refreshes an approved resource bound through an integer product key', functi
     $accessToken = Passport::token()->newQuery()->sole();
     $grantStore = $this->grantStore();
     $grant = $grantStore->find($accessToken->getAttribute('api_key_id'));
-    $grantStore->seed(new GrantRecord(
+    $grantStore->seed(new GrantRecordData(
         '7', $grant->clientId, $grant->userIdentifier, false,
         $grant->scopes, $grant->authorizedAt, null, resourceScopes: $grant->resourceScopes,
     ));
@@ -530,7 +530,7 @@ it('preserves the revoked legacy exchange behavior when the product registers an
     $client = $this->createClient();
     ['code' => $code, 'user' => $user] = $this->obtainAuthorizationCode($client);
     $grant = $this->grantStore()->activeFor((string) $client->getKey(), (string) $user->getKey());
-    $this->grantStore()->revoke($grant->id, null, RevocationReason::User);
+    $this->grantStore()->revoke($grant->id, null, RevocationReasonEnum::User);
 
     $this->post('/oauth/token', $this->codeExchange($client, $code))->assertOk();
 
@@ -553,12 +553,13 @@ it('limits the code exchange in Passport to the approved audience and its grant'
     $codeId = str_repeat('c', 80);
     $selection = new TokenResourceSelectionData(COMPANION_RESOURCE, $scope->getIdentifier());
     request()->attributes->set(TokenResourceSelectionData::REQUEST_ATTRIBUTE, $selection);
+
     if ($state !== 'no exchange') {
         OAuthAuthCodeExchange::query()->create(['auth_code_id' => $codeId, 'grant_id' => $grantId]);
     }
 
     if ($state !== 'no grant') {
-        $this->grantStore()->seed(new GrantRecord(
+        $this->grantStore()->seed(new GrantRecordData(
             id: $grantId,
             clientId: $state === 'another client' ? (string) $this->createClient()->getKey() : $clientId,
             userIdentifier: $state === 'another user' ? 'another-principal' : $userIdentifier,
@@ -610,11 +611,11 @@ it('requires the registered audience, exact approved pair and live bound grant a
     $bearer = Request::create('/mcp', server: ['HTTP_AUTHORIZATION' => 'Bearer '.$tokens->json('access_token')]);
     $authenticate = app(AccessTokenAuthenticator::class);
     $grant = $authenticate->authenticate($bearer);
-    expect($grant)->toBeInstanceOf(GrantRecord::class);
+    expect($grant)->toBeInstanceOf(GrantRecordData::class);
 
     $token = Passport::token()->newQuery()->sole();
     $token->forceFill(['api_key_id' => (string) Str::uuid7()])->save();
-    expect($authenticate->authenticate($bearer))->not->toBeInstanceOf(GrantRecord::class);
+    expect($authenticate->authenticate($bearer))->not->toBeInstanceOf(GrantRecordData::class);
     $token->forceFill(['api_key_id' => $grant->id])->save();
 
     foreach ([
@@ -623,7 +624,7 @@ it('requires the registered audience, exact approved pair and live bound grant a
         ['clientId' => $grant->clientId, 'userIdentifier' => 'another-principal', 'revoked' => false, 'resourceScopes' => $grant->resourceScopes],
         ['clientId' => $grant->clientId, 'userIdentifier' => $grant->userIdentifier, 'revoked' => false, 'resourceScopes' => [COMPANION_RESOURCE => 'companion:device']],
     ] as $inconsistentGrant) {
-        $this->grantStore()->seed(new GrantRecord(
+        $this->grantStore()->seed(new GrantRecordData(
             id: $grant->id,
             clientId: $inconsistentGrant['clientId'],
             userIdentifier: $inconsistentGrant['userIdentifier'],
@@ -633,15 +634,15 @@ it('requires the registered audience, exact approved pair and live bound grant a
             lastUsedAt: null,
             resourceScopes: $inconsistentGrant['resourceScopes'],
         ));
-        expect($authenticate->authenticate($bearer))->not->toBeInstanceOf(GrantRecord::class);
+        expect($authenticate->authenticate($bearer))->not->toBeInstanceOf(GrantRecordData::class);
     }
 
-    $this->grantStore()->seed(new GrantRecord(
+    $this->grantStore()->seed(new GrantRecordData(
         $grant->id, $grant->clientId, $grant->userIdentifier, false, $grant->scopes, $grant->authorizedAt, null,
     ));
     $unknownResource = 'https://mcp-oauth.test/unregistered';
     $token->forceFill(['audience' => $unknownResource])->save();
-    expect($authenticate->authenticate($bearer, $unknownResource))->not->toBeInstanceOf(GrantRecord::class);
+    expect($authenticate->authenticate($bearer, $unknownResource))->not->toBeInstanceOf(GrantRecordData::class);
 });
 
 it('sets the selected scopes on a synthesized authorize request and keeps an unrelated login destination', function (): void {
@@ -692,10 +693,10 @@ it('refuses to record approval when the product discards an approved resource', 
     $client = $this->createClient();
     OAuthClientMetadata::query()->where('client_id', $client->getKey())->update(['registration_source' => 'companion']);
     $user = $this->createUser();
-    $grant = new GrantRecord(
+    $grant = new GrantRecordData(
         (string) Str::uuid7(), (string) $client->getKey(), (string) $user->getAuthIdentifier(), false, ['mcp:read'], null, null,
     );
-    $this->mock(GrantStore::class)->shouldReceive('replace')->once()->andReturn($grant);
+    $this->mock(GrantStoreContract::class)->shouldReceive('replace')->once()->andReturn($grant);
 
     $page = $this->actingAs($user)
         ->get($this->authorizeUrl($client).'&resource='.rawurlencode(COMPANION_RESOURCE), ['X-Inertia' => 'true'])
@@ -706,7 +707,7 @@ it('refuses to record approval when the product discards an approved resource', 
         'scopes' => ['mcp:read'],
         'role' => 'editor',
         'resources' => ['news'],
-    ]))->toThrow(LogicException::class, 'The GrantStore must preserve the approved resource scopes.');
+    ]))->toThrow(LogicException::class, 'The GrantStoreContract must preserve the approved resource scopes.');
     expect(OAuthConsentRecord::query()->exists())->toBeFalse();
     Event::assertNotDispatched(McpConsentApprovedEvent::class);
 });

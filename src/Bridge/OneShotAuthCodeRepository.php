@@ -10,9 +10,9 @@ use Laravel\Passport\Passport;
 use League\OAuth2\Server\Entities\AuthCodeEntityInterface;
 use LogicException;
 use Qiick\McpOAuth\Actions\RevokeAuthCodeTokensAction;
-use Qiick\McpOAuth\Contracts\GrantStore;
+use Qiick\McpOAuth\Contracts\GrantStoreContract;
 use Qiick\McpOAuth\Data\GrantInstallationData;
-use Qiick\McpOAuth\Data\GrantRecord;
+use Qiick\McpOAuth\Data\GrantRecordData;
 use Qiick\McpOAuth\Internal\ConsumedAuthCodeGrant;
 use Qiick\McpOAuth\Models\OAuthAuthCodeExchange;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
@@ -38,7 +38,7 @@ use Qiick\McpOAuth\Models\OAuthClientMetadata;
 final class OneShotAuthCodeRepository extends AuthCodeRepository
 {
     public function __construct(
-        private readonly GrantStore $grantStore,
+        private readonly GrantStoreContract $grantStore,
         private readonly RevokeAuthCodeTokensAction $revokeAuthCodeTokens,
         private readonly ConsumedAuthCodeGrant $consumedAuthCodeGrant,
     ) {}
@@ -48,7 +48,7 @@ final class OneShotAuthCodeRepository extends AuthCodeRepository
     {
         $grant = request()->attributes->get(GrantInstallationData::APPROVED_GRANT_ATTRIBUTE);
 
-        if (! $grant instanceof GrantRecord) {
+        if (! $grant instanceof GrantRecordData) {
             parent::persistNewAuthCode($authCodeEntity);
 
             return;

@@ -4,17 +4,17 @@ declare(strict_types=1);
 
 use Illuminate\Support\Facades\Route;
 use Laravel\Mcp\Server\Http\Controllers\OAuthRegisterController;
-use Qiick\McpOAuth\Contracts\ApiKeyDoor;
-use Qiick\McpOAuth\Contracts\ConsentProvider;
-use Qiick\McpOAuth\Contracts\ConsentView;
-use Qiick\McpOAuth\Contracts\GrantAuthorizer;
-use Qiick\McpOAuth\Contracts\GrantStore;
-use Qiick\McpOAuth\Contracts\McpCredentialBinder;
+use Qiick\McpOAuth\Contracts\ApiKeyAuthenticatorContract;
+use Qiick\McpOAuth\Contracts\ConsentProviderContract;
+use Qiick\McpOAuth\Contracts\ConsentViewContract;
+use Qiick\McpOAuth\Contracts\GrantAuthorizerContract;
+use Qiick\McpOAuth\Contracts\GrantStoreContract;
+use Qiick\McpOAuth\Contracts\McpCredentialBinderContract;
 use Qiick\McpOAuth\Exceptions\InvalidMcpOAuthConfigException;
 use Qiick\McpOAuth\Http\Controllers\RegisterClientController;
+use Qiick\McpOAuth\Laravel\McpOAuthServiceProvider;
 use Qiick\McpOAuth\McpOAuthRoutes;
-use Qiick\McpOAuth\McpOAuthServiceProvider;
-use Qiick\McpOAuth\Testing\FakeApiKeyDoor;
+use Qiick\McpOAuth\Testing\FakeApiKeyAuthenticator;
 use Qiick\McpOAuth\Testing\FakeConsentProvider;
 use Qiick\McpOAuth\Testing\FakeGrantAuthorizer;
 use Qiick\McpOAuth\Testing\FakeGrantStore;
@@ -29,17 +29,17 @@ use Qiick\McpOAuth\Views\InertiaConsentView;
  */
 function bindEveryAdapter(): void
 {
-    app()->instance(ConsentProvider::class, new FakeConsentProvider(AuthorizeFlowTestCase::defaultConsentOptions()));
-    app()->bind(ConsentView::class, InertiaConsentView::class);
-    app()->singleton(GrantStore::class, FakeGrantStore::class);
-    app()->instance(GrantAuthorizer::class, new FakeGrantAuthorizer);
-    app()->instance(ApiKeyDoor::class, new FakeApiKeyDoor);
-    app()->instance(McpCredentialBinder::class, new FakeMcpCredentialBinder);
+    app()->instance(ConsentProviderContract::class, new FakeConsentProvider(AuthorizeFlowTestCase::defaultConsentOptions()));
+    app()->bind(ConsentViewContract::class, InertiaConsentView::class);
+    app()->singleton(GrantStoreContract::class, FakeGrantStore::class);
+    app()->instance(GrantAuthorizerContract::class, new FakeGrantAuthorizer);
+    app()->instance(ApiKeyAuthenticatorContract::class, new FakeApiKeyAuthenticator);
+    app()->instance(McpCredentialBinderContract::class, new FakeMcpCredentialBinder);
 }
 
 it('boots without adapters while OAuth is off', function (): void {
     config()->set('mcp-oauth.enabled', false);
-    app()->offsetUnset(ConsentView::class);
+    app()->offsetUnset(ConsentViewContract::class);
 
     expect(fn () => (new McpOAuthServiceProvider($this->app))->boot())->not->toThrow(Exception::class);
 });
@@ -59,18 +59,18 @@ it('fails boot with OAuth on and an adapter missing, naming it', function (strin
     expect(fn () => (new McpOAuthServiceProvider($this->app))->boot())
         ->toThrow(InvalidMcpOAuthConfigException::class, $contract);
 })->with([
-    ConsentView::class,
-    ConsentProvider::class,
-    GrantStore::class,
-    GrantAuthorizer::class,
-    ApiKeyDoor::class,
-    McpCredentialBinder::class,
+    ConsentViewContract::class,
+    ConsentProviderContract::class,
+    GrantStoreContract::class,
+    GrantAuthorizerContract::class,
+    ApiKeyAuthenticatorContract::class,
+    McpCredentialBinderContract::class,
 ]);
 
 it('tells a product without Inertia how to get a consent page', function (): void {
     config()->set('mcp-oauth.enabled', true);
     bindEveryAdapter();
-    app()->offsetUnset(ConsentView::class);
+    app()->offsetUnset(ConsentViewContract::class);
 
     expect(fn () => (new McpOAuthServiceProvider($this->app))->boot())
         ->toThrow(InvalidMcpOAuthConfigException::class, 'inertiajs/inertia-laravel');

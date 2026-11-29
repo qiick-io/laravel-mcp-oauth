@@ -9,7 +9,7 @@ use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Support\Facades\Date;
 use Laravel\Passport\Passport;
-use Qiick\McpOAuth\Contracts\GrantStore;
+use Qiick\McpOAuth\Contracts\GrantStoreContract;
 use Qiick\McpOAuth\Data\UnusedClientsPruneData;
 use Qiick\McpOAuth\Events\McpUnusedClientsPrunedEvent;
 use Qiick\McpOAuth\Internal\BoundedPositiveInt;
@@ -17,10 +17,10 @@ use Qiick\McpOAuth\Models\OAuthClientMetadata;
 
 /**
  * Deletes dynamically registered DCR and CIMD clients older than `unused_client_retention_hours`
- * (24) ago that no user ever authorised, in chunks (design §5.4, S31). A
+ * (24) ago that no user ever authorised, in chunks (S31). A
  * client counts as authorised when its metadata row has
  * `first_authorized_at`, which the retention purge never clears, or when the
- * product still lists a grant for it (GrantStore::everAuthorized(), a revoked
+ * product still lists a grant for it (GrantStoreContract::everAuthorized(), a revoked
  * one included): a grant alone would be forgotten once purged. A client in
  * retention (`revoked_at` set) is left to `mcp-oauth:purge-revoked`, and a
  * product's own Passport client (no metadata row) is never touched.
@@ -30,7 +30,7 @@ use Qiick\McpOAuth\Models\OAuthClientMetadata;
 final class PruneUnusedClientsAction
 {
     public function __construct(
-        private readonly GrantStore $grantStore,
+        private readonly GrantStoreContract $grantStore,
         private readonly DeleteClientAction $deleteClient,
         private readonly ConfigRepository $config,
         private readonly Dispatcher $events,
@@ -46,11 +46,14 @@ final class PruneUnusedClientsAction
         $cutoff = CarbonImmutable::instance(Date::now())->subHours($retentionHours);
         $unusedClientIds = [];
 
+        // A page of rows at a time, so a large backlog never holds every client in memory.
+        $rowsPerChunk = 100;
+
         OAuthClientMetadata::query()
             ->whereIn('registration_source', ['dcr', 'cimd'])
             ->whereNull('revoked_at')
             ->whereNull('first_authorized_at')
-            ->chunkById(100, function ($metadataRows) use ($cutoff, &$unusedClientIds): void {
+            ->chunkById($rowsPerChunk, function ($metadataRows) use ($cutoff, &$unusedClientIds): void {
                 /** @var list<string> $clientIds client ids are UUID strings */
                 $clientIds = $metadataRows->pluck('client_id')->all();
                 /** @var list<string> $oldClientIds */

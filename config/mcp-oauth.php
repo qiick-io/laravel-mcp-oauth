@@ -6,7 +6,7 @@ declare(strict_types=1);
  * qiick/laravel-mcp-oauth configuration.
  *
  * Defaults match the binding design (projects/qiick/packages/laravel-mcp-oauth-design.md).
- * Every integer key is validated at boot (design §6); an invalid value fails
+ * Every integer key is validated at boot; an invalid value fails
  * closed with a message instead of being cast or replaced.
  */
 
@@ -14,7 +14,7 @@ return [
 
     /*
      * Deployment safety gate (MCP_OAUTH_ENABLED). Default off: OAuth routes
-     * answer 404 until this flag, the AdminSwitch and mcp_enabled are all true.
+     * answer 404 until this flag, the AdminSwitchContract and mcp_enabled are all true.
      */
     'enabled' => env('MCP_OAUTH_ENABLED', false),
 
@@ -52,7 +52,7 @@ return [
     ],
 
     /*
-     * Named rate limiters (design §5.6): throttle:mcp-oauth-{register,authorize,
+     * Named rate limiters: throttle:mcp-oauth-{register,authorize,
      * token,revoke}. Per-IP via ClientThrottleKey; per-client when client_id
      * (or HTTP Basic user) is present. DCR is IP-only (no client yet). Raw
      * env strings; boot validates 1..10000. 429 responses include Retry-After.
@@ -96,7 +96,7 @@ return [
     'revoked_retention_days' => env('MCP_OAUTH_REVOKED_RETENTION_DAYS', '90'),
 
     /*
-     * /mcp Bearer auth-failure limiter (lands with the door). Raw env string;
+     * /mcp Bearer auth-failure limiter (the /mcp Bearer authentication). Raw env string;
      * boot validates 1..10000 like the other per-minute caps (no (int) cast).
      */
     'mcp_auth_failures_per_minute' => env('MCP_OAUTH_MCP_AUTH_FAILURES_PER_MINUTE', '20'),
@@ -104,7 +104,7 @@ return [
     'host_block_chunk_size' => 100,
 
     /*
-     * MCP authorization spec revision pinned for new registrations (M8).
+     * MCP authorization spec revision pinned for new registrations.
      */
     'spec_revision' => env('MCP_OAUTH_SPEC_REVISION', '2026-07-28'),
 
@@ -121,7 +121,7 @@ return [
     ],
 
     /*
-     * Column on oauth_access_tokens holding GrantStore::bindingKey().
+     * Column on oauth_access_tokens holding GrantStoreContract::bindingKey().
      */
     'grant_binding_column' => 'api_key_id',
 

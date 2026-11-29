@@ -5,17 +5,17 @@ declare(strict_types=1);
 namespace Qiick\McpOAuth\Testing;
 
 use Illuminate\Http\Request;
-use Qiick\McpOAuth\Contracts\ApiKeyDoor;
+use Qiick\McpOAuth\Contracts\ApiKeyAuthenticatorContract;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 
 /**
- * In-memory {@see ApiKeyDoor} for package tests and product fakes: a key has
+ * In-memory {@see ApiKeyAuthenticatorContract} for package tests and product fakes: a key has
  * the shape `ak_…`, and only the keys it was given authenticate. A forbidden
  * key is the product's 403, any other key its 401.
  *
  * @api
  */
-final class FakeApiKeyDoor implements ApiKeyDoor
+final class FakeApiKeyAuthenticator implements ApiKeyAuthenticatorContract
 {
     /** @var list<string> the bearers authenticate() was asked about, oldest first */
     public array $authenticatedBearers = [];

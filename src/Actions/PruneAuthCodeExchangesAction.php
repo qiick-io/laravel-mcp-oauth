@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Qiick\McpOAuth\Actions;
 
-use Qiick\McpOAuth\Contracts\GrantStore;
+use Qiick\McpOAuth\Contracts\GrantStoreContract;
 use Qiick\McpOAuth\Models\OAuthAuthCodeExchange;
 
 /**
@@ -18,7 +18,7 @@ use Qiick\McpOAuth\Models\OAuthAuthCodeExchange;
 final class PruneAuthCodeExchangesAction
 {
     public function __construct(
-        private readonly GrantStore $grantStore,
+        private readonly GrantStoreContract $grantStore,
     ) {}
 
     /**

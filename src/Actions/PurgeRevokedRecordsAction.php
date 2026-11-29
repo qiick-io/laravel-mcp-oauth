@@ -9,7 +9,7 @@ use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\Date;
-use Qiick\McpOAuth\Contracts\GrantStore;
+use Qiick\McpOAuth\Contracts\GrantStoreContract;
 use Qiick\McpOAuth\Data\RevokedRecordsPurgeData;
 use Qiick\McpOAuth\Events\McpRevokedRecordsPurgedEvent;
 use Qiick\McpOAuth\Internal\BoundedPositiveInt;
@@ -17,18 +17,18 @@ use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Qiick\McpOAuth\Models\OAuthConsentRecord;
 
 /**
- * Retention (standards review M5; decisions of 2026-11-22): what was revoked
+ * Retention (decisions of 2026-11-22): what was revoked
  * more than `revoked_retention_days` (90) ago is deleted, and nothing sooner.
  * A row is kept for the full window: at exactly 90 days it stays.
  *
  * - **Clients** the package registered whose `revoked_at` is past the cutoff,
  *   with their codes and tokens. A product's own Passport client (no
  *   metadata row) is never touched.
- * - **Grants**, through GrantStore::purgeRevokedBefore(): the product deletes
+ * - **Grants**, through GrantStoreContract::purgeRevokedBefore(): the product deletes
  *   its own rows and may keep those it holds for its own reasons.
  * - **Consent records** past their `retention_until`. An approval whose grant
  *   is revoked or gone gets its clock started now (revocation + 90 days once
- *   GrantRecord carries the revocation time).
+ *   GrantRecordData carries the revocation time).
  *
  * A dry run counts the package's rows and leaves the product's grants alone.
  *
@@ -37,7 +37,7 @@ use Qiick\McpOAuth\Models\OAuthConsentRecord;
 final class PurgeRevokedRecordsAction
 {
     public function __construct(
-        private readonly GrantStore $grantStore,
+        private readonly GrantStoreContract $grantStore,
         private readonly DeleteClientAction $deleteClient,
         private readonly ConfigRepository $config,
         private readonly Dispatcher $events,
@@ -82,9 +82,11 @@ final class PurgeRevokedRecordsAction
 
         $deletedCount = 0;
 
+        $rowsPerChunk = 100;
+
         // A page at a time (F9): deleting behind the key cursor is safe. The
         // count is of the clients deleted, not of those counted beforehand.
-        $expiredClients->select(['id', 'client_id'])->chunkById(100, function (Collection $metadataRows) use (&$deletedCount): void {
+        $expiredClients->select(['id', 'client_id'])->chunkById($rowsPerChunk, function (Collection $metadataRows) use (&$deletedCount): void {
             foreach ($metadataRows as $metadataRow) {
                 /** @var string $clientId client ids are UUID strings */
                 $clientId = $metadataRow->getAttribute('client_id');
@@ -107,10 +109,12 @@ final class PurgeRevokedRecordsAction
 
         $expiredCount = 0;
 
+        $rowsPerChunk = 100;
+
         // A page of keys at a time (F9), so a backlog never locks the table.
         // Each delete checks the deadline again: one extended since the page
         // was read keeps its evidence.
-        $expiredRecords->select('id')->chunkById(100, static function (Collection $expiredPage) use ($now, &$expiredCount): void {
+        $expiredRecords->select('id')->chunkById($rowsPerChunk, static function (Collection $expiredPage) use ($now, &$expiredCount): void {
             $expiredCount += OAuthConsentRecord::query()
                 ->whereKey($expiredPage->modelKeys())
                 ->where('retention_until', '<', $now)

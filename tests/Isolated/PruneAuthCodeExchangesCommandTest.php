@@ -2,8 +2,8 @@
 
 declare(strict_types=1);
 
-use Qiick\McpOAuth\Data\GrantRecord;
-use Qiick\McpOAuth\Data\RevocationReason;
+use Qiick\McpOAuth\Data\GrantRecordData;
+use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Models\OAuthAuthCodeExchange;
 use Qiick\McpOAuth\Tests\Support\AuthorizeFlowTestCase;
 
@@ -21,7 +21,7 @@ function seedExchangesForEveryGrantState(AuthorizeFlowTestCase $testCase): void
     foreach (['active', 'revoked'] as $grantState) {
         $grantId = $grantState === 'active' ? '0195f0a0-0000-7000-8000-0000000000a1' : '0195f0a0-0000-7000-8000-0000000000a2';
 
-        $testCase->grantStore()->seed(new GrantRecord(
+        $testCase->grantStore()->seed(new GrantRecordData(
             id: $grantId,
             clientId: '0195f0a0-0000-7000-8000-00000000c11e',
             userIdentifier: '1',
@@ -32,7 +32,7 @@ function seedExchangesForEveryGrantState(AuthorizeFlowTestCase $testCase): void
         ));
 
         if ($grantState === 'revoked') {
-            $testCase->grantStore()->revoke($grantId, null, RevocationReason::User);
+            $testCase->grantStore()->revoke($grantId, null, RevocationReasonEnum::User);
         }
 
         OAuthAuthCodeExchange::query()->create(['auth_code_id' => "code-of-{$grantState}-grant", 'grant_id' => $grantId]);

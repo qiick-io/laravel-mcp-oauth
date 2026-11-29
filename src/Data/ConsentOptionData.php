@@ -9,7 +9,7 @@ namespace Qiick\McpOAuth\Data;
  *
  * @api
  */
-final readonly class ConsentOption
+final readonly class ConsentOptionData
 {
     public function __construct(
         public string $value,

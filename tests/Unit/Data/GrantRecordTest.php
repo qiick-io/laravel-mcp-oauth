@@ -2,10 +2,10 @@
 
 declare(strict_types=1);
 
-use Qiick\McpOAuth\Data\GrantRecord;
+use Qiick\McpOAuth\Data\GrantRecordData;
 
 it('carries public UUID strings and never a bigint id property', function (): void {
-    $grant = new GrantRecord(
+    $grant = new GrantRecordData(
         id: '550e8400-e29b-41d4-a716-446655440000',
         clientId: '11111111-1111-1111-1111-111111111111',
         userIdentifier: '22222222-2222-2222-2222-222222222222',
@@ -23,6 +23,7 @@ it('carries public UUID strings and never a bigint id property', function (): vo
         ->and($grant->display)->toBe(['role' => 'editor']);
 
     $reflection = new ReflectionClass($grant);
+
     foreach ($reflection->getProperties() as $property) {
         expect($property->getName())->not->toBe('pk')
             ->and($property->getName())->not->toBe('primaryKey');

@@ -10,7 +10,7 @@ use Qiick\McpOAuth\AccessTokenAuthenticator;
 use Qiick\McpOAuth\Contracts\ClientMetadataDocumentFetcherContract;
 use Qiick\McpOAuth\Data\ClientMetadataDocumentData;
 use Qiick\McpOAuth\Data\CompanionClientDefinitionData;
-use Qiick\McpOAuth\Data\GrantRecord;
+use Qiick\McpOAuth\Data\GrantRecordData;
 use Qiick\McpOAuth\Enums\ClientMetadataFetchStatusEnum;
 use Qiick\McpOAuth\McpOAuthRoutes;
 use Qiick\McpOAuth\McpOAuthServer;
@@ -78,11 +78,11 @@ it('uses shipped public metadata with CIMD fetching disabled and supplies the ex
     $tokenRequest = $this->codeExchange($client, $parameters['code'], ['redirect_uri' => PINNED_COMPANION_CALLBACK]);
     $tokens = $this->post('/oauth/token', $tokenRequest)->assertOk();
     $bearer = Request::create('/mcp', server: ['HTTP_AUTHORIZATION' => 'Bearer '.$tokens->json('access_token')]);
-    expect(app(AccessTokenAuthenticator::class)->authenticate($bearer))->toBeInstanceOf(GrantRecord::class);
+    expect(app(AccessTokenAuthenticator::class)->authenticate($bearer))->toBeInstanceOf(GrantRecordData::class);
 
     $registered = Passport::client()->newQuery()->sole();
     $registered->forceFill(['redirect_uris' => ['https://other.example/callback']])->save();
-    expect(app(AccessTokenAuthenticator::class)->authenticate($bearer))->not->toBeInstanceOf(GrantRecord::class);
+    expect(app(AccessTokenAuthenticator::class)->authenticate($bearer))->not->toBeInstanceOf(GrantRecordData::class);
     $registered->forceFill(['redirect_uris' => [PINNED_COMPANION_CALLBACK]])->save();
 
     config()->set('mcp-oauth.companion.enabled', false);
@@ -93,7 +93,7 @@ it('uses shipped public metadata with CIMD fetching disabled and supplies the ex
         'resource' => AuthorizeFlowTestCase::RESOURCE,
         'refresh_token' => $tokens->json('refresh_token'),
     ])->assertUnauthorized()->assertJsonPath('error', 'invalid_client');
-    expect(app(AccessTokenAuthenticator::class)->authenticate($bearer))->not->toBeInstanceOf(GrantRecord::class);
+    expect(app(AccessTokenAuthenticator::class)->authenticate($bearer))->not->toBeInstanceOf(GrantRecordData::class);
 
     $this->post('/oauth/revoke', [
         'client_id' => PINNED_COMPANION_IDENTIFIER,
@@ -312,10 +312,10 @@ it('replaces a previously fetched registration with the shipped definition and r
     ]);
     $bearer = Request::create('/mcp', server: ['HTTP_AUTHORIZATION' => 'Bearer '.$previousTokens->json('access_token')]);
     $authenticator = app(AccessTokenAuthenticator::class);
-    expect($authenticator->authenticate($bearer))->toBeInstanceOf(GrantRecord::class);
+    expect($authenticator->authenticate($bearer))->toBeInstanceOf(GrantRecordData::class);
 
     $pinnedClient = registerPinnedCompanion();
-    expect($authenticator->authenticate($bearer))->not->toBeInstanceOf(GrantRecord::class);
+    expect($authenticator->authenticate($bearer))->not->toBeInstanceOf(GrantRecordData::class);
     expect(app(ClientMetadataRegistryService::class)->findForRevocation(PINNED_COMPANION_IDENTIFIER))->toBeNull();
     $previousClient->forceFill(['grant_types' => ['authorization_code'], 'secret' => 'legacy-secret'])->save();
     $this->get($this->authorizeUrl($pinnedClient, ['redirect_uri' => AuthorizeFlowTestCase::REGISTERED_REDIRECT_URI]))

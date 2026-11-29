@@ -3,8 +3,8 @@
 declare(strict_types=1);
 
 use Qiick\McpOAuth\Exceptions\InvalidMcpOAuthConfigException;
+use Qiick\McpOAuth\Laravel\McpOAuthServiceProvider;
 use Qiick\McpOAuth\McpOAuthServer;
-use Qiick\McpOAuth\McpOAuthServiceProvider;
 use Qiick\McpOAuth\Tests\Support\TestUser;
 
 it('fills missing keys in older published sections and keeps their overrides', function (): void {

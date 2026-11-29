@@ -6,8 +6,8 @@ namespace Qiick\McpOAuth\Actions;
 
 use Illuminate\Support\Facades\Log;
 use League\OAuth2\Server\CryptTrait;
-use Qiick\McpOAuth\Contracts\GrantStore;
-use Qiick\McpOAuth\Data\RevocationReason;
+use Qiick\McpOAuth\Contracts\GrantStoreContract;
+use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Models\OAuthAuthCodeExchange;
 
 /**
@@ -19,7 +19,7 @@ use Qiick\McpOAuth\Models\OAuthAuthCodeExchange;
  * consumed under ({@see OAuthAuthCodeExchange}), refreshed ones included:
  * every approval revokes the earlier codes and tokens of that client and
  * user, so a grant only ever carries the tokens of its own code. The grant is
- * revoked first ({@see RevocationReason::Reuse}), then its tokens; a grant
+ * revoked first ({@see RevocationReasonEnum::Reuse}), then its tokens; a grant
  * that is already revoked is left as it is. A code that was never consumed
  * has no row, so it revokes nothing, and an older code never touches the
  * grant of a newer consent.
@@ -31,7 +31,7 @@ final class RevokeAuthCodeTokensAction
     use CryptTrait;
 
     public function __construct(
-        private readonly GrantStore $grantStore,
+        private readonly GrantStoreContract $grantStore,
         private readonly RevokeGrantTokensAction $revokeGrantTokens,
         string $tokenEncryptionKey,
     ) {
@@ -50,7 +50,7 @@ final class RevokeAuthCodeTokensAction
 
         // The grant first: a race winner still binding its token then finds it
         // revoked and revokes that token itself (BindAccessTokenAction).
-        $this->grantStore->revoke($grant->id, null, RevocationReason::Reuse);
+        $this->grantStore->revoke($grant->id, null, RevocationReasonEnum::Reuse);
 
         $this->revokeGrantTokens->execute($grant);
 

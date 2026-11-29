@@ -22,7 +22,7 @@ uses(AuthorizeFlowTestCase::class);
  */
 
 /**
- * The product's AdminSwitch store, as the action's persist callback sees it.
+ * The product's AdminSwitchContract store, as the action's persist callback sees it.
  *
  * @return object{writes: list<bool>, persist: Closure(bool): void}
  */

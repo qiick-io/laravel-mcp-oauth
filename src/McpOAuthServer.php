@@ -11,7 +11,7 @@ use InvalidArgumentException;
 use Laravel\Mcp\Server\Registrar;
 use Laravel\Passport\Passport;
 use League\Uri\UriString;
-use Qiick\McpOAuth\Contracts\AdminSwitch;
+use Qiick\McpOAuth\Contracts\AdminSwitchContract;
 use Qiick\McpOAuth\Contracts\ClientMetadataDocumentFetcherContract;
 use Qiick\McpOAuth\Data\CompanionClientDefinitionData;
 use Qiick\McpOAuth\Data\ProtectedResourceDefinitionData;
@@ -89,7 +89,7 @@ final class McpOAuthServer
 
     public function __construct(
         private readonly ConfigRepository $config,
-        private readonly AdminSwitch $adminSwitch,
+        private readonly AdminSwitchContract $adminSwitch,
         private readonly bool $skipUnixKeyModes = PHP_OS_FAMILY === 'Windows',
         private readonly ?Container $container = null,
     ) {}
@@ -100,7 +100,7 @@ final class McpOAuthServer
             return false;
         }
 
-        // Design §4.2 / S11: a throwing admin switch counts as OFF, never 500.
+        // S11: a throwing admin switch counts as OFF, never 500.
         try {
             if (! $this->adminSwitch->enabled()) {
                 return false;
@@ -241,9 +241,11 @@ final class McpOAuthServer
     {
         $issuerPrefix = $this->issuer().'/';
         $identifier = $resource->identifier;
+        // The `resource` parameter clients send back must fit the columns that store it.
+        $maximumIdentifierLength = 512;
         $resourcePath = substr($identifier, strlen($issuerPrefix));
 
-        if (! str_starts_with($identifier, $issuerPrefix) || strlen($identifier) > 512
+        if (! str_starts_with($identifier, $issuerPrefix) || strlen($identifier) > $maximumIdentifierLength
             || preg_match('~\A[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*\z~', $resourcePath) !== 1
             || $this->acceptsResource($identifier) || isset($this->registeredResources[$identifier])) {
             throw new InvalidArgumentException('A protected resource needs a distinct canonical path under the issuer.');
@@ -280,7 +282,7 @@ final class McpOAuthServer
     }
 
     /**
-     * The MCP authorization spec revision this server implements (M8), a
+     * The MCP authorization spec revision this server implements, a
      * `YYYY-MM-DD` date. Fails closed on anything else rather than stamp a
      * client row with a revision nobody can compare.
      *
@@ -300,7 +302,7 @@ final class McpOAuthServer
     /**
      * RFC 7009 endpoint, or null when `revocation_enabled` reads as false:
      * then McpOAuthRoutes registers no `oauth/revoke` and the metadata does
-     * not advertise it (M2). A boolean, read like PHP's FILTER_VALIDATE_BOOLEAN:
+     * not advertise it. A boolean, read like PHP's FILTER_VALIDATE_BOOLEAN:
      * `true`, `1`, `on` and `yes` are on. The provider validates the switch at
      * boot. A config file without the key keeps revocation on.
      */
@@ -323,7 +325,7 @@ final class McpOAuthServer
     /**
      * RFC 8414 authorization server metadata, served at the root and nested
      * well-known paths. Every URL comes from the issuer (APP_URL), never the
-     * request Host, and only what is switched on is advertised (M2).
+     * request Host, and only what is switched on is advertised.
      *
      * @return array<string, mixed>
      */

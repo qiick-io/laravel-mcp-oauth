@@ -6,7 +6,7 @@ namespace Qiick\McpOAuth\Actions;
 
 use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Http\Request;
-use Qiick\McpOAuth\Contracts\AuditLogger;
+use Qiick\McpOAuth\Contracts\AuditLoggerContract;
 use Qiick\McpOAuth\Data\PendingAuthorizationRequestData;
 use Qiick\McpOAuth\Events\McpConsentDeniedEvent;
 use Qiick\McpOAuth\Internal\PassportUserIdentifier;
@@ -14,9 +14,9 @@ use Qiick\McpOAuth\Models\OAuthConsentRecord;
 use Qiick\McpOAuth\Services\ConsentPageService;
 
 /**
- * The signed-in user denied the client (design §8.3 step 5, S50): no grant
+ * The signed-in user denied the client (S50): no grant
  * and no credential change, one `denied` consent record kept 90 days so a
- * refused phishing attempt leaves evidence (standards review decision 5),
+ * refused phishing attempt leaves evidence,
  * McpConsentDeniedEvent, and the request marked denied so league answers
  * `access_denied` to the client.
  *
@@ -28,7 +28,7 @@ final class DenyConsentAction
         private readonly ConsentPageService $consentPages,
         private readonly RecordConsentDecisionAction $recordConsentDecision,
         private readonly Dispatcher $events,
-        private readonly AuditLogger $auditLogger,
+        private readonly AuditLoggerContract $auditLogger,
     ) {}
 
     public function execute(Request $request, PendingAuthorizationRequestData $pendingAuthorizationRequest): void

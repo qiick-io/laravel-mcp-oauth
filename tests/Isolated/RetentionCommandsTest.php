@@ -11,9 +11,9 @@ use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Str;
 use Laravel\Passport\Client;
 use Laravel\Passport\Passport;
-use Qiick\McpOAuth\Contracts\GrantStore;
-use Qiick\McpOAuth\Data\GrantRecord;
-use Qiick\McpOAuth\Data\RevocationReason;
+use Qiick\McpOAuth\Contracts\GrantStoreContract;
+use Qiick\McpOAuth\Data\GrantRecordData;
+use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Events\McpRevokedRecordsPurgedEvent;
 use Qiick\McpOAuth\Events\McpUnusedClientsPrunedEvent;
 use Qiick\McpOAuth\McpOAuthReadiness;
@@ -59,9 +59,9 @@ function clientRevokedDaysAgo(AuthorizeFlowTestCase $testCase, int $days): Clien
     return $client;
 }
 
-function grantRevokedDaysAgo(AuthorizeFlowTestCase $testCase, int $days): GrantRecord
+function grantRevokedDaysAgo(AuthorizeFlowTestCase $testCase, int $days): GrantRecordData
 {
-    $grant = new GrantRecord(
+    $grant = new GrantRecordData(
         id: (string) Str::uuid7(),
         clientId: (string) Str::uuid7(),
         userIdentifier: '1',
@@ -72,7 +72,7 @@ function grantRevokedDaysAgo(AuthorizeFlowTestCase $testCase, int $days): GrantR
     );
     $testCase->grantStore()->seed($grant);
     $testCase->travel(-$days)->days();
-    $testCase->grantStore()->revoke($grant->id, null, RevocationReason::User);
+    $testCase->grantStore()->revoke($grant->id, null, RevocationReasonEnum::User);
     $testCase->travel($days)->days();
 
     return $grant;
@@ -193,7 +193,7 @@ it('asks the product to purge its grants revoked more than 90 days ago', functio
 it('purges consent evidence past its retention and starts the clock for a grant no longer active', function (): void {
     $this->enableOAuth();
     $activeGrant = grantRevokedDaysAgo($this, 0);
-    $this->grantStore()->seed($liveGrant = new GrantRecord(
+    $this->grantStore()->seed($liveGrant = new GrantRecordData(
         id: (string) Str::uuid7(), clientId: (string) Str::uuid7(), userIdentifier: '1',
         revoked: false, scopes: ['mcp:read'], authorizedAt: null, lastUsedAt: null,
     ));
@@ -286,7 +286,7 @@ it('prunes dynamically registered clients never authorised after 24 hours, and n
     OAuthClientMetadata::query()->where('client_id', $unused->getKey())->update(['registration_source' => $registrationSource]);
     $fresh = clientRegisteredHoursAgo($this, 23);
     $authorised = clientRegisteredHoursAgo($this, 25);
-    $this->grantStore()->seed(new GrantRecord(
+    $this->grantStore()->seed(new GrantRecordData(
         id: (string) Str::uuid7(), clientId: (string) $authorised->getKey(), userIdentifier: '1',
         revoked: true, scopes: ['mcp:read'], authorizedAt: null, lastUsedAt: null,
     ));
@@ -325,7 +325,7 @@ it('never prunes a client a user once authorised, after its revoked grant is pur
     $client = $this->createClient();
     ['user' => $user] = $this->obtainAuthorizationCode($client);
     $grant = $this->grantStore()->activeFor((string) $client->getKey(), (string) $user->getKey());
-    $this->grantStore()->revoke($grant->id, (string) $user->getKey(), RevocationReason::User);
+    $this->grantStore()->revoke($grant->id, (string) $user->getKey(), RevocationReasonEnum::User);
 
     $this->travel(91)->days();
     $this->artisan('mcp-oauth:purge-revoked')->assertSuccessful();
@@ -370,7 +370,7 @@ it('only counts unused clients with --dry-run', function (): void {
 it('keeps a client authorised or put in retention after the prune selected it (#31 review M1)', function (string $change): void {
     $this->enableOAuth();
     $hookedGrantStore = new HookedGrantStore($this->grantStore());
-    app()->instance(GrantStore::class, $hookedGrantStore);
+    app()->instance(GrantStoreContract::class, $hookedGrantStore);
     $client = clientRegisteredHoursAgo($this, 25);
     $unusedClient = clientRegisteredHoursAgo($this, 25);
     // A user approves the client (or an admin blocks it) once the prune has read it as unused.
@@ -389,7 +389,7 @@ it('keeps a client authorised or put in retention after the prune selected it (#
 it('prunes unused clients across more than one chunk of 100', function (): void {
     $this->enableOAuth();
     $hookedGrantStore = new HookedGrantStore($this->grantStore());
-    app()->instance(GrantStore::class, $hookedGrantStore);
+    app()->instance(GrantStoreContract::class, $hookedGrantStore);
 
     foreach (range(1, 120) as $clientNumber) {
         clientRegisteredHoursAgo($this, 25);
