@@ -53,7 +53,7 @@
     "extra": {
         "laravel": {
             "providers": [
-                "Qiick\McpOAuth\Laravel\McpOAuthServiceProvider"
+                "Qiick\\McpOAuth\\Laravel\\McpOAuthServiceProvider"
             ]
         }
     },
