@@ -171,6 +171,10 @@ DynamoDB); with a local store each server runs the jobs.
   Passport clients deleted outside the package: there is no foreign key to
   `oauth_clients`, because Laravel re-dates a published Passport migration
   so it runs after this package's, and this cleanup is the cascade instead.
+  It deletes the client's Passport codes and tokens with the metadata, one
+  client per transaction, and re-checks the `oauth_clients` table itself
+  (past any global scope on the client model) after locking the row, so a
+  client restored under its old id keeps its metadata.
 - `mcp-oauth:prune-auth-code-exchanges` walks the exchange rows one at a time.
 
 Every command takes `--dry-run`.
@@ -229,8 +233,10 @@ exported in full; a host block the person only authored is a reference
 (`public_id`, `action`, `created_at`), without the host or its notes. Rows
 hold scalars only: JSON columns as their JSON text, instants as RFC 3339 UTC.
 Credential ids (code, token and refresh token ids), internal user keys and the
-grant binding column are left out. Like the eraser it refuses an
-`organisationId`.
+grant binding column are left out. Pass the person's matching internal and
+public user keys and only grant UUIDs you verified as theirs: a row that names
+another owner is never exported for a grant id, but an unlinked row is. Like
+the eraser it refuses an `organisationId`.
 
 ## Threat model (short)
 

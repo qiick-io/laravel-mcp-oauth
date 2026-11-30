@@ -7,6 +7,7 @@ namespace Qiick\McpOAuth\Models;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 use Laravel\Passport\Client;
 use Laravel\Passport\Passport;
 use Qiick\McpOAuth\Models\Concerns\UsesPassportConnectionTrait;
@@ -86,7 +87,25 @@ final class OAuthClientMetadata extends Model
     {
         $client = Passport::client();
 
-        return self::query()->whereNotIn('client_id', $client->newQuery()->select($client->getKeyName()));
+        // The table, not the model: a global scope on the product's client model
+        // must not make a live client look deleted.
+        return self::query()->whereNotIn('client_id', self::passportClientRows()->select($client->getKeyName()));
+    }
+
+    /**
+     * Whether the Passport client row physically exists, read past any global
+     * scope and past an earlier snapshot (a locking read sees the latest commit).
+     */
+    public static function hasPassportClientRow(string $clientId): bool
+    {
+        return self::passportClientRows()->where(Passport::client()->getKeyName(), $clientId)->sharedLock()->exists();
+    }
+
+    private static function passportClientRows(): QueryBuilder
+    {
+        $client = Passport::client();
+
+        return $client->getConnection()->table($client->getTable());
     }
 
     public static function isRegisteredClient(Client|string $client): bool

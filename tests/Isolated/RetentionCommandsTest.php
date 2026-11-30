@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Laravel\Passport\Client;
 use Laravel\Passport\Passport;
@@ -388,6 +389,80 @@ it('deletes client metadata whose Passport client was deleted outside the packag
     expect(OAuthClientMetadata::query()->pluck('client_id')->all())->toBe([(string) $kept->getKey()])
         ->and(OAuthClientMetadata::orphaned()->count())->toBe(0);
     $this->artisan('mcp-oauth:check')->expectsOutput('Orphaned client metadata: 0');
+});
+
+it('deletes an orphan\'s Passport credentials with its metadata, so none is left outside export and erasure', function (): void {
+    $this->enableOAuth();
+    $orphan = clientRegisteredHoursAgo($this, 1);
+    $orphanId = (string) $orphan->getKey();
+    DB::table('oauth_access_tokens')->insert(['id' => 'orphan-token', 'user_id' => 7, 'client_id' => $orphanId, 'scopes' => '[]', 'revoked' => false, 'created_at' => now(), 'updated_at' => now(), 'expires_at' => now()->addHour()]);
+    DB::table('oauth_refresh_tokens')->insert(['id' => 'orphan-refresh', 'access_token_id' => 'orphan-token', 'revoked' => false, 'expires_at' => now()->addDay()]);
+    DB::table('oauth_auth_codes')->insert(['id' => 'orphan-code', 'user_id' => 7, 'client_id' => $orphanId, 'scopes' => '[]', 'revoked' => false, 'expires_at' => now()->addMinute()]);
+    DB::table('oauth_clients')->where('id', $orphanId)->delete();
+
+    $this->artisan('mcp-oauth:prune-unused-clients')->assertSuccessful();
+
+    expect(OAuthClientMetadata::query()->where('client_id', $orphanId)->exists())->toBeFalse()
+        ->and(DB::table('oauth_access_tokens')->where('client_id', $orphanId)->exists())->toBeFalse()
+        ->and(DB::table('oauth_refresh_tokens')->where('id', 'orphan-refresh')->exists())->toBeFalse()
+        ->and(DB::table('oauth_auth_codes')->where('client_id', $orphanId)->exists())->toBeFalse();
+});
+
+it('keeps the metadata of a client the product\'s client model hides with a global scope', function (): void {
+    $this->enableOAuth();
+    $hidden = clientRegisteredHoursAgo($this, 1);
+    $clientModel = Passport::clientModel();
+
+    try {
+        Passport::useClientModel((new class extends Client
+        {
+            protected static function booted(): void
+            {
+                self::addGlobalScope('hidden', static fn ($query) => $query->whereRaw('1 = 0'));
+            }
+        })::class);
+
+        $this->artisan('mcp-oauth:prune-unused-clients')
+            ->expectsOutput('Deleted 0 client metadata rows whose Passport client is gone.')
+            ->assertSuccessful();
+    } finally {
+        Passport::useClientModel($clientModel);
+    }
+
+    expect(OAuthClientMetadata::query()->where('client_id', $hidden->getKey())->exists())->toBeTrue();
+});
+
+it('keeps an orphan\'s metadata when its client is restored under the same id before the delete', function (): void {
+    $this->enableOAuth();
+    $restored = clientRegisteredHoursAgo($this, 1);
+    $restoredId = (string) $restored->getKey();
+    $clientRow = (array) DB::table('oauth_clients')->where('id', $restoredId)->sole();
+    DB::table('oauth_clients')->where('id', $restoredId)->delete();
+    $isRestored = false;
+    // The product restores the client right after the prune selected the orphan.
+    DB::listen(static function (QueryExecuted $query) use ($clientRow, &$isRestored): void {
+        if (! $isRestored && str_starts_with(strtolower($query->sql), 'select') && str_contains($query->sql, 'not in')) {
+            $isRestored = true;
+            DB::table('oauth_clients')->insert($clientRow);
+        }
+    });
+
+    $this->artisan('mcp-oauth:prune-unused-clients')
+        ->expectsOutput('Deleted 0 client metadata rows whose Passport client is gone.')
+        ->assertSuccessful();
+
+    expect($isRestored)->toBeTrue()
+        ->and(OAuthClientMetadata::query()->where('client_id', $restoredId)->exists())->toBeTrue();
+});
+
+it('reports the orphan count as unknown, and the rest as usual, before the OAuth tables exist', function (): void {
+    config()->set('mcp-oauth.enabled', false);
+    Schema::drop('oauth_client_metadata');
+
+    $this->artisan('mcp-oauth:check')
+        ->expectsOutput('OAuth: off')
+        ->expectsOutput('Orphaned client metadata: unknown (the OAuth tables are not migrated)')
+        ->assertSuccessful();
 });
 
 it('keeps a client authorised or put in retention after the prune selected it (#31 review M1)', function (string $change): void {

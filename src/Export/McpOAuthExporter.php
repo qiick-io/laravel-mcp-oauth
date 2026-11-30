@@ -41,7 +41,7 @@ final class McpOAuthExporter
      * @api GDPR Art. 15 / 20 export of one person's data held by this package.
      *
      * @param  list<string>  $publicIds  the person's grant UUIDs, the same trust boundary as the eraser's
-     * @return array<string, array{basis: 'provided'|'observed', rows: list<array<string, scalar|null>>}> store => rows
+     * @return array<string, array{basis: 'provided'|'observed', rows: list<array<string, scalar|null>>}> store (the eraser's table name) => rows
      *
      * @throws InvalidArgumentException if the input fails validation
      * @throws OrganisationScopeUnsupportedException if an organisation is supplied
@@ -76,7 +76,9 @@ final class McpOAuthExporter
         $export = [];
 
         try {
-            foreach (self::stores() as $table => $store) {
+            // Keyed by the configured table, the eraser's store names.
+            foreach (self::stores() as $role => $store) {
+                $table = $subjectStores->tables[$role];
                 $export[$table] = ['basis' => $store['basis'], 'rows' => self::rows($queries[$table], $store)];
             }
         } catch (QueryException) {
@@ -96,36 +98,36 @@ final class McpOAuthExporter
      * A method, not a class constant: pcov never covers a constant, so
      * mutation testing could not reach these lists.
      *
-     * @return array<string, array{basis: 'provided'|'observed', columns: list<string>, booleans: list<string>, instants: list<string>, reference?: string}>
+     * @return array<'exchanges'|'refresh_tokens'|'auth_codes'|'access_tokens'|'blocked_hosts'|'consent_records', array{basis: 'provided'|'observed', columns: list<string>, booleans: list<string>, instants: list<string>, reference?: string}> store role => projection
      */
     private static function stores(): array
     {
         return [
-            'oauth_auth_code_exchanges' => [
+            'exchanges' => [
                 'basis' => 'observed',
                 'columns' => ['grant_id', 'expires_at', 'metadata', 'created_at'],
                 'booleans' => [],
                 'instants' => ['expires_at', 'created_at'],
             ],
-            'oauth_refresh_tokens' => [
+            'refresh_tokens' => [
                 'basis' => 'observed',
                 'columns' => ['revoked', 'expires_at'],
                 'booleans' => ['revoked'],
                 'instants' => ['expires_at'],
             ],
-            'oauth_auth_codes' => [
+            'auth_codes' => [
                 'basis' => 'observed',
                 'columns' => ['client_id', 'scopes', 'revoked', 'expires_at'],
                 'booleans' => ['revoked'],
                 'instants' => ['expires_at'],
             ],
-            'oauth_access_tokens' => [
+            'access_tokens' => [
                 'basis' => 'observed',
                 'columns' => ['client_id', 'name', 'scopes', 'revoked', 'created_at', 'updated_at', 'expires_at'],
                 'booleans' => ['revoked'],
                 'instants' => ['created_at', 'updated_at', 'expires_at'],
             ],
-            'oauth_blocked_redirect_hosts' => [
+            'blocked_hosts' => [
                 'basis' => 'observed',
                 'reference' => 'created',
                 'columns' => ['public_id', 'created_at'],
@@ -135,7 +137,7 @@ final class McpOAuthExporter
             // Mixed in every row: the decision and scopes are the person's, the IP
             // address, user agent and request id observed. No row is wholly
             // provided, so the store keeps the conservative floor (fleet F37).
-            'oauth_consent_records' => [
+            'consent_records' => [
                 'basis' => 'observed',
                 'columns' => [
                     'id', 'client_id', 'grant_id', 'organisation_id', 'decision', 'redirect_uri', 'redirect_host', 'resource', 'resource_scopes',

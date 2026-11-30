@@ -146,8 +146,8 @@ it('keeps textual identity matching and only adds the bigint lookup for canonica
     }
 })->with([
     'SQLite canonical key' => ['sqlite', '42', 'text', ['42', '42']],
-    'MySQL leading zeros' => ['mysql', '0042', 'char', ['0042']],
-    'MariaDB UUID' => ['mariadb', 'd6908b27-1ee5-456e-aa31-7944435476a7', 'char', ['d6908b27-1ee5-456e-aa31-7944435476a7']],
+    'MySQL leading zeros' => ['mysql', '0042', 'binary', ['0042']],
+    'MariaDB UUID' => ['mariadb', 'd6908b27-1ee5-456e-aa31-7944435476a7', 'binary', ['d6908b27-1ee5-456e-aa31-7944435476a7']],
 ]);
 
 it('erases both orphaned and legacy code exchanges while leaving unrelated Passport credentials', function (): void {

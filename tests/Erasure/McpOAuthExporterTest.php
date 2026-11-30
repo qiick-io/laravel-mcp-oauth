@@ -10,8 +10,11 @@ declare(strict_types=1);
  */
 
 use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Database\MySqlConnection;
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Laravel\Passport\AuthCode;
 use Laravel\Passport\Passport;
@@ -164,6 +167,7 @@ it('X5 exports only the subject, never a bystander', function (): void {
 it('X5 finds the grant evidence by public id after the user key was unlinked', function (): void {
     [, $subject] = seededSubjectAndBystander();
     DB::table('oauth_consent_records')->where('user_identifier', $subject->userId)->update(['user_identifier' => null]);
+    DB::table('oauth_auth_code_exchanges')->where('user_identifier', $subject->userId)->update(['user_identifier' => null]);
 
     $withGrant = app(McpOAuthExporter::class)->export('0', $subject->userPublicId, [$subject->publicIds[1]]);
     $withoutGrant = app(McpOAuthExporter::class)->export('0', $subject->userPublicId);
@@ -343,4 +347,61 @@ it('refuses to export when the package tables on passport.connection use another
         config(['passport.connection' => null]);
         DB::purge('export_passport_split');
     }
+});
+
+it('exports from a renamed Passport token table and never matches a user key that differs only in case', function (): void {
+    Schema::create('product_access_tokens', function (Blueprint $table): void {
+        $table->string('id', 100)->primary();
+        $userId = $table->string('user_id', 64)->nullable()->index();
+        $table->uuid('client_id');
+        $table->string('name')->nullable();
+        $table->text('scopes')->nullable();
+        $table->boolean('revoked');
+        $table->dateTime('created_at')->nullable();
+        $table->dateTime('updated_at')->nullable();
+        $table->dateTime('expires_at')->nullable();
+
+        // A case-exact column, as a product with string user keys would declare it.
+        $connection = Schema::getConnection();
+
+        if ($connection instanceof MySqlConnection) {
+            $userId->collation($connection->isMaria() ? 'utf8mb4_nopad_bin' : 'utf8mb4_0900_bin');
+        }
+    });
+    $tokenModel = Passport::tokenModel();
+    $clientId = (string) Str::uuid();
+    DB::table('oauth_client_metadata')->insert(['id' => (string) Str::uuid(), 'client_id' => $clientId, 'registration_source' => 'dcr', 'created_at' => now('UTC'), 'updated_at' => now('UTC')]);
+    DB::table('product_access_tokens')->insert([
+        ['id' => 'token-subject', 'user_id' => 'Alice', 'client_id' => $clientId, 'name' => 'subject', 'scopes' => '[]', 'revoked' => false],
+        ['id' => 'token-bystander', 'user_id' => 'alice', 'client_id' => $clientId, 'name' => 'bystander', 'scopes' => '[]', 'revoked' => false],
+    ]);
+
+    try {
+        Passport::useTokenModel((new class extends Token
+        {
+            protected $table = 'product_access_tokens';
+        })::class);
+
+        $export = app(McpOAuthExporter::class)->export('Alice', (string) Str::uuid());
+        $report = app(McpOAuthEraser::class)->erase('Alice', (string) Str::uuid(), McpOAuthEraser::DELETE, dryRun: true);
+    } finally {
+        Passport::useTokenModel($tokenModel);
+    }
+
+    expect(array_keys($export))->toEqualCanonicalizing(array_keys($report->stores))
+        ->and($export)->toHaveKey('product_access_tokens')
+        ->and($export)->not->toHaveKey('oauth_access_tokens')
+        ->and(array_column($export['product_access_tokens']['rows'], 'name'))->toBe(['subject'])
+        ->and($report->stores['product_access_tokens']['deleted'])->toBe(1);
+});
+
+it('never hands a row with another named owner to the subject through a grant id', function (): void {
+    [, $subject, $bystander] = seededSubjectAndBystander();
+    $bystanderGrantId = $bystander->publicIds[1];
+
+    // A stale or misattributed grant UUID in the product's input.
+    $export = app(McpOAuthExporter::class)->export($subject->userId, $subject->userPublicId, [...$subject->publicIds, $bystanderGrantId]);
+
+    expect(array_column($export['oauth_consent_records']['rows'], 'grant_id'))->toBe([$subject->publicIds[1]])
+        ->and(array_column($export['oauth_auth_code_exchanges']['rows'], 'grant_id'))->toBe([$subject->publicIds[1]]);
 });

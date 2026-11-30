@@ -21,15 +21,22 @@ use SensitiveParameter;
  *
  * Each query reads the primary. Clone a query before narrowing it further.
  *
+ * A row that names its owner (`user_identifier`) belongs to that owner only: a
+ * grant id finds a row only once its owner was unlinked. The product passes the
+ * person's matching internal and public user keys and the grant UUIDs it
+ * verified as theirs.
+ *
  * @internal
  */
 final readonly class SubjectStores
 {
     /**
      * @param  array<string, Builder>  $credentials  table => query, in safe delete order
+     * @param  array{exchanges: string, refresh_tokens: string, auth_codes: string, access_tokens: string, blocked_hosts: string, consent_records: string}  $tables  store role => configured table (Passport models may rename theirs)
      */
     private function __construct(
         public Connection $connection,
+        public array $tables,
         public array $credentials,
         public string $blockedHostsTable,
         public Builder $blockedHosts,
@@ -63,7 +70,8 @@ final readonly class SubjectStores
         }
 
         $subjectConsent = $connection->table($consent->getTable())->useWritePdo()->where(function (Builder $query) use ($userId, $publicIds): void {
-            $query->where('user_identifier', $userId)->orWhereIn('grant_id', $publicIds);
+            $query->where('user_identifier', $userId)
+                ->orWhere(fn (Builder $unlinked) => $unlinked->whereNull('user_identifier')->whereIn('grant_id', $publicIds));
         });
         $subjectBlocks = $connection->table($blockedHost->getTable())->useWritePdo();
         $driver = $connection->getDriverName();
@@ -79,11 +87,19 @@ final readonly class SubjectStores
             ->whereIn('access_token_id', (clone $subjectTokens)->select('id'));
         $subjectExchanges = $connection->table($exchange->getTable())->useWritePdo()
             ->where('user_identifier', $userId)
-            ->orWhereIn('auth_code_id', (clone $subjectCodes)->select('id'))
-            ->orWhereIn('grant_id', (clone $subjectConsent)->select('grant_id'))
-            ->orWhereIn('grant_id', $publicIds);
+            ->orWhere(fn (Builder $unlinked) => $unlinked->whereNull('user_identifier')->where(fn (Builder $linked) => $linked
+                ->whereIn('auth_code_id', (clone $subjectCodes)->select('id'))
+                ->orWhereIn('grant_id', (clone $subjectConsent)->select('grant_id'))
+                ->orWhereIn('grant_id', $publicIds)));
 
         return new self($connection, [
+            'exchanges' => $exchange->getTable(),
+            'refresh_tokens' => $refreshToken->getTable(),
+            'auth_codes' => $authCode->getTable(),
+            'access_tokens' => $accessToken->getTable(),
+            'blocked_hosts' => $blockedHost->getTable(),
+            'consent_records' => $consent->getTable(),
+        ], [
             $exchange->getTable() => $subjectExchanges,
             $refreshToken->getTable() => $subjectRefreshTokens,
             $authCode->getTable() => $subjectCodes,
@@ -92,7 +108,9 @@ final readonly class SubjectStores
     }
 
     /**
-     * A textual comparison prevents MySQL from coercing a key to an unrelated integer.
+     * A textual comparison prevents MySQL from coercing a key to an unrelated
+     * integer. On MySQL and MariaDB it is binary: a CHAR cast would compare in
+     * the connection's case-insensitive collation, so 'Alice' would match 'alice'.
      *
      * @param  'created_by'|'user_id'  $column
      */
@@ -103,7 +121,7 @@ final readonly class SubjectStores
             $query->where($column, $userId);
         }
 
-        $sqlType = in_array($driver, ['mysql', 'mariadb'], true) ? 'char' : 'text';
+        $sqlType = in_array($driver, ['mysql', 'mariadb'], true) ? 'binary' : 'text';
         $query->whereRaw("cast({$column} as {$sqlType}) = ?", [$userId]);
     }
 }

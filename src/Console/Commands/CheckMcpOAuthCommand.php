@@ -6,6 +6,7 @@ namespace Qiick\McpOAuth\Console\Commands;
 
 use Illuminate\Console\Command;
 use Illuminate\Contracts\Config\Repository as ConfigRepository;
+use Illuminate\Database\QueryException;
 use Qiick\McpOAuth\McpOAuthReadiness;
 use Qiick\McpOAuth\McpOAuthRoutes;
 use Qiick\McpOAuth\McpOAuthServer;
@@ -60,8 +61,7 @@ final class CheckMcpOAuthCommand extends Command
         $this->line('laravel/mcp OAuth routes: '.($laravelMcpRouteNames === [] ? 'none' : implode(', ', $laravelMcpRouteNames)));
         $this->line('Package routes: '.($servingProblems === [] ? 'served at the origin' : implode('; ', $servingProblems)));
 
-        $orphanedMetadataCount = OAuthClientMetadata::orphaned()->count();
-        $this->line("Orphaned client metadata: {$orphanedMetadataCount}".($orphanedMetadataCount === 0 ? '' : ' (mcp-oauth:prune-unused-clients deletes them)'));
+        $this->line('Orphaned client metadata: '.self::orphanedMetadataReport());
 
         $companionProblems = $clientMetadata->companionConfigurationProblems();
 
@@ -73,6 +73,21 @@ final class CheckMcpOAuthCommand extends Command
             && (! $isEnabled || ($hasUsableKeys && $mcpOAuthServer->hasAbsoluteIssuer() && $servingProblems === []));
 
         return $isHealthy ? self::SUCCESS : self::FAILURE;
+    }
+
+    /**
+     * Informational only: a fresh or disabled install may not have migrated
+     * the tables yet, and that must not hide the rest of the report.
+     */
+    private static function orphanedMetadataReport(): string
+    {
+        try {
+            $orphanedMetadataCount = OAuthClientMetadata::orphaned()->count();
+        } catch (QueryException) {
+            return 'unknown (the OAuth tables are not migrated)';
+        }
+
+        return $orphanedMetadataCount === 0 ? '0' : "{$orphanedMetadataCount} (mcp-oauth:prune-unused-clients deletes them)";
     }
 
     private static function isFilled(mixed $value): bool

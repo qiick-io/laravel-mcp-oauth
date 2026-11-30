@@ -23,9 +23,23 @@ default, `created_at` / `updated_at` are NOT NULL on the other two tables,
 identifier columns take a binary NO PAD collation on MySQL and MariaDB. A beta
 installation recreates the package tables on a development or test database
 (check which database `.env` points at first): `php artisan migrate:fresh`,
-or roll back and re-run the four package migrations. Re-publish any copy made
-with `--tag=mcp-oauth-migrations`. Code or tests that insert into the two
-append-only tables with the query builder now set `created_at` themselves.
+or roll back and re-run the four package migrations. Code or tests that
+insert into the two append-only tables with the query builder now set
+`created_at` themselves.
+
+If you published the migrations (`--tag=mcp-oauth-migrations`), do not publish
+again on top of them: Laravel gives each publish a new date, so the app would
+hold two `create_` migrations per table. Either copy the changes into your
+existing files, or delete the four `*_create_oauth_{client_metadata,
+blocked_redirect_hosts,consent_records,auth_code_exchanges}_table.php` files
+from `database/migrations` first and then publish once.
+
+If you published the config (`config/mcp-oauth.php`), edit it too: change
+`env('MCP_OAUTH_LOAD_MIGRATIONS', true)` to `env('MCP_OAUTH_MIGRATIONS_LOAD',
+true)` before renaming the variable in `.env`. The published file wins over
+the package's, so renaming only the variable would turn migration loading
+back on (the old name is unset, so its default `true` applies). Then run
+`php artisan config:clear`, or `config:cache` where you cache it.
 
 ### Renamed and changed public names
 

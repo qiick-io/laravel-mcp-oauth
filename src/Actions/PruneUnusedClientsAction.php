@@ -80,11 +80,42 @@ final class PruneUnusedClientsAction
             $prunedClientCount += $this->deleteIfStillUnused($clientId) ? 1 : 0;
         }
 
-        // After the client deletes, each of which holds its own row lock.
-        $orphanedMetadataCount = OAuthClientMetadata::orphaned()->toBase()->delete();
+        $orphanedMetadataCount = 0;
+
+        /** @var list<string> $orphanedClientIds client ids are UUID strings */
+        $orphanedClientIds = OAuthClientMetadata::orphaned()->pluck('client_id')->all();
+
+        foreach ($orphanedClientIds as $clientId) {
+            $orphanedMetadataCount += $this->deleteIfStillOrphaned($clientId) ? 1 : 0;
+        }
         $this->events->dispatch(new McpUnusedClientsPrunedEvent($prunedClientCount, $cutoff->toDateTimeImmutable()));
 
         return new UnusedClientsPruneData($prunedClientCount, $cutoff->toDateTimeImmutable(), $orphanedMetadataCount);
+    }
+
+    /**
+     * A product may restore a client under its old id between the selection
+     * and here. Lock the metadata row first (waiting for a restore that holds
+     * it), then check the client in a new, locking read, which sees a restore
+     * committed meanwhile. The client's Passport credentials go with the
+     * metadata: without it they would no longer count as the package's, and
+     * export and erasure would miss them.
+     */
+    private function deleteIfStillOrphaned(string $clientId): bool
+    {
+        /** @var bool $isDeleted Laravel 12 types transaction() as mixed */
+        $isDeleted = OAuthClientMetadata::query()->getConnection()->transaction(function () use ($clientId): bool {
+            $hasMetadata = OAuthClientMetadata::query()->where('client_id', $clientId)->lockForUpdate()->exists();
+            $isStillOrphaned = $hasMetadata && ! OAuthClientMetadata::hasPassportClientRow($clientId);
+
+            if ($isStillOrphaned) {
+                $this->deleteClient->execute($clientId);
+            }
+
+            return $isStillOrphaned;
+        });
+
+        return $isDeleted;
     }
 
     /**
