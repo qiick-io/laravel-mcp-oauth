@@ -46,7 +46,8 @@ it('stores every package date as DATETIME, never TIMESTAMP, on this engine', fun
 
             expect($isMySqlTimestamp)
                 ->toBeFalse("{$table}.{$column['name']} is {$type}")
-                ->and($column['default'])->toBeNull("{$table}.{$column['name']} has a database default");
+                // MariaDB reports a nullable column's absent default as the string 'NULL'.
+                ->and(in_array($column['default'], [null, 'NULL'], true))->toBeTrue("{$table}.{$column['name']} has a database default");
         }
     }
 

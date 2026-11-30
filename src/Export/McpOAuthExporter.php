@@ -27,65 +27,13 @@ use SensitiveParameter;
  * reference only: its public id, what they did and when. Credential ids
  * (Passport code, token and refresh token ids) are internal security material
  * and are left out entirely, like internal user keys and the product's grant
- * binding column; the person sets no secret of their own here. JSON columns are exported as
- * the JSON text they hold, instants as RFC 3339 UTC strings.
+ * binding column; the person sets no secret of their own here. JSON columns
+ * are exported as the JSON text they hold, instants as RFC 3339 UTC strings.
  *
  * @api
  */
 final class McpOAuthExporter
 {
-    /**
-     * Per store: whether the person provided the data (portable, Art. 20) or
-     * the package observed it (access only), and the exported columns.
-     *
-     * `reference` is the action of a record the person only authored.
-     *
-     * @var array<string, array{basis: 'provided'|'observed', columns: list<string>, booleans: list<string>, instants: list<string>, reference?: string}>
-     */
-    private const array STORES = [
-        'oauth_auth_code_exchanges' => [
-            'basis' => 'observed',
-            'columns' => ['grant_id', 'expires_at', 'metadata', 'created_at'],
-            'booleans' => [],
-            'instants' => ['expires_at', 'created_at'],
-        ],
-        'oauth_refresh_tokens' => [
-            'basis' => 'observed',
-            'columns' => ['revoked', 'expires_at'],
-            'booleans' => ['revoked'],
-            'instants' => ['expires_at'],
-        ],
-        'oauth_auth_codes' => [
-            'basis' => 'observed',
-            'columns' => ['client_id', 'scopes', 'revoked', 'expires_at'],
-            'booleans' => ['revoked'],
-            'instants' => ['expires_at'],
-        ],
-        'oauth_access_tokens' => [
-            'basis' => 'observed',
-            'columns' => ['client_id', 'name', 'scopes', 'revoked', 'created_at', 'updated_at', 'expires_at'],
-            'booleans' => ['revoked'],
-            'instants' => ['created_at', 'updated_at', 'expires_at'],
-        ],
-        'oauth_blocked_redirect_hosts' => [
-            'basis' => 'observed',
-            'reference' => 'created',
-            'columns' => ['public_id', 'created_at'],
-            'booleans' => [],
-            'instants' => ['created_at'],
-        ],
-        'oauth_consent_records' => [
-            'basis' => 'provided',
-            'columns' => [
-                'id', 'client_id', 'grant_id', 'decision', 'redirect_uri', 'redirect_host', 'resource', 'resource_scopes',
-                'requested_scopes', 'granted_scopes', 'role', 'resources', 'all_resources', 'attributes', 'consent_version',
-                'locale', 'ip_address', 'user_agent', 'correlation_id', 'retention_until', 'metadata', 'created_at',
-            ],
-            'booleans' => ['all_resources'],
-            'instants' => ['retention_until', 'created_at'],
-        ],
-    ];
-
     /**
      * Takes the eraser's arguments, minus the mode, the identifiers (the
      * package stores no free-text identifier to search) and the dry run.
@@ -128,7 +76,7 @@ final class McpOAuthExporter
         $export = [];
 
         try {
-            foreach (self::STORES as $table => $store) {
+            foreach (self::stores() as $table => $store) {
                 $export[$table] = ['basis' => $store['basis'], 'rows' => self::rows($queries[$table], $store)];
             }
         } catch (QueryException) {
@@ -137,6 +85,64 @@ final class McpOAuthExporter
         }
 
         return $export;
+    }
+
+    /**
+     * Per store: whether the person provided the data (portable, Art. 20) or
+     * the package observed it (access only), and the exported columns.
+     *
+     * `reference` is the action of a record the person only authored.
+     *
+     * A method, not a class constant: pcov never covers a constant, so
+     * mutation testing could not reach these lists.
+     *
+     * @return array<string, array{basis: 'provided'|'observed', columns: list<string>, booleans: list<string>, instants: list<string>, reference?: string}>
+     */
+    private static function stores(): array
+    {
+        return [
+            'oauth_auth_code_exchanges' => [
+                'basis' => 'observed',
+                'columns' => ['grant_id', 'expires_at', 'metadata', 'created_at'],
+                'booleans' => [],
+                'instants' => ['expires_at', 'created_at'],
+            ],
+            'oauth_refresh_tokens' => [
+                'basis' => 'observed',
+                'columns' => ['revoked', 'expires_at'],
+                'booleans' => ['revoked'],
+                'instants' => ['expires_at'],
+            ],
+            'oauth_auth_codes' => [
+                'basis' => 'observed',
+                'columns' => ['client_id', 'scopes', 'revoked', 'expires_at'],
+                'booleans' => ['revoked'],
+                'instants' => ['expires_at'],
+            ],
+            'oauth_access_tokens' => [
+                'basis' => 'observed',
+                'columns' => ['client_id', 'name', 'scopes', 'revoked', 'created_at', 'updated_at', 'expires_at'],
+                'booleans' => ['revoked'],
+                'instants' => ['created_at', 'updated_at', 'expires_at'],
+            ],
+            'oauth_blocked_redirect_hosts' => [
+                'basis' => 'observed',
+                'reference' => 'created',
+                'columns' => ['public_id', 'created_at'],
+                'booleans' => [],
+                'instants' => ['created_at'],
+            ],
+            'oauth_consent_records' => [
+                'basis' => 'provided',
+                'columns' => [
+                    'id', 'client_id', 'grant_id', 'decision', 'redirect_uri', 'redirect_host', 'resource', 'resource_scopes',
+                    'requested_scopes', 'granted_scopes', 'role', 'resources', 'all_resources', 'attributes', 'consent_version',
+                    'locale', 'ip_address', 'user_agent', 'correlation_id', 'retention_until', 'metadata', 'created_at',
+                ],
+                'booleans' => ['all_resources'],
+                'instants' => ['retention_until', 'created_at'],
+            ],
+        ];
     }
 
     /**

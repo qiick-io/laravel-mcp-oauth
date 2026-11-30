@@ -13,7 +13,9 @@ use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Laravel\Passport\AuthCode;
 use Laravel\Passport\Passport;
+use Laravel\Passport\RefreshToken;
 use Laravel\Passport\Token;
 use Qiick\McpOAuth\Erasure\McpOAuthEraser;
 use Qiick\McpOAuth\Erasure\OrganisationScopeUnsupportedException;
@@ -223,19 +225,41 @@ it('formats a consent row with exact columns, booleans and RFC 3339 UTC instants
     ]])->and($export['oauth_blocked_redirect_hosts']['rows'])->toBe([]);
 });
 
-it('formats blocked hosts and credentials with their booleans and instants', function (): void {
+it('formats every credential row with its booleans and RFC 3339 UTC instants', function (): void {
     [, $subject] = seededSubjectAndBystander();
+    $grantId = $subject->publicIds[1];
     DB::table('oauth_refresh_tokens')->update(['revoked' => true, 'expires_at' => '2027-01-02 03:04:05']);
     DB::table('oauth_auth_codes')->update(['expires_at' => '2027-01-02 03:04:06']);
+    DB::table('oauth_access_tokens')->update(['created_at' => '2026-11-01 01:02:03', 'updated_at' => '2026-11-02 01:02:03', 'expires_at' => '2026-11-03 01:02:03']);
+    DB::table('oauth_auth_code_exchanges')->update(['expires_at' => '2026-12-01 05:06:07', 'created_at' => '2026-11-30 05:06:07']);
+    $authCode = DB::table('oauth_auth_codes')->where('user_id', $subject->userId)->sole();
+    $accessToken = DB::table('oauth_access_tokens')->where('user_id', $subject->userId)->sole();
+    $exchange = DB::table('oauth_auth_code_exchanges')->where('user_identifier', $subject->userId)->sole();
 
     $export = app(McpOAuthExporter::class)->export($subject->userId, $subject->userPublicId, $subject->publicIds);
 
     expect($export['oauth_refresh_tokens']['rows'])->toBe([['revoked' => true, 'expires_at' => '2027-01-02T03:04:05Z']])
-        ->and($export['oauth_auth_codes']['rows'][0]['revoked'])->toBeTrue()
-        ->and($export['oauth_auth_codes']['rows'][0]['expires_at'])->toBe('2027-01-02T03:04:06Z')
-        ->and($export['oauth_access_tokens']['rows'][0]['revoked'])->toBeFalse()
-        ->and(array_keys($export['oauth_access_tokens']['rows'][0]))->toBe(['client_id', 'name', 'scopes', 'revoked', 'created_at', 'updated_at', 'expires_at'])
-        ->and(array_keys($export['oauth_auth_code_exchanges']['rows'][0]))->toBe(['grant_id', 'expires_at', 'metadata', 'created_at']);
+        ->and($export['oauth_auth_codes']['rows'])->toBe([[
+            'client_id' => $authCode->client_id,
+            'scopes' => $authCode->scopes,
+            'revoked' => true,
+            'expires_at' => '2027-01-02T03:04:06Z',
+        ]])
+        ->and($export['oauth_access_tokens']['rows'])->toBe([[
+            'client_id' => $accessToken->client_id,
+            'name' => $subject->identifiers[2],
+            'scopes' => $accessToken->scopes,
+            'revoked' => false,
+            'created_at' => '2026-11-01T01:02:03Z',
+            'updated_at' => '2026-11-02T01:02:03Z',
+            'expires_at' => '2026-11-03T01:02:03Z',
+        ]])
+        ->and($export['oauth_auth_code_exchanges']['rows'])->toBe([[
+            'grant_id' => $grantId,
+            'expires_at' => '2026-12-01T05:06:07Z',
+            'metadata' => $exchange->metadata,
+            'created_at' => '2026-11-30T05:06:07Z',
+        ]]);
 });
 
 it('refuses to export when a store uses another connection', function (): void {
@@ -270,4 +294,48 @@ it('exports a host block the person authored as a reference only, without its va
     ])->and($blockJson)->not->toContain($block->host)
         ->and($blockJson)->not->toContain((string) $block->reason)
         ->and($blockJson)->not->toContain($subject->identifiers[0]);
+});
+
+it('refuses to export when the package tables on passport.connection use another connection', function (): void {
+    config([
+        'database.connections.export_passport_split' => ['driver' => 'sqlite', 'database' => ':memory:'],
+        'passport.connection' => 'export_passport_split',
+    ]);
+    $models = [Passport::authCodeModel(), Passport::tokenModel(), Passport::refreshTokenModel()];
+
+    try {
+        // Passport's own models stay on the default connection; only the package's
+        // code exchanges and client metadata follow passport.connection.
+        Passport::useAuthCodeModel((new class extends AuthCode
+        {
+            public function getConnectionName(): ?string
+            {
+                return config('database.default');
+            }
+        })::class);
+        Passport::useTokenModel((new class extends Token
+        {
+            public function getConnectionName(): ?string
+            {
+                return config('database.default');
+            }
+        })::class);
+        Passport::useRefreshTokenModel((new class extends RefreshToken
+        {
+            public function getConnectionName(): ?string
+            {
+                return config('database.default');
+            }
+        })::class);
+
+        expect(fn () => app(McpOAuthExporter::class)->export('1', (string) Str::uuid()))
+            ->toThrow(LogicException::class, 'MCP OAuth export requires its stores to share a database connection.');
+    } finally {
+        [$authCodeModel, $tokenModel, $refreshTokenModel] = $models;
+        Passport::useAuthCodeModel($authCodeModel);
+        Passport::useTokenModel($tokenModel);
+        Passport::useRefreshTokenModel($refreshTokenModel);
+        config(['passport.connection' => null]);
+        DB::purge('export_passport_split');
+    }
 });

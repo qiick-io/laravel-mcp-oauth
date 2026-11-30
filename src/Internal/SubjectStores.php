@@ -53,7 +53,10 @@ final readonly class SubjectStores
         $refreshToken = Passport::refreshToken();
         $connection = $consent->getConnection();
 
-        foreach ([$blockedHost, $exchange, $clientMetadata, $authCode, $accessToken, $refreshToken] as $store) {
+        // Consent records and host blocks use the default connection; code
+        // exchanges and client metadata share Passport's (passport.connection);
+        // each Passport model can be swapped on its own.
+        foreach ([$exchange, $authCode, $accessToken, $refreshToken] as $store) {
             if ($store->getConnection() !== $connection) {
                 throw new LogicException("MCP OAuth {$operation} requires its stores to share a database connection.");
             }

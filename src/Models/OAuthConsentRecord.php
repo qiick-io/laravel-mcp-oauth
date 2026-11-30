@@ -107,7 +107,6 @@ final class OAuthConsentRecord extends Model
             'retention_until' => 'datetime',
             'metadata' => 'array',
             'schema_version' => 'integer',
-            'created_at' => 'datetime',
         ];
     }
 }

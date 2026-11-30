@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Qiick\Standards\Conformance\Support;
 
+use Illuminate\Database\Connection;
+use Illuminate\Database\Schema\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
@@ -19,7 +21,7 @@ final class SchemaInspector
         private readonly ?string $connectionName = null,
     ) {}
 
-    private function schema(): \Illuminate\Database\Schema\Builder
+    private function schema(): Builder
     {
         return $this->connectionName === null
             ? Schema::connection(config('database.default'))
@@ -114,6 +116,7 @@ final class SchemaInspector
                     if (count($leadingColumns) === count($foreignKeyColumns)
                         && array_diff($foreignKeyColumns, $leadingColumns) === []) {
                         $isServedByAnIndex = true;
+
                         break;
                     }
                 }
@@ -222,7 +225,7 @@ final class SchemaInspector
 
         // Engines wrap defaults differently: 'UTC', "UTC", 'UTC'::character varying.
         $normalized = strtolower((string) $default);
-        $normalized = preg_replace("/::[a-z _]+$/", '', $normalized) ?? $normalized;
+        $normalized = preg_replace('/::[a-z _]+$/', '', $normalized) ?? $normalized;
         $normalized = trim($normalized, " '\"");
 
         return strcasecmp($normalized, $expected) === 0;
@@ -304,7 +307,7 @@ final class SchemaInspector
     /**
      * The connection the inspector talks to.
      */
-    public function connection(): \Illuminate\Database\Connection
+    public function connection(): Connection
     {
         $name = $this->connectionName ?? (string) config('database.default');
 
