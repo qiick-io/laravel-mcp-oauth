@@ -16,6 +16,6 @@ final readonly class UnusedClientsPruneData
     public function __construct(
         public int $clientCount,
         public DateTimeImmutable $cutoff,
-        public int $orphanedMetadataCount = 0,
+        public int $orphanedMetadataCount,
     ) {}
 }

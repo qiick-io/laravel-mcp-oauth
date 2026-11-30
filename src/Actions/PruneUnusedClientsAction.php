@@ -74,14 +74,14 @@ final class PruneUnusedClientsAction
             return new UnusedClientsPruneData(count($unusedClientIds), $cutoff->toDateTimeImmutable(), OAuthClientMetadata::orphaned()->count());
         }
 
-        $orphanedMetadataCount = OAuthClientMetadata::orphaned()->toBase()->delete();
-
         $prunedClientCount = 0;
 
         foreach ($unusedClientIds as $clientId) {
             $prunedClientCount += $this->deleteIfStillUnused($clientId) ? 1 : 0;
         }
 
+        // After the client deletes, each of which holds its own row lock.
+        $orphanedMetadataCount = OAuthClientMetadata::orphaned()->toBase()->delete();
         $this->events->dispatch(new McpUnusedClientsPrunedEvent($prunedClientCount, $cutoff->toDateTimeImmutable()));
 
         return new UnusedClientsPruneData($prunedClientCount, $cutoff->toDateTimeImmutable(), $orphanedMetadataCount);
