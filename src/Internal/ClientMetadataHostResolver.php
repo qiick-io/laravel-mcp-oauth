@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Qiick\McpOAuth\Internal;
 
-use Qiick\Outbound\Contracts\HostResolver;
+use Qiick\Outbound\Contracts\HostResolverContract;
 use Qiick\Outbound\Enums\OutboundTransportErrorKindEnum;
 use Qiick\Outbound\Http\OutboundHttpException;
 use Qiick\Outbound\Ssrf\DnsHostResolver;
@@ -15,9 +15,9 @@ use Qiick\Outbound\Ssrf\DnsHostResolver;
  *
  * @internal
  */
-final class ClientMetadataHostResolver implements HostResolver
+final class ClientMetadataHostResolver implements HostResolverContract
 {
-    public function __construct(private readonly HostResolver $resolver = new DnsHostResolver) {}
+    public function __construct(private readonly HostResolverContract $resolver = new DnsHostResolver) {}
 
     /**
      * @return list<string>
