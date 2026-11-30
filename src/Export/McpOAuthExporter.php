@@ -21,11 +21,14 @@ use SensitiveParameter;
  * F37). It reads exactly the rows {@see McpOAuthEraser} erases, through the
  * same selection, writes nothing and logs nothing.
  *
- * Every store keeps its eraser name. Credential identifiers (Passport code,
- * token and refresh token ids), internal user keys and the product's grant
- * binding column are left out: the first are bearer material, the others
- * identify nothing the person does not already know. JSON columns are
- * exported as the JSON text they hold, instants as RFC 3339 UTC strings.
+ * Every store keeps its eraser name. Full rows only for records about the
+ * person (their consent decisions, credentials and code exchanges). A host
+ * block is instance-wide policy the person merely authored, so it is a
+ * reference only: its public id, what they did and when. Credential ids
+ * (Passport code, token and refresh token ids) are internal security material
+ * and are left out entirely, like internal user keys and the product's grant
+ * binding column; the person sets no secret of their own here. JSON columns are exported as
+ * the JSON text they hold, instants as RFC 3339 UTC strings.
  *
  * @api
  */
@@ -35,7 +38,9 @@ final class McpOAuthExporter
      * Per store: whether the person provided the data (portable, Art. 20) or
      * the package observed it (access only), and the exported columns.
      *
-     * @var array<string, array{basis: 'provided'|'observed', columns: list<string>, booleans: list<string>, instants: list<string>}>
+     * `reference` is the action of a record the person only authored.
+     *
+     * @var array<string, array{basis: 'provided'|'observed', columns: list<string>, booleans: list<string>, instants: list<string>, reference?: string}>
      */
     private const array STORES = [
         'oauth_auth_code_exchanges' => [
@@ -63,10 +68,11 @@ final class McpOAuthExporter
             'instants' => ['created_at', 'updated_at', 'expires_at'],
         ],
         'oauth_blocked_redirect_hosts' => [
-            'basis' => 'provided',
-            'columns' => ['public_id', 'host', 'host_original', 'match_mode', 'reason', 'expires_at', 'metadata', 'created_at', 'updated_at'],
+            'basis' => 'observed',
+            'reference' => 'created',
+            'columns' => ['public_id', 'created_at'],
             'booleans' => [],
-            'instants' => ['expires_at', 'created_at', 'updated_at'],
+            'instants' => ['created_at'],
         ],
         'oauth_consent_records' => [
             'basis' => 'provided',
@@ -134,7 +140,7 @@ final class McpOAuthExporter
     }
 
     /**
-     * @param  array{columns: list<string>, booleans: list<string>, instants: list<string>}  $store
+     * @param  array{columns: list<string>, booleans: list<string>, instants: list<string>, reference?: string}  $store
      * @return list<array<string, scalar|null>>
      */
     private static function rows(Builder $query, array $store): array
@@ -153,6 +159,10 @@ final class McpOAuthExporter
                     in_array($column, $store['instants'], true) => Carbon::parse((string) $value, 'UTC')->format('Y-m-d\TH:i:s\Z'),
                     default => $value,
                 };
+            }
+
+            if (isset($store['reference'])) {
+                $row['action'] = $store['reference'];
             }
 
             $rows[] = $row;

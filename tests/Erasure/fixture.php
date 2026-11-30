@@ -141,6 +141,7 @@ return new class implements ErasureFixture
             'created_by' => $person->userId,
             'reason' => "Reported by {$displayName}",
             'metadata' => json_encode(['email' => $email], JSON_THROW_ON_ERROR),
+            'created_at' => now('UTC'),
         ]);
         DB::table('oauth_auth_codes')->insert([
             'id' => $authCodeId,

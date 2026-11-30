@@ -96,7 +96,7 @@ it('X3 returns plain JSON-encodable rows with a basis per store', function (): v
             'oauth_refresh_tokens' => 'observed',
             'oauth_auth_codes' => 'observed',
             'oauth_access_tokens' => 'observed',
-            'oauth_blocked_redirect_hosts' => 'provided',
+            'oauth_blocked_redirect_hosts' => 'observed',
             'oauth_consent_records' => 'provided',
         ]);
 
@@ -132,7 +132,7 @@ it('X4 leaves out credential ids, internal user keys and the grant binding', fun
 
             if ($table !== 'oauth_consent_records') {
                 // Consent rows carry their own public UUID; every other id is a credential or internal key.
-                expect(array_keys($row))->not->toContain('id');
+                expect(array_keys($row))->not->toContain('id', 'secret');
             }
         }
     }
@@ -235,8 +235,6 @@ it('formats blocked hosts and credentials with their booleans and instants', fun
         ->and($export['oauth_auth_codes']['rows'][0]['expires_at'])->toBe('2027-01-02T03:04:06Z')
         ->and($export['oauth_access_tokens']['rows'][0]['revoked'])->toBeFalse()
         ->and(array_keys($export['oauth_access_tokens']['rows'][0]))->toBe(['client_id', 'name', 'scopes', 'revoked', 'created_at', 'updated_at', 'expires_at'])
-        ->and(array_keys($export['oauth_blocked_redirect_hosts']['rows'][0]))->toBe(['public_id', 'host', 'host_original', 'match_mode', 'reason', 'expires_at', 'metadata', 'created_at', 'updated_at'])
-        ->and($export['oauth_blocked_redirect_hosts']['rows'][0]['reason'])->toBe('Reported by '.$subject->identifiers[2])
         ->and(array_keys($export['oauth_auth_code_exchanges']['rows'][0]))->toBe(['grant_id', 'expires_at', 'metadata', 'created_at']);
 });
 
@@ -256,4 +254,20 @@ it('refuses to export when a store uses another connection', function (): void {
         Passport::useTokenModel($tokenModel);
         DB::purge('export_split');
     }
+});
+
+it('exports a host block the person authored as a reference only, without its values', function (): void {
+    $this->travelTo(Carbon::parse('2026-11-30 10:11:12', 'UTC'));
+    [, $subject] = seededSubjectAndBystander();
+    $block = DB::table('oauth_blocked_redirect_hosts')->where('created_by', $subject->userId)->sole();
+
+    $export = app(McpOAuthExporter::class)->export($subject->userId, $subject->userPublicId, $subject->publicIds);
+    $blockJson = json_encode($export['oauth_blocked_redirect_hosts'], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
+
+    expect($export['oauth_blocked_redirect_hosts'])->toBe([
+        'basis' => 'observed',
+        'rows' => [['public_id' => $block->public_id, 'created_at' => '2026-11-30T10:11:12Z', 'action' => 'created']],
+    ])->and($blockJson)->not->toContain($block->host)
+        ->and($blockJson)->not->toContain((string) $block->reason)
+        ->and($blockJson)->not->toContain($subject->identifiers[0]);
 });

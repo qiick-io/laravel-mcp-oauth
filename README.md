@@ -218,11 +218,14 @@ eraser would change, writes nothing, and returns one entry per store:
 ['oauth_consent_records' => ['basis' => 'provided', 'rows' => [[...], ...]], ...]
 ```
 
-`basis` is `provided` (consent decisions, host blocks the person wrote) or
-`observed` (Passport credentials and code exchanges). Rows hold scalars only:
-JSON columns as their JSON text, instants as RFC 3339 UTC. Credential ids
-(code, token and refresh token ids), internal user keys and the grant binding
-column are left out. Like the eraser it refuses an `organisationId`.
+`basis` is `provided` (consent decisions) or `observed` (Passport
+credentials, code exchanges, host blocks). Records about the person are
+exported in full; a host block the person only authored is a reference
+(`public_id`, `action`, `created_at`), without the host or its notes. Rows
+hold scalars only: JSON columns as their JSON text, instants as RFC 3339 UTC.
+Credential ids (code, token and refresh token ids), internal user keys and the
+grant binding column are left out. Like the eraser it refuses an
+`organisationId`.
 
 ## Threat model (short)
 
