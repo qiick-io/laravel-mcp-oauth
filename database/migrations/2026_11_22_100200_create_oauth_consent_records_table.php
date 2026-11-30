@@ -21,6 +21,9 @@ return new class extends Migration
             $table->uuid('client_id')->index();
             $userIdentifier = $table->string('user_identifier', 64)->nullable()->index();
             $table->uuid('grant_id')->nullable()->index();
+            // The organisation the person granted access for, when the product offers
+            // one and its value is a UUID; null for a denial or a single-tenant grant.
+            $table->uuid('organisation_id')->nullable()->index();
             $table->string('decision', 16);
             $table->text('redirect_uri')->nullable();
             $table->string('redirect_host')->nullable();

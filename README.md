@@ -158,7 +158,7 @@ on one server and never overlapping. On more than one server, the single-server
 lock needs a cache store every server shares (database, Redis, Memcached,
 DynamoDB); with a local store each server runs the jobs.
 
-- `mcp-oauth:purge-revoked` deletes the clients the package registered and
+- `mcp-oauth:prune-revoked` deletes the clients the package registered and
   revoked more than `revoked_retention_days` (90) ago, reading them 100 at a
   time and deleting each with its tokens and codes; the consent records whose
   own `retention_until` has passed, 100 at a time, each delete checking the
@@ -176,7 +176,7 @@ on but not ready. The schedule the package registers:
 
 ```php
 Schedule::command('mcp-oauth:prune-unused-clients')->hourly()->onOneServer()->withoutOverlapping();
-Schedule::command('mcp-oauth:purge-revoked')->daily()->onOneServer()->withoutOverlapping();
+Schedule::command('mcp-oauth:prune-revoked')->daily()->onOneServer()->withoutOverlapping();
 Schedule::command('mcp-oauth:prune-auth-code-exchanges')->daily()->onOneServer()->withoutOverlapping();
 ```
 
@@ -198,7 +198,7 @@ and refresh tokens. They unlink the author of each affected redirect-host
 block and erase its notes while keeping the block active. Consent decisions
 remain as evidence with identifying fields scrubbed until `retention_until`.
 An open consent record starts its configured retention period at erasure.
-The scheduled `mcp-oauth:purge-revoked` job still removes expired evidence.
+The scheduled `mcp-oauth:prune-revoked` job still removes expired evidence.
 
 The package requires its erasure stores to share a database connection so
 all writes can roll back together. Its stores are global, so supplying

@@ -137,3 +137,23 @@ it('holds a fleet request id of 128 characters in correlation_id', function (): 
 
     expect(DB::table('oauth_consent_records')->where('id', $consent->id)->value('correlation_id'))->toBe($requestId);
 });
+
+it('requires created_at and updated_at on the tables that have both', function (): void {
+    $nullableTimestamps = [];
+
+    foreach (['oauth_client_metadata', 'oauth_blocked_redirect_hosts'] as $table) {
+        foreach (Schema::getColumns($table) as $column) {
+            if (in_array($column['name'], ['created_at', 'updated_at'], true) && $column['nullable']) {
+                $nullableTimestamps[] = "{$table}.{$column['name']}";
+            }
+        }
+    }
+
+    expect($nullableTimestamps)->toBe([]);
+});
+
+it('indexes the organisation of a consent record', function (): void {
+    $indexedColumns = array_map(static fn (array $index): array => $index['columns'], Schema::getIndexes('oauth_consent_records'));
+
+    expect($indexedColumns)->toContain(['organisation_id']);
+});

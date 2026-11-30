@@ -22,7 +22,7 @@ use Qiick\McpOAuth\Models\OAuthClientMetadata;
  * `first_authorized_at`, which the retention purge never clears, or when the
  * product still lists a grant for it (GrantStoreContract::everAuthorized(), a revoked
  * one included): a grant alone would be forgotten once purged. A client in
- * retention (`revoked_at` set) is left to `mcp-oauth:purge-revoked`, and a
+ * retention (`revoked_at` set) is left to `mcp-oauth:prune-revoked`, and a
  * product's own Passport client (no metadata row) is never touched.
  *
  * @internal

@@ -39,9 +39,9 @@ it('schedules every retention command on one server, without overlapping', funct
 
     $scheduledCommands = scheduledRetentionCommands();
 
-    expect(array_keys($scheduledCommands))->toBe(['mcp-oauth:prune-auth-code-exchanges', 'mcp-oauth:prune-unused-clients', 'mcp-oauth:purge-revoked'])
+    expect(array_keys($scheduledCommands))->toBe(['mcp-oauth:prune-auth-code-exchanges', 'mcp-oauth:prune-revoked', 'mcp-oauth:prune-unused-clients'])
         ->and($scheduledCommands['mcp-oauth:prune-auth-code-exchanges']->expression)->toBe('0 0 * * *')
-        ->and($scheduledCommands['mcp-oauth:purge-revoked']->expression)->toBe('0 0 * * *')
+        ->and($scheduledCommands['mcp-oauth:prune-revoked']->expression)->toBe('0 0 * * *')
         ->and($scheduledCommands['mcp-oauth:prune-unused-clients']->expression)->toBe('0 * * * *');
 
     foreach ($scheduledCommands as $scheduledCommand) {

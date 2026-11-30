@@ -138,7 +138,7 @@ final class McpOAuthExporter
             'oauth_consent_records' => [
                 'basis' => 'observed',
                 'columns' => [
-                    'id', 'client_id', 'grant_id', 'decision', 'redirect_uri', 'redirect_host', 'resource', 'resource_scopes',
+                    'id', 'client_id', 'grant_id', 'organisation_id', 'decision', 'redirect_uri', 'redirect_host', 'resource', 'resource_scopes',
                     'requested_scopes', 'granted_scopes', 'role', 'resources', 'all_resources', 'attributes', 'consent_version',
                     'locale', 'ip_address', 'user_agent', 'correlation_id', 'retention_until', 'metadata', 'created_at',
                 ],

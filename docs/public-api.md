@@ -223,7 +223,7 @@ A present invalid value stops boot with an error naming the key.
 | `cimd.cache_max_seconds` | `MCP_OAUTH_CIMD_CACHE_MAX_SECONDS` |
 | `grant_binding_column` | none |
 | `user_model` | none |
-| `migrations.load` | `MCP_OAUTH_LOAD_MIGRATIONS` |
+| `migrations.load` | `MCP_OAUTH_MIGRATIONS_LOAD` |
 
 ## Commands
 
@@ -234,7 +234,7 @@ A present invalid value stops boot with an error naming the key.
   blocked by a host rule or its host policy cannot be read.
 - `mcp-oauth:prune-auth-code-exchanges {--dry-run}`
 - `mcp-oauth:prune-unused-clients {--dry-run}`
-- `mcp-oauth:purge-revoked {--dry-run}`
+- `mcp-oauth:prune-revoked {--dry-run}`
 
 ## Events
 

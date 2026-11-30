@@ -17,7 +17,9 @@ Products pin an exact beta (`qiick/laravel-mcp-oauth:1.0.0-beta.2`) until `1.0.0
 The four `create_…` migrations changed in place (the last change before they
 freeze at `1.0.0`): every date column is `dateTime`, `created_at` of
 `oauth_consent_records` and `oauth_auth_code_exchanges` has no database
-default, `oauth_consent_records.correlation_id` is 128 characters, and the
+default, `created_at` / `updated_at` are NOT NULL on the other two tables,
+`oauth_consent_records` has a nullable `organisation_id`,
+`oauth_consent_records.correlation_id` is 128 characters, and the
 identifier columns take a binary NO PAD collation on MySQL and MariaDB. A beta
 installation recreates the package tables on a development or test database
 (check which database `.env` points at first): `php artisan migrate:fresh`,
@@ -36,6 +38,8 @@ append-only tables with the query builder now set `created_at` themselves.
 | `GrantStoreContract::revokeAllForClient($clientId, $actorIdentifier)` | `revokeAllForClient($clientId, $actorIdentifier, RevocationReasonEnum $reason)`: store `$reason` as you do for `revoke()` |
 | `McpRevokedRecordsPurgedEvent::$cutoffIso8601` (string) | `$cutoff` (`\DateTimeImmutable`; `->format(DATE_ATOM)` gives the old value) |
 | `McpUnusedClientsPrunedEvent::$cutoffIso8601` (string) | `$cutoff` (`\DateTimeImmutable`) |
+| env `MCP_OAUTH_LOAD_MIGRATIONS` | `MCP_OAUTH_MIGRATIONS_LOAD` (config key `migrations.load` unchanged) |
+| command `mcp-oauth:purge-revoked` | `mcp-oauth:prune-revoked` (update any `Schedule::command()` line of your own) |
 | cache key `mcp-oauth:cimd:<sha256>` | `mcp-oauth:v1:cimd:<sha256>` (old entries expire on their own) |
 
 There are no aliases. Search the product for `mcp.oauth.` route names it

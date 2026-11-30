@@ -66,7 +66,9 @@ return new class extends Migration
             $table->dateTime('retention_until')->nullable()->index();
             $table->json('metadata')->nullable();
             $table->unsignedSmallInteger('schema_version')->default(1);
-            $table->datetimes();
+            // Not datetimes(): that makes both nullable, and every row has them.
+            $table->dateTime('created_at');
+            $table->dateTime('updated_at');
         });
     }
 

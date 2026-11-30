@@ -32,7 +32,9 @@ return new class extends Migration
             $table->json('metadata')->nullable();
             $table->unsignedSmallInteger('schema_version')->default(1);
             $table->foreignId('created_by')->nullable()->index()->constrained($userTable)->nullOnDelete();
-            $table->datetimes();
+            // Not datetimes(): that makes both nullable, and every row has them.
+            $table->dateTime('created_at');
+            $table->dateTime('updated_at');
         });
     }
 

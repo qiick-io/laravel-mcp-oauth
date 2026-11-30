@@ -15,7 +15,7 @@ use Qiick\McpOAuth\Models\OAuthClientMetadata;
  *
  * Not a full cascade: the client's consent records and auth-code exchanges
  * stay. They hold no credential, and their own retention removes them
- * (`retention_until` in mcp-oauth:purge-revoked, and
+ * (`retention_until` in mcp-oauth:prune-revoked, and
  * mcp-oauth:prune-auth-code-exchanges).
  *
  * @internal

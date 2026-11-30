@@ -614,6 +614,42 @@ it('accepts explicit nulls for an optional resources list and the only organisat
         ->and($decision->attributes)->toBe(['organisation' => 'acme']);
 });
 
+it('records the chosen organisation as organisation_id only when it is a UUID', function (string $organisation, ?string $expectedOrganisationId): void {
+    $defaultOptions = AuthorizeFlowTestCase::defaultConsentOptions();
+    $this->enableOAuth(new ConsentOptionsData(
+        scopes: $defaultOptions->scopes,
+        roles: $defaultOptions->roles,
+        resources: $defaultOptions->resources,
+        resourcesRequired: false,
+        canGrant: true,
+        organisations: [new ConsentOptionData($organisation, 'Acme', grantable: true)],
+    ));
+    McpOAuthRoutes::register();
+    $props = renderConsentPage($this, $this->createUser(), $this->createClient());
+
+    $this->postJson('/oauth/authorize', [
+        'auth_token' => $props['authToken'],
+        'scopes' => ['mcp:read'],
+        'role' => 'editor',
+        'all_resources' => true,
+    ])->assertRedirect();
+
+    expect(OAuthConsentRecord::query()->sole()->organisation_id)->toBe($expectedOrganisationId);
+})->with([
+    'a UUID, lowercased' => ['9F1C2E4A-0B7D-4E3A-9C55-2D6F8A1B3C4D', '9f1c2e4a-0b7d-4e3a-9c55-2d6f8a1b3c4d'],
+    'a product key that is not a UUID' => ['acme', null],
+]);
+
+it('leaves organisation_id empty on a denial', function (): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    $props = renderConsentPage($this, $this->createUser(), $this->createClient());
+
+    $this->delete('/oauth/authorize', ['auth_token' => $props['authToken']]);
+
+    expect(OAuthConsentRecord::query()->sole()->organisation_id)->toBeNull();
+});
+
 it('records the only registered URI when the request omitted redirect_uri', function (string $method): void {
     $this->enableOAuth();
     McpOAuthRoutes::register();

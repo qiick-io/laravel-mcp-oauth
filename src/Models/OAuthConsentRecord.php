@@ -34,6 +34,7 @@ final class OAuthConsentRecord extends Model
         'client_id',
         'user_identifier',
         'grant_id',
+        'organisation_id',
         'decision',
         'redirect_uri',
         'redirect_host',

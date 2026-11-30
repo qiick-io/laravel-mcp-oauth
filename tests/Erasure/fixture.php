@@ -51,7 +51,7 @@ return new class implements ErasureFixture
                 'revoked', 'created_at', 'updated_at',
             ], 'other'),
             'oauth_consent_records' => [
-                ...array_fill_keys(['id', 'client_id', 'decision', 'all_resources', 'retention_until', 'schema_version', 'created_at'], 'other'),
+                ...array_fill_keys(['id', 'client_id', 'organisation_id', 'decision', 'all_resources', 'retention_until', 'schema_version', 'created_at'], 'other'),
                 ...array_fill_keys([
                     'user_identifier', 'grant_id', 'redirect_uri', 'redirect_host', 'resource', 'resource_scopes', 'requested_scopes',
                     'granted_scopes', 'role', 'resources', 'attributes', 'consent_version', 'locale', 'ip_address',
@@ -110,6 +110,8 @@ return new class implements ErasureFixture
             'id' => (string) Str::uuid(),
             'client_id' => $clientId,
             'registration_source' => 'admin',
+            'created_at' => now('UTC'),
+            'updated_at' => now('UTC'),
         ]);
         DB::table('oauth_consent_records')->insert([
             'id' => (string) Str::uuid(),
@@ -142,6 +144,7 @@ return new class implements ErasureFixture
             'reason' => "Reported by {$displayName}",
             'metadata' => json_encode(['email' => $email], JSON_THROW_ON_ERROR),
             'created_at' => now('UTC'),
+            'updated_at' => now('UTC'),
         ]);
         DB::table('oauth_auth_codes')->insert([
             'id' => $authCodeId,

@@ -8,13 +8,13 @@ use Illuminate\Console\Command;
 use Qiick\McpOAuth\Actions\PurgeRevokedRecordsAction;
 
 /**
- * Products schedule it daily: `Schedule::command('mcp-oauth:purge-revoked')->daily()->onOneServer()`.
+ * Products schedule it daily: `Schedule::command('mcp-oauth:prune-revoked')->daily()->onOneServer()`.
  *
  * @internal
  */
-final class PurgeRevokedRecordsCommand extends Command
+final class PruneRevokedRecordsCommand extends Command
 {
-    protected $signature = 'mcp-oauth:purge-revoked {--dry-run : Count the rows without deleting them}';
+    protected $signature = 'mcp-oauth:prune-revoked {--dry-run : Count the rows without deleting them}';
 
     protected $description = 'Delete the MCP OAuth clients, grants and consent records past the revoked retention window';
 

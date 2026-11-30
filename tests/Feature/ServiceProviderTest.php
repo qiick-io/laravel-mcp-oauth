@@ -86,3 +86,10 @@ it('pins laravel/mcp\'s authorization server to the issuer, unless the product s
     'unset' => [null, 'https://mcp-oauth.test'],
     'set by the product' => ['https://auth.example', 'https://auth.example'],
 ]);
+
+it('reads the migration switch from MCP_OAUTH_MIGRATIONS_LOAD, the fleet <PACKAGE>_MIGRATIONS_LOAD name, with no alias', function (): void {
+    $config = (string) file_get_contents(dirname(__DIR__, 2).'/config/mcp-oauth.php');
+
+    expect($config)->toContain("'load' => env('MCP_OAUTH_MIGRATIONS_LOAD', true)")
+        ->and($config)->not->toContain('MCP_OAUTH_LOAD_MIGRATIONS');
+});

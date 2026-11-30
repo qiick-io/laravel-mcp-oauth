@@ -203,6 +203,7 @@ it('formats a consent row with exact columns, booleans and RFC 3339 UTC instants
         'id' => $consent->id,
         'client_id' => $clientId,
         'grant_id' => $grantId,
+        'organisation_id' => null,
         'decision' => 'approved',
         'redirect_uri' => 'https://client.example.test/callback',
         'redirect_host' => 'client.example.test',

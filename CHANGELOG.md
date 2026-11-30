@@ -28,8 +28,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `oauth_auth_code_exchanges.created_at` have no database default: the models
   write them in UTC. `correlation_id` widens to 128 characters. The
   identifier columns `user_identifier`, `correlation_id` and `auth_code_id`
-  take a binary NO PAD collation on MySQL and MariaDB. The `create_`
-  migrations are edited in place; see UPGRADING.md.
+  take a binary NO PAD collation on MySQL and MariaDB. `created_at` and
+  `updated_at` of `oauth_client_metadata` and `oauth_blocked_redirect_hosts`
+  are NOT NULL. `oauth_consent_records` gains an indexed, nullable
+  `organisation_id`, written from the organisation chosen at approval when it
+  is a UUID. The `create_` migrations are edited in place; see UPGRADING.md.
+- **Breaking:** `MCP_OAUTH_LOAD_MIGRATIONS` becomes `MCP_OAUTH_MIGRATIONS_LOAD`
+  (the fleet `<PACKAGE>_MIGRATIONS_LOAD` form; the config key stays
+  `migrations.load`), and `mcp-oauth:purge-revoked` becomes
+  `mcp-oauth:prune-revoked` (the fleet retention verb). No aliases.
 - **Breaking:** the package's own route names move from `mcp.oauth.*` (the
   laravel/mcp namespace) to `mcp-oauth.*`: `mcp-oauth.register`,
   `mcp-oauth.revoke`, `mcp-oauth.authorization-server[.mcp]` and

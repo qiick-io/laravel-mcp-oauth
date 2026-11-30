@@ -11,7 +11,7 @@ Core migrations are auto-loaded when `mcp-oauth.migrations.load` is true
 (default). **If you publish the migrations while `load` is still true,
 `migrate` creates each table twice** (once from the package path, once from
 `database/migrations`). After `vendor:publish --tag=mcp-oauth-migrations`, set
-`mcp-oauth.migrations.load` to `false` (or `MCP_OAUTH_LOAD_MIGRATIONS=false`)
+`mcp-oauth.migrations.load` to `false` (or `MCP_OAUTH_MIGRATIONS_LOAD=false`)
 so only the app-owned copies run. Optional/future tables (PAR, DPoP) stay
 publish-only. Edited in place until `1.0.0`. Each table has its own `create_`
 file so a product that already has `oauth_blocked_redirect_hosts` (externa) can
@@ -78,7 +78,7 @@ is nullable with **no** database default (registration writes the value).
 | `retention_until` | dateTime | yes | null | index |
 | `metadata` | json | yes | null | — |
 | `schema_version` | unsignedSmallInteger | no | 1 | — |
-| `created_at` / `updated_at` | dateTime | yes | — | — |
+| `created_at` / `updated_at` | dateTime | no | none (model writes UTC) | — |
 
 Dynamic registration writes the validated client and logo URLs, terms and
 policy URLs, contacts, software ID and version, and the web or native
@@ -101,7 +101,7 @@ for profiles with their own validation and trust policy.
 | `metadata` | json | yes | null | — |
 | `schema_version` | unsignedSmallInteger | no | 1 | — |
 | `created_by` | foreignId → user model table | yes | null | FK via `mcp-oauth.user_model`, null on delete |
-| `created_at` / `updated_at` | dateTime | yes | — | — |
+| `created_at` / `updated_at` | dateTime | no | none (model writes UTC) | — |
 
 ## `oauth_consent_records` (package, SHOULD for 1.0 / S4)
 
@@ -115,6 +115,7 @@ no `updated_at`.
 | `client_id` | uuid | no | — | index |
 | `user_identifier` | string(64), binary collation | yes | null | index |
 | `grant_id` | uuid | yes | null | index |
+| `organisation_id` | uuid | yes | null | index (the organisation chosen at approval, when the product's value is a UUID; organisation-scoped erasure is not offered yet) |
 | `decision` | string(16) | no | — | — |
 | `redirect_uri` | text | yes | null | — |
 | `redirect_host` | string | yes | null | — |

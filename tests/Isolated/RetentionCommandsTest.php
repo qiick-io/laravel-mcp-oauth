@@ -91,7 +91,7 @@ function consentRecord(array $attributes): OAuthConsentRecord
     ]);
 }
 
-// --- mcp-oauth:purge-revoked ----------------------------------------------------
+// --- mcp-oauth:prune-revoked ----------------------------------------------------
 
 it('purges expired consent records and revoked clients in chunks of 100 (F9)', function (): void {
     foreach (range(1, 120) as $recordNumber) {
@@ -107,7 +107,7 @@ it('purges expired consent records and revoked clients in chunks of 100 (F9)', f
         $statements[] = $query->sql;
     });
 
-    $this->artisan('mcp-oauth:purge-revoked')->assertSuccessful();
+    $this->artisan('mcp-oauth:prune-revoked')->assertSuccessful();
 
     $consentRecordDeletes = array_filter($statements, static fn (string $sql): bool => preg_match('/^delete from .?oauth_consent_records/', $sql) === 1);
     $clientMetadataPages = array_filter($statements, static fn (string $sql): bool => preg_match('/^select .* from .?oauth_client_metadata.? where .*revoked_at.* limit 100$/', $sql) === 1);
@@ -132,7 +132,7 @@ it('keeps a consent record whose retention was extended after the purge selected
         }
     });
 
-    $this->artisan('mcp-oauth:purge-revoked')
+    $this->artisan('mcp-oauth:prune-revoked')
         ->expectsOutputToContain('1 consent record')
         ->assertSuccessful();
 
@@ -154,7 +154,7 @@ it('reports the clients it deleted, not a count taken before (Codex review of #6
         }
     });
 
-    Artisan::call('mcp-oauth:purge-revoked');
+    Artisan::call('mcp-oauth:prune-revoked');
 
     expect(OAuthClientMetadata::query()->count())->toBe(0)
         ->and(Artisan::output())->toContain('Purged 101 clients');
@@ -164,7 +164,7 @@ it('purges a revoked client only once 90 full days have passed', function (int $
     $this->enableOAuth();
     $client = clientRevokedDaysAgo($this, $days);
 
-    $this->artisan('mcp-oauth:purge-revoked')->assertSuccessful();
+    $this->artisan('mcp-oauth:prune-revoked')->assertSuccessful();
 
     expect(Client::query()->whereKey($client->getKey())->exists())->toBe(! $isPurged)
         ->and(OAuthClientMetadata::query()->where('client_id', $client->getKey())->exists())->toBe(! $isPurged)
@@ -181,7 +181,7 @@ it('asks the product to purge its grants revoked more than 90 days ago', functio
     $this->enableOAuth();
     $grant = grantRevokedDaysAgo($this, $days);
 
-    $this->artisan('mcp-oauth:purge-revoked')->assertSuccessful();
+    $this->artisan('mcp-oauth:prune-revoked')->assertSuccessful();
 
     expect($this->grantStore()->find($grant->id) === null)->toBe($isPurged);
 })->with([
@@ -203,7 +203,7 @@ it('purges consent evidence past its retention and starts the clock for a grant 
     $revokedApproval = consentRecord(['grant_id' => $activeGrant->id]);
     $orphanApproval = consentRecord(['grant_id' => (string) Str::uuid7()]);
 
-    $this->artisan('mcp-oauth:purge-revoked')->assertSuccessful();
+    $this->artisan('mcp-oauth:prune-revoked')->assertSuccessful();
 
     expect(OAuthConsentRecord::query()->whereKey($expiredDenial->getKey())->exists())->toBeFalse()
         ->and(OAuthConsentRecord::query()->whereKey($keptDenial->getKey())->exists())->toBeTrue()
@@ -217,7 +217,7 @@ it('never purges a Passport client the package did not register', function (): v
     $productClient = clientRevokedDaysAgo($this, 200);
     OAuthClientMetadata::query()->where('client_id', $productClient->getKey())->delete();
 
-    $this->artisan('mcp-oauth:purge-revoked')->assertSuccessful();
+    $this->artisan('mcp-oauth:prune-revoked')->assertSuccessful();
 
     expect(Client::query()->whereKey($productClient->getKey())->exists())->toBeTrue();
 });
@@ -229,7 +229,7 @@ it('reports the purge and dispatches McpRevokedRecordsPurgedEvent', function ():
     grantRevokedDaysAgo($this, 91);
     consentRecord(['decision' => 'denied', 'retention_until' => now()->subDay()]);
 
-    $this->artisan('mcp-oauth:purge-revoked')
+    $this->artisan('mcp-oauth:prune-revoked')
         ->expectsOutput('Purged 1 clients, 1 grants and 1 consent records revoked before '.now()->subDays(90)->toIso8601String().'.')
         ->assertSuccessful();
 
@@ -246,7 +246,7 @@ it('only counts with --dry-run, and leaves the product grants alone', function (
     $grant = grantRevokedDaysAgo($this, 91);
     $denial = consentRecord(['decision' => 'denied', 'retention_until' => now()->subDay()]);
 
-    $this->artisan('mcp-oauth:purge-revoked', ['--dry-run' => true])
+    $this->artisan('mcp-oauth:prune-revoked', ['--dry-run' => true])
         ->expectsOutput('Would purge 1 clients and 1 consent records revoked before '.now()->subDays(90)->toIso8601String().'; product grants are purged only for real.')
         ->assertSuccessful();
 
@@ -261,7 +261,7 @@ it('follows revoked_retention_days', function (): void {
     config()->set('mcp-oauth.revoked_retention_days', 30);
     $client = clientRevokedDaysAgo($this, 31);
 
-    $this->artisan('mcp-oauth:purge-revoked')->assertSuccessful();
+    $this->artisan('mcp-oauth:prune-revoked')->assertSuccessful();
 
     expect(Client::query()->whereKey($client->getKey())->exists())->toBeFalse();
 });
@@ -328,7 +328,7 @@ it('never prunes a client a user once authorised, after its revoked grant is pur
     $this->grantStore()->revoke($grant->id, (string) $user->getKey(), RevocationReasonEnum::User);
 
     $this->travel(91)->days();
-    $this->artisan('mcp-oauth:purge-revoked')->assertSuccessful();
+    $this->artisan('mcp-oauth:prune-revoked')->assertSuccessful();
 
     expect($this->grantStore()->find($grant->id))->toBeNull();
 

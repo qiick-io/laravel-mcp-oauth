@@ -91,7 +91,7 @@ return [
     'unused_client_retention_hours' => env('MCP_OAUTH_UNUSED_CLIENT_RETENTION_HOURS', '24'),
 
     /*
-     * Days a revoked client or grant stays before mcp-oauth:purge-revoked.
+     * Days a revoked client or grant stays before mcp-oauth:prune-revoked.
      */
     'revoked_retention_days' => env('MCP_OAUTH_REVOKED_RETENTION_DAYS', '90'),
 
@@ -134,7 +134,7 @@ return [
     /*
      * The package schedules its retention commands itself (fleet convention
      * F9), on one server and never overlapping, while `enabled` is on:
-     * prune-unused-clients hourly, purge-revoked and prune-auth-code-exchanges
+     * prune-unused-clients hourly, prune-revoked and prune-auth-code-exchanges
      * daily. Set false to schedule them differently in the product.
      */
     'retention' => [
@@ -148,7 +148,7 @@ return [
      * Set false when the app publishes and owns the migration files.
      */
     'migrations' => [
-        'load' => env('MCP_OAUTH_LOAD_MIGRATIONS', true),
+        'load' => env('MCP_OAUTH_MIGRATIONS_LOAD', true),
     ],
 
 ];
