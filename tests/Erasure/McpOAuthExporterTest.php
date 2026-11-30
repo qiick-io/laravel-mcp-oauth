@@ -152,7 +152,10 @@ it('X5 exports only the subject, never a bystander', function (): void {
         expect($exportJson)->toContain($subjectValue);
     }
 
-    foreach ([...$bystander->publicIds, ...$bystander->identifiers, ...$bystander->otherPersonalValues] as $bystanderValue) {
+    $subjectValues = [...$subject->publicIds, ...$subject->identifiers, ...$subject->otherPersonalValues];
+
+    // The fixture draws IP addresses from a small range, so the two people may share one.
+    foreach (array_diff([...$bystander->publicIds, ...$bystander->identifiers, ...$bystander->otherPersonalValues], $subjectValues) as $bystanderValue) {
         expect($exportJson)->not->toContain($bystanderValue);
     }
 });
