@@ -154,9 +154,10 @@ it('X5 exports only the subject, never a bystander', function (): void {
 
     $subjectValues = [...$subject->publicIds, ...$subject->identifiers, ...$subject->otherPersonalValues];
 
-    // The fixture draws IP addresses from a small range, so the two people may share one.
+    // The fixture draws IP addresses from a small range: the two people may share
+    // one, and 203.0.113.20 is a prefix of 203.0.113.205, so match whole values.
     foreach (array_diff([...$bystander->publicIds, ...$bystander->identifiers, ...$bystander->otherPersonalValues], $subjectValues) as $bystanderValue) {
-        expect($exportJson)->not->toContain($bystanderValue);
+        expect($exportJson)->not->toMatch('/(?<![0-9A-Za-z.])'.preg_quote($bystanderValue, '/').'(?![0-9A-Za-z])/');
     }
 });
 
