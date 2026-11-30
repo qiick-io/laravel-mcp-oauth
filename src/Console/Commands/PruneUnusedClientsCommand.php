@@ -24,6 +24,7 @@ final class PruneUnusedClientsCommand extends Command
         $prune = $pruneUnusedClients->execute($isDryRun);
 
         $this->info(($isDryRun ? 'Would prune' : 'Pruned')." {$prune->clientCount} unused clients registered before {$prune->cutoff->format(DATE_ATOM)}.");
+        $this->info(($isDryRun ? 'Would delete' : 'Deleted')." {$prune->orphanedMetadataCount} client metadata rows whose Passport client is gone.");
 
         return self::SUCCESS;
     }

@@ -167,7 +167,10 @@ DynamoDB); with a local store each server runs the jobs.
   may keep rows under a legal hold.
 - `mcp-oauth:prune-unused-clients` deletes the DCR clients nobody authorised
   within `unused_client_retention_hours` (24), reading 100 at a time and
-  deleting one client at a time.
+  deleting one client at a time. It also deletes the metadata rows of
+  Passport clients deleted outside the package: there is no foreign key to
+  `oauth_clients`, because Laravel re-dates a published Passport migration
+  so it runs after this package's, and this cleanup is the cascade instead.
 - `mcp-oauth:prune-auth-code-exchanges` walks the exchange rows one at a time.
 
 Every command takes `--dry-run`.

@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace Qiick\McpOAuth\Models;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 use Laravel\Passport\Client;
+use Laravel\Passport\Passport;
 use Qiick\McpOAuth\Models\Concerns\UsesPassportConnectionTrait;
 
 /**
@@ -72,6 +74,21 @@ final class OAuthClientMetadata extends Model
      * the authorize and token endpoints and get their tokens bound: a
      * product's own Passport client never becomes an unbound MCP client.
      */
+    /**
+     * Metadata whose Passport client is gone: deleted outside the package. No
+     * foreign key covers it, because a freshly published Passport migration
+     * sorts after this package's (Laravel re-dates it on publish), so
+     * `mcp-oauth:prune-unused-clients` deletes these rows instead.
+     *
+     * @return Builder<self>
+     */
+    public static function orphaned(): Builder
+    {
+        $client = Passport::client();
+
+        return self::query()->whereNotIn('client_id', $client->newQuery()->select($client->getKeyName()));
+    }
+
     public static function isRegisteredClient(Client|string $client): bool
     {
         $clientId = $client instanceof Client ? $client->getKey() : $client;

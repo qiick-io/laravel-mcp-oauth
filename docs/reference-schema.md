@@ -45,7 +45,7 @@ is nullable with **no** database default (registration writes the value).
 | Column | Type | Null | Default | Index |
 | --- | --- | --- | --- | --- |
 | `id` | uuid | no | UUID v7 | PK |
-| `client_id` | uuid | no | — | unique |
+| `client_id` | uuid | no | — | unique; no foreign key to `oauth_clients` (a published Passport migration runs after this one), `mcp-oauth:prune-unused-clients` deletes rows whose client is gone |
 | `registration_source` | string(16) | no | — | index, `dcr`, `cimd` or `companion` |
 | `spec_revision` | string(16) | yes | null | — |
 | `application_type` | string(16) | yes | null | — |

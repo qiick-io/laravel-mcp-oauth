@@ -46,6 +46,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   like `revoke()`.
 - **Breaking:** `McpRevokedRecordsPurgedEvent` and `McpUnusedClientsPrunedEvent`
   carry `\DateTimeImmutable $cutoff` instead of `string $cutoffIso8601`.
+- `mcp-oauth:prune-unused-clients` also deletes client metadata whose Passport
+  client was deleted outside the package (the cascade; no foreign key is
+  possible because a published Passport migration runs after the package's),
+  and `mcp-oauth:check` reports how many such rows exist.
 - The CIMD retry cache key gains a version segment (`mcp-oauth:v1:cimd:…`).
 - `docs/public-api.md` lists `retention.schedule` / `MCP_OAUTH_RETENTION_SCHEDULE`,
   marks every contract as implemented by the product, and states that adding

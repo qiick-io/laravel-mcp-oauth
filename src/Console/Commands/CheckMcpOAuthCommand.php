@@ -9,6 +9,7 @@ use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Qiick\McpOAuth\McpOAuthReadiness;
 use Qiick\McpOAuth\McpOAuthRoutes;
 use Qiick\McpOAuth\McpOAuthServer;
+use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Qiick\McpOAuth\Services\ClientMetadataRegistryService;
 
 /**
@@ -18,7 +19,9 @@ use Qiick\McpOAuth\Services\ClientMetadataRegistryService;
  * the package alone serves its routes at the origin, the same check the
  * admin switch makes. It exits 1 beside a foreign Passport or laravel/mcp
  * OAuth route, when OAuth is on but not ready or not served, or when the
- * enabled Companion client has an unusable definition.
+ * enabled Companion client has an unusable definition. It also counts
+ * client metadata rows whose Passport client is gone (informational: the
+ * hourly prune deletes them).
  *
  * The Passport key check comes from the same readiness probe products use.
  * The command supplements it with issuer, route and key source diagnostics.
@@ -56,6 +59,9 @@ final class CheckMcpOAuthCommand extends Command
         $this->line('Foreign Passport routes: '.($foreignRouteNames === [] ? 'none' : implode(', ', $foreignRouteNames)));
         $this->line('laravel/mcp OAuth routes: '.($laravelMcpRouteNames === [] ? 'none' : implode(', ', $laravelMcpRouteNames)));
         $this->line('Package routes: '.($servingProblems === [] ? 'served at the origin' : implode('; ', $servingProblems)));
+
+        $orphanedMetadataCount = OAuthClientMetadata::orphaned()->count();
+        $this->line("Orphaned client metadata: {$orphanedMetadataCount}".($orphanedMetadataCount === 0 ? '' : ' (mcp-oauth:prune-unused-clients deletes them)'));
 
         $companionProblems = $clientMetadata->companionConfigurationProblems();
 

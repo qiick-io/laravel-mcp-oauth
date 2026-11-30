@@ -25,6 +25,10 @@ use Qiick\McpOAuth\Models\OAuthClientMetadata;
  * retention (`revoked_at` set) is left to `mcp-oauth:prune-revoked`, and a
  * product's own Passport client (no metadata row) is never touched.
  *
+ * It also deletes metadata rows whose Passport client is gone (deleted outside
+ * the package): the cascade a foreign key cannot provide here
+ * ({@see OAuthClientMetadata::orphaned()}).
+ *
  * @internal
  */
 final class PruneUnusedClientsAction
@@ -67,8 +71,10 @@ final class PruneUnusedClientsAction
             });
 
         if ($isDryRun) {
-            return new UnusedClientsPruneData(count($unusedClientIds), $cutoff->toDateTimeImmutable());
+            return new UnusedClientsPruneData(count($unusedClientIds), $cutoff->toDateTimeImmutable(), OAuthClientMetadata::orphaned()->count());
         }
+
+        $orphanedMetadataCount = OAuthClientMetadata::orphaned()->toBase()->delete();
 
         $prunedClientCount = 0;
 
@@ -78,7 +84,7 @@ final class PruneUnusedClientsAction
 
         $this->events->dispatch(new McpUnusedClientsPrunedEvent($prunedClientCount, $cutoff->toDateTimeImmutable()));
 
-        return new UnusedClientsPruneData($prunedClientCount, $cutoff->toDateTimeImmutable());
+        return new UnusedClientsPruneData($prunedClientCount, $cutoff->toDateTimeImmutable(), $orphanedMetadataCount);
     }
 
     /**

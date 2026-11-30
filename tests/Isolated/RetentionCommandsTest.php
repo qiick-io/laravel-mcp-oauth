@@ -367,6 +367,29 @@ it('only counts unused clients with --dry-run', function (): void {
     Event::assertNotDispatched(McpUnusedClientsPrunedEvent::class);
 });
 
+it('deletes client metadata whose Passport client was deleted outside the package, the cascade a foreign key cannot give', function (): void {
+    $this->enableOAuth();
+    $kept = clientRegisteredHoursAgo($this, 1);
+    $deletedOutside = clientRegisteredHoursAgo($this, 1);
+    $deletedOutsideId = (string) $deletedOutside->getKey();
+    DB::table('oauth_clients')->where('id', $deletedOutsideId)->delete();
+
+    $this->artisan('mcp-oauth:check')
+        ->expectsOutputToContain('Orphaned client metadata: 1 (mcp-oauth:prune-unused-clients deletes them)');
+    $this->artisan('mcp-oauth:prune-unused-clients', ['--dry-run' => true])
+        ->expectsOutput('Would delete 1 client metadata rows whose Passport client is gone.')
+        ->assertSuccessful();
+    expect(OAuthClientMetadata::query()->where('client_id', $deletedOutsideId)->exists())->toBeTrue();
+
+    $this->artisan('mcp-oauth:prune-unused-clients')
+        ->expectsOutput('Deleted 1 client metadata rows whose Passport client is gone.')
+        ->assertSuccessful();
+
+    expect(OAuthClientMetadata::query()->pluck('client_id')->all())->toBe([(string) $kept->getKey()])
+        ->and(OAuthClientMetadata::orphaned()->count())->toBe(0);
+    $this->artisan('mcp-oauth:check')->expectsOutput('Orphaned client metadata: 0');
+});
+
 it('keeps a client authorised or put in retention after the prune selected it (#31 review M1)', function (string $change): void {
     $this->enableOAuth();
     $hookedGrantStore = new HookedGrantStore($this->grantStore());
