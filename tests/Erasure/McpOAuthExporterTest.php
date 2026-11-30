@@ -99,7 +99,7 @@ it('X3 returns plain JSON-encodable rows with a basis per store', function (): v
             'oauth_auth_codes' => 'observed',
             'oauth_access_tokens' => 'observed',
             'oauth_blocked_redirect_hosts' => 'observed',
-            'oauth_consent_records' => 'provided',
+            'oauth_consent_records' => 'observed',
         ]);
 
     foreach ($export as $store) {

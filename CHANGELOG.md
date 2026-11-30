@@ -12,7 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `Export\McpOAuthExporter` answers GDPR access and portability requests
   (fleet F37): `export($userId, $userPublicId, $publicIds)` returns the rows
-  the eraser would change, per store, marked `provided` or `observed`, without
+  the eraser would change, per store, with its GDPR basis (`observed` for all), without
   credential ids or internal keys; a host block the person only authored is
   exported as a reference (public id, action, time). The eraser and the exporter share one
   subject selection, and an export conformance test (X1–X6) keeps them in step.

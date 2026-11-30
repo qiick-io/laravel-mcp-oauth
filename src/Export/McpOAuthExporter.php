@@ -132,8 +132,11 @@ final class McpOAuthExporter
                 'booleans' => [],
                 'instants' => ['created_at'],
             ],
+            // Mixed in every row: the decision and scopes are the person's, the IP
+            // address, user agent and request id observed. No row is wholly
+            // provided, so the store keeps the conservative floor (fleet F37).
             'oauth_consent_records' => [
-                'basis' => 'provided',
+                'basis' => 'observed',
                 'columns' => [
                     'id', 'client_id', 'grant_id', 'decision', 'redirect_uri', 'redirect_host', 'resource', 'resource_scopes',
                     'requested_scopes', 'granted_scopes', 'role', 'resources', 'all_resources', 'attributes', 'consent_version',

@@ -215,11 +215,13 @@ orchestrator (GDPR Art. 15 and 20, fleet F37). It reads exactly the rows the
 eraser would change, writes nothing, and returns one entry per store:
 
 ```php
-['oauth_consent_records' => ['basis' => 'provided', 'rows' => [[...], ...]], ...]
+['oauth_consent_records' => ['basis' => 'observed', 'rows' => [[...], ...]], ...]
 ```
 
-`basis` is `provided` (consent decisions) or `observed` (Passport
-credentials, code exchanges, host blocks). Records about the person are
+Every store has `basis` `observed`: consent rows mix the person's decision
+with the observed IP address, user agent and request id, so none is wholly
+`provided` (the fleet's conservative floor), and the other stores are
+observed. Records about the person are
 exported in full; a host block the person only authored is a reference
 (`public_id`, `action`, `created_at`), without the host or its notes. Rows
 hold scalars only: JSON columns as their JSON text, instants as RFC 3339 UTC.
