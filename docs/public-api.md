@@ -35,6 +35,11 @@ commands are public by name and signature (below), not as PHP classes.
 
 ### `Qiick\McpOAuth\Contracts`
 
+Every contract here is **implemented by the product** (`AdminSwitchContract`,
+`AuditLoggerContract`, `ClientMetadataDocumentFetcherContract` and
+`ConsentViewContract` have a package default the product may replace); none is
+only consumed. See the deprecation policy for how they may change.
+
 - `AdminSwitchContract` (interface)
 - `ApiKeyAuthenticatorContract` (interface)
 - `AuditLoggerContract` (interface)
@@ -90,6 +95,10 @@ commands are public by name and signature (below), not as PHP classes.
 - `McpTokenRevokedEvent` (class)
 - `McpUnusedClientsPrunedEvent` (class)
 - `SubjectErasedEvent` (class)
+
+### `Qiick\McpOAuth\Export`
+
+- `McpOAuthExporter` (class)
 
 ### `Qiick\McpOAuth\Exceptions`
 
@@ -203,6 +212,7 @@ A present invalid value stops boot with an error naming the key.
 | `registrations_global_cap` | `MCP_OAUTH_REGISTRATIONS_GLOBAL_CAP` |
 | `unused_client_retention_hours` | `MCP_OAUTH_UNUSED_CLIENT_RETENTION_HOURS` |
 | `revoked_retention_days` | `MCP_OAUTH_REVOKED_RETENTION_DAYS` |
+| `retention.schedule` | `MCP_OAUTH_RETENTION_SCHEDULE` (true by default, raw boolean) |
 | `mcp_auth_failures_per_minute` | `MCP_OAUTH_MCP_AUTH_FAILURES_PER_MINUTE` |
 | `host_block_chunk_size` | none |
 | `spec_revision` | `MCP_OAUTH_SPEC_REVISION` |
@@ -239,13 +249,13 @@ every `GET`; `{mcp_path}` is `mcp-oauth.mcp_path`):
 
 | Method | URI | Name |
 | --- | --- | --- |
-| `GET` | `/.well-known/oauth-authorization-server` and `/.well-known/oauth-authorization-server/{mcp_path}` | `mcp.oauth.authorization-server`, `mcp.oauth.authorization-server.mcp` |
-| `GET` | `/.well-known/oauth-protected-resource` and `/.well-known/oauth-protected-resource/{mcp_path}` | `mcp.oauth.protected-resource`, `mcp.oauth.protected-resource.mcp` |
-| `POST` | `/oauth/register` | `mcp.oauth.register` |
+| `GET` | `/.well-known/oauth-authorization-server` and `/.well-known/oauth-authorization-server/{mcp_path}` | `mcp-oauth.authorization-server`, `mcp-oauth.authorization-server.mcp` |
+| `GET` | `/.well-known/oauth-protected-resource` and `/.well-known/oauth-protected-resource/{mcp_path}` | `mcp-oauth.protected-resource`, `mcp-oauth.protected-resource.mcp` |
+| `POST` | `/oauth/register` | `mcp-oauth.register` |
 | `GET`, `POST`, `DELETE` | `/oauth/authorize` | `passport.authorizations.authorize`, `.approve`, `.deny` |
 | `PUT`, `PATCH`, `OPTIONS` | `/oauth/authorize` (answers 405) | `passport.authorizations.unsupported-method` |
 | `POST` | `/oauth/token` | `passport.token` |
-| `POST` | `/oauth/revoke` (when `revocation_enabled`) | `mcp.oauth.revoke` |
+| `POST` | `/oauth/revoke` (when `revocation_enabled`) | `mcp-oauth.revoke` |
 
 `McpOAuthAdminRoutes::register($permissionMiddleware)` mounts, inside the
 product's group, under `mcp-oauth-clients` with names `mcp-oauth.admin.*`:
@@ -294,6 +304,12 @@ This package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html):
   release.
 - **Removal in major releases only:** nothing public is removed or changed
   incompatibly within a major version; removals wait for the next major.
+- **Contracts the product implements:** adding a method to one, or a
+  parameter to one of its methods (even an optional one), breaks every
+  implementation, so it is a breaking change and waits for a major release.
+  A minor release adds a capability as a new interface the product may
+  implement in addition, as `InstallationGrantStoreContract` extends
+  `GrantStoreContract`, and the package checks for it with `instanceof`.
 - **Before 1.0.0:** a minor or a pre-release may break; every break is in
   `UPGRADING.md` before the tag. From `1.0.0` on, the API and the migrations are
   frozen and follow SemVer.

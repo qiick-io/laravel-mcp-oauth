@@ -42,9 +42,9 @@ return new class extends Migration
             $table->string('token_endpoint_auth_method', 64)->nullable();
             $table->string('jwks_uri', 2048)->nullable();
             $table->json('jwks')->nullable();
-            $table->timestamp('client_id_issued_at')->nullable();
+            $table->dateTime('client_id_issued_at')->nullable();
             // Set at the first approval and never cleared: unlike a grant, it outlives the retention purge.
-            $table->timestamp('first_authorized_at')->nullable();
+            $table->dateTime('first_authorized_at')->nullable();
             $table->dateTime('client_secret_expires_at')->nullable();
             $table->char('registration_access_token_hash', 64)->nullable()->unique();
             $table->dateTime('registration_access_token_expires_at')->nullable();
@@ -53,7 +53,7 @@ return new class extends Migration
             $table->json('metadata_document')->nullable();
             $table->char('metadata_document_sha256', 64)->nullable();
             $table->string('metadata_document_etag')->nullable();
-            $table->timestamp('metadata_document_fetched_at')->nullable();
+            $table->dateTime('metadata_document_fetched_at')->nullable();
             $table->dateTime('metadata_document_expires_at')->nullable()->index();
             $table->string('metadata_document_status', 16)->nullable();
             $table->string('metadata_document_error', 512)->nullable();
@@ -61,12 +61,12 @@ return new class extends Migration
             $table->boolean('dpop_bound_access_tokens')->default(false);
             // Only trusted Companion enrollment sets this flag.
             $table->boolean('has_per_install_grants')->default(false);
-            $table->timestamp('revoked_at')->nullable()->index();
+            $table->dateTime('revoked_at')->nullable()->index();
             $table->string('revocation_reason', 32)->nullable();
             $table->dateTime('retention_until')->nullable()->index();
             $table->json('metadata')->nullable();
             $table->unsignedSmallInteger('schema_version')->default(1);
-            $table->timestamps();
+            $table->datetimes();
         });
     }
 

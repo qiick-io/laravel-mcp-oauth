@@ -105,17 +105,17 @@ it('retains grant evidence until its revocation is strictly older than the purge
     $store->seed($otherClientGrant);
     $store->seed($otherRevokedGrant);
 
-    $store->revokeAllForClient('client', 'administrator');
+    $store->revokeAllForClient('client', 'administrator', RevocationReasonEnum::Security);
     $revoked = $store->find($grant->id);
 
     expect($store->revocations)->toBe([
-        ['grantId' => $grant->id, 'actorIdentifier' => 'administrator', 'reason' => RevocationReasonEnum::Admin],
+        ['grantId' => $grant->id, 'actorIdentifier' => 'administrator', 'reason' => RevocationReasonEnum::Security],
     ])->and($revoked?->revoked)->toBeTrue()
         ->and($revoked?->scopes)->toBe($grant->scopes)
         ->and($revoked?->authorizedAt)->toBe($authorizedAt)
         ->and($revoked?->lastUsedAt)->toBe($authorizedAt)
         ->and($revoked?->revokedAt)->toEqual($revokedAt)
-        ->and($revoked?->revocationReason)->toBe(RevocationReasonEnum::Admin)
+        ->and($revoked?->revocationReason)->toBe(RevocationReasonEnum::Security)
         ->and($revoked?->installation)->toBe($installation)
         ->and($revoked?->resourceScopes)->toBe($approvedScopes)
         ->and($revoked?->display)->toBe($grant->display)

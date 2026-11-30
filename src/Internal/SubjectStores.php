@@ -1,0 +1,106 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Qiick\McpOAuth\Internal;
+
+use Illuminate\Database\Connection;
+use Illuminate\Database\Query\Builder;
+use Laravel\Passport\Passport;
+use LogicException;
+use Qiick\McpOAuth\Models\OAuthAuthCodeExchange;
+use Qiick\McpOAuth\Models\OAuthBlockedRedirectHost;
+use Qiick\McpOAuth\Models\OAuthClientMetadata;
+use Qiick\McpOAuth\Models\OAuthConsentRecord;
+use SensitiveParameter;
+
+/**
+ * One person's rows in every store the package erases and exports. The eraser
+ * and the exporter both read this inventory (fleet F37: the export mirrors the
+ * erasure), so a store or a selection rule cannot reach one and miss the other.
+ *
+ * Each query reads the primary. Clone a query before narrowing it further.
+ *
+ * @internal
+ */
+final readonly class SubjectStores
+{
+    /**
+     * @param  array<string, Builder>  $credentials  table => query, in safe delete order
+     */
+    private function __construct(
+        public Connection $connection,
+        public array $credentials,
+        public string $blockedHostsTable,
+        public Builder $blockedHosts,
+        public string $consentRecordsTable,
+        public Builder $consentRecords,
+    ) {}
+
+    /**
+     * @param  list<string>  $publicIds  validated grant UUIDs of the person
+     *
+     * @throws LogicException if the stores do not share one connection
+     */
+    public static function of(#[SensitiveParameter] string $userId, #[SensitiveParameter] array $publicIds, string $operation): self
+    {
+        $consent = new OAuthConsentRecord;
+        $blockedHost = new OAuthBlockedRedirectHost;
+        $exchange = new OAuthAuthCodeExchange;
+        $clientMetadata = new OAuthClientMetadata;
+        $authCode = Passport::authCode();
+        $accessToken = Passport::token();
+        $refreshToken = Passport::refreshToken();
+        $connection = $consent->getConnection();
+
+        foreach ([$blockedHost, $exchange, $clientMetadata, $authCode, $accessToken, $refreshToken] as $store) {
+            if ($store->getConnection() !== $connection) {
+                throw new LogicException("MCP OAuth {$operation} requires its stores to share a database connection.");
+            }
+        }
+
+        $subjectConsent = $connection->table($consent->getTable())->useWritePdo()->where(function (Builder $query) use ($userId, $publicIds): void {
+            $query->where('user_identifier', $userId)->orWhereIn('grant_id', $publicIds);
+        });
+        $subjectBlocks = $connection->table($blockedHost->getTable())->useWritePdo();
+        $driver = $connection->getDriverName();
+        self::whereUserKey($subjectBlocks, 'created_by', $userId, $driver);
+
+        // Passport credentials of the package's own clients only.
+        $clientIds = $connection->table($clientMetadata->getTable())->select('client_id');
+        $subjectCodes = $connection->table($authCode->getTable())->useWritePdo()->whereIn('client_id', $clientIds);
+        self::whereUserKey($subjectCodes, 'user_id', $userId, $driver);
+        $subjectTokens = $connection->table($accessToken->getTable())->useWritePdo()->whereIn('client_id', $clientIds);
+        self::whereUserKey($subjectTokens, 'user_id', $userId, $driver);
+        $subjectRefreshTokens = $connection->table($refreshToken->getTable())->useWritePdo()
+            ->whereIn('access_token_id', (clone $subjectTokens)->select('id'));
+        $subjectExchanges = $connection->table($exchange->getTable())->useWritePdo()
+            ->where('user_identifier', $userId)
+            ->orWhereIn('auth_code_id', (clone $subjectCodes)->select('id'))
+            ->orWhereIn('grant_id', (clone $subjectConsent)->select('grant_id'))
+            ->orWhereIn('grant_id', $publicIds);
+
+        return new self($connection, [
+            $exchange->getTable() => $subjectExchanges,
+            $refreshToken->getTable() => $subjectRefreshTokens,
+            $authCode->getTable() => $subjectCodes,
+            $accessToken->getTable() => $subjectTokens,
+        ], $blockedHost->getTable(), $subjectBlocks, $consent->getTable(), $subjectConsent);
+    }
+
+    /**
+     * A textual comparison prevents MySQL from coercing a key to an unrelated integer.
+     *
+     * @param  'created_by'|'user_id'  $column
+     */
+    private static function whereUserKey(Builder $query, string $column, #[SensitiveParameter] string $userId, string $driver): void
+    {
+        if (ctype_digit($userId) && (string) (int) $userId === $userId) {
+            // Allow the engine to use the normal lookup index for bigint keys.
+            $query->where($column, $userId);
+        }
+
+        $sqlType = in_array($driver, ['mysql', 'mariadb'], true) ? 'char' : 'text';
+        $query->whereRaw("cast({$column} as {$sqlType}) = ?", [$userId]);
+    }
+}

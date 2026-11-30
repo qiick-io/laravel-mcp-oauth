@@ -12,6 +12,37 @@ Products pin an exact beta (`qiick/laravel-mcp-oauth:1.0.0-beta.2`) until `1.0.0
 
 ## Unreleased
 
+### Before the release candidate: recreate the package tables
+
+The four `create_…` migrations changed in place (the last change before they
+freeze at `1.0.0`): every date column is `dateTime`, `created_at` of
+`oauth_consent_records` and `oauth_auth_code_exchanges` has no database
+default, `oauth_consent_records.correlation_id` is 128 characters, and the
+identifier columns take a binary NO PAD collation on MySQL and MariaDB. A beta
+installation recreates the package tables on a development or test database
+(check which database `.env` points at first): `php artisan migrate:fresh`,
+or roll back and re-run the four package migrations. Re-publish any copy made
+with `--tag=mcp-oauth-migrations`. Code or tests that insert into the two
+append-only tables with the query builder now set `created_at` themselves.
+
+### Renamed and changed public names
+
+| Before (beta) | 1.0 |
+| --- | --- |
+| route `mcp.oauth.register` | `mcp-oauth.register` |
+| route `mcp.oauth.revoke` | `mcp-oauth.revoke` |
+| route `mcp.oauth.authorization-server`, `.mcp` | `mcp-oauth.authorization-server`, `.mcp` |
+| route `mcp.oauth.protected-resource`, `.mcp` | `mcp-oauth.protected-resource`, `.mcp` |
+| `GrantStoreContract::revokeAllForClient($clientId, $actorIdentifier)` | `revokeAllForClient($clientId, $actorIdentifier, RevocationReasonEnum $reason)`: store `$reason` as you do for `revoke()` |
+| `McpRevokedRecordsPurgedEvent::$cutoffIso8601` (string) | `$cutoff` (`\DateTimeImmutable`; `->format(DATE_ATOM)` gives the old value) |
+| `McpUnusedClientsPrunedEvent::$cutoffIso8601` (string) | `$cutoff` (`\DateTimeImmutable`) |
+| cache key `mcp-oauth:cimd:<sha256>` | `mcp-oauth:v1:cimd:<sha256>` (old entries expire on their own) |
+
+There are no aliases. Search the product for `mcp.oauth.` route names it
+generates URLs from (`route()`, `Route::has()`, Wayfinder), for its
+`GrantStoreContract` implementation, and for listeners of the two events.
+laravel/mcp's own `mcp.oauth.*` names are not the package's and stay as they are.
+
 ### Role suffixes and clearer names
 
 Every public type now ends with its role suffix, the "door" jargon is gone, and

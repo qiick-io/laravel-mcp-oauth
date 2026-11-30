@@ -204,8 +204,8 @@ it('keeps package model insert fields and key behavior aligned with the create m
 })->with([
     'client metadata' => [OAuthClientMetadata::class, ['id', 'created_at', 'updated_at'], 'id', false, true],
     'blocked redirect hosts' => [OAuthBlockedRedirectHost::class, ['id', 'created_at', 'updated_at'], 'id', true, true],
-    'consent evidence' => [OAuthConsentRecord::class, ['id'], 'id', false, false],
-    'consumed authorization codes' => [OAuthAuthCodeExchange::class, ['created_at', 'schema_version'], 'auth_code_id', false, false],
+    'consent evidence' => [OAuthConsentRecord::class, ['id'], 'id', false, true],
+    'consumed authorization codes' => [OAuthAuthCodeExchange::class, ['created_at', 'schema_version'], 'auth_code_id', false, true],
 ]);
 
 it('hydrates package records with the documented types across database drivers', function (
@@ -253,7 +253,7 @@ it('hydrates package records with the documented types across database drivers',
         ['retention_until', 'created_at'],
         ['all_resources'],
     ],
-    'consumed authorization codes' => [OAuthAuthCodeExchange::class, ['metadata'], ['expires_at'], []],
+    'consumed authorization codes' => [OAuthAuthCodeExchange::class, ['metadata'], ['expires_at', 'created_at'], []],
 ]);
 
 it('M7: an auth-code exchange carries metadata and schema_version 1, keyed by the code id instead of a UUID', function (): void {

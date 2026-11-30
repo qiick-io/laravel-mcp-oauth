@@ -133,6 +133,7 @@ return new class implements ErasureFixture
             'user_agent' => $userAgent,
             'correlation_id' => (string) Str::uuid(),
             'metadata' => json_encode(['email' => $email], JSON_THROW_ON_ERROR),
+            'created_at' => now('UTC'),
         ]);
         DB::table('oauth_blocked_redirect_hosts')->insert([
             'public_id' => (string) Str::uuid(),
@@ -153,6 +154,7 @@ return new class implements ErasureFixture
             'grant_id' => $grantId,
             'user_identifier' => $person->userId,
             'metadata' => json_encode(['email' => $email], JSON_THROW_ON_ERROR),
+            'created_at' => now('UTC'),
         ]);
         DB::table('oauth_access_tokens')->insert([
             'id' => $accessTokenId,

@@ -85,7 +85,7 @@ final class ClientMetadataRegistryService
             throw new ClientMetadataUnavailableException;
         }
 
-        $retryKey = 'mcp-oauth:cimd:'.hash('sha256', $url);
+        $retryKey = 'mcp-oauth:v1:cimd:'.hash('sha256', $url);
         $minimumSeconds = $this->cacheMinimumSeconds();
 
         // Reserve the fetch on the application's shared cache. A negative

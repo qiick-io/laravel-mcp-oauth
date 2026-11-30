@@ -76,7 +76,7 @@ final class PruneUnusedClientsAction
             $prunedClientCount += $this->deleteIfStillUnused($clientId) ? 1 : 0;
         }
 
-        $this->events->dispatch(new McpUnusedClientsPrunedEvent($prunedClientCount, $cutoff->toIso8601String()));
+        $this->events->dispatch(new McpUnusedClientsPrunedEvent($prunedClientCount, $cutoff->toDateTimeImmutable()));
 
         return new UnusedClientsPruneData($prunedClientCount, $cutoff->toDateTimeImmutable());
     }

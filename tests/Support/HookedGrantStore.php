@@ -112,9 +112,9 @@ final class HookedGrantStore implements GrantStoreContract
         return $this->grantStore->purgeRevokedBefore($cutoff);
     }
 
-    public function revokeAllForClient(string $clientId, ?string $actorIdentifier): void
+    public function revokeAllForClient(string $clientId, ?string $actorIdentifier, RevocationReasonEnum $reason): void
     {
-        $this->grantStore->revokeAllForClient($clientId, $actorIdentifier);
+        $this->grantStore->revokeAllForClient($clientId, $actorIdentifier, $reason);
     }
 
     /** @var list<int> how many client ids each everAuthorized() call was asked about */

@@ -57,7 +57,7 @@ final class McpOAuthRoutes
 
             Route::post('oauth/register', RegisterClientController::class)
                 ->middleware('throttle:mcp-oauth-register')
-                ->name('mcp.oauth.register');
+                ->name('mcp-oauth.register');
 
             self::registerTokenRoutes();
 
@@ -101,7 +101,7 @@ final class McpOAuthRoutes
 
         Route::post('oauth/revoke', RevokeTokenController::class)
             ->middleware('throttle:mcp-oauth-revoke')
-            ->name('mcp.oauth.revoke');
+            ->name('mcp-oauth.revoke');
     }
 
     /**
@@ -117,24 +117,24 @@ final class McpOAuthRoutes
         $mcpPath = Str::after($mcpOAuthServer->resourceIdentifier(), $mcpOAuthServer->issuer().'/');
 
         Route::get('.well-known/oauth-authorization-server', AuthorizationServerMetadataController::class)
-            ->name('mcp.oauth.authorization-server');
+            ->name('mcp-oauth.authorization-server');
 
         // Some MCP clients look for it under the resource path; any other path
         // would name an issuer that is not this one (RFC 8414 §3.3).
         Route::get('.well-known/oauth-authorization-server/'.$mcpPath, AuthorizationServerMetadataController::class)
-            ->name('mcp.oauth.authorization-server.mcp');
+            ->name('mcp-oauth.authorization-server.mcp');
 
         Route::get('.well-known/oauth-protected-resource', ProtectedResourceMetadataController::class)
-            ->name('mcp.oauth.protected-resource');
+            ->name('mcp-oauth.protected-resource');
 
-        // Not named `mcp.oauth.protected-resource.nested`: laravel/mcp's
+        // Never laravel/mcp's `mcp.oauth.protected-resource.nested` name: its
         // AddWwwAuthenticateHeader adds a `resource_metadata` pointer to the
         // /mcp 401 as soon as a route has that name, built from the request
         // host and shown even while OAuth is off (when it would lead to a 404).
         // The package's own challenge comes with the /mcp Bearer authentication; until then
         // clients find these documents at the well-known paths.
         Route::get('.well-known/oauth-protected-resource/'.$mcpPath, ProtectedResourceMetadataController::class)
-            ->name('mcp.oauth.protected-resource.mcp');
+            ->name('mcp-oauth.protected-resource.mcp');
 
         foreach ($mcpOAuthServer->registeredResources() as $resource) {
             $resourcePath = Str::after($resource->identifier, $mcpOAuthServer->issuer().'/');
@@ -255,8 +255,8 @@ final class McpOAuthRoutes
      * discovery documents build every endpoint and the resource from the
      * request Host, and its registration has none of the package's guards.
      * The package's routes replace them (S13), so beside OAuth
-     * they must not be mounted. The root documents share the package's names
-     * and are skipped by laravel/mcp once the package registered them.
+     * they must not be mounted. laravel/mcp skips its root documents once the
+     * package registered those paths.
      *
      * @return list<string>
      */

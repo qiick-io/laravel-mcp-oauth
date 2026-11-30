@@ -159,11 +159,11 @@ final class FakeGrantStore implements InstallationGrantStoreContract
         return $purgedCount;
     }
 
-    public function revokeAllForClient(string $clientId, ?string $actorIdentifier): void
+    public function revokeAllForClient(string $clientId, ?string $actorIdentifier, RevocationReasonEnum $reason): void
     {
         foreach ($this->grantsById as $grant) {
             if ($grant->clientId === $clientId && ! $grant->revoked) {
-                $this->revoke($grant->id, $actorIdentifier, RevocationReasonEnum::Admin);
+                $this->revoke($grant->id, $actorIdentifier, $reason);
             }
         }
     }

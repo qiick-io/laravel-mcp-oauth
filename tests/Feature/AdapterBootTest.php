@@ -102,7 +102,7 @@ it('boots beside laravel/mcp\'s OAuth routes while OAuth is off', function (): v
 });
 
 it('does not mistake the package\'s own registration route for laravel/mcp\'s', function (): void {
-    Route::post('oauth/register', RegisterClientController::class)->name('mcp.oauth.register');
+    Route::post('oauth/register', RegisterClientController::class)->name('mcp-oauth.register');
     Route::getRoutes()->refreshNameLookups();
 
     expect(McpOAuthRoutes::laravelMcpOAuthRouteNames())->toBe([]);

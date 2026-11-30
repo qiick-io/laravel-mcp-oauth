@@ -207,6 +207,23 @@ writes. Use `dryRun: true` to preview the counts. A real run dispatches
 `Qiick\McpOAuth\Events\SubjectErasedEvent` after commit with the counts-only
 `ErasureReport`. The product owns the user row, grants and sessions.
 
+## Personal data export
+
+Resolve `Qiick\McpOAuth\Export\McpOAuthExporter` from the container and call
+`export($userId, $userPublicId, $publicIds)` from the product's export
+orchestrator (GDPR Art. 15 and 20, fleet F37). It reads exactly the rows the
+eraser would change, writes nothing, and returns one entry per store:
+
+```php
+['oauth_consent_records' => ['basis' => 'provided', 'rows' => [[...], ...]], ...]
+```
+
+`basis` is `provided` (consent decisions, host blocks the person wrote) or
+`observed` (Passport credentials and code exchanges). Rows hold scalars only:
+JSON columns as their JSON text, instants as RFC 3339 UTC. Credential ids
+(code, token and refresh token ids), internal user keys and the grant binding
+column are left out. Like the eraser it refuses an `organisationId`.
+
 ## Threat model (short)
 
 | Threat | Mitigation |

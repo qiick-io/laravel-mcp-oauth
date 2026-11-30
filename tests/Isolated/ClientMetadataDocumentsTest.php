@@ -533,7 +533,7 @@ it('reserves each in-flight identifier through the maximum fetch duration', func
     $fetcher->shouldReceive('fetch')->once()->with(CIMD_CLIENT_IDENTIFIER, null)
         ->andReturnUsing(function () use ($registry, $anotherIdentifier): ClientMetadataDocumentData {
             $this->travel(30)->seconds();
-            $retryKey = 'mcp-oauth:cimd:'.hash('sha256', CIMD_CLIENT_IDENTIFIER);
+            $retryKey = 'mcp-oauth:v1:cimd:'.hash('sha256', CIMD_CLIENT_IDENTIFIER);
 
             expect(fn () => $registry->resolve(CIMD_CLIENT_IDENTIFIER, canRegister: true))->toThrow(ClientMetadataUnavailableException::class)
                 ->and($registry->resolve($anotherIdentifier, canRegister: true))->toBeInstanceOf(Client::class)

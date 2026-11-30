@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Context;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\RateLimiter;
@@ -652,6 +653,28 @@ it('stores at most 512 bytes of the user agent', function (): void {
 
     expect(OAuthConsentRecord::query()->sole()->user_agent)->toBe(str_repeat('a', 512));
 });
+
+it('stores the fleet request id as correlation_id only when it fits whole', function (mixed $requestId, ?string $expectedCorrelationId): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    $client = $this->createClient();
+    $props = renderConsentPage($this, $this->createUser(), $client);
+
+    if ($requestId !== null) {
+        Context::add('request_id', $requestId);
+    }
+
+    $this->delete('/oauth/authorize', ['auth_token' => $props['authToken']]);
+
+    expect(OAuthConsentRecord::query()->sole()->correlation_id)->toBe($expectedCorrelationId);
+})->with([
+    'a request id' => ['01JDQ5Y6J0-req', '01JDQ5Y6J0-req'],
+    'the 128-character maximum' => [str_repeat('r', 128), str_repeat('r', 128)],
+    'one character too long, never cut' => [str_repeat('r', 129), null],
+    'an empty id' => ['', null],
+    'a non-string context value' => [128, null],
+    'no request id' => [null, null],
+]);
 
 it('consumes the pending request so an approval cannot be replayed', function (): void {
     $this->enableOAuth();

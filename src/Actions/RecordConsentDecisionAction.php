@@ -6,6 +6,7 @@ namespace Qiick\McpOAuth\Actions;
 
 use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Context;
 use Qiick\McpOAuth\Data\ConsentDecisionData;
 use Qiick\McpOAuth\Data\GrantRecordData;
 use Qiick\McpOAuth\Data\PendingAuthorizationRequestData;
@@ -20,6 +21,7 @@ use Qiick\McpOAuth\RedirectUriGuard;
  * phishing attempt can be traced. An approval keeps `retention_until` null while its grant is
  * active; a denial is kept `revoked_retention_days` (90) from now.
  * The IP address and user agent are personal data, purged with the row.
+ * `correlation_id` holds the fleet request id when the product sets one.
  *
  * @internal
  */
@@ -68,6 +70,7 @@ final class RecordConsentDecisionAction
             'locale' => $pendingAuthorizationRequest->renderedLocale,
             'ip_address' => $request->ip(),
             'user_agent' => $userAgent === null ? null : mb_strcut($userAgent, 0, $userAgentMaxBytes),
+            'correlation_id' => self::requestId(),
             'retention_until' => $isDenied
                 ? now()->addDays(BoundedPositiveInt::require(
                     $this->config->get('mcp-oauth.revoked_retention_days'),
@@ -76,5 +79,18 @@ final class RecordConsentDecisionAction
                 ))
                 : null,
         ]);
+    }
+
+    /**
+     * The request id of qiick/laravel-http-basics (the fleet `request_id`
+     * context key), or null. An id longer than the 128-character column is
+     * left out rather than cut, so a stored id always joins the logs exactly.
+     */
+    private static function requestId(): ?string
+    {
+        $requestId = Context::get('request_id');
+        $requestIdMaxLength = 128;
+
+        return is_string($requestId) && $requestId !== '' && strlen($requestId) <= $requestIdMaxLength ? $requestId : null;
     }
 }

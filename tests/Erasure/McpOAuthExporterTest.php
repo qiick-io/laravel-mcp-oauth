@@ -1,0 +1,259 @@
+<?php
+
+declare(strict_types=1);
+
+/*
+ * Export conformance for McpOAuthExporter (fleet F37), in the style of the
+ * erasure suite E1–E14: the exporter reads what the eraser erases, with the
+ * same fixture. X1 same stores and rows, X2 read-only, X3 JSON shape,
+ * X4 no credentials, X5 only the subject, X6 trust boundary.
+ */
+
+use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Laravel\Passport\Passport;
+use Laravel\Passport\Token;
+use Qiick\McpOAuth\Erasure\McpOAuthEraser;
+use Qiick\McpOAuth\Erasure\OrganisationScopeUnsupportedException;
+use Qiick\McpOAuth\Export\McpOAuthExporter;
+use Qiick\McpOAuth\Models\OAuthConsentRecord;
+use Qiick\McpOAuth\Tests\Support\TestUser;
+use Qiick\Standards\Erasure\Support\ErasureFixture;
+use Qiick\Standards\Erasure\Support\ErasurePerson;
+
+foreach (glob(__DIR__.'/Support/*.php') as $supportFile) {
+    require_once $supportFile;
+}
+
+function exporterFixture(): ErasureFixture
+{
+    return require __DIR__.'/fixture.php';
+}
+
+/** @return array<string, list<array<string, mixed>>> every fixture table's rows */
+function exporterSnapshot(ErasureFixture $fixture): array
+{
+    $snapshot = [];
+
+    foreach (array_keys($fixture->tables()) as $table) {
+        $snapshot[$table] = DB::table($table)->get()->map(static fn (object $row): array => (array) $row)->sortBy(static fn (array $row): string => json_encode($row, JSON_THROW_ON_ERROR))->values()->all();
+    }
+
+    return $snapshot;
+}
+
+/** @return array{ErasureFixture, ErasurePerson, ErasurePerson} */
+function seededSubjectAndBystander(): array
+{
+    $fixture = exporterFixture();
+    $subject = $fixture->makePerson();
+    $fixture->seed($subject, null);
+    $bystander = $fixture->makePerson();
+    $fixture->seed($bystander, null);
+
+    return [$fixture, $subject, $bystander];
+}
+
+it('X1 exports every store the eraser erases, with the rows it would change', function (): void {
+    [, $subject] = seededSubjectAndBystander();
+
+    $export = app(McpOAuthExporter::class)->export($subject->userId, $subject->userPublicId, $subject->publicIds);
+    $report = app(McpOAuthEraser::class)->erase(...$subject->arguments(McpOAuthEraser::ANONYMISE, isDryRun: true));
+
+    expect(array_keys($export))->toEqualCanonicalizing(array_keys($report->stores));
+
+    foreach ($report->stores as $store => $counts) {
+        expect(count($export[$store]['rows']))->toBe($counts['deleted'] + $counts['anonymised'], $store)
+            ->and($export[$store]['rows'])->not->toBe([], $store);
+    }
+});
+
+it('X2 writes nothing and only reads', function (): void {
+    [$fixture, $subject] = seededSubjectAndBystander();
+    $before = exporterSnapshot($fixture);
+    $statements = [];
+    DB::listen(static function (QueryExecuted $query) use (&$statements): void {
+        $statements[] = strtolower(ltrim($query->sql));
+    });
+
+    app(McpOAuthExporter::class)->export($subject->userId, $subject->userPublicId, $subject->publicIds);
+
+    expect($statements)->not->toBe([])
+        ->and(array_filter($statements, static fn (string $sql): bool => ! str_starts_with($sql, 'select')))->toBe([])
+        ->and(exporterSnapshot($fixture))->toBe($before);
+});
+
+it('X3 returns plain JSON-encodable rows with a basis per store', function (): void {
+    [, $subject] = seededSubjectAndBystander();
+
+    $export = app(McpOAuthExporter::class)->export($subject->userId, $subject->userPublicId, $subject->publicIds);
+
+    expect(json_decode(json_encode($export, JSON_THROW_ON_ERROR), true, flags: JSON_THROW_ON_ERROR))->toBe($export)
+        ->and(array_map(static fn (array $store): string => $store['basis'], $export))->toBe([
+            'oauth_auth_code_exchanges' => 'observed',
+            'oauth_refresh_tokens' => 'observed',
+            'oauth_auth_codes' => 'observed',
+            'oauth_access_tokens' => 'observed',
+            'oauth_blocked_redirect_hosts' => 'provided',
+            'oauth_consent_records' => 'provided',
+        ]);
+
+    foreach ($export as $store) {
+        foreach ($store['rows'] as $row) {
+            foreach ($row as $value) {
+                expect($value === null || is_scalar($value))->toBeTrue();
+            }
+        }
+    }
+});
+
+it('X4 leaves out credential ids, internal user keys and the grant binding', function (): void {
+    [, $subject] = seededSubjectAndBystander();
+    $credentialIds = [
+        ...DB::table('oauth_auth_codes')->where('user_id', $subject->userId)->pluck('id')->all(),
+        ...DB::table('oauth_access_tokens')->where('user_id', $subject->userId)->pluck('id')->all(),
+        ...DB::table('oauth_refresh_tokens')->pluck('id')->all(),
+    ];
+
+    $export = app(McpOAuthExporter::class)->export($subject->userId, $subject->userPublicId, $subject->publicIds);
+    $exportJson = json_encode($export, JSON_THROW_ON_ERROR);
+
+    expect($credentialIds)->toHaveCount(4);
+
+    foreach ($credentialIds as $credentialId) {
+        expect($exportJson)->not->toContain($credentialId);
+    }
+
+    foreach ($export as $table => $store) {
+        foreach ($store['rows'] as $row) {
+            expect(array_keys($row))->not->toContain('user_id', 'user_identifier', 'created_by', 'auth_code_id', 'access_token_id', 'api_key_id', 'schema_version');
+
+            if ($table !== 'oauth_consent_records') {
+                // Consent rows carry their own public UUID; every other id is a credential or internal key.
+                expect(array_keys($row))->not->toContain('id');
+            }
+        }
+    }
+});
+
+it('X5 exports only the subject, never a bystander', function (): void {
+    [, $subject, $bystander] = seededSubjectAndBystander();
+
+    $exportJson = json_encode(
+        app(McpOAuthExporter::class)->export($subject->userId, $subject->userPublicId, $subject->publicIds),
+        JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES,
+    );
+
+    foreach ([$subject->publicIds[1], ...$subject->identifiers, ...$subject->otherPersonalValues] as $subjectValue) {
+        expect($exportJson)->toContain($subjectValue);
+    }
+
+    foreach ([...$bystander->publicIds, ...$bystander->identifiers, ...$bystander->otherPersonalValues] as $bystanderValue) {
+        expect($exportJson)->not->toContain($bystanderValue);
+    }
+});
+
+it('X5 finds the grant evidence by public id after the user key was unlinked', function (): void {
+    [, $subject] = seededSubjectAndBystander();
+    DB::table('oauth_consent_records')->where('user_identifier', $subject->userId)->update(['user_identifier' => null]);
+
+    $withGrant = app(McpOAuthExporter::class)->export('0', $subject->userPublicId, [$subject->publicIds[1]]);
+    $withoutGrant = app(McpOAuthExporter::class)->export('0', $subject->userPublicId);
+
+    expect($withGrant['oauth_consent_records']['rows'])->toHaveCount(1)
+        ->and($withGrant['oauth_auth_code_exchanges']['rows'])->toHaveCount(1)
+        ->and($withoutGrant['oauth_consent_records']['rows'])->toBe([])
+        ->and($withoutGrant['oauth_auth_code_exchanges']['rows'])->toBe([]);
+});
+
+it('X6 refuses malformed input and organisation scope like the eraser', function (Closure $export, string $exception, string $message): void {
+    expect($export)->toThrow($exception, $message);
+})->with([
+    'user public id' => [static fn () => app(McpOAuthExporter::class)->export('1', 'not-a-uuid'), InvalidArgumentException::class, 'Invalid MCP OAuth export user public identifier.'],
+    'grant public id' => [static fn () => app(McpOAuthExporter::class)->export('1', (string) Str::uuid(), [(string) Str::uuid(), 'nope']), InvalidArgumentException::class, 'Invalid MCP OAuth export public identifier.'],
+    'non-string grant id' => [static fn () => app(McpOAuthExporter::class)->export('1', (string) Str::uuid(), [42]), InvalidArgumentException::class, 'Invalid MCP OAuth export public identifier.'],
+    'organisation' => [static fn () => app(McpOAuthExporter::class)->export('1', (string) Str::uuid(), organisationId: (string) Str::uuid()), OrganisationScopeUnsupportedException::class, 'MCP OAuth stores do not support organisation-scoped erasure.'],
+]);
+
+it('formats a consent row with exact columns, booleans and RFC 3339 UTC instants', function (): void {
+    $this->travelTo(Carbon::parse('2026-11-30 09:15:42', 'UTC'));
+    $user = TestUser::query()->create();
+    $userId = (string) $user->getKey();
+    $grantId = (string) Str::uuid();
+    $consent = OAuthConsentRecord::query()->create([
+        'client_id' => $clientId = (string) Str::uuid(),
+        'user_identifier' => $userId,
+        'grant_id' => $grantId,
+        'decision' => 'approved',
+        'redirect_uri' => 'https://client.example.test/callback',
+        'redirect_host' => 'client.example.test',
+        'requested_scopes' => ['mcp:use'],
+        'all_resources' => true,
+        'correlation_id' => 'req-'.$grantId,
+        'retention_until' => now()->addDays(3),
+    ]);
+
+    $export = app(McpOAuthExporter::class)->export($userId, (string) Str::uuid());
+
+    expect($export['oauth_consent_records']['rows'])->toBe([[
+        'id' => $consent->id,
+        'client_id' => $clientId,
+        'grant_id' => $grantId,
+        'decision' => 'approved',
+        'redirect_uri' => 'https://client.example.test/callback',
+        'redirect_host' => 'client.example.test',
+        'resource' => null,
+        'resource_scopes' => null,
+        'requested_scopes' => '["mcp:use"]',
+        'granted_scopes' => null,
+        'role' => null,
+        'resources' => null,
+        'all_resources' => true,
+        'attributes' => null,
+        'consent_version' => null,
+        'locale' => null,
+        'ip_address' => null,
+        'user_agent' => null,
+        'correlation_id' => 'req-'.$grantId,
+        'retention_until' => '2026-12-03T09:15:42Z',
+        'metadata' => null,
+        'created_at' => '2026-11-30T09:15:42Z',
+    ]])->and($export['oauth_blocked_redirect_hosts']['rows'])->toBe([]);
+});
+
+it('formats blocked hosts and credentials with their booleans and instants', function (): void {
+    [, $subject] = seededSubjectAndBystander();
+    DB::table('oauth_refresh_tokens')->update(['revoked' => true, 'expires_at' => '2027-01-02 03:04:05']);
+    DB::table('oauth_auth_codes')->update(['expires_at' => '2027-01-02 03:04:06']);
+
+    $export = app(McpOAuthExporter::class)->export($subject->userId, $subject->userPublicId, $subject->publicIds);
+
+    expect($export['oauth_refresh_tokens']['rows'])->toBe([['revoked' => true, 'expires_at' => '2027-01-02T03:04:05Z']])
+        ->and($export['oauth_auth_codes']['rows'][0]['revoked'])->toBeTrue()
+        ->and($export['oauth_auth_codes']['rows'][0]['expires_at'])->toBe('2027-01-02T03:04:06Z')
+        ->and($export['oauth_access_tokens']['rows'][0]['revoked'])->toBeFalse()
+        ->and(array_keys($export['oauth_access_tokens']['rows'][0]))->toBe(['client_id', 'name', 'scopes', 'revoked', 'created_at', 'updated_at', 'expires_at'])
+        ->and(array_keys($export['oauth_blocked_redirect_hosts']['rows'][0]))->toBe(['public_id', 'host', 'host_original', 'match_mode', 'reason', 'expires_at', 'metadata', 'created_at', 'updated_at'])
+        ->and($export['oauth_blocked_redirect_hosts']['rows'][0]['reason'])->toBe('Reported by '.$subject->identifiers[2])
+        ->and(array_keys($export['oauth_auth_code_exchanges']['rows'][0]))->toBe(['grant_id', 'expires_at', 'metadata', 'created_at']);
+});
+
+it('refuses to export when a store uses another connection', function (): void {
+    config(['database.connections.export_split' => ['driver' => 'sqlite', 'database' => ':memory:']]);
+    $tokenModel = Passport::tokenModel();
+
+    try {
+        Passport::useTokenModel((new class extends Token
+        {
+            protected $connection = 'export_split';
+        })::class);
+
+        expect(fn () => app(McpOAuthExporter::class)->export('1', (string) Str::uuid()))
+            ->toThrow(LogicException::class, 'MCP OAuth export requires its stores to share a database connection.');
+    } finally {
+        Passport::useTokenModel($tokenModel);
+        DB::purge('export_split');
+    }
+});

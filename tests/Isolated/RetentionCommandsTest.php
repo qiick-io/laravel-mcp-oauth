@@ -236,7 +236,7 @@ it('reports the purge and dispatches McpRevokedRecordsPurgedEvent', function ():
     Event::assertDispatched(McpRevokedRecordsPurgedEvent::class, static fn (McpRevokedRecordsPurgedEvent $event): bool => $event->clientCount === 1
         && $event->grantCount === 1
         && $event->consentRecordCount === 1
-        && $event->cutoffIso8601 === now()->subDays(90)->toIso8601String());
+        && $event->cutoff == now()->subDays(90)->toDateTimeImmutable());
 });
 
 it('only counts with --dry-run, and leaves the product grants alone', function (): void {
@@ -303,7 +303,7 @@ it('prunes dynamically registered clients never authorised after 24 hours, and n
         ->and(OAuthClientMetadata::query()->where('client_id', $unused->getKey())->exists())->toBeFalse()
         ->and(Client::query()->whereKey([$fresh->getKey(), $authorised->getKey(), $inRetention->getKey(), $productClient->getKey()])->count())->toBe(4);
     Event::assertDispatched(McpUnusedClientsPrunedEvent::class, static fn (McpUnusedClientsPrunedEvent $event): bool => $event->count === 1
-        && $event->cutoffIso8601 === now()->subHours(24)->toIso8601String());
+        && $event->cutoff == now()->subHours(24)->toDateTimeImmutable());
 })->with(['dcr', 'cimd']);
 
 it('keeps a client the boundary has not passed: 23 and 24 hours kept, 25 pruned', function (int $hours, bool $isPruned): void {

@@ -24,10 +24,18 @@ reserved `oauth_personal_access_clients`) and asserts no package
 `config('mcp-oauth.user_model')`, falling back to
 `config('auth.providers.users.model')` (default `users`).
 
-UTC is assumed (`app.timezone`). Past-event stamps use `timestamp`; future
-dates (`expires_at`, `retention_until`, `client_secret_expires_at`,
-`metadata_document_expires_at`, `registration_access_token_expires_at`) use
-`dateTime`.
+Every date column is `dateTime`, holding UTC, past events (`created_at`,
+`revoked_at`, `first_authorized_at`) included: MySQL `TIMESTAMP` ends on
+2038-01-19 and converts through the session time zone, and these tables will
+outlive that date. No column has a database clock default: `created_at` of
+the append-only tables is written by the model in UTC, because a PostgreSQL
+`CURRENT_TIMESTAMP` default is the session's local time.
+
+Identifiers compared byte for byte (`oauth_consent_records.user_identifier`
+and `correlation_id`, `oauth_auth_code_exchanges.auth_code_id` and
+`user_identifier`) take a binary NO PAD collation on MySQL
+(`utf8mb4_0900_bin`) and MariaDB (`utf8mb4_nopad_bin`), so case and trailing
+spaces stay distinct as on PostgreSQL and SQLite.
 
 ## `oauth_client_metadata` (package, MUST / M3)
 
@@ -48,8 +56,8 @@ is nullable with **no** database default (registration writes the value).
 | `token_endpoint_auth_method` | string(64) | yes | **none** | — |
 | `jwks_uri` | string(2048) | yes | null | — |
 | `jwks` | json | yes | null | — |
-| `client_id_issued_at` | timestamp | yes | null | — |
-| `first_authorized_at` | timestamp | yes | null | — (set at the first approval; keeps the client out of the unused-client prune after its grant is purged) |
+| `client_id_issued_at` | dateTime | yes | null | — |
+| `first_authorized_at` | dateTime | yes | null | — (set at the first approval; keeps the client out of the unused-client prune after its grant is purged) |
 | `client_secret_expires_at` | dateTime | yes | null | — |
 | `registration_access_token_hash` | char(64) | yes | null | unique |
 | `registration_access_token_expires_at` | dateTime | yes | null | — |
@@ -58,19 +66,19 @@ is nullable with **no** database default (registration writes the value).
 | `metadata_document` | json | yes | null | — |
 | `metadata_document_sha256` | char(64) | yes | null | — |
 | `metadata_document_etag` | string | yes | null | — |
-| `metadata_document_fetched_at` | timestamp | yes | null | — |
+| `metadata_document_fetched_at` | dateTime | yes | null | — |
 | `metadata_document_expires_at` | dateTime | yes | null | index |
 | `metadata_document_status` | string(16) | yes | null | — |
 | `metadata_document_error` | string(512) | yes | null | — |
 | `require_pushed_authorization_requests` | boolean | no | false | — |
 | `dpop_bound_access_tokens` | boolean | no | false | — |
 | `has_per_install_grants` | boolean | no | false | Trusted Companion enrollment flag |
-| `revoked_at` | timestamp | yes | null | index |
+| `revoked_at` | dateTime | yes | null | index |
 | `revocation_reason` | string(32) | yes | null | — |
 | `retention_until` | dateTime | yes | null | index |
 | `metadata` | json | yes | null | — |
 | `schema_version` | unsignedSmallInteger | no | 1 | — |
-| `created_at` / `updated_at` | timestamps | yes | — | — |
+| `created_at` / `updated_at` | dateTime | yes | — | — |
 
 Dynamic registration writes the validated client and logo URLs, terms and
 policy URLs, contacts, software ID and version, and the web or native
@@ -93,7 +101,7 @@ for profiles with their own validation and trust policy.
 | `metadata` | json | yes | null | — |
 | `schema_version` | unsignedSmallInteger | no | 1 | — |
 | `created_by` | foreignId → user model table | yes | null | FK via `mcp-oauth.user_model`, null on delete |
-| `created_at` / `updated_at` | timestamps | yes | — | — |
+| `created_at` / `updated_at` | dateTime | yes | — | — |
 
 ## `oauth_consent_records` (package, SHOULD for 1.0 / S4)
 
@@ -105,7 +113,7 @@ no `updated_at`.
 | --- | --- | --- | --- | --- |
 | `id` | uuid | no | UUID v7 | PK |
 | `client_id` | uuid | no | — | index |
-| `user_identifier` | string(64) | yes | null | index |
+| `user_identifier` | string(64), binary collation | yes | null | index |
 | `grant_id` | uuid | yes | null | index |
 | `decision` | string(16) | no | — | — |
 | `redirect_uri` | text | yes | null | — |
@@ -122,11 +130,11 @@ no `updated_at`.
 | `locale` | string(16) | yes | null | — |
 | `ip_address` | string(45) | yes | null | — |
 | `user_agent` | string(512) | yes | null | — |
-| `correlation_id` | string(64) | yes | null | — |
+| `correlation_id` | string(128), binary collation | yes | null | — (the fleet request id, the http-basics `request_id` context, when one is set; a longer value is not stored, never cut) |
 | `retention_until` | dateTime | yes | null | index |
 | `metadata` | json | yes | null | — |
 | `schema_version` | unsignedSmallInteger | no | 1 | — |
-| `created_at` | timestamp | no | current | index |
+| `created_at` | dateTime | no | none (model writes UTC) | index |
 
 ## `oauth_auth_code_exchanges` (package, MUST / RFC 9700 §4.5)
 
@@ -143,13 +151,13 @@ and `schema_version` like every package table.
 
 | Column | Type | Null | Default | Index |
 | --- | --- | --- | --- | --- |
-| `auth_code_id` | string(100) | no | — | PK (Passport `oauth_auth_codes.id`) |
+| `auth_code_id` | string(100), binary collation | no | — | PK (Passport `oauth_auth_codes.id`) |
 | `grant_id` | uuid | no | — | index |
 | `expires_at` | dateTime | yes | null | index, pending code expiry, cleared at consumption |
-| `user_identifier` | string(64) | yes | null | index, preserves erasure lookup after the original code expires |
+| `user_identifier` | string(64), binary collation | yes | null | index, preserves erasure lookup after the original code expires |
 | `metadata` | json | yes | null | — |
 | `schema_version` | unsignedSmallInteger | no | 1 | — |
-| `created_at` | timestamp | no | current | index (future prune after the refresh-token TTL) |
+| `created_at` | dateTime | no | none (model writes UTC) | index (future prune after the refresh-token TTL) |
 
 ## Grant binding (product stub, tag `mcp-oauth-binding-stub`)
 

@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\MySqlConnection;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 
@@ -32,14 +33,27 @@ return new class extends Migration
     public function up(): void
     {
         Schema::create('oauth_auth_code_exchanges', function (Blueprint $table): void {
-            $table->string('auth_code_id', 100)->primary();
+            $authCodeId = $table->string('auth_code_id', 100)->primary();
             $table->uuid('grant_id')->index();
             $table->dateTime('expires_at')->nullable()->index();
             // Keep the exchange erasable after Passport prunes the original code.
-            $table->string('user_identifier', 64)->nullable()->index();
+            $userIdentifier = $table->string('user_identifier', 64)->nullable()->index();
             $table->json('metadata')->nullable();
             $table->unsignedSmallInteger('schema_version')->default(1);
-            $table->timestamp('created_at')->useCurrent()->index();
+            // No database default: the model writes it in UTC. A PostgreSQL
+            // CURRENT_TIMESTAMP default is the session's local time.
+            $table->dateTime('created_at')->index();
+
+            // Passport code ids are mixed-case random strings: on MySQL and MariaDB a
+            // case-insensitive collation would let two codes collide, and utf8mb4_bin
+            // pads trailing spaces, so identifiers take a binary NO PAD collation.
+            $connection = Schema::getConnection();
+
+            if ($connection instanceof MySqlConnection) {
+                $binaryCollation = $connection->isMaria() ? 'utf8mb4_nopad_bin' : 'utf8mb4_0900_bin';
+                $authCodeId->collation($binaryCollation);
+                $userIdentifier->collation($binaryCollation);
+            }
         });
     }
 

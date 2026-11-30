@@ -8,7 +8,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `Export\McpOAuthExporter` answers GDPR access and portability requests
+  (fleet F37): `export($userId, $userPublicId, $publicIds)` returns the rows
+  the eraser would change, per store, marked `provided` or `observed`, without
+  credential ids or internal keys. The eraser and the exporter share one
+  subject selection, and an export conformance test (X1–X6) keeps them in step.
+- Consent records store the fleet request id (the http-basics `request_id`
+  context) in `correlation_id`; an id longer than 128 characters is left out,
+  never cut.
+
 ### Changed
+
+- **Breaking (schema, pre-release):** every date column is `dateTime`, past
+  events and `created_at` / `updated_at` included (MySQL `TIMESTAMP` ends in
+  2038). `oauth_consent_records.created_at` and
+  `oauth_auth_code_exchanges.created_at` have no database default: the models
+  write them in UTC. `correlation_id` widens to 128 characters. The
+  identifier columns `user_identifier`, `correlation_id` and `auth_code_id`
+  take a binary NO PAD collation on MySQL and MariaDB. The `create_`
+  migrations are edited in place; see UPGRADING.md.
+- **Breaking:** the package's own route names move from `mcp.oauth.*` (the
+  laravel/mcp namespace) to `mcp-oauth.*`: `mcp-oauth.register`,
+  `mcp-oauth.revoke`, `mcp-oauth.authorization-server[.mcp]` and
+  `mcp-oauth.protected-resource[.mcp]`. Paths and `passport.*` names are unchanged.
+- **Breaking:** `GrantStoreContract::revokeAllForClient()` takes a third
+  argument, `RevocationReasonEnum $reason` (`Admin` when a client is blocked),
+  like `revoke()`.
+- **Breaking:** `McpRevokedRecordsPurgedEvent` and `McpUnusedClientsPrunedEvent`
+  carry `\DateTimeImmutable $cutoff` instead of `string $cutoffIso8601`.
+- The CIMD retry cache key gains a version segment (`mcp-oauth:v1:cimd:…`).
+- `docs/public-api.md` lists `retention.schedule` / `MCP_OAUTH_RETENTION_SCHEDULE`,
+  marks every contract as implemented by the product, and states that adding
+  a method or parameter to one is a breaking change.
 
 - **Breaking:** every public type carries its role suffix: the nine contracts
   end with `Contract` (`ApiKeyDoor` becomes `ApiKeyAuthenticatorContract`), the

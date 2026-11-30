@@ -11,14 +11,10 @@ use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
-use Laravel\Passport\Passport;
 use LogicException;
 use Qiick\McpOAuth\Events\SubjectErasedEvent;
 use Qiick\McpOAuth\Internal\BoundedPositiveInt;
-use Qiick\McpOAuth\Models\OAuthAuthCodeExchange;
-use Qiick\McpOAuth\Models\OAuthBlockedRedirectHost;
-use Qiick\McpOAuth\Models\OAuthClientMetadata;
-use Qiick\McpOAuth\Models\OAuthConsentRecord;
+use Qiick\McpOAuth\Internal\SubjectStores;
 use RuntimeException;
 use SensitiveParameter;
 
@@ -62,64 +58,28 @@ final class McpOAuthEraser
             throw new OrganisationScopeUnsupportedException;
         }
 
-        $consent = new OAuthConsentRecord;
-        $blockedHost = new OAuthBlockedRedirectHost;
-        $exchange = new OAuthAuthCodeExchange;
-        $clientMetadata = new OAuthClientMetadata;
-        $authCode = Passport::authCode();
-        $accessToken = Passport::token();
-        $refreshToken = Passport::refreshToken();
-        $connection = $consent->getConnection();
-
-        foreach ([$blockedHost, $exchange, $clientMetadata, $authCode, $accessToken, $refreshToken] as $store) {
-            if ($store->getConnection() !== $connection) {
-                throw new LogicException('MCP OAuth erasure requires its stores to share a database connection.');
-            }
-        }
-
-        $subjectConsent = $connection->table($consent->getTable())->useWritePdo()->where(function (Builder $query) use ($userId, $publicIds): void {
-            $query->where('user_identifier', $userId)->orWhereIn('grant_id', $publicIds);
-        });
-        $subjectBlocks = $connection->table($blockedHost->getTable())->useWritePdo();
-        $driver = $connection->getDriverName();
-        $this->whereUserKey($subjectBlocks, 'created_by', $userId, $driver);
-
-        $clientIds = $connection->table($clientMetadata->getTable())->select('client_id');
-        $subjectCodes = $connection->table($authCode->getTable())->useWritePdo()->whereIn('client_id', $clientIds);
-        $this->whereUserKey($subjectCodes, 'user_id', $userId, $driver);
-        $subjectTokens = $connection->table($accessToken->getTable())->useWritePdo()->whereIn('client_id', $clientIds);
-        $this->whereUserKey($subjectTokens, 'user_id', $userId, $driver);
-        $subjectRefreshTokens = $connection->table($refreshToken->getTable())->useWritePdo()
-            ->whereIn('access_token_id', (clone $subjectTokens)->select('id'));
-        $subjectExchanges = $connection->table($exchange->getTable())->useWritePdo()
-            ->where('user_identifier', $userId)
-            ->orWhereIn('auth_code_id', (clone $subjectCodes)->select('id'))
-            ->orWhereIn('grant_id', (clone $subjectConsent)->select('grant_id'))
-            ->orWhereIn('grant_id', $publicIds);
-
+        $subjectStores = SubjectStores::of($userId, $publicIds, 'erasure');
+        $connection = $subjectStores->connection;
         // Delete credentials and replay keys in dependency order. They have no anonymous form.
-        $subjectCredentials = [
-            $exchange->getTable() => $subjectExchanges,
-            $refreshToken->getTable() => $subjectRefreshTokens,
-            $authCode->getTable() => $subjectCodes,
-            $accessToken->getTable() => $subjectTokens,
-        ];
+        $subjectCredentials = $subjectStores->credentials;
+        $subjectBlocks = $subjectStores->blockedHosts;
+        $subjectConsent = $subjectStores->consentRecords;
 
         try {
-            return $connection->transaction(function () use ($connection, $mode, $dryRun, $subjectConsent, $subjectBlocks, $subjectCredentials, $blockedHost, $consent): ErasureReport {
+            return $connection->transaction(function () use ($connection, $mode, $dryRun, $subjectStores, $subjectConsent, $subjectBlocks, $subjectCredentials): ErasureReport {
                 $stores = [];
 
                 foreach ($subjectCredentials as $table => $query) {
                     $stores[$table] = self::counts(deleted: $dryRun ? $query->count() : $query->delete());
                 }
 
-                $stores[$blockedHost->getTable()] = self::counts(anonymised: $dryRun ? $subjectBlocks->count() : $subjectBlocks->update([
+                $stores[$subjectStores->blockedHostsTable] = self::counts(anonymised: $dryRun ? $subjectBlocks->count() : $subjectBlocks->update([
                     'created_by' => null,
                     'reason' => null,
                     'metadata' => null,
                 ]));
                 $scrubbedConsent = $this->scrubConsent($subjectConsent, $dryRun);
-                $stores[$consent->getTable()] = self::counts(anonymised: $scrubbedConsent, kept: $scrubbedConsent);
+                $stores[$subjectStores->consentRecordsTable] = self::counts(anonymised: $scrubbedConsent, kept: $scrubbedConsent);
                 $report = new ErasureReport('qiick/laravel-mcp-oauth', $mode, $dryRun, $stores);
 
                 if (! $dryRun) {
@@ -155,22 +115,6 @@ final class McpOAuthEraser
                 throw new InvalidArgumentException('Invalid MCP OAuth erasure identifier.');
             }
         }
-    }
-
-    /**
-     * A textual comparison prevents MySQL from coercing a key to an unrelated integer.
-     *
-     * @param  'created_by'|'user_id'  $column
-     */
-    private function whereUserKey(Builder $query, string $column, #[SensitiveParameter] string $userId, string $driver): void
-    {
-        if (ctype_digit($userId) && (string) (int) $userId === $userId) {
-            // Allow the engine to use the normal lookup index for bigint keys.
-            $query->where($column, $userId);
-        }
-
-        $sqlType = in_array($driver, ['mysql', 'mariadb'], true) ? 'char' : 'text';
-        $query->whereRaw("cast({$column} as {$sqlType}) = ?", [$userId]);
     }
 
     /** Preserve the existing deadline, or start it when erasure unlinks an active grant. */
