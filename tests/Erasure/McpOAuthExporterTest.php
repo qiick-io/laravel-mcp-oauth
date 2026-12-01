@@ -642,3 +642,56 @@ it('erases refresh tokens Passport\'s purge detached from their access token, as
         ->and($report->stores['detached:oauth_refresh_tokens']['deleted'])->toBe(1)
         ->and(DB::table('oauth_refresh_tokens')->where('id', 'detached-refresh')->exists())->toBeFalse();
 });
+
+it('checks attribution on the primary, not a lagging read replica', function (): void {
+    config(['auth.providers.customers' => ['driver' => 'eloquent', 'model' => TestUser::class]]);
+    $usersClientId = (string) Str::uuid();
+    $customersClientId = (string) Str::uuid();
+    DB::table('oauth_clients')->insert([
+        ['id' => $usersClientId, 'name' => 'MCP client', 'provider' => 'users', 'redirect_uris' => '[]', 'grant_types' => '[]', 'revoked' => false],
+        ['id' => $customersClientId, 'name' => 'Customer portal', 'provider' => 'customers', 'redirect_uris' => '[]', 'grant_types' => '[]', 'revoked' => false],
+    ]);
+    DB::table('oauth_access_tokens')->insert(['id' => 'customer-token', 'user_id' => 7, 'client_id' => $customersClientId, 'scopes' => '[]', 'revoked' => false, 'created_at' => now(), 'updated_at' => now(), 'expires_at' => now()->addHour()]);
+    // The replica has not seen the customers client yet.
+    $replica = new PDO('sqlite::memory:');
+    $replica->exec('create table oauth_clients (id varchar(36), provider varchar(255))');
+    $replica->exec("insert into oauth_clients (id, provider) values ('{$usersClientId}', 'users')");
+    DB::connection()->setReadPdo($replica);
+
+    expect(fn () => app(McpOAuthExporter::class)->export('7', (string) Str::uuid()))
+        ->toThrow(AmbiguousSubjectAttributionException::class, 'other user providers [customers]')
+        ->and(fn () => app(McpOAuthEraser::class)->erase('7', (string) Str::uuid(), McpOAuthEraser::DELETE))
+        ->toThrow(AmbiguousSubjectAttributionException::class)
+        ->and(DB::table('oauth_access_tokens')->useWritePdo()->where('id', 'customer-token')->exists())->toBeTrue();
+});
+
+it('never selects a client of another provider added after the attribution check', function (): void {
+    $usersClientId = (string) Str::uuid();
+    $customersClientId = (string) Str::uuid();
+    DB::table('oauth_clients')->insert(['id' => $usersClientId, 'name' => 'MCP client', 'provider' => 'users', 'redirect_uris' => '[]', 'grant_types' => '[]', 'revoked' => false]);
+    DB::table('oauth_access_tokens')->insert(['id' => 'user-token', 'user_id' => 7, 'client_id' => $usersClientId, 'name' => 'user', 'scopes' => '[]', 'revoked' => false, 'created_at' => now(), 'updated_at' => now(), 'expires_at' => now()->addHour()]);
+    $isInserted = false;
+    // Another session commits a customers client and customer 7's token right
+    // after the check read the clients.
+    DB::listen(static function (QueryExecuted $query) use (&$isInserted, $customersClientId): void {
+        if (! $isInserted && str_contains($query->sql, 'oauth_clients') && str_contains($query->sql, 'provider') && str_contains($query->sql, 'is not null')) {
+            $isInserted = true;
+            DB::table('oauth_clients')->insert(['id' => $customersClientId, 'name' => 'Customer portal', 'provider' => 'customers', 'redirect_uris' => '[]', 'grant_types' => '[]', 'revoked' => false]);
+            DB::table('oauth_access_tokens')->insert(['id' => 'customer-token', 'user_id' => 7, 'client_id' => $customersClientId, 'name' => 'customer', 'scopes' => '[]', 'revoked' => false, 'created_at' => now(), 'updated_at' => now(), 'expires_at' => now()->addHour()]);
+        }
+    });
+
+    $export = app(McpOAuthExporter::class)->export('7', (string) Str::uuid());
+
+    expect($isInserted)->toBeTrue()
+        ->and(array_column($export['oauth_access_tokens']['rows'], 'name'))->toBe(['user']);
+
+    $isInserted = false;
+    DB::table('oauth_access_tokens')->where('id', 'customer-token')->delete();
+    DB::table('oauth_clients')->where('id', $customersClientId)->delete();
+    $report = app(McpOAuthEraser::class)->erase('7', (string) Str::uuid(), McpOAuthEraser::DELETE);
+
+    expect($isInserted)->toBeTrue()
+        ->and($report->stores['oauth_access_tokens']['deleted'])->toBe(1)
+        ->and(DB::table('oauth_access_tokens')->pluck('id')->map(static fn (string $id): string => rtrim($id))->all())->toBe(['customer-token']);
+});

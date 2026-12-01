@@ -44,7 +44,8 @@ final readonly class SubjectAttribution
         }
 
         $client = Passport::client();
-        $clients = $client->getConnection()->table($client->getTable());
+        // The primary, as the subject queries read it: a replica may lag behind.
+        $clients = $client->getConnection()->table($client->getTable())->useWritePdo();
         /** @var list<string> $namedProviders every stored value, not DISTINCT: a case-folding collation would merge them */
         $namedProviders = (clone $clients)->whereNotNull('provider')->pluck('provider')->all();
         // SORT_STRING: names compare as exact strings, never as numbers.
@@ -63,6 +64,17 @@ final readonly class SubjectAttribution
         }
 
         return $problems;
+    }
+
+    /**
+     * Whether a client without a provider serves the subject provider: only
+     * when it is the one user provider configured. Operator contract: a
+     * product that changes that provider first revokes or prunes the Passport
+     * tokens issued under the old one, which no row can tell apart.
+     */
+    public function allowsProviderlessClients(): bool
+    {
+        return count((array) $this->config->get('auth.providers', [])) === 1;
     }
 
     public function subjectProvider(): ?string

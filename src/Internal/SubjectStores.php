@@ -76,7 +76,8 @@ final readonly class SubjectStores
             }
         }
 
-        $attributionProblems = app(SubjectAttribution::class)->problems();
+        $attribution = app(SubjectAttribution::class);
+        $attributionProblems = $attribution->problems();
 
         if ($attributionProblems !== []) {
             throw AmbiguousSubjectAttributionException::because($attributionProblems);
@@ -96,7 +97,17 @@ final readonly class SubjectStores
         // client row is gone names no provider and is attributed to no one;
         // mcp-oauth:prune-unused-clients deletes it. The metadata row only says
         // whether the package registered the client (`client_registered`).
-        $subjectClientIds = $connection->table($client->getTable())->select($client->getKeyName());
+        // The provider is required in the query itself, not only by the check
+        // above: a client of another provider added since cannot slip in.
+        $subjectClientIds = $connection->table($client->getTable())->useWritePdo()->select($client->getKeyName())->where(
+            static function (Builder $clients) use ($attribution, $engine): void {
+                self::whereExact($clients, 'provider', (string) $attribution->subjectProvider(), $engine);
+
+                if ($attribution->allowsProviderlessClients()) {
+                    $clients->orWhereNull('provider');
+                }
+            },
+        );
         $subjectCodes = $connection->table($authCode->getTable())->useWritePdo()->whereIn('client_id', clone $subjectClientIds);
         self::whereUserKey($subjectCodes, 'user_id', $userId, $engine);
         $subjectTokens = $connection->table($accessToken->getTable())->useWritePdo()->whereIn('client_id', clone $subjectClientIds);
@@ -163,12 +174,21 @@ final readonly class SubjectStores
             $query->where($column, $userId);
         }
 
+        self::whereExact($query, $column, $userId, $engine);
+    }
+
+    /**
+     * @param  'created_by'|'user_id'|'provider'  $column
+     * @param  'mariadb'|'mysql'|'sqlite'|'other'  $engine
+     */
+    private static function whereExact(Builder $query, string $column, #[SensitiveParameter] string $value, string $engine): void
+    {
         $query->whereRaw(match ($engine) {
             'mariadb' => "cast({$column} as char character set utf8mb4) collate utf8mb4_nopad_bin = ?",
             'mysql' => "cast({$column} as char character set utf8mb4) collate utf8mb4_0900_bin = ?",
             'sqlite' => "cast({$column} as text) collate binary = ?",
             'other' => "cast({$column} as text) = ?",
-        }, [$userId]);
+        }, [$value]);
     }
 
     /** @return 'mariadb'|'mysql'|'sqlite'|'other' */

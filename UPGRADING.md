@@ -88,6 +88,11 @@ one person: a client of another provider, or a client without a provider while
 more than one provider is configured. Run `mcp-oauth:check` after upgrading;
 it names each problem and its fix.
 
+No Passport row records which provider a providerless client's tokens were
+issued under: before changing the user provider those clients serve, revoke
+or prune their existing tokens and codes. Restoring a deleted Passport client
+under its old id is not supported.
+
 Credentials whose client row is gone are attributed to no one:
 `mcp-oauth:prune-unused-clients` deletes them, registered or not. Run it
 before an erasure if they must be gone too.

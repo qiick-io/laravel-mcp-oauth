@@ -95,8 +95,10 @@ it('reads the migration switch from MCP_OAUTH_MIGRATIONS_LOAD and refuses the pr
         putenv('MCP_OAUTH_MIGRATIONS_LOAD=false');
         expect($loadConfig()['migrations']['load'])->toBeFalse();
 
-        putenv('MCP_OAUTH_LOAD_MIGRATIONS=false');
-        expect($loadConfig)->toThrow(InvalidArgumentException::class, 'MCP_OAUTH_LOAD_MIGRATIONS was renamed MCP_OAUTH_MIGRATIONS_LOAD');
+        foreach (['false', 'null', '(null)', ''] as $legacyValue) {
+            putenv("MCP_OAUTH_LOAD_MIGRATIONS={$legacyValue}");
+            expect($loadConfig)->toThrow(InvalidArgumentException::class, 'MCP_OAUTH_LOAD_MIGRATIONS was renamed MCP_OAUTH_MIGRATIONS_LOAD');
+        }
     } finally {
         putenv('MCP_OAUTH_MIGRATIONS_LOAD');
         putenv('MCP_OAUTH_LOAD_MIGRATIONS');

@@ -219,6 +219,17 @@ subject provider is configured, when a Passport client serves another
 provider (names are compared byte for byte, whatever the column collation),
 or when a client without a provider exists and more than one user provider
 is configured. `mcp-oauth:check` reports the same problems with their fix.
+Every subject query also requires the client's provider itself, read on the
+primary in the same transaction as the check, so a client added meanwhile
+cannot slip in.
+
+Operator contract: no Passport row records which provider a providerless
+client's tokens were issued under. Before changing the user provider that
+providerless clients serve (renaming the `api` guard's provider, or replacing
+one provider with another), revoke or prune their existing Passport tokens
+and codes: export and erasure would otherwise attribute them to the new
+provider's people. Restoring a deleted Passport client under its old id is
+not supported either: the prune may already be deleting its credentials.
 
 A credential whose client row is gone names no provider, so export and
 erasure attribute it to no one. `mcp-oauth:prune-unused-clients` deletes every

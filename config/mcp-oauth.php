@@ -1,6 +1,7 @@
 <?php
 
 declare(strict_types=1);
+use Illuminate\Support\Env;
 
 /*
  * qiick/laravel-mcp-oauth configuration.
@@ -158,8 +159,9 @@ return [
      */
     'migrations' => [
         // The pre-1.0 name is refused, not aliased: a stale `false` under the
-        // old name would otherwise turn loading back on without a word.
-        'load' => env('MCP_OAUTH_LOAD_MIGRATIONS') === null
+        // old name would otherwise turn loading back on without a word. Read
+        // raw, before env() turns `null` or `(null)` into PHP null.
+        'load' => Env::getRepository()->get('MCP_OAUTH_LOAD_MIGRATIONS') === null
             ? env('MCP_OAUTH_MIGRATIONS_LOAD', true)
             : throw new InvalidArgumentException('MCP_OAUTH_LOAD_MIGRATIONS was renamed MCP_OAUTH_MIGRATIONS_LOAD: rename it in .env (UPGRADING.md).'),
     ],

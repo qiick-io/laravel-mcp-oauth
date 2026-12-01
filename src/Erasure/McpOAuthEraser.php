@@ -16,6 +16,7 @@ use Qiick\McpOAuth\Events\SubjectErasedEvent;
 use Qiick\McpOAuth\Exceptions\AmbiguousSubjectAttributionException;
 use Qiick\McpOAuth\Internal\BoundedPositiveInt;
 use Qiick\McpOAuth\Internal\SubjectStores;
+use Qiick\McpOAuth\Models\OAuthConsentRecord;
 use RuntimeException;
 use SensitiveParameter;
 
@@ -67,15 +68,17 @@ final class McpOAuthEraser
             throw new OrganisationScopeUnsupportedException;
         }
 
-        $subjectStores = SubjectStores::of($userId, $publicIds, 'erasure');
-        $connection = $subjectStores->connection;
-        // Delete credentials and replay keys in dependency order. They have no anonymous form.
-        $subjectCredentials = $subjectStores->credentials;
-        $subjectBlocks = $subjectStores->blockedHosts;
-        $subjectConsent = $subjectStores->consentRecords;
+        $connection = (new OAuthConsentRecord)->getConnection();
 
         try {
-            return $connection->transaction(function () use ($connection, $mode, $dryRun, $subjectStores, $subjectConsent, $subjectBlocks, $subjectCredentials): ErasureReport {
+            // The attribution check and every statement after it share one
+            // transaction on the primary.
+            return $connection->transaction(function () use ($connection, $userId, $publicIds, $mode, $dryRun): ErasureReport {
+                $subjectStores = SubjectStores::of($userId, $publicIds, 'erasure');
+                // Delete credentials and replay keys in dependency order. They have no anonymous form.
+                $subjectCredentials = $subjectStores->credentials;
+                $subjectBlocks = $subjectStores->blockedHosts;
+                $subjectConsent = $subjectStores->consentRecords;
                 $stores = [];
                 $refreshTable = $subjectStores->tables['refresh_tokens'];
                 // Housekeeping: refresh tokens Passport's purge detached from their

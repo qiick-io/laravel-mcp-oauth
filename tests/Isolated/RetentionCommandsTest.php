@@ -609,6 +609,12 @@ it('attributes credentials of deleted clients to no one, and prunes all of them,
     expect($export['oauth_access_tokens']['rows'])->toBe([])
         ->and($report->changed())->toBe(0);
 
+    // The preview counts the refresh tokens its own deletes will detach.
+    $this->artisan('mcp-oauth:prune-unused-clients', ['--dry-run' => true])
+        ->expectsOutput('Would delete 4 codes and access tokens whose client is gone.')
+        ->expectsOutput('Would delete 2 refresh tokens whose access token is gone.')
+        ->assertSuccessful();
+
     $this->artisan('mcp-oauth:prune-unused-clients')
         ->expectsOutput('Deleted 4 codes and access tokens whose client is gone.')
         ->expectsOutput('Deleted 2 refresh tokens whose access token is gone.')
@@ -634,7 +640,9 @@ it('reports export and erasure as unknown in mcp-oauth:check when the clients ca
 it('tells in mcp-oauth:check whether export and erasure can attribute credentials, and how to fix it', function (): void {
     config()->set('mcp-oauth.enabled', false);
 
-    $this->artisan('mcp-oauth:check')->expectsOutput('Export and erasure: ready for user provider [users]');
+    $this->artisan('mcp-oauth:check')
+        ->expectsOutput('Export and erasure: ready for user provider [users]')
+        ->expectsOutputToContain('Note: before changing the user provider of providerless Passport clients, revoke or prune their existing tokens');
 
     config(['auth.providers.customers' => ['driver' => 'eloquent', 'model' => TestUser::class]]);
     DB::table('oauth_clients')->insert(['id' => (string) Str::uuid(), 'name' => 'Customer portal', 'provider' => 'customers', 'redirect_uris' => '[]', 'grant_types' => '[]', 'revoked' => false]);

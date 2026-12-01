@@ -87,7 +87,7 @@ final class PruneUnusedClientsAction
                 $cutoff->toDateTimeImmutable(),
                 OAuthClientMetadata::orphaned()->count(),
                 array_sum(array_map(static fn (QueryBuilder $credentials): int => $credentials->count(), self::clientlessCredentials())),
-                self::detachedRefreshTokens()->count(),
+                self::detachedRefreshTokens(afterClientlessCleanup: true)->count(),
             );
         }
 
@@ -193,12 +193,20 @@ final class PruneUnusedClientsAction
      * Refresh tokens whose access token is gone, as Passport's own purge leaves
      * them: they name no user, so neither export nor erasure can reach them.
      */
-    private static function detachedRefreshTokens(): QueryBuilder
+    private static function detachedRefreshTokens(bool $afterClientlessCleanup = false): QueryBuilder
     {
         $connection = (new OAuthClientMetadata)->getConnection();
+        $client = Passport::client();
+        $remainingAccessTokenIds = $connection->table(Passport::token()->getTable())->select('id');
+
+        if ($afterClientlessCleanup) {
+            // The dry run counts what the real run will find: the access tokens
+            // of clients that are gone will be deleted first.
+            $remainingAccessTokenIds->whereIn('client_id', $connection->table($client->getTable())->select($client->getKeyName()));
+        }
 
         return $connection->table(Passport::refreshToken()->getTable())
-            ->whereNotIn(SubjectStores::exactAccessTokenId($connection), $connection->table(Passport::token()->getTable())->select('id'));
+            ->whereNotIn(SubjectStores::exactAccessTokenId($connection), $remainingAccessTokenIds);
     }
 
     /**

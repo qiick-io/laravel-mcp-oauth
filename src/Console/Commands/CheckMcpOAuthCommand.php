@@ -120,6 +120,8 @@ final class CheckMcpOAuthCommand extends Command
 
         if ($problems === []) {
             $this->line("Export and erasure: ready for user provider [{$subjectAttribution->subjectProvider()}]");
+            // No row records the provider a providerless client's tokens were issued under.
+            $this->line('Note: before changing the user provider of providerless Passport clients, revoke or prune their existing tokens; export and erasure would attribute them to the new provider.');
 
             return;
         }

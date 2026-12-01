@@ -14,6 +14,7 @@ use Qiick\McpOAuth\Erasure\McpOAuthEraser;
 use Qiick\McpOAuth\Erasure\OrganisationScopeUnsupportedException;
 use Qiick\McpOAuth\Exceptions\AmbiguousSubjectAttributionException;
 use Qiick\McpOAuth\Internal\SubjectStores;
+use Qiick\McpOAuth\Models\OAuthConsentRecord;
 use RuntimeException;
 use SensitiveParameter;
 
@@ -72,20 +73,27 @@ final class McpOAuthExporter
             throw new OrganisationScopeUnsupportedException;
         }
 
-        $subjectStores = SubjectStores::of($userId, $publicIds, 'export');
-        $queries = [
-            ...$subjectStores->credentials,
-            $subjectStores->blockedHostsTable => $subjectStores->blockedHosts,
-            $subjectStores->consentRecordsTable => $subjectStores->consentRecords,
-        ];
-        $export = [];
-
         try {
-            // Keyed by the configured table, the eraser's store names.
-            foreach (self::stores() as $role => $store) {
-                $table = $subjectStores->tables[$role];
-                $export[$table] = ['basis' => $store['basis'], 'rows' => self::rows($queries[$table], $store, self::registration($subjectStores, $role))];
-            }
+            // The attribution check and every read after it share one
+            // transaction on the primary, as in erasure.
+            /** @var array<string, array{basis: 'provided'|'observed', rows: list<array<string, scalar|null>>}> $export Laravel 12 types transaction() as mixed */
+            $export = (new OAuthConsentRecord)->getConnection()->transaction(static function () use ($userId, $publicIds): array {
+                $subjectStores = SubjectStores::of($userId, $publicIds, 'export');
+                $queries = [
+                    ...$subjectStores->credentials,
+                    $subjectStores->blockedHostsTable => $subjectStores->blockedHosts,
+                    $subjectStores->consentRecordsTable => $subjectStores->consentRecords,
+                ];
+                $export = [];
+
+                // Keyed by the configured table, the eraser's store names.
+                foreach (self::stores() as $role => $store) {
+                    $table = $subjectStores->tables[$role];
+                    $export[$table] = ['basis' => $store['basis'], 'rows' => self::rows($queries[$table], $store, self::registration($subjectStores, $role))];
+                }
+
+                return $export;
+            });
         } catch (QueryException) {
             // The framework includes bound subject values in QueryException messages.
             throw new RuntimeException('MCP OAuth export could not access its data stores.');
