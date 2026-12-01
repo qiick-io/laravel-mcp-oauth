@@ -25,7 +25,7 @@ use SensitiveParameter;
  * person (their consent decisions, credentials and code exchanges). A host
  * block is instance-wide policy the person merely authored, so it is a
  * reference only: its public id, what they did and when. Every Passport
- * credential of the person is exported, whatever the client, with
+ * credential of the person is exported, through clients of their user provider, with
  * `client_registered` false where the client has no metadata row: a lost row
  * must never hide personal data. Credential ids
  * (Passport code, token and refresh token ids) are internal security material

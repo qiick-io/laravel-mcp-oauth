@@ -17,5 +17,6 @@ final readonly class UnusedClientsPruneData
         public int $clientCount,
         public DateTimeImmutable $cutoff,
         public int $orphanedMetadataCount,
+        public int $detachedRefreshTokenCount,
     ) {}
 }

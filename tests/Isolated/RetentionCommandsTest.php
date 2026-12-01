@@ -404,9 +404,14 @@ it('deletes an orphan\'s Passport credentials with its metadata, so none is left
     DB::table('oauth_auth_codes')->insert(['id' => 'orphan-code', 'user_id' => 7, 'client_id' => $orphanId, 'scopes' => '[]', 'revoked' => false, 'expires_at' => now()->addMinute()]);
     DB::table('oauth_clients')->where('id', $orphanId)->delete();
 
+    $liveClientId = (string) clientRegisteredHoursAgo($this, 1)->getKey();
+    DB::table('oauth_access_tokens')->insert(['id' => 'live-token', 'user_id' => 7, 'client_id' => $liveClientId, 'scopes' => '[]', 'revoked' => false, 'created_at' => now(), 'updated_at' => now(), 'expires_at' => now()->addHour()]);
+    DB::table('oauth_refresh_tokens')->insert(['id' => 'live-refresh', 'access_token_id' => 'live-token', 'revoked' => false, 'expires_at' => now()->addDay()]);
+
     $this->artisan('mcp-oauth:prune-unused-clients')->assertSuccessful();
 
-    expect(OAuthClientMetadata::query()->where('client_id', $orphanId)->exists())->toBeFalse()
+    expect(DB::table('oauth_refresh_tokens')->where('id', 'live-refresh')->exists())->toBeTrue()
+        ->and(OAuthClientMetadata::query()->where('client_id', $orphanId)->exists())->toBeFalse()
         ->and(DB::table('oauth_access_tokens')->where('client_id', $orphanId)->exists())->toBeFalse()
         ->and(DB::table('oauth_refresh_tokens')->where('id', 'orphan-refresh')->exists())->toBeFalse()
         ->and(DB::table('oauth_auth_codes')->where('client_id', $orphanId)->exists())->toBeFalse();
@@ -562,6 +567,25 @@ it('rolls back and closes the transaction when the orphan\'s COMMIT fails', func
         ->and(DB::table('oauth_auth_codes')->where('id', 'orphan-code')->exists())->toBeTrue();
     Schema::drop('product_client_notes');
 })->skip(fn (): bool => DB::connection()->getDriverName() !== 'sqlite', 'SQLite checks deferred foreign keys at COMMIT');
+
+it('deletes refresh tokens whose access token Passport\'s purge removed', function (): void {
+    $this->enableOAuth();
+    $clientId = (string) clientRegisteredHoursAgo($this, 1)->getKey();
+    DB::table('oauth_access_tokens')->insert(['id' => 'expired-token', 'user_id' => 7, 'client_id' => $clientId, 'scopes' => '[]', 'revoked' => false, 'created_at' => now()->subDays(11), 'updated_at' => now()->subDays(11), 'expires_at' => now()->subDays(10)]);
+    DB::table('oauth_refresh_tokens')->insert(['id' => 'detached-refresh', 'access_token_id' => 'expired-token', 'revoked' => false, 'expires_at' => now()->subHour()]);
+    Artisan::call('passport:purge');
+
+    $this->artisan('mcp-oauth:prune-unused-clients', ['--dry-run' => true])
+        ->expectsOutput('Would delete 1 refresh tokens whose access token is gone.')
+        ->assertSuccessful();
+    expect(DB::table('oauth_refresh_tokens')->where('id', 'detached-refresh')->exists())->toBeTrue();
+
+    $this->artisan('mcp-oauth:prune-unused-clients')
+        ->expectsOutput('Deleted 1 refresh tokens whose access token is gone.')
+        ->assertSuccessful();
+
+    expect(DB::table('oauth_refresh_tokens')->where('id', 'detached-refresh')->exists())->toBeFalse();
+});
 
 it('deletes an orphan\'s credentials that a global scope on Passport\'s models hides', function (): void {
     $this->enableOAuth();

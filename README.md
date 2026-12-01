@@ -203,12 +203,25 @@ and replay records can still be found. Pass `McpOAuthEraser::DELETE` or
 `McpOAuthEraser::ANONYMISE` for `$mode`.
 
 Both modes remove the person's code exchanges and all of their Passport auth
-codes, access tokens and refresh tokens, whatever the client. A client the
+codes, access tokens and refresh tokens, whatever the client of their user provider (below). A client the
 package registered is marked by its `oauth_client_metadata` row; a client
 whose row was lost (restored under its old id while the orphan sweep ran)
 looks exactly like a product's own client, and a lost marker must never leave
 personal data behind. The report counts the credentials of clients without
-metadata apart, as `unclassified:<table>` stores, so the product sees them. They unlink the author of each affected redirect-host
+metadata apart, as `unclassified:<table>` stores, so the product sees them.
+
+A credential is the person's only through a client that serves their user
+provider: a client whose `provider` is null (Passport then uses the `api`
+guard's provider) or equal to `auth.guards.api.provider`. The same user key in
+another provider is another person, and a credential whose client row is gone
+names no provider, so it is left to the orphan cleanup of
+`mcp-oauth:prune-unused-clients`.
+
+A refresh token whose access token is gone, as Passport's `passport:purge`
+leaves one (it deletes expired access tokens first), holds no user key, so it
+cannot be attributed to anyone. Erasure deletes all such rows as housekeeping
+and reports them as the `detached:<table>` store; the export cannot include
+them; `mcp-oauth:prune-unused-clients` deletes them too. They unlink the author of each affected redirect-host
 block and erase its notes while keeping the block active. Consent decisions
 remain as evidence with identifying fields scrubbed until `retention_until`.
 An open consent record starts its configured retention period at erasure.
@@ -239,7 +252,8 @@ observed. Records about the person are
 exported in full; a host block the person only authored is a reference
 (`public_id`, `action`, `created_at`), without the host or its notes. Rows
 hold scalars only: JSON columns as their JSON text, instants as RFC 3339 UTC.
-Every Passport credential of the person is exported, whatever the client;
+Every Passport credential of the person is exported, whatever the client of
+their user provider;
 `client_registered` is false where the client has no metadata row.
 Credential ids (code, token and refresh token ids), internal user keys and the
 grant binding column are left out. On MySQL and MariaDB a Passport user key

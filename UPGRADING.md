@@ -72,7 +72,7 @@ back on (the old name is unset, so its default `true` applies). Then run
 ### Erasure and export cover every Passport credential of the person
 
 `McpOAuthEraser` now deletes all of the person's Passport auth codes, access
-tokens and refresh tokens, whatever the client, not only those of clients the
+tokens and refresh tokens of clients of their user provider, not only those of clients the
 package registered: a client whose `oauth_client_metadata` row was lost cannot
 be told apart from the product's own. Credentials of clients without metadata
 are reported apart, as `unclassified:<table>` stores. A product that erases

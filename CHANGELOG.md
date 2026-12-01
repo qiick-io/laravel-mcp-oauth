@@ -52,6 +52,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is still absent (the cascade; no foreign key is possible because a published
   Passport migration runs after the package's), and `mcp-oauth:check` reports
   how many such rows exist, or that it cannot tell before the tables exist.
+- Export and erasure match credentials only through clients of the person's
+  user provider, compare keys and token links exactly on SQLite too, count
+  each credential class from the rows its statement deleted, and erasure and
+  `mcp-oauth:prune-unused-clients` delete refresh tokens Passport's purge
+  detached from their access token (the `detached:<table>` store).
 - Export and erasure cover every Passport credential of the person, whatever
   the client; those of clients without metadata are counted as
   `unclassified:<table>` stores and exported with `client_registered` false,

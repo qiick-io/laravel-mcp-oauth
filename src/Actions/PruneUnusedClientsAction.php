@@ -15,6 +15,7 @@ use Qiick\McpOAuth\Contracts\GrantStoreContract;
 use Qiick\McpOAuth\Data\UnusedClientsPruneData;
 use Qiick\McpOAuth\Events\McpUnusedClientsPrunedEvent;
 use Qiick\McpOAuth\Internal\BoundedPositiveInt;
+use Qiick\McpOAuth\Internal\SubjectStores;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Throwable;
 
@@ -79,7 +80,7 @@ final class PruneUnusedClientsAction
             });
 
         if ($isDryRun) {
-            return new UnusedClientsPruneData(count($unusedClientIds), $cutoff->toDateTimeImmutable(), OAuthClientMetadata::orphaned()->count());
+            return new UnusedClientsPruneData(count($unusedClientIds), $cutoff->toDateTimeImmutable(), OAuthClientMetadata::orphaned()->count(), self::detachedRefreshTokens()->count());
         }
 
         $prunedClientCount = 0;
@@ -102,11 +103,15 @@ final class PruneUnusedClientsAction
 
         $this->events->dispatch(new McpUnusedClientsPrunedEvent($prunedClientCount, $cutoff->toDateTimeImmutable()));
 
-        return new UnusedClientsPruneData($prunedClientCount, $cutoff->toDateTimeImmutable(), $orphanedMetadataCount);
+        // After the orphans: their refresh tokens are gone, not left detached.
+        $detachedRefreshTokenCount = self::detachedRefreshTokens()->delete();
+
+        return new UnusedClientsPruneData($prunedClientCount, $cutoff->toDateTimeImmutable(), $orphanedMetadataCount, $detachedRefreshTokenCount);
     }
 
     /**
-     * Deletes the Passport credentials of a client that is gone, then its
+     * Deletes the access tokens and codes of a client that is gone (its refresh
+     * tokens are then detached, and the detached sweep takes them), then its
      * metadata, and never the client row, in one transaction. Every statement
      * deletes only while no `oauth_clients` row has the id, checked in that
      * same statement. On PostgreSQL at READ COMMITTED a DELETE that waited for
@@ -118,11 +123,12 @@ final class PruneUnusedClientsAction
      * Passport's physical ones, past any global scope on its models, as in
      * export and erasure; subqueries keep each statement to two bound values,
      * however many tokens the client had.
+     *
+     * @return int how many metadata rows went: 0 or 1
      */
-    /** @return int how many metadata rows went: 0 or 1 */
     private function deleteOrphan(string $clientId): int
     {
-        $connection = OAuthClientMetadata::query()->getConnection();
+        $connection = (new OAuthClientMetadata)->getConnection();
         $client = Passport::client();
         $accessTokens = Passport::token()->getTable();
         $isClientGone = static fn (QueryBuilder $query): QueryBuilder => $query->whereNotExists(
@@ -132,11 +138,7 @@ final class PruneUnusedClientsAction
         $connection->beginTransaction();
 
         try {
-            $connection->table(Passport::refreshToken()->getTable())
-                ->whereIn('access_token_id', static fn (QueryBuilder $tokens): QueryBuilder => $tokens->from($accessTokens)->select('id')->where('client_id', $clientId))
-                ->where($isClientGone)
-                ->delete();
-
+            // Its refresh tokens are left detached and go with the detached sweep below.
             foreach ([$accessTokens, Passport::authCode()->getTable()] as $credentialTable) {
                 $connection->table($credentialTable)->where('client_id', $clientId)->where($isClientGone)->delete();
             }
@@ -167,6 +169,18 @@ final class PruneUnusedClientsAction
         }
 
         return $deletedMetadataCount;
+    }
+
+    /**
+     * Refresh tokens whose access token is gone, as Passport's own purge leaves
+     * them: they name no user, so neither export nor erasure can reach them.
+     */
+    private static function detachedRefreshTokens(): QueryBuilder
+    {
+        $connection = (new OAuthClientMetadata)->getConnection();
+
+        return $connection->table(Passport::refreshToken()->getTable())
+            ->whereNotIn(SubjectStores::exactAccessTokenId($connection), $connection->table(Passport::token()->getTable())->select('id'));
     }
 
     /**

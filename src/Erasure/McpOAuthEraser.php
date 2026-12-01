@@ -23,7 +23,7 @@ use SensitiveParameter;
  * keeping a host block in force after its author has been unlinked.
  *
  * It deletes all of the person's Passport codes, access tokens and refresh
- * tokens, whatever the client: a client whose metadata row was lost cannot be
+ * tokens of clients of their user provider, registered or not: a client whose metadata row was lost cannot be
  * told apart from the product's own, and no personal data may stay behind.
  * Those of clients without metadata are reported apart, as
  * `unclassified:<table>` stores.
@@ -74,18 +74,24 @@ final class McpOAuthEraser
         try {
             return $connection->transaction(function () use ($connection, $mode, $dryRun, $subjectStores, $subjectConsent, $subjectBlocks, $subjectCredentials): ErasureReport {
                 $stores = [];
+                $refreshTable = $subjectStores->tables['refresh_tokens'];
+                // Housekeeping: refresh tokens Passport's purge detached from their
+                // access token name no user, so no erasure could ever reach them.
+                $stores["detached:{$refreshTable}"] = self::counts(deleted: self::deleteOrCount($subjectStores->detachedRefreshTokens, $dryRun));
 
                 foreach ($subjectCredentials as $table => $query) {
-                    // Counted before the delete: the person's credentials of clients
-                    // without metadata, reported apart for the product to see.
-                    $unclassifiedQuery = $subjectStores->unclassifiedCredentials[$table] ?? null;
-                    $unclassifiedCount = $unclassifiedQuery?->count() ?? 0;
-                    $deletedCount = $dryRun ? $query->count() : $query->delete();
-                    $stores[$table] = self::counts(deleted: $deletedCount - $unclassifiedCount);
+                    $classes = $subjectStores->credentialClasses[$table] ?? null;
 
-                    if ($unclassifiedQuery !== null) {
-                        $stores["unclassified:{$table}"] = self::counts(deleted: $unclassifiedCount);
+                    if ($classes === null) {
+                        $stores[$table] = self::counts(deleted: self::deleteOrCount($query, $dryRun));
+
+                        continue;
                     }
+
+                    // Each class is deleted with its own condition in the statement,
+                    // so a count is always what that statement removed.
+                    $stores[$table] = self::counts(deleted: self::deleteOrCount($classes['registered'], $dryRun));
+                    $stores["unclassified:{$table}"] = self::counts(deleted: self::deleteOrCount($classes['unclassified'], $dryRun));
                 }
 
                 $stores[$subjectStores->blockedHostsTable] = self::counts(anonymised: $dryRun ? $subjectBlocks->count() : $subjectBlocks->update([
@@ -166,6 +172,11 @@ final class McpOAuthEraser
             'correlation_id' => null,
             'metadata' => null,
         ]);
+    }
+
+    private static function deleteOrCount(Builder $query, bool $dryRun): int
+    {
+        return $dryRun ? $query->count() : $query->delete();
     }
 
     /** @return array{deleted: int, anonymised: int, kept: int, reason: ?string} */
