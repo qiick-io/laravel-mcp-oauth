@@ -279,6 +279,27 @@ public user keys and only grant UUIDs you verified as theirs: a row that names
 another owner is never exported for a grant id, but an unlinked row is. Like
 the eraser it refuses an `organisationId`.
 
+## Keys, digests and rotation
+
+- **Client identifier digests.** `metadata_document_url_digest` carries its
+  format (`sha256:<hex>`). It is a lookup key, not a secret: no key or pepper
+  is involved and nothing needs rotating. Rows in a format the package does
+  not know are never matched.
+- **Passport token encryption.** Authorization codes and refresh tokens are
+  encrypted by League with Passport's single token encryption key
+  (`Passport::tokenEncryptionKey()`, the raw `APP_KEY` by default).
+  `APP_PREVIOUS_KEYS` does not reach them: rotating `APP_KEY` invalidates
+  every outstanding code and refresh token, so clients sign in again. Keep the
+  token encryption key stable across an app-key rotation, or accept that
+  re-authorisation.
+- **Client secrets.** Clients registered by the package are public and have
+  none. A confidential client the product provisions has a Passport secret
+  hashed by Laravel's hasher (bcrypt or Argon2, with the algorithm in the
+  stored string); `mcp-oauth`'s revocation endpoint verifies it with the same
+  hasher. Changing the hashing driver needs a rehash plan or new secrets.
+- **Passport signing keys.** Rotating them invalidates issued access tokens;
+  see the README of `laravel/passport`.
+
 ## Threat model (short)
 
 | Threat | Mitigation |

@@ -33,9 +33,8 @@ the append-only tables is written by the model in UTC, because a PostgreSQL
 
 Identifiers compared byte for byte (`oauth_consent_records.user_identifier`
 and `correlation_id`, `oauth_auth_code_exchanges.auth_code_id` and
-`user_identifier`, `oauth_blocked_redirect_hosts.host`, and the
-`oauth_client_metadata` digests `registration_access_token_hash` and
-`metadata_document_url_sha256`) take a binary NO PAD collation on MySQL
+`user_identifier`, `oauth_blocked_redirect_hosts.host`, and
+`oauth_client_metadata.metadata_document_url_digest`) take a binary NO PAD collation on MySQL
 (`utf8mb4_0900_bin`) and MariaDB (`utf8mb4_nopad_bin`), so case and trailing
 spaces stay distinct as on PostgreSQL and SQLite.
 
@@ -61,12 +60,9 @@ is nullable with **no** database default (registration writes the value).
 | `client_id_issued_at` | dateTime | yes | null | — |
 | `first_authorized_at` | dateTime | yes | null | — (set at the first approval; keeps the client out of the unused-client prune after its grant is purged) |
 | `client_secret_expires_at` | dateTime | yes | null | — |
-| `registration_access_token_hash` | char(64), binary collation | yes | null | unique |
-| `registration_access_token_expires_at` | dateTime | yes | null | — |
 | `metadata_document_url` | text | yes | null | Wire identifier for fetched or pre-registered clients |
-| `metadata_document_url_sha256` | char(64), binary collation | yes | null | unique |
+| `metadata_document_url_digest` | string(160), binary collation | yes | null | unique; the format-tagged digest of `metadata_document_url`, `sha256:<hex>` (the only format); lookups compare the exact URL afterwards |
 | `metadata_document` | json | yes | null | — |
-| `metadata_document_sha256` | char(64) | yes | null | — |
 | `metadata_document_etag` | string | yes | null | — |
 | `metadata_document_fetched_at` | dateTime | yes | null | — |
 | `metadata_document_expires_at` | dateTime | yes | null | index |

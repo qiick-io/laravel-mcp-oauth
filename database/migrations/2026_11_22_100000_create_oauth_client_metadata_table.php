@@ -47,12 +47,11 @@ return new class extends Migration
             // Set at the first approval and never cleared: unlike a grant, it outlives the retention purge.
             $table->dateTime('first_authorized_at')->nullable();
             $table->dateTime('client_secret_expires_at')->nullable();
-            $registrationAccessTokenHash = $table->char('registration_access_token_hash', 64)->nullable()->unique();
-            $table->dateTime('registration_access_token_expires_at')->nullable();
             $table->text('metadata_document_url')->nullable();
-            $metadataDocumentUrlHash = $table->char('metadata_document_url_sha256', 64)->nullable()->unique();
+            // A format-tagged digest of the URL (`sha256:<hex>`): the unique
+            // lookup key, with room for a longer algorithm tag later.
+            $metadataDocumentUrlDigest = $table->string('metadata_document_url_digest', 160)->nullable()->unique();
             $table->json('metadata_document')->nullable();
-            $table->char('metadata_document_sha256', 64)->nullable();
             $table->string('metadata_document_etag')->nullable();
             $table->dateTime('metadata_document_fetched_at')->nullable();
             $table->dateTime('metadata_document_expires_at')->nullable()->index();
@@ -71,14 +70,12 @@ return new class extends Migration
             $table->dateTime('created_at');
             $table->dateTime('updated_at');
 
-            // Digests are exact keys: binary NO PAD on MySQL and MariaDB, as the
-            // other engines compare them.
+            // The digest is an exact key: binary NO PAD on MySQL and MariaDB, as
+            // the other engines compare it.
             $connection = Schema::getConnection();
 
             if ($connection instanceof MySqlConnection) {
-                $binaryCollation = $connection->isMaria() ? 'utf8mb4_nopad_bin' : 'utf8mb4_0900_bin';
-                $registrationAccessTokenHash->collation($binaryCollation);
-                $metadataDocumentUrlHash->collation($binaryCollation);
+                $metadataDocumentUrlDigest->collation($connection->isMaria() ? 'utf8mb4_nopad_bin' : 'utf8mb4_0900_bin');
             }
         });
     }

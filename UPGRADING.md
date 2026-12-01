@@ -21,7 +21,11 @@ default, `created_at` / `updated_at` are NOT NULL on the other two tables,
 `oauth_consent_records` has a nullable `organisation_id`,
 `oauth_consent_records.correlation_id` is 128 characters, and the
 identifier columns (user and request ids, the code id, the blocked host and
-the two digests) take a binary NO PAD collation on MySQL and MariaDB. Code
+the client metadata URL digest) take a binary NO PAD collation on MySQL and
+MariaDB. `oauth_client_metadata.metadata_document_url_sha256` is now
+`metadata_document_url_digest` (`sha256:<hex>`), and the unused
+`metadata_document_sha256`, `registration_access_token_hash` and
+`registration_access_token_expires_at` columns are gone. Code
 or tests that insert into the two append-only tables with the query builder
 now set `created_at` themselves.
 

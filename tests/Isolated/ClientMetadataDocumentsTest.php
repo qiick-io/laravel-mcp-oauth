@@ -49,7 +49,7 @@ function identifyAsMetadataClient(Client $client, bool $isExpired = false): OAut
     $metadata->update([
         'registration_source' => 'cimd',
         'metadata_document_url' => CIMD_CLIENT_IDENTIFIER,
-        'metadata_document_url_sha256' => hash('sha256', CIMD_CLIENT_IDENTIFIER),
+        'metadata_document_url_digest' => 'sha256:'.hash('sha256', CIMD_CLIENT_IDENTIFIER),
         'metadata_document_status' => 'valid',
         'metadata_document_expires_at' => now()->addSeconds($isExpired ? -1 : 120),
     ]);
@@ -367,13 +367,12 @@ it('bounds freshness and retains only permitted metadata on registration', funct
         ->and($metadata->getAttribute('token_endpoint_auth_method'))->toBe('none')
         ->and($metadata->getAttribute('client_id_issued_at')->getTimestamp())->toBe(now()->getTimestamp())
         ->and($metadata->getAttribute('metadata_document_url'))->toBe(CIMD_CLIENT_IDENTIFIER)
-        ->and($metadata->getAttribute('metadata_document_url_sha256'))->toBe(hash('sha256', CIMD_CLIENT_IDENTIFIER))
+        ->and($metadata->getAttribute('metadata_document_url_digest'))->toBe('sha256:'.hash('sha256', CIMD_CLIENT_IDENTIFIER))
         ->and($metadata->getAttribute('metadata_document_fetched_at')->getTimestamp())->toBe(now()->getTimestamp())
         ->and($metadata->getAttribute('metadata_document_expires_at')->getTimestamp())->toBe(now()->getTimestamp() + $retainedSeconds)
         ->and($metadata->getAttribute('metadata_document_status'))->toBe('valid')
         ->and($metadata->getAttribute('metadata_document_error'))->toBeNull()
         ->and($metadata->getAttribute('metadata_document'))->toEqual($shouldCache ? $retainedDocument : null)
-        ->and($metadata->getAttribute('metadata_document_sha256'))->toBe($shouldCache ? hash('sha256', json_encode($retainedDocument, JSON_THROW_ON_ERROR)) : null)
         ->and($metadata->getAttribute('metadata_document_etag'))->toBe($shouldCache ? '"validator"' : null);
 
     $this->travel($retainedSeconds - 1)->seconds();
@@ -468,7 +467,6 @@ it('revalidates a cached document exactly at its deadline and preserves its vali
     $revalidatedMetadata = OAuthClientMetadata::query()->sole();
 
     expect($revalidatedMetadata->getAttribute('metadata_document'))->toBe($firstMetadata->getAttribute('metadata_document'))
-        ->and($revalidatedMetadata->getAttribute('metadata_document_sha256'))->toBe($firstMetadata->getAttribute('metadata_document_sha256'))
         ->and($revalidatedMetadata->getAttribute('metadata_document_etag'))->toBe('"validator"')
         ->and($revalidatedMetadata->getAttribute('metadata_document_fetched_at')->getTimestamp())->toBe(now()->getTimestamp())
         ->and($revalidatedMetadata->getAttribute('metadata_document_expires_at')->getTimestamp())->toBe(now()->getTimestamp() + $remainingSeconds);

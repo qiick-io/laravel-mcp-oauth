@@ -28,7 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `oauth_auth_code_exchanges.created_at` have no database default: the models
   write them in UTC. `correlation_id` widens to 128 characters. The
   identifier columns `user_identifier`, `correlation_id`, `auth_code_id`, the
-  blocked `host` and the two client metadata digests take a binary NO PAD
+  blocked `host` and the client metadata URL digest take a binary NO PAD
   collation on MySQL and MariaDB. `created_at` and
   `updated_at` of `oauth_client_metadata` and `oauth_blocked_redirect_hosts`
   are NOT NULL. `oauth_consent_records` gains an indexed, nullable
@@ -68,6 +68,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Export and erasure match a Passport user key byte for byte on MySQL and
   MariaDB, in utf8mb4 whatever the column's character set, and a grant id no
   longer finds a consent or exchange row that names another owner.
+- **Breaking (schema, pre-release):** `oauth_client_metadata.metadata_document_url_sha256`
+  becomes `metadata_document_url_digest`, a format-tagged digest
+  (`sha256:<hex>`, string(160)); the unused `metadata_document_sha256`,
+  `registration_access_token_hash` and `registration_access_token_expires_at`
+  columns are dropped (RFC 7592 support will add its own, tagged format).
 - The CIMD retry cache key gains a version segment (`mcp-oauth:v1:cimd:…`).
 - `docs/public-api.md` lists `retention.schedule` / `MCP_OAUTH_RETENTION_SCHEDULE`,
   marks every contract as implemented by the product, and states that adding

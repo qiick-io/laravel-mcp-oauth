@@ -51,7 +51,7 @@ it('stores every package date as DATETIME, never TIMESTAMP, on this engine', fun
         }
     }
 
-    expect($dateTimeColumnCount)->toBe(17);
+    expect($dateTimeColumnCount)->toBe(16);
 });
 
 it('writes created_at in UTC from PHP whatever the PHP time zone is', function (): void {
@@ -120,7 +120,7 @@ it('gives identifier columns the binary NO PAD collation on MySQL and MariaDB', 
         'oauth_consent_records' => ['user_identifier', 'correlation_id'],
         'oauth_auth_code_exchanges' => ['auth_code_id', 'user_identifier'],
         'oauth_blocked_redirect_hosts' => ['host'],
-        'oauth_client_metadata' => ['registration_access_token_hash', 'metadata_document_url_sha256'],
+        'oauth_client_metadata' => ['metadata_document_url_digest'],
     ] as $table => $columnNames) {
         foreach (Schema::getColumns($table) as $column) {
             if (in_array($column['name'], $columnNames, true)) {
@@ -135,8 +135,7 @@ it('gives identifier columns the binary NO PAD collation on MySQL and MariaDB', 
         'oauth_auth_code_exchanges.auth_code_id' => $expectedCollation,
         'oauth_auth_code_exchanges.user_identifier' => $expectedCollation,
         'oauth_blocked_redirect_hosts.host' => $expectedCollation,
-        'oauth_client_metadata.registration_access_token_hash' => $expectedCollation,
-        'oauth_client_metadata.metadata_document_url_sha256' => $expectedCollation,
+        'oauth_client_metadata.metadata_document_url_digest' => $expectedCollation,
     ]);
 });
 

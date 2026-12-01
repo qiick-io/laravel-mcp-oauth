@@ -41,9 +41,8 @@ it('M3: oauth_client_metadata has every RFC 7591, CIMD, PAR/DPoP and retention c
         'software_id', 'software_version', 'software_statement',
         'token_endpoint_auth_method', 'jwks_uri', 'jwks',
         'client_id_issued_at', 'first_authorized_at', 'client_secret_expires_at',
-        'registration_access_token_hash', 'registration_access_token_expires_at',
-        'metadata_document_url', 'metadata_document_url_sha256', 'metadata_document',
-        'metadata_document_sha256', 'metadata_document_etag',
+        'metadata_document_url', 'metadata_document_url_digest', 'metadata_document',
+        'metadata_document_etag',
         'metadata_document_fetched_at', 'metadata_document_expires_at',
         'metadata_document_status', 'metadata_document_error',
         'require_pushed_authorization_requests', 'dpop_bound_access_tokens',
@@ -59,8 +58,7 @@ it('M3: oauth_client_metadata has every RFC 7591, CIMD, PAR/DPoP and retention c
     }
 
     expect(tableHasUniqueIndexCovering('oauth_client_metadata', ['client_id']))->toBeTrue()
-        ->and(tableHasUniqueIndexCovering('oauth_client_metadata', ['registration_access_token_hash']))->toBeTrue()
-        ->and(tableHasUniqueIndexCovering('oauth_client_metadata', ['metadata_document_url_sha256']))->toBeTrue();
+        ->and(tableHasUniqueIndexCovering('oauth_client_metadata', ['metadata_document_url_digest']))->toBeTrue();
 });
 
 it('M3: token_endpoint_auth_method is nullable with no database default', function (): void {
@@ -242,7 +240,7 @@ it('hydrates package records with the documented types across database drivers',
     'client metadata' => [
         OAuthClientMetadata::class,
         ['contacts', 'jwks', 'metadata_document', 'metadata'],
-        ['client_id_issued_at', 'first_authorized_at', 'client_secret_expires_at', 'registration_access_token_expires_at',
+        ['client_id_issued_at', 'first_authorized_at', 'client_secret_expires_at',
             'metadata_document_fetched_at', 'metadata_document_expires_at', 'revoked_at', 'retention_until'],
         ['require_pushed_authorization_requests', 'dpop_bound_access_tokens', 'has_per_install_grants'],
     ],
@@ -305,7 +303,7 @@ it('creates the tables its Passport-connection models use on passport.connection
 it('S2: CIMD runtime is off by default while schema columns exist', function (): void {
     expect(config('mcp-oauth.cimd.enabled'))->toBeFalse()
         ->and(Schema::hasColumn('oauth_client_metadata', 'metadata_document_url'))->toBeTrue()
-        ->and(Schema::hasColumn('oauth_client_metadata', 'metadata_document_url_sha256'))->toBeTrue();
+        ->and(Schema::hasColumn('oauth_client_metadata', 'metadata_document_url_digest'))->toBeTrue();
 });
 
 it('loads core migrations by default and keeps the mcp-oauth-migrations publish tag', function (): void {
