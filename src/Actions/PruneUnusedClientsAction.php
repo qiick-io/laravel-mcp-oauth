@@ -10,11 +10,13 @@ use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Support\Facades\Date;
 use Laravel\Passport\Passport;
+use LogicException;
 use Qiick\McpOAuth\Contracts\GrantStoreContract;
 use Qiick\McpOAuth\Data\UnusedClientsPruneData;
 use Qiick\McpOAuth\Events\McpUnusedClientsPrunedEvent;
 use Qiick\McpOAuth\Internal\BoundedPositiveInt;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
+use Throwable;
 
 /**
  * Deletes dynamically registered DCR and CIMD clients older than `unused_client_retention_hours`
@@ -41,8 +43,13 @@ final class PruneUnusedClientsAction
         private readonly Dispatcher $events,
     ) {}
 
+    /**
+     * @throws LogicException if Passport's models and the metadata do not share a connection
+     */
     public function execute(bool $isDryRun): UnusedClientsPruneData
     {
+        self::assertOneConnection();
+
         $retentionHours = BoundedPositiveInt::require(
             $this->config->get('mcp-oauth.unused_client_retention_hours'),
             'unused_client_retention_hours',
@@ -100,12 +107,14 @@ final class PruneUnusedClientsAction
 
     /**
      * Deletes the Passport credentials of a client that is gone, then its
-     * metadata, and never the client row. Every statement deletes only while
-     * no `oauth_clients` row has the id, checked in that same statement, so a
-     * client restored under its old id keeps its metadata (at READ COMMITTED
-     * too). Credentials go first and the metadata last: while the metadata
-     * exists, export and erasure still count the credentials as the package's,
-     * and an interrupted run is finished by the next one. The tables are
+     * metadata, and never the client row, in one transaction. Every statement
+     * deletes only while no `oauth_clients` row has the id, checked in that
+     * same statement. On PostgreSQL at READ COMMITTED a DELETE that waited for
+     * a row lock still works from its older snapshot, so a client restored
+     * under its old id while it waited would lose its metadata: a last,
+     * locking read in a new statement sees such a restore, and the whole
+     * transaction is rolled back. Credentials go first and the metadata last,
+     * so an interrupted run is finished by the next one. The tables are
      * Passport's physical ones, past any global scope on its models, as in
      * export and erasure; subqueries keep each statement to two bound values,
      * however many tokens the client had.
@@ -119,16 +128,54 @@ final class PruneUnusedClientsAction
             static fn (QueryBuilder $clientRows): QueryBuilder => $clientRows->from($client->getTable())->where($client->getKeyName(), $clientId),
         );
 
-        $connection->table(Passport::refreshToken()->getTable())
-            ->whereIn('access_token_id', static fn (QueryBuilder $tokens): QueryBuilder => $tokens->from($accessTokens)->select('id')->where('client_id', $clientId))
-            ->where($isClientGone)
-            ->delete();
+        $connection->beginTransaction();
 
-        foreach ([$accessTokens, Passport::authCode()->getTable()] as $credentialTable) {
-            $connection->table($credentialTable)->where('client_id', $clientId)->where($isClientGone)->delete();
+        try {
+            $connection->table(Passport::refreshToken()->getTable())
+                ->whereIn('access_token_id', static fn (QueryBuilder $tokens): QueryBuilder => $tokens->from($accessTokens)->select('id')->where('client_id', $clientId))
+                ->where($isClientGone)
+                ->delete();
+
+            foreach ([$accessTokens, Passport::authCode()->getTable()] as $credentialTable) {
+                $connection->table($credentialTable)->where('client_id', $clientId)->where($isClientGone)->delete();
+            }
+
+            $isMetadataDeleted = $connection->table((new OAuthClientMetadata)->getTable())->where('client_id', $clientId)->where($isClientGone)->delete() > 0;
+            $isClientRestored = $connection->table($client->getTable())->where($client->getKeyName(), $clientId)->sharedLock()->exists();
+        } catch (Throwable $exception) {
+            $connection->rollBack();
+
+            throw $exception;
         }
 
-        return $connection->table((new OAuthClientMetadata)->getTable())->where('client_id', $clientId)->where($isClientGone)->delete() > 0;
+        if ($isClientRestored) {
+            $connection->rollBack();
+
+            return false;
+        }
+
+        $connection->commit();
+
+        return $isMetadataDeleted;
+    }
+
+    /**
+     * The orphan sweep deletes on the metadata connection by table name, so
+     * every Passport model must live there too: on another connection the
+     * same-named table of the wrong database would be cleaned (the export and
+     * erasure selector has the same rule).
+     *
+     * @throws LogicException
+     */
+    private static function assertOneConnection(): void
+    {
+        $connection = OAuthClientMetadata::query()->getConnection();
+
+        foreach ([Passport::client(), Passport::token(), Passport::refreshToken(), Passport::authCode()] as $passportModel) {
+            if ($passportModel->getConnection() !== $connection) {
+                throw new LogicException('MCP OAuth client pruning requires Passport and its client metadata to share a database connection.');
+            }
+        }
     }
 
     /**

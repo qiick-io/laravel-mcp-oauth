@@ -32,9 +32,24 @@ database `.env` points at first), in this order:
 2. **Migrations published** (`--tag=mcp-oauth-migrations`, `migrations.load`
    false), in this order, because a rollback needs the file names the
    `migrations` table recorded:
-   1. Roll back the four package migrations while their old files are still
-      in `database/migrations` (`php artisan migrate:rollback` for their
-      batch), or skip this step and rebuild everything in step 4.
+   1. Roll back only the four package migrations, while their old files are
+      still in `database/migrations`, by naming each file:
+
+      ```bash
+      php artisan migrate:rollback \
+          --path=database/migrations/<date>_create_oauth_client_metadata_table.php \
+          --path=database/migrations/<date>_create_oauth_blocked_redirect_hosts_table.php \
+          --path=database/migrations/<date>_create_oauth_consent_records_table.php \
+          --path=database/migrations/<date>_create_oauth_auth_code_exchanges_table.php
+      ```
+
+      Never a plain `migrate:rollback`: the package's migrations often share
+      a batch with the product's, and that would drop the product's tables
+      too. `--path` limits the rollback to these files within one batch: the
+      latest, or the one `--batch=<n>` names (`php artisan migrate:status`
+      shows each file's batch). If the four are in different batches, skip
+      this step and rebuild the whole development database with
+      `migrate:fresh` in step 4 (it drops every table).
    2. Delete the four `*_create_oauth_{client_metadata,blocked_redirect_hosts,
       consent_records,auth_code_exchanges}_table.php` files. Do not publish on
       top of them: Laravel gives each publish a new date, so the app would hold

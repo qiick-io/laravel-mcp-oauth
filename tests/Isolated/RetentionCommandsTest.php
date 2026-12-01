@@ -459,17 +459,18 @@ it('keeps an orphan\'s metadata when its client is restored under the same id be
         ->and(OAuthClientMetadata::query()->where('client_id', $restoredId)->exists())->toBeTrue();
 });
 
-it('never deletes a client restored under its old id after the credentials went, and keeps its metadata', function (): void {
+it('rolls back an orphan\'s deletes when its client reappears after the metadata delete', function (): void {
     $this->enableOAuth();
     $restored = clientRegisteredHoursAgo($this, 1);
     $restoredId = (string) $restored->getKey();
     $clientRow = (array) DB::table('oauth_clients')->where('id', $restoredId)->sole();
+    DB::table('oauth_auth_codes')->insert(['id' => 'kept-code', 'user_id' => 7, 'client_id' => $restoredId, 'scopes' => '[]', 'revoked' => false, 'expires_at' => now()->addMinute()]);
     DB::table('oauth_clients')->where('id', $restoredId)->delete();
     $isRestored = false;
-    // The restore commits on its own after every earlier step of the sweep,
-    // right before the final metadata delete.
+    // Seen by the final locking read, as a restore committed while the metadata
+    // DELETE waited for a lock is on PostgreSQL (the two-session test below).
     DB::listen(static function (QueryExecuted $query) use ($clientRow, &$isRestored): void {
-        if (! $isRestored && str_starts_with(strtolower($query->sql), 'delete') && str_contains($query->sql, 'oauth_auth_codes')) {
+        if (! $isRestored && str_starts_with(strtolower($query->sql), 'delete') && str_contains($query->sql, 'oauth_client_metadata')) {
             $isRestored = true;
             DB::table('oauth_clients')->insert($clientRow);
         }
@@ -480,8 +481,31 @@ it('never deletes a client restored under its old id after the credentials went,
         ->assertSuccessful();
 
     expect($isRestored)->toBeTrue()
-        ->and(DB::table('oauth_clients')->where('id', $restoredId)->exists())->toBeTrue()
-        ->and(OAuthClientMetadata::query()->where('client_id', $restoredId)->exists())->toBeTrue();
+        ->and(OAuthClientMetadata::query()->where('client_id', $restoredId)->exists())->toBeTrue()
+        ->and(DB::table('oauth_auth_codes')->where('id', 'kept-code')->exists())->toBeTrue();
+});
+
+it('refuses to prune when a Passport model uses another connection, before deleting anything', function (): void {
+    $this->enableOAuth();
+    $orphanId = (string) clientRegisteredHoursAgo($this, 1)->getKey();
+    DB::table('oauth_clients')->where('id', $orphanId)->delete();
+    config(['database.connections.prune_split' => ['driver' => 'sqlite', 'database' => ':memory:']]);
+    $tokenModel = Passport::tokenModel();
+
+    try {
+        Passport::useTokenModel((new class extends Token
+        {
+            protected $connection = 'prune_split';
+        })::class);
+
+        expect(fn () => Artisan::call('mcp-oauth:prune-unused-clients'))
+            ->toThrow(LogicException::class, 'MCP OAuth client pruning requires Passport and its client metadata to share a database connection.');
+    } finally {
+        Passport::useTokenModel($tokenModel);
+        DB::purge('prune_split');
+    }
+
+    expect(OAuthClientMetadata::query()->where('client_id', $orphanId)->exists())->toBeTrue();
 });
 
 it('deletes an orphan\'s credentials that a global scope on Passport\'s models hides', function (): void {
@@ -567,8 +591,25 @@ it('reports the orphan count as unknown, and the rest as usual, before the OAuth
 
     $this->artisan('mcp-oauth:check')
         ->expectsOutput('OAuth: off')
-        ->expectsOutput('Orphaned client metadata: unknown (the OAuth tables are not migrated)')
+        ->expectsOutputToContain('Orphaned client metadata: unknown (an OAuth table is missing or not visible to this database user: SQLSTATE ')
         ->assertSuccessful();
+});
+
+it('counts the inventory when the catalog hides a readable clients table, instead of calling it missing', function (): void {
+    config()->set('mcp-oauth.enabled', false);
+    // A view is readable but absent from the table catalog, like a table the
+    // database user may read but not list.
+    Schema::rename('oauth_clients', 'oauth_clients_base');
+    DB::statement('create view oauth_clients as select * from oauth_clients_base');
+
+    try {
+        $this->artisan('mcp-oauth:check')
+            ->expectsOutput('Orphaned client metadata: 0')
+            ->assertSuccessful();
+    } finally {
+        DB::statement('drop view oauth_clients');
+        Schema::rename('oauth_clients_base', 'oauth_clients');
+    }
 });
 
 it('keeps a client authorised or put in retention after the prune selected it (#31 review M1)', function (string $change): void {

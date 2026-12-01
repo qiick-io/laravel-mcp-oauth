@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Testing\TestResponse;
 use Laravel\Passport\Client;
 use Qiick\McpOAuth\Actions\DeleteClientAction;
@@ -151,3 +152,36 @@ it('makes a prune wait for an approval holding the client, then keeps it (two se
         ->and(Client::query()->whereKey($client->getKey())->exists())->toBeTrue()
         ->and(OAuthClientMetadata::query()->where('client_id', $client->getKey())->value('first_authorized_at'))->not->toBeNull();
 })->skip(fn (): bool => ! isServerDatabase(), 'two sessions need a server database (DB_CONNECTION pgsql, mysql or mariadb)');
+
+it('keeps an orphan\'s metadata when its client is restored while the metadata delete waits for a lock (PostgreSQL)', function (): void {
+    $client = $this->createClient();
+    $clientId = (string) $client->getKey();
+    $clientRow = (array) DB::table('oauth_clients')->where('id', $clientId)->sole();
+    DB::table('oauth_clients')->where('id', $clientId)->delete();
+
+    // The restorer holds the metadata row, so the sweep's DELETE has to wait for it.
+    DB::beginTransaction();
+    DB::table('oauth_client_metadata')->where('client_id', $clientId)->lockForUpdate()->first();
+    $prune = pruneInAnotherSession();
+    $deadline = microtime(true) + 20;
+
+    // Inside a transaction PostgreSQL caches pg_stat_activity: clear it on each poll.
+    while (DB::selectOne('select pg_stat_clear_snapshot()') !== null && DB::table('pg_stat_activity')->where('wait_event_type', 'Lock')->where('query', 'ilike', 'delete from "oauth_client_metadata"%')->doesntExist()) {
+        if (microtime(true) > $deadline || ! $prune->isRunning()) {
+            DB::rollBack();
+
+            throw new RuntimeException('The metadata delete never waited for the lock: '.$prune->getErrorOutput());
+        }
+
+        usleep(50_000);
+    }
+
+    // Committed while the DELETE waits, so its statement snapshot misses it.
+    DB::table('oauth_clients')->insert($clientRow);
+    DB::commit();
+    $prune->wait();
+
+    expect($prune->isSuccessful())->toBeTrue($prune->getErrorOutput())
+        ->and(DB::table('oauth_clients')->where('id', $clientId)->exists())->toBeTrue()
+        ->and(OAuthClientMetadata::query()->where('client_id', $clientId)->exists())->toBeTrue();
+})->skip(fn (): bool => getenv('DB_CONNECTION') !== 'pgsql', 'the lock wait is read from pg_stat_activity');
