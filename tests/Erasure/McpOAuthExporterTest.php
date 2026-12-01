@@ -350,6 +350,7 @@ it('refuses to export when the package tables on passport.connection use another
 });
 
 it('exports from a renamed Passport token table and never matches a user key that differs only in case', function (): void {
+    Schema::dropIfExists('product_access_tokens');
     Schema::create('product_access_tokens', function (Blueprint $table): void {
         $table->string('id', 100)->primary();
         $userId = $table->string('user_id', 64)->nullable()->index();
@@ -386,6 +387,8 @@ it('exports from a renamed Passport token table and never matches a user key tha
         $report = app(McpOAuthEraser::class)->erase('Alice', (string) Str::uuid(), McpOAuthEraser::DELETE, dryRun: true);
     } finally {
         Passport::useTokenModel($tokenModel);
+        // DDL is not rolled back on a server engine: leave no unclassified table behind.
+        Schema::dropIfExists('product_access_tokens');
     }
 
     expect(array_keys($export))->toEqualCanonicalizing(array_keys($report->stores))
