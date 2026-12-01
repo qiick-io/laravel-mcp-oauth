@@ -619,6 +619,18 @@ it('attributes credentials of deleted clients to no one, and prunes all of them,
         ->and(DB::table('oauth_auth_codes')->count())->toBe(0);
 });
 
+it('reports export and erasure as unknown in mcp-oauth:check when the clients cannot be read', function (): void {
+    config()->set('mcp-oauth.enabled', false);
+    Schema::drop('oauth_refresh_tokens');
+    Schema::drop('oauth_access_tokens');
+    Schema::drop('oauth_auth_codes');
+    Schema::drop('oauth_clients');
+
+    $this->artisan('mcp-oauth:check')
+        ->expectsOutputToContain('Export and erasure: unknown (the query failed with SQLSTATE ')
+        ->assertSuccessful();
+});
+
 it('tells in mcp-oauth:check whether export and erasure can attribute credentials, and how to fix it', function (): void {
     config()->set('mcp-oauth.enabled', false);
 

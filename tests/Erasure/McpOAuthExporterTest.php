@@ -493,6 +493,7 @@ it('refuses export and erasure while clients serve another user provider, touchi
     DB::table('oauth_clients')->insert([
         ['id' => $usersClientId, 'name' => 'MCP client', 'provider' => 'users', 'redirect_uris' => '[]', 'grant_types' => '[]', 'revoked' => false],
         ['id' => $customersClientId, 'name' => 'Customer portal', 'provider' => 'customers', 'redirect_uris' => '[]', 'grant_types' => '[]', 'revoked' => false],
+        ['id' => (string) Str::uuid(), 'name' => 'Customer app', 'provider' => 'customers', 'redirect_uris' => '[]', 'grant_types' => '[]', 'revoked' => false],
     ]);
 
     // User 7 of the users provider and customer 7 are two people.
@@ -501,7 +502,7 @@ it('refuses export and erasure while clients serve another user provider, touchi
     }
 
     expect(fn () => app(McpOAuthExporter::class)->export('7', (string) Str::uuid()))
-        ->toThrow(AmbiguousSubjectAttributionException::class, 'Passport clients serve other user providers [customers] than [users]')
+        ->toThrow(AmbiguousSubjectAttributionException::class, 'MCP OAuth cannot attribute Passport credentials to one person: Passport clients serve other user providers [customers] than [users]')
         ->and(fn () => app(McpOAuthEraser::class)->erase('7', (string) Str::uuid(), McpOAuthEraser::DELETE))
         ->toThrow(AmbiguousSubjectAttributionException::class)
         ->and(DB::table('oauth_access_tokens')->count())->toBe(2);

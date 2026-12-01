@@ -48,10 +48,10 @@ final readonly class SubjectAttribution
         /** @var list<string> $namedProviders every stored value, not DISTINCT: a case-folding collation would merge them */
         $namedProviders = (clone $clients)->whereNotNull('provider')->pluck('provider')->all();
         // SORT_STRING: names compare as exact strings, never as numbers.
-        $otherProviders = array_values(array_unique(
+        $otherProviders = array_unique(
             array_filter($namedProviders, static fn (string $provider): bool => $provider !== $subjectProvider),
             SORT_STRING,
-        ));
+        );
         $problems = [];
 
         if ($otherProviders !== []) {
