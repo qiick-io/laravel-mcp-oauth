@@ -24,7 +24,10 @@ use SensitiveParameter;
  * Every store keeps its eraser name. Full rows only for records about the
  * person (their consent decisions, credentials and code exchanges). A host
  * block is instance-wide policy the person merely authored, so it is a
- * reference only: its public id, what they did and when. Credential ids
+ * reference only: its public id, what they did and when. Every Passport
+ * credential of the person is exported, whatever the client, with
+ * `client_registered` false where the client has no metadata row: a lost row
+ * must never hide personal data. Credential ids
  * (Passport code, token and refresh token ids) are internal security material
  * and are left out entirely, like internal user keys and the product's grant
  * binding column; the person sets no secret of their own here. JSON columns
@@ -79,7 +82,7 @@ final class McpOAuthExporter
             // Keyed by the configured table, the eraser's store names.
             foreach (self::stores() as $role => $store) {
                 $table = $subjectStores->tables[$role];
-                $export[$table] = ['basis' => $store['basis'], 'rows' => self::rows($queries[$table], $store)];
+                $export[$table] = ['basis' => $store['basis'], 'rows' => self::rows($queries[$table], $store, self::registration($subjectStores, $role))];
             }
         } catch (QueryException) {
             // The framework includes bound subject values in QueryException messages.
@@ -151,14 +154,40 @@ final class McpOAuthExporter
     }
 
     /**
+     * For a Passport credential, a subquery counting whether its client has a
+     * metadata row: `client_registered` is false for a credential the package
+     * cannot classify (a product's own client, or one whose row was lost).
+     */
+    private static function registration(SubjectStores $subjectStores, string $role): ?Builder
+    {
+        $connection = $subjectStores->connection;
+        $metadataTable = $subjectStores->clientMetadataTable;
+        $table = $subjectStores->tables[$role];
+        $accessTokens = $subjectStores->tables['access_tokens'];
+
+        return match ($role) {
+            'auth_codes', 'access_tokens' => $connection->table($metadataTable)->selectRaw('count(*)')->whereColumn("{$metadataTable}.client_id", "{$table}.client_id"),
+            'refresh_tokens' => $connection->table($accessTokens)->selectRaw('count(*)')
+                ->whereColumn("{$accessTokens}.id", "{$table}.access_token_id")
+                ->whereIn("{$accessTokens}.client_id", $connection->table($metadataTable)->select('client_id')),
+            default => null,
+        };
+    }
+
+    /**
      * @param  array{columns: list<string>, booleans: list<string>, instants: list<string>, reference?: string}  $store
      * @return list<array<string, scalar|null>>
      */
-    private static function rows(Builder $query, array $store): array
+    private static function rows(Builder $query, array $store, ?Builder $registration): array
     {
         $rows = [];
+        $projection = (clone $query)->select($store['columns']);
 
-        foreach ((clone $query)->select($store['columns'])->get() as $record) {
+        if ($registration !== null) {
+            $projection->addSelect(['client_registered' => $registration]);
+        }
+
+        foreach ($projection->get() as $record) {
             $row = [];
 
             foreach ($store['columns'] as $column) {
@@ -170,6 +199,12 @@ final class McpOAuthExporter
                     in_array($column, $store['instants'], true) => Carbon::parse((string) $value, 'UTC')->format('Y-m-d\TH:i:s\Z'),
                     default => $value,
                 };
+            }
+
+            if ($registration !== null) {
+                /** @var int|string $registeredCount a count, a numeric string on some drivers */
+                $registeredCount = $record->client_registered;
+                $row['client_registered'] = (int) $registeredCount > 0;
             }
 
             if (isset($store['reference'])) {

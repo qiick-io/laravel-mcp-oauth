@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use Laravel\Passport\Client;
 use Qiick\McpOAuth\Actions\DeleteClientAction;
@@ -13,6 +14,8 @@ use Qiick\McpOAuth\Contracts\GrantStoreContract;
 use Qiick\McpOAuth\Data\ClientInfoData;
 use Qiick\McpOAuth\Data\ConsentDecisionData;
 use Qiick\McpOAuth\Data\ConsentOptionsData;
+use Qiick\McpOAuth\Erasure\McpOAuthEraser;
+use Qiick\McpOAuth\Export\McpOAuthExporter;
 use Qiick\McpOAuth\McpOAuthRoutes;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Qiick\McpOAuth\Tests\Support\AuthorizeFlowTestCase;
@@ -50,9 +53,9 @@ function approveAfter(AuthorizeFlowTestCase $testCase, Client $client, TestUser 
  * The second session: the real prune, in its own process on the same server
  * database.
  */
-function pruneInAnotherSession(string $signalFile = '', int $holdSeconds = 0, string $selectionFile = ''): Process
+function pruneInAnotherSession(string $signalFile = '', int $holdSeconds = 0, string $selectionFile = '', string $signalSql = ''): Process
 {
-    $process = new Process([PHP_BINARY, 'tests/Support/prune-unused-clients.php', $signalFile, (string) $holdSeconds, $selectionFile], dirname(__DIR__, 2));
+    $process = new Process([PHP_BINARY, 'tests/Support/prune-unused-clients.php', $signalFile, (string) $holdSeconds, $selectionFile, $signalSql], dirname(__DIR__, 2));
     $process->start();
 
     return $process;
@@ -185,3 +188,35 @@ it('keeps an orphan\'s metadata when its client is restored while the metadata d
         ->and(DB::table('oauth_clients')->where('id', $clientId)->exists())->toBeTrue()
         ->and(OAuthClientMetadata::query()->where('client_id', $clientId)->exists())->toBeTrue();
 })->skip(fn (): bool => getenv('DB_CONNECTION') !== 'pgsql', 'the lock wait is read from pg_stat_activity');
+
+it('still exports and erases a token restored between the sweep\'s last read and its COMMIT (PostgreSQL)', function (): void {
+    $client = $this->createClient();
+    $clientId = (string) $client->getKey();
+    $clientRow = (array) DB::table('oauth_clients')->where('id', $clientId)->sole();
+    $user = $this->createUser();
+    $userId = (string) $user->getKey();
+    DB::table('oauth_clients')->where('id', $clientId)->delete();
+    $signalFile = sys_get_temp_dir().'/mcp-oauth-restore-race-'.bin2hex(random_bytes(6));
+
+    // The restore inserts the client and a token, still uncommitted, so the
+    // sweep's final FOR SHARE read cannot see or lock them.
+    DB::beginTransaction();
+    DB::table('oauth_clients')->insert($clientRow);
+    DB::table('oauth_access_tokens')->insert(['id' => 'restored-token', 'user_id' => $userId, 'client_id' => $clientId, 'scopes' => '[]', 'revoked' => false, 'created_at' => now(), 'updated_at' => now(), 'expires_at' => now()->addHour()]);
+    $prune = pruneInAnotherSession($signalFile, 3, signalSql: 'for share');
+    waitForSignal($prune, $signalFile);
+    // Committed after that read and before the sweep's COMMIT.
+    DB::commit();
+    $prune->wait();
+    @unlink($signalFile);
+
+    $export = app(McpOAuthExporter::class)->export($userId, (string) Str::uuid());
+    $report = app(McpOAuthEraser::class)->erase($userId, (string) Str::uuid(), McpOAuthEraser::DELETE, dryRun: true);
+
+    // The metadata row went with the orphan; the token is the person's all the same.
+    expect($prune->isSuccessful())->toBeTrue($prune->getErrorOutput())
+        ->and(OAuthClientMetadata::query()->where('client_id', $clientId)->exists())->toBeFalse()
+        ->and($export['oauth_access_tokens']['rows'])->toHaveCount(1)
+        ->and($export['oauth_access_tokens']['rows'][0]['client_registered'])->toBeFalse()
+        ->and($report->stores['unclassified:oauth_access_tokens']['deleted'])->toBe(1);
+})->skip(fn (): bool => getenv('DB_CONNECTION') !== 'pgsql', 'the ordering relies on PostgreSQL READ COMMITTED');

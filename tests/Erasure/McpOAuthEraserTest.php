@@ -161,7 +161,7 @@ it('keeps textual identity matching and only adds the bigint lookup for canonica
     'MariaDB UUID' => ['mariadb', 'd6908b27-1ee5-456e-aa31-7944435476a7', 'cast(created_by as char character set utf8mb4) collate utf8mb4_nopad_bin = ?', ['d6908b27-1ee5-456e-aa31-7944435476a7']],
 ]);
 
-it('erases both orphaned and legacy code exchanges while leaving unrelated Passport credentials', function (): void {
+it('erases orphaned and legacy code exchanges and the person\'s codes of any client, reporting unclassified ones apart', function (): void {
     $user = TestUser::query()->create();
     $userId = (string) $user->getKey();
     $mcpClientId = (string) Str::uuid();
@@ -169,11 +169,13 @@ it('erases both orphaned and legacy code exchanges while leaving unrelated Passp
     $grantId = (string) Str::uuid();
     $mcpCodeId = Str::random(80);
     $externalCodeId = Str::random(80);
+    $bystanderCodeId = Str::random(80);
     OAuthClientMetadata::query()->create(['client_id' => $mcpClientId, 'registration_source' => 'admin']);
 
     DB::table('oauth_auth_codes')->insert([
         ['id' => $mcpCodeId, 'user_id' => $userId, 'client_id' => $mcpClientId, 'revoked' => true],
         ['id' => $externalCodeId, 'user_id' => $userId, 'client_id' => $externalClientId, 'revoked' => false],
+        ['id' => $bystanderCodeId, 'user_id' => $userId + 1, 'client_id' => $externalClientId, 'revoked' => false],
     ]);
     OAuthAuthCodeExchange::query()->create(['auth_code_id' => $mcpCodeId, 'grant_id' => (string) Str::uuid()]);
     OAuthAuthCodeExchange::query()->create(['auth_code_id' => 'legacy-orphan', 'grant_id' => $grantId]);
@@ -183,7 +185,11 @@ it('erases both orphaned and legacy code exchanges while leaving unrelated Passp
 
     $report = app(McpOAuthEraser::class)->erase($userId, (string) Str::uuid(), McpOAuthEraser::ANONYMISE, [$grantId]);
 
+    // A client without metadata may be the product's own or one whose row was
+    // lost: the person's code goes either way, counted apart.
     expect($report->stores['oauth_auth_code_exchanges']['deleted'])->toBe(3)
+        ->and($report->stores['oauth_auth_codes']['deleted'])->toBe(1)
+        ->and($report->stores['unclassified:oauth_auth_codes']['deleted'])->toBe(1)
         ->and(OAuthAuthCodeExchange::query()->count())->toBe(0)
-        ->and(DB::table('oauth_auth_codes')->pluck('id')->all())->toBe([$externalCodeId]);
+        ->and(DB::table('oauth_auth_codes')->pluck('id')->all())->toBe([$bystanderCodeId]);
 });

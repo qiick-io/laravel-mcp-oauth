@@ -202,8 +202,13 @@ product-owned grants. Run this before deleting the user so credential rows
 and replay records can still be found. Pass `McpOAuthEraser::DELETE` or
 `McpOAuthEraser::ANONYMISE` for `$mode`.
 
-Both modes remove the person's MCP auth codes, code exchanges, access tokens
-and refresh tokens. They unlink the author of each affected redirect-host
+Both modes remove the person's code exchanges and all of their Passport auth
+codes, access tokens and refresh tokens, whatever the client. A client the
+package registered is marked by its `oauth_client_metadata` row; a client
+whose row was lost (restored under its old id while the orphan sweep ran)
+looks exactly like a product's own client, and a lost marker must never leave
+personal data behind. The report counts the credentials of clients without
+metadata apart, as `unclassified:<table>` stores, so the product sees them. They unlink the author of each affected redirect-host
 block and erase its notes while keeping the block active. Consent decisions
 remain as evidence with identifying fields scrubbed until `retention_until`.
 An open consent record starts its configured retention period at erasure.
@@ -234,6 +239,8 @@ observed. Records about the person are
 exported in full; a host block the person only authored is a reference
 (`public_id`, `action`, `created_at`), without the host or its notes. Rows
 hold scalars only: JSON columns as their JSON text, instants as RFC 3339 UTC.
+Every Passport credential of the person is exported, whatever the client;
+`client_registered` is false where the client has no metadata row.
 Credential ids (code, token and refresh token ids), internal user keys and the
 grant binding column are left out. On MySQL and MariaDB a Passport user key
 is matched after converting the column to utf8mb4 and comparing it byte for

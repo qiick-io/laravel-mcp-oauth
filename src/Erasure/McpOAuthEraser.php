@@ -22,6 +22,12 @@ use SensitiveParameter;
  * Erases subject data the package owns while preserving consent evidence and
  * keeping a host block in force after its author has been unlinked.
  *
+ * It deletes all of the person's Passport codes, access tokens and refresh
+ * tokens, whatever the client: a client whose metadata row was lost cannot be
+ * told apart from the product's own, and no personal data may stay behind.
+ * Those of clients without metadata are reported apart, as
+ * `unclassified:<table>` stores.
+ *
  * @api
  */
 final class McpOAuthEraser
@@ -70,7 +76,16 @@ final class McpOAuthEraser
                 $stores = [];
 
                 foreach ($subjectCredentials as $table => $query) {
-                    $stores[$table] = self::counts(deleted: $dryRun ? $query->count() : $query->delete());
+                    // Counted before the delete: the person's credentials of clients
+                    // without metadata, reported apart for the product to see.
+                    $unclassifiedQuery = $subjectStores->unclassifiedCredentials[$table] ?? null;
+                    $unclassifiedCount = $unclassifiedQuery?->count() ?? 0;
+                    $deletedCount = $dryRun ? $query->count() : $query->delete();
+                    $stores[$table] = self::counts(deleted: $deletedCount - $unclassifiedCount);
+
+                    if ($unclassifiedQuery !== null) {
+                        $stores["unclassified:{$table}"] = self::counts(deleted: $unclassifiedCount);
+                    }
                 }
 
                 $stores[$subjectStores->blockedHostsTable] = self::counts(anonymised: $dryRun ? $subjectBlocks->count() : $subjectBlocks->update([

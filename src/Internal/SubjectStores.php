@@ -33,12 +33,15 @@ final readonly class SubjectStores
 {
     /**
      * @param  array<string, Builder>  $credentials  table => query, in safe delete order
+     * @param  array<string, Builder>  $unclassifiedCredentials  table => the part of that credential query whose client has no metadata row
      * @param  array{exchanges: string, refresh_tokens: string, auth_codes: string, access_tokens: string, blocked_hosts: string, consent_records: string}  $tables  store role => configured table (Passport models may rename theirs)
      */
     private function __construct(
         public Connection $connection,
         public array $tables,
         public array $credentials,
+        public array $unclassifiedCredentials,
+        public string $clientMetadataTable,
         public string $blockedHostsTable,
         public Builder $blockedHosts,
         public string $consentRecordsTable,
@@ -78,14 +81,19 @@ final readonly class SubjectStores
         $mySqlBinaryCollation = self::mySqlBinaryCollation($connection);
         self::whereUserKey($subjectBlocks, 'created_by', $userId, $mySqlBinaryCollation);
 
-        // Passport credentials of the package's own clients only.
-        $clientIds = $connection->table($clientMetadata->getTable())->select('client_id');
-        $subjectCodes = $connection->table($authCode->getTable())->useWritePdo()->whereIn('client_id', $clientIds);
+        // Every Passport credential of the person, whatever the client. The
+        // metadata row marks a client as the package's, but a row lost (a
+        // client restored under its old id while the orphan sweep ran) must
+        // never hide personal data, and a lost marker looks exactly like a
+        // product's own client: those credentials are "unclassified".
+        $registeredClientIds = $connection->table($clientMetadata->getTable())->select('client_id');
+        $subjectCodes = $connection->table($authCode->getTable())->useWritePdo();
         self::whereUserKey($subjectCodes, 'user_id', $userId, $mySqlBinaryCollation);
-        $subjectTokens = $connection->table($accessToken->getTable())->useWritePdo()->whereIn('client_id', $clientIds);
+        $subjectTokens = $connection->table($accessToken->getTable())->useWritePdo();
         self::whereUserKey($subjectTokens, 'user_id', $userId, $mySqlBinaryCollation);
         $subjectRefreshTokens = $connection->table($refreshToken->getTable())->useWritePdo()
             ->whereIn('access_token_id', (clone $subjectTokens)->select('id'));
+        $unclassifiedTokens = (clone $subjectTokens)->whereNotIn('client_id', clone $registeredClientIds);
         $subjectExchanges = $connection->table($exchange->getTable())->useWritePdo()
             ->where('user_identifier', $userId)
             ->orWhere(fn (Builder $unlinked) => $unlinked->whereNull('user_identifier')->where(fn (Builder $linked) => $linked
@@ -105,7 +113,11 @@ final readonly class SubjectStores
             $refreshToken->getTable() => $subjectRefreshTokens,
             $authCode->getTable() => $subjectCodes,
             $accessToken->getTable() => $subjectTokens,
-        ], $blockedHost->getTable(), $subjectBlocks, $consent->getTable(), $subjectConsent);
+        ], [
+            $refreshToken->getTable() => (clone $subjectRefreshTokens)->whereIn('access_token_id', (clone $unclassifiedTokens)->select('id')),
+            $authCode->getTable() => (clone $subjectCodes)->whereNotIn('client_id', clone $registeredClientIds),
+            $accessToken->getTable() => $unclassifiedTokens,
+        ], $clientMetadata->getTable(), $blockedHost->getTable(), $subjectBlocks, $consent->getTable(), $subjectConsent);
     }
 
     /**

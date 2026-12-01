@@ -155,7 +155,16 @@ final class PruneUnusedClientsAction
             return 0;
         }
 
-        $connection->commit();
+        try {
+            $connection->commit();
+        } catch (Throwable $exception) {
+            // A failed COMMIT (SQLite checks deferred foreign keys there) leaves
+            // the transaction open: close it, so the connection's next caller,
+            // such as the next request of a long-lived worker, starts clean.
+            $connection->rollBack();
+
+            throw $exception;
+        }
 
         return $deletedMetadataCount;
     }

@@ -67,10 +67,14 @@ it('X1 exports every store the eraser erases, with the rows it would change', fu
     $export = app(McpOAuthExporter::class)->export($subject->userId, $subject->userPublicId, $subject->publicIds);
     $report = app(McpOAuthEraser::class)->erase(...$subject->arguments(McpOAuthEraser::ANONYMISE, isDryRun: true));
 
-    expect(array_keys($export))->toEqualCanonicalizing(array_keys($report->stores));
+    $tableStores = array_filter($report->stores, static fn (string $store): bool => ! str_starts_with($store, 'unclassified:'), ARRAY_FILTER_USE_KEY);
 
-    foreach ($report->stores as $store => $counts) {
-        expect(count($export[$store]['rows']))->toBe($counts['deleted'] + $counts['anonymised'], $store)
+    expect(array_keys($export))->toEqualCanonicalizing(array_keys($tableStores));
+
+    foreach ($tableStores as $store => $counts) {
+        $unclassifiedCount = $report->stores["unclassified:{$store}"]['deleted'] ?? 0;
+
+        expect(count($export[$store]['rows']))->toBe($counts['deleted'] + $counts['anonymised'] + $unclassifiedCount, $store)
             ->and($export[$store]['rows'])->not->toBe([], $store);
     }
 });
@@ -247,12 +251,13 @@ it('formats every credential row with its booleans and RFC 3339 UTC instants', f
 
     $export = app(McpOAuthExporter::class)->export($subject->userId, $subject->userPublicId, $subject->publicIds);
 
-    expect($export['oauth_refresh_tokens']['rows'])->toBe([['revoked' => true, 'expires_at' => '2027-01-02T03:04:05Z']])
+    expect($export['oauth_refresh_tokens']['rows'])->toBe([['revoked' => true, 'expires_at' => '2027-01-02T03:04:05Z', 'client_registered' => true]])
         ->and($export['oauth_auth_codes']['rows'])->toBe([[
             'client_id' => $authCode->client_id,
             'scopes' => $authCode->scopes,
             'revoked' => true,
             'expires_at' => '2027-01-02T03:04:06Z',
+            'client_registered' => true,
         ]])
         ->and($export['oauth_access_tokens']['rows'])->toBe([[
             'client_id' => $accessToken->client_id,
@@ -262,6 +267,7 @@ it('formats every credential row with its booleans and RFC 3339 UTC instants', f
             'created_at' => '2026-11-01T01:02:03Z',
             'updated_at' => '2026-11-02T01:02:03Z',
             'expires_at' => '2026-11-03T01:02:03Z',
+            'client_registered' => true,
         ]])
         ->and($export['oauth_auth_code_exchanges']['rows'])->toBe([[
             'grant_id' => $grantId,
@@ -391,7 +397,8 @@ it('exports from a renamed Passport token table and never matches a user key tha
         Schema::dropIfExists('product_access_tokens');
     }
 
-    expect(array_keys($export))->toEqualCanonicalizing(array_keys($report->stores))
+    expect(array_keys($export))->toEqualCanonicalizing(array_values(array_filter(array_keys($report->stores), static fn (string $store): bool => ! str_starts_with($store, 'unclassified:'))))
+        ->and($report->stores)->toHaveKey('unclassified:product_access_tokens')
         ->and($export)->toHaveKey('product_access_tokens')
         ->and($export)->not->toHaveKey('oauth_access_tokens')
         ->and(array_column($export['product_access_tokens']['rows'], 'name'))->toBe(['subject'])
@@ -448,3 +455,25 @@ it('matches a non-ASCII user key by character, not raw bytes, on a column in ano
     expect(array_column($export['latin1_access_tokens']['rows'], 'name'))->toBe(['subject'])
         ->and($remainingTokenIds)->toBe(['token-bystander']);
 })->skip(fn (): bool => ! DB::connection() instanceof MySqlConnection, 'character sets per column are a MySQL and MariaDB feature');
+
+it('exports and erases the person\'s credentials of a client without metadata, flagged and counted apart', function (): void {
+    [, $subject] = seededSubjectAndBystander();
+    $unregisteredClientId = (string) Str::uuid();
+    DB::table('oauth_access_tokens')->insert(['id' => 'unregistered-token', 'user_id' => $subject->userId, 'client_id' => $unregisteredClientId, 'name' => 'unregistered', 'scopes' => '[]', 'revoked' => false, 'created_at' => now(), 'updated_at' => now(), 'expires_at' => now()->addHour()]);
+    DB::table('oauth_refresh_tokens')->insert(['id' => 'unregistered-refresh', 'access_token_id' => 'unregistered-token', 'revoked' => false, 'expires_at' => now()->addDay()]);
+    DB::table('oauth_auth_codes')->insert(['id' => Str::random(80), 'user_id' => $subject->userId, 'client_id' => $unregisteredClientId, 'scopes' => '[]', 'revoked' => false, 'expires_at' => now()->addMinute()]);
+
+    $export = app(McpOAuthExporter::class)->export($subject->userId, $subject->userPublicId, $subject->publicIds);
+    $report = app(McpOAuthEraser::class)->erase(...$subject->arguments(McpOAuthEraser::DELETE, isDryRun: true));
+    $registrationOf = static fn (array $rows): array => array_column($rows, 'client_registered');
+
+    expect($registrationOf($export['oauth_access_tokens']['rows']))->toEqualCanonicalizing([true, false])
+        ->and($registrationOf($export['oauth_refresh_tokens']['rows']))->toEqualCanonicalizing([true, false])
+        ->and($registrationOf($export['oauth_auth_codes']['rows']))->toEqualCanonicalizing([true, false])
+        ->and($report->stores['oauth_access_tokens']['deleted'])->toBe(1)
+        ->and($report->stores['unclassified:oauth_access_tokens']['deleted'])->toBe(1)
+        ->and($report->stores['oauth_refresh_tokens']['deleted'])->toBe(1)
+        ->and($report->stores['unclassified:oauth_refresh_tokens']['deleted'])->toBe(1)
+        ->and($report->stores['oauth_auth_codes']['deleted'])->toBe(1)
+        ->and($report->stores['unclassified:oauth_auth_codes']['deleted'])->toBe(1);
+});

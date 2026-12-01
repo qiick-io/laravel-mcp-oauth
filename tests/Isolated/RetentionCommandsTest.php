@@ -543,6 +543,26 @@ it('rolls back an orphan\'s credential deletes when a later statement fails, and
         ->and(OAuthClientMetadata::query()->where('client_id', $orphanId)->exists())->toBeTrue();
 });
 
+it('rolls back and closes the transaction when the orphan\'s COMMIT fails', function (): void {
+    $this->enableOAuth();
+    $orphanId = (string) clientRegisteredHoursAgo($this, 1)->getKey();
+    $metadataId = (string) OAuthClientMetadata::query()->where('client_id', $orphanId)->value('id');
+    DB::table('oauth_auth_codes')->insert(['id' => 'orphan-code', 'user_id' => 7, 'client_id' => $orphanId, 'scopes' => '[]', 'revoked' => false, 'expires_at' => now()->addMinute()]);
+    DB::table('oauth_clients')->where('id', $orphanId)->delete();
+    // A product row pointing at the metadata through a deferred foreign key:
+    // SQLite checks it only at COMMIT, which then fails.
+    DB::statement('pragma foreign_keys = on');
+    DB::statement('create table product_client_notes (metadata_id varchar not null references oauth_client_metadata (id) deferrable initially deferred)');
+    DB::table('product_client_notes')->insert(['metadata_id' => $metadataId]);
+
+    expect(fn () => Artisan::call('mcp-oauth:prune-unused-clients'))->toThrow(PDOException::class, 'FOREIGN KEY constraint failed')
+        ->and(DB::transactionLevel())->toBe(0)
+        ->and(DB::connection()->getPdo()->inTransaction())->toBeFalse()
+        ->and(OAuthClientMetadata::query()->where('client_id', $orphanId)->exists())->toBeTrue()
+        ->and(DB::table('oauth_auth_codes')->where('id', 'orphan-code')->exists())->toBeTrue();
+    Schema::drop('product_client_notes');
+})->skip(fn (): bool => DB::connection()->getDriverName() !== 'sqlite', 'SQLite checks deferred foreign keys at COMMIT');
+
 it('deletes an orphan\'s credentials that a global scope on Passport\'s models hides', function (): void {
     $this->enableOAuth();
     $orphanId = (string) clientRegisteredHoursAgo($this, 1)->getKey();
