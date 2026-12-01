@@ -143,15 +143,19 @@ final readonly class SubjectStores
 
     /**
      * `access_token_id` of Passport's refresh tokens, compared byte for byte.
-     * SQLite keeps a column's declared collation through a comparison, so a
-     * NOCASE column would match another token's id; the other engines compare
-     * these ids as declared.
+     * SQLite and PostgreSQL keep a column's declared collation through a
+     * comparison, so a NOCASE or nondeterministic ICU column would match
+     * another token's id; MySQL and MariaDB compare these ids as declared.
      *
-     * @return Expression<'"access_token_id" collate binary'>|'access_token_id'
+     * @return Expression<'"access_token_id" collate binary'>|Expression<'"access_token_id" collate "C"'>|'access_token_id'
      */
     public static function exactAccessTokenId(Connection $connection): Expression|string
     {
-        return $connection->getDriverName() === 'sqlite' ? new Expression('"access_token_id" collate binary') : 'access_token_id';
+        return match ($connection->getDriverName()) {
+            'sqlite' => new Expression('"access_token_id" collate binary'),
+            'pgsql' => new Expression('"access_token_id" collate "C"'),
+            default => 'access_token_id',
+        };
     }
 
     /**
@@ -161,11 +165,12 @@ final readonly class SubjectStores
      * collation: the connection's case-insensitive one would match 'Alice' to
      * 'alice', and a cast to raw bytes would match a latin1 'Ã©' to a UTF-8
      * 'é'. The key arrives in the connection's character set, which Laravel
-     * sets to utf8mb4. SQLite keeps the column's collation through the cast,
-     * so it compares in BINARY.
+     * sets to utf8mb4. SQLite and PostgreSQL keep the column's collation
+     * through the cast, which may be case-insensitive (NOCASE, a
+     * nondeterministic ICU collation), so they compare in BINARY and "C".
      *
      * @param  'created_by'|'user_id'  $column
-     * @param  'mariadb'|'mysql'|'sqlite'|'other'  $engine
+     * @param  'mariadb'|'mysql'|'sqlite'|'pgsql'|'other'  $engine
      */
     private static function whereUserKey(Builder $query, string $column, #[SensitiveParameter] string $userId, string $engine): void
     {
@@ -179,7 +184,7 @@ final readonly class SubjectStores
 
     /**
      * @param  'created_by'|'user_id'|'provider'  $column
-     * @param  'mariadb'|'mysql'|'sqlite'|'other'  $engine
+     * @param  'mariadb'|'mysql'|'sqlite'|'pgsql'|'other'  $engine
      */
     private static function whereExact(Builder $query, string $column, #[SensitiveParameter] string $value, string $engine): void
     {
@@ -187,17 +192,19 @@ final readonly class SubjectStores
             'mariadb' => "cast({$column} as char character set utf8mb4) collate utf8mb4_nopad_bin = ?",
             'mysql' => "cast({$column} as char character set utf8mb4) collate utf8mb4_0900_bin = ?",
             'sqlite' => "cast({$column} as text) collate binary = ?",
+            'pgsql' => "cast({$column} as text) collate \"C\" = ?",
             'other' => "cast({$column} as text) = ?",
         }, [$value]);
     }
 
-    /** @return 'mariadb'|'mysql'|'sqlite'|'other' */
+    /** @return 'mariadb'|'mysql'|'sqlite'|'pgsql'|'other' */
     private static function engine(Connection $connection): string
     {
         return match (true) {
             $connection->getDriverName() === 'mariadb', $connection instanceof MySqlConnection && $connection->isMaria() => 'mariadb',
             $connection->getDriverName() === 'mysql' => 'mysql',
             $connection->getDriverName() === 'sqlite' => 'sqlite',
+            $connection->getDriverName() === 'pgsql' => 'pgsql',
             default => 'other',
         };
     }

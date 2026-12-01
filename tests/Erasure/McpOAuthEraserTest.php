@@ -163,6 +163,7 @@ it('keeps textual identity matching and only adds the bigint lookup for canonica
     }
 })->with([
     'SQLite canonical key' => ['sqlite', '42', 'cast(created_by as text) collate binary = ?', ['42', '42']],
+    'PostgreSQL text key' => ['pgsql', 'abc', 'cast(created_by as text) collate "C" = ?', ['abc']],
     'MySQL leading zeros' => ['mysql', '0042', 'cast(created_by as char character set utf8mb4) collate utf8mb4_0900_bin = ?', ['0042']],
     'MariaDB through the mysql driver' => ['mysql-on-mariadb', 'abc', 'cast(created_by as char character set utf8mb4) collate utf8mb4_nopad_bin = ?', ['abc']],
     'MariaDB UUID' => ['mariadb', 'd6908b27-1ee5-456e-aa31-7944435476a7', 'cast(created_by as char character set utf8mb4) collate utf8mb4_nopad_bin = ?', ['d6908b27-1ee5-456e-aa31-7944435476a7']],

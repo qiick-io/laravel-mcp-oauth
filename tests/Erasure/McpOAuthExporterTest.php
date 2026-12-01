@@ -695,3 +695,35 @@ it('never selects a client of another provider added after the attribution check
         ->and($report->stores['oauth_access_tokens']['deleted'])->toBe(1)
         ->and(DB::table('oauth_access_tokens')->pluck('id')->map(static fn (string $id): string => rtrim($id))->all())->toBe(['customer-token']);
 });
+
+it('compares the client provider byte for byte on PostgreSQL, even on a case-insensitive ICU column', function (): void {
+    DB::statement("create collation if not exists mcp_oauth_case_insensitive (provider = icu, locale = 'und-u-ks-level2', deterministic = false)");
+    DB::statement('alter table oauth_clients alter column provider type varchar(255) collate mcp_oauth_case_insensitive');
+    $usersClientId = (string) Str::uuid();
+    $impostorClientId = (string) Str::uuid();
+    DB::table('oauth_clients')->insert(['id' => $usersClientId, 'name' => 'MCP client', 'provider' => 'users', 'redirect_uris' => '[]', 'grant_types' => '[]', 'revoked' => false]);
+    DB::table('oauth_access_tokens')->insert(['id' => 'user-token', 'user_id' => 7, 'client_id' => $usersClientId, 'name' => 'user', 'scopes' => '[]', 'revoked' => false, 'created_at' => now(), 'updated_at' => now(), 'expires_at' => now()->addHour()]);
+    $isInserted = false;
+    // A client of a 'Users' provider, another person 7, arrives after the check.
+    DB::listen(static function (QueryExecuted $query) use (&$isInserted, $impostorClientId): void {
+        if (! $isInserted && str_contains($query->sql, 'oauth_clients') && str_contains($query->sql, 'provider') && str_contains($query->sql, 'is not null')) {
+            $isInserted = true;
+            DB::table('oauth_clients')->insert(['id' => $impostorClientId, 'name' => 'Other provider', 'provider' => 'Users', 'redirect_uris' => '[]', 'grant_types' => '[]', 'revoked' => false]);
+            DB::table('oauth_access_tokens')->insert(['id' => 'impostor-token', 'user_id' => 7, 'client_id' => $impostorClientId, 'name' => 'impostor', 'scopes' => '[]', 'revoked' => false, 'created_at' => now(), 'updated_at' => now(), 'expires_at' => now()->addHour()]);
+        }
+    });
+
+    $export = app(McpOAuthExporter::class)->export('7', (string) Str::uuid());
+
+    expect($isInserted)->toBeTrue()
+        ->and(array_column($export['oauth_access_tokens']['rows'], 'name'))->toBe(['user']);
+
+    $isInserted = false;
+    DB::table('oauth_access_tokens')->where('id', 'impostor-token')->delete();
+    DB::table('oauth_clients')->where('id', $impostorClientId)->delete();
+    $report = app(McpOAuthEraser::class)->erase('7', (string) Str::uuid(), McpOAuthEraser::DELETE);
+
+    expect($isInserted)->toBeTrue()
+        ->and($report->stores['oauth_access_tokens']['deleted'])->toBe(1)
+        ->and(DB::table('oauth_access_tokens')->pluck('id')->map(static fn (string $id): string => rtrim($id))->all())->toBe(['impostor-token']);
+})->skip(fn (): bool => DB::connection()->getDriverName() !== 'pgsql', 'nondeterministic ICU collations are a PostgreSQL feature');
