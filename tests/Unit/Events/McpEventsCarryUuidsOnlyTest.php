@@ -40,6 +40,6 @@ it('builds every design event with string ids and hosts only', function (): void
         ->and(new McpClientBlockedEvent('client-uuid', 'admin-uuid'))->clientId->toBe('client-uuid')
         ->and(new McpRedirectHostBlockedEvent('evil.test', 'admin-uuid'))->host->toBe('evil.test')
         ->and(new McpRedirectHostUnblockedEvent('evil.test', null))->host->toBe('evil.test')
-        ->and(new McpUnusedClientsPrunedEvent(2, '2026-11-22T00:00:00+00:00'))->count->toBe(2)
+        ->and(new McpUnusedClientsPrunedEvent(2, new DateTimeImmutable('2026-11-22T00:00:00+00:00')))->count->toBe(2)
         ->and(new McpPassportKeysFoundMissingEvent('/oauth/authorize', 'file_mode'))->reason->toBe('file_mode');
 });

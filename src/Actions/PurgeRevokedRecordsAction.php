@@ -66,7 +66,7 @@ final class PurgeRevokedRecordsAction
             clientCount: $clientCount,
             grantCount: $grantCount,
             consentRecordCount: $consentRecordCount,
-            cutoffIso8601: $cutoff->toIso8601String(),
+            cutoff: $cutoff->toDateTimeImmutable(),
         ));
 
         return new RevokedRecordsPurgeData($clientCount, $grantCount, $consentRecordCount, $cutoff->toDateTimeImmutable());

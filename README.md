@@ -158,7 +158,7 @@ on one server and never overlapping. On more than one server, the single-server
 lock needs a cache store every server shares (database, Redis, Memcached,
 DynamoDB); with a local store each server runs the jobs.
 
-- `mcp-oauth:purge-revoked` deletes the clients the package registered and
+- `mcp-oauth:prune-revoked` deletes the clients the package registered and
   revoked more than `revoked_retention_days` (90) ago, reading them 100 at a
   time and deleting each with its tokens and codes; the consent records whose
   own `retention_until` has passed, 100 at a time, each delete checking the
@@ -167,7 +167,16 @@ DynamoDB); with a local store each server runs the jobs.
   may keep rows under a legal hold.
 - `mcp-oauth:prune-unused-clients` deletes the DCR clients nobody authorised
   within `unused_client_retention_hours` (24), reading 100 at a time and
-  deleting one client at a time.
+  deleting one client at a time. It also deletes the metadata rows of
+  Passport clients deleted outside the package: there is no foreign key to
+  `oauth_clients`, because Laravel re-dates a published Passport migration
+  so it runs after this package's, and this cleanup is the cascade instead.
+  That cleanup never deletes an `oauth_clients` row: it deletes the metadata
+  only while `oauth_clients` has no row with that id (checked in the same
+  statement), then every Passport code and access token whose client row is
+  gone, registered or not, then every refresh token whose access token is
+  gone. It reads Passport's tables past any global scope on their models and
+  deletes by subquery, whatever the number of rows.
 - `mcp-oauth:prune-auth-code-exchanges` walks the exchange rows one at a time.
 
 Every command takes `--dry-run`.
@@ -176,7 +185,7 @@ on but not ready. The schedule the package registers:
 
 ```php
 Schedule::command('mcp-oauth:prune-unused-clients')->hourly()->onOneServer()->withoutOverlapping();
-Schedule::command('mcp-oauth:purge-revoked')->daily()->onOneServer()->withoutOverlapping();
+Schedule::command('mcp-oauth:prune-revoked')->daily()->onOneServer()->withoutOverlapping();
 Schedule::command('mcp-oauth:prune-auth-code-exchanges')->daily()->onOneServer()->withoutOverlapping();
 ```
 
@@ -193,12 +202,46 @@ product-owned grants. Run this before deleting the user so credential rows
 and replay records can still be found. Pass `McpOAuthEraser::DELETE` or
 `McpOAuthEraser::ANONYMISE` for `$mode`.
 
-Both modes remove the person's MCP auth codes, code exchanges, access tokens
-and refresh tokens. They unlink the author of each affected redirect-host
-block and erase its notes while keeping the block active. Consent decisions
-remain as evidence with identifying fields scrubbed until `retention_until`.
+Both modes remove the person's code exchanges and all of their Passport auth
+codes, access tokens and refresh tokens of existing clients, one statement
+per table, registered by the package or not (a client whose
+`oauth_client_metadata` row was lost looks exactly like the product's own).
+They unlink the author of each affected redirect-host block and erase its
+notes while keeping the block active. Consent decisions remain as evidence
+with identifying fields scrubbed until `retention_until`.
+
+A Passport user key names a person only within one Laravel user provider:
+`mcp-oauth.subject_provider` (`MCP_OAUTH_SUBJECT_PROVIDER`), or when it is
+null `auth.guards.api.provider`, the provider Passport gives a client without
+one. Export and erasure do not guess: they throw
+`AmbiguousSubjectAttributionException` before touching anything when no
+subject provider is configured, when a Passport client serves another
+provider (names are compared byte for byte, whatever the column collation),
+or when a client without a provider exists and more than one user provider
+is configured. `mcp-oauth:check` reports the same problems with their fix.
+Every subject query also requires the client's provider itself, read on the
+primary in the same transaction as the check, so a client added meanwhile
+cannot slip in.
+
+Operator contract: no Passport row records which provider a providerless
+client's tokens were issued under. Before changing the user provider that
+providerless clients serve (renaming the `api` guard's provider, or replacing
+one provider with another), revoke or prune their existing Passport tokens
+and codes: export and erasure would otherwise attribute them to the new
+provider's people. Restoring a deleted Passport client under its old id is
+not supported either: the prune may already be deleting its credentials.
+
+A credential whose client row is gone names no provider, so export and
+erasure attribute it to no one. `mcp-oauth:prune-unused-clients` deletes every
+such code and access token, registered or not; run it before an erasure if
+those must be gone too. A refresh token whose access token is gone, as
+Passport's `passport:purge` leaves one (it deletes expired access tokens
+first), holds no user key either: erasure deletes all such rows as
+housekeeping and reports them as the `detached:<table>` store, the export
+cannot include them, and the prune deletes them too.
+
 An open consent record starts its configured retention period at erasure.
-The scheduled `mcp-oauth:purge-revoked` job still removes expired evidence.
+The scheduled `mcp-oauth:prune-revoked` job still removes expired evidence.
 
 The package requires its erasure stores to share a database connection so
 all writes can roll back together. Its stores are global, so supplying
@@ -206,6 +249,56 @@ all writes can roll back together. Its stores are global, so supplying
 writes. Use `dryRun: true` to preview the counts. A real run dispatches
 `Qiick\McpOAuth\Events\SubjectErasedEvent` after commit with the counts-only
 `ErasureReport`. The product owns the user row, grants and sessions.
+
+## Personal data export
+
+Resolve `Qiick\McpOAuth\Export\McpOAuthExporter` from the container and call
+`export($userId, $userPublicId, $publicIds)` from the product's export
+orchestrator (GDPR Art. 15 and 20, fleet F37). It reads exactly the rows the
+eraser would change, writes nothing, and returns one entry per store:
+
+```php
+['oauth_consent_records' => ['basis' => 'observed', 'rows' => [[...], ...]], ...]
+```
+
+Every store has `basis` `observed`: consent rows mix the person's decision
+with the observed IP address, user agent and request id, so none is wholly
+`provided` (the fleet's conservative floor), and the other stores are
+observed. Records about the person are
+exported in full; a host block the person only authored is a reference
+(`public_id`, `action`, `created_at`), without the host or its notes. Rows
+hold scalars only: JSON columns as their JSON text, instants as RFC 3339 UTC.
+Every Passport credential of the person of an existing client is exported;
+`client_registered` is false where the client has no metadata row.
+Credential ids (code, token and refresh token ids), internal user keys and the
+grant binding column are left out. On MySQL and MariaDB a Passport user key
+is matched after converting the column to utf8mb4 and comparing it byte for
+byte, so the database connection must use utf8mb4 (Laravel's default). Pass
+the person's matching internal and
+public user keys and only grant UUIDs you verified as theirs: a row that names
+another owner is never exported for a grant id, but an unlinked row is. Like
+the eraser it refuses an `organisationId`.
+
+## Keys, digests and rotation
+
+- **Client identifier digests.** `metadata_document_url_digest` carries its
+  format (`sha256:<hex>`). It is a lookup key, not a secret: no key or pepper
+  is involved and nothing needs rotating. Rows in a format the package does
+  not know are never matched.
+- **Passport token encryption.** Authorization codes and refresh tokens are
+  encrypted by League with Passport's single token encryption key
+  (`Passport::tokenEncryptionKey()`, the raw `APP_KEY` by default).
+  `APP_PREVIOUS_KEYS` does not reach them: rotating `APP_KEY` invalidates
+  every outstanding code and refresh token, so clients sign in again. Keep the
+  token encryption key stable across an app-key rotation, or accept that
+  re-authorisation.
+- **Client secrets.** Clients registered by the package are public and have
+  none. A confidential client the product provisions has a Passport secret
+  hashed by Laravel's hasher (bcrypt or Argon2, with the algorithm in the
+  stored string); `mcp-oauth`'s revocation endpoint verifies it with the same
+  hasher. Changing the hashing driver needs a rehash plan or new secrets.
+- **Passport signing keys.** Rotating them invalidates issued access tokens;
+  see the README of `laravel/passport`.
 
 ## Threat model (short)
 

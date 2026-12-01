@@ -35,6 +35,11 @@ commands are public by name and signature (below), not as PHP classes.
 
 ### `Qiick\McpOAuth\Contracts`
 
+Every contract here is **implemented by the product** (`AdminSwitchContract`,
+`AuditLoggerContract`, `ClientMetadataDocumentFetcherContract` and
+`ConsentViewContract` have a package default the product may replace); none is
+only consumed. See the deprecation policy for how they may change.
+
 - `AdminSwitchContract` (interface)
 - `ApiKeyAuthenticatorContract` (interface)
 - `AuditLoggerContract` (interface)
@@ -91,8 +96,13 @@ commands are public by name and signature (below), not as PHP classes.
 - `McpUnusedClientsPrunedEvent` (class)
 - `SubjectErasedEvent` (class)
 
+### `Qiick\McpOAuth\Export`
+
+- `McpOAuthExporter` (class)
+
 ### `Qiick\McpOAuth\Exceptions`
 
+- `AmbiguousSubjectAttributionException` (class)
 - `InvalidMcpOAuthConfigException` (class)
 - `McpOAuthCannotBeEnabledException` (class)
 - `MissingPassportKeysException` (class)
@@ -203,6 +213,7 @@ A present invalid value stops boot with an error naming the key.
 | `registrations_global_cap` | `MCP_OAUTH_REGISTRATIONS_GLOBAL_CAP` |
 | `unused_client_retention_hours` | `MCP_OAUTH_UNUSED_CLIENT_RETENTION_HOURS` |
 | `revoked_retention_days` | `MCP_OAUTH_REVOKED_RETENTION_DAYS` |
+| `retention.schedule` | `MCP_OAUTH_RETENTION_SCHEDULE` (true by default, raw boolean) |
 | `mcp_auth_failures_per_minute` | `MCP_OAUTH_MCP_AUTH_FAILURES_PER_MINUTE` |
 | `host_block_chunk_size` | none |
 | `spec_revision` | `MCP_OAUTH_SPEC_REVISION` |
@@ -213,7 +224,8 @@ A present invalid value stops boot with an error naming the key.
 | `cimd.cache_max_seconds` | `MCP_OAUTH_CIMD_CACHE_MAX_SECONDS` |
 | `grant_binding_column` | none |
 | `user_model` | none |
-| `migrations.load` | `MCP_OAUTH_LOAD_MIGRATIONS` |
+| `subject_provider` | `MCP_OAUTH_SUBJECT_PROVIDER` (null: `auth.guards.api.provider`) |
+| `migrations.load` | `MCP_OAUTH_MIGRATIONS_LOAD` |
 
 ## Commands
 
@@ -221,10 +233,12 @@ A present invalid value stops boot with an error naming the key.
   exits 1 beside a foreign Passport or laravel/mcp OAuth route, or when
   enabled OAuth is unready or unavailable at the origin. With Companion
   enabled, it exits 1 and warns when a shipped definition is missing,
-  blocked by a host rule or its host policy cannot be read.
+  blocked by a host rule or its host policy cannot be read. It also prints
+  how many client metadata rows have no Passport client left (informational;
+  `mcp-oauth:prune-unused-clients` deletes them).
 - `mcp-oauth:prune-auth-code-exchanges {--dry-run}`
 - `mcp-oauth:prune-unused-clients {--dry-run}`
-- `mcp-oauth:purge-revoked {--dry-run}`
+- `mcp-oauth:prune-revoked {--dry-run}`
 
 ## Events
 
@@ -239,13 +253,13 @@ every `GET`; `{mcp_path}` is `mcp-oauth.mcp_path`):
 
 | Method | URI | Name |
 | --- | --- | --- |
-| `GET` | `/.well-known/oauth-authorization-server` and `/.well-known/oauth-authorization-server/{mcp_path}` | `mcp.oauth.authorization-server`, `mcp.oauth.authorization-server.mcp` |
-| `GET` | `/.well-known/oauth-protected-resource` and `/.well-known/oauth-protected-resource/{mcp_path}` | `mcp.oauth.protected-resource`, `mcp.oauth.protected-resource.mcp` |
-| `POST` | `/oauth/register` | `mcp.oauth.register` |
+| `GET` | `/.well-known/oauth-authorization-server` and `/.well-known/oauth-authorization-server/{mcp_path}` | `mcp-oauth.authorization-server`, `mcp-oauth.authorization-server.mcp` |
+| `GET` | `/.well-known/oauth-protected-resource` and `/.well-known/oauth-protected-resource/{mcp_path}` | `mcp-oauth.protected-resource`, `mcp-oauth.protected-resource.mcp` |
+| `POST` | `/oauth/register` | `mcp-oauth.register` |
 | `GET`, `POST`, `DELETE` | `/oauth/authorize` | `passport.authorizations.authorize`, `.approve`, `.deny` |
 | `PUT`, `PATCH`, `OPTIONS` | `/oauth/authorize` (answers 405) | `passport.authorizations.unsupported-method` |
 | `POST` | `/oauth/token` | `passport.token` |
-| `POST` | `/oauth/revoke` (when `revocation_enabled`) | `mcp.oauth.revoke` |
+| `POST` | `/oauth/revoke` (when `revocation_enabled`) | `mcp-oauth.revoke` |
 
 `McpOAuthAdminRoutes::register($permissionMiddleware)` mounts, inside the
 product's group, under `mcp-oauth-clients` with names `mcp-oauth.admin.*`:
@@ -294,6 +308,12 @@ This package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html):
   release.
 - **Removal in major releases only:** nothing public is removed or changed
   incompatibly within a major version; removals wait for the next major.
+- **Contracts the product implements:** adding a method to one, or a
+  parameter to one of its methods (even an optional one), breaks every
+  implementation, so it is a breaking change and waits for a major release.
+  A minor release adds a capability as a new interface the product may
+  implement in addition, as `InstallationGrantStoreContract` extends
+  `GrantStoreContract`, and the package checks for it with `instanceof`.
 - **Before 1.0.0:** a minor or a pre-release may break; every break is in
   `UPGRADING.md` before the tag. From `1.0.0` on, the API and the migrations are
   frozen and follow SemVer.

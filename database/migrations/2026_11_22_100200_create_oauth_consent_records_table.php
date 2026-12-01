@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\MySqlConnection;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 
@@ -18,8 +19,11 @@ return new class extends Migration
         Schema::create('oauth_consent_records', function (Blueprint $table): void {
             $table->uuid('id')->primary();
             $table->uuid('client_id')->index();
-            $table->string('user_identifier', 64)->nullable()->index();
+            $userIdentifier = $table->string('user_identifier', 64)->nullable()->index();
             $table->uuid('grant_id')->nullable()->index();
+            // The organisation the person granted access for, when the product offers
+            // one and its value is a UUID; null for a denial or a single-tenant grant.
+            $table->uuid('organisation_id')->nullable()->index();
             $table->string('decision', 16);
             $table->text('redirect_uri')->nullable();
             $table->string('redirect_host')->nullable();
@@ -35,11 +39,26 @@ return new class extends Migration
             $table->string('locale', 16)->nullable();
             $table->string('ip_address', 45)->nullable();
             $table->string('user_agent', 512)->nullable();
-            $table->string('correlation_id', 64)->nullable();
+            // The fleet request id (http-basics `request_id` context, at most 128
+            // characters) of the consent request; a longer value is not stored.
+            $correlationId = $table->string('correlation_id', 128)->nullable();
             $table->dateTime('retention_until')->nullable()->index();
             $table->json('metadata')->nullable();
             $table->unsignedSmallInteger('schema_version')->default(1);
-            $table->timestamp('created_at')->useCurrent()->index();
+            // No database default: the model writes it in UTC. A PostgreSQL
+            // CURRENT_TIMESTAMP default is the session's local time.
+            $table->dateTime('created_at')->index();
+
+            // Identifiers compare byte for byte, as on PostgreSQL and SQLite: MySQL and
+            // MariaDB default to a case-insensitive collation, and utf8mb4_bin pads
+            // trailing spaces, so they need a binary NO PAD one.
+            $connection = Schema::getConnection();
+
+            if ($connection instanceof MySqlConnection) {
+                $binaryCollation = $connection->isMaria() ? 'utf8mb4_nopad_bin' : 'utf8mb4_0900_bin';
+                $userIdentifier->collation($binaryCollation);
+                $correlationId->collation($binaryCollation);
+            }
         });
     }
 

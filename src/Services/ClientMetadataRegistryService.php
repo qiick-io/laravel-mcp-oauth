@@ -85,7 +85,7 @@ final class ClientMetadataRegistryService
             throw new ClientMetadataUnavailableException;
         }
 
-        $retryKey = 'mcp-oauth:cimd:'.hash('sha256', $url);
+        $retryKey = 'mcp-oauth:v1:cimd:'.hash('sha256', $url);
         $minimumSeconds = $this->cacheMinimumSeconds();
 
         // Reserve the fetch on the application's shared cache. A negative
@@ -262,7 +262,7 @@ final class ClientMetadataRegistryService
             'client_id' => $client->getKey(),
             'client_id_issued_at' => now(),
             'metadata_document_url' => $definition->identifier,
-            'metadata_document_url_sha256' => hash('sha256', $definition->identifier),
+            'metadata_document_url_digest' => self::urlDigest($definition->identifier),
         ]);
         $metadata->fill([
             'registration_source' => 'companion',
@@ -271,7 +271,6 @@ final class ClientMetadataRegistryService
             'token_endpoint_auth_method' => 'none',
             'has_per_install_grants' => true,
             'metadata_document' => null,
-            'metadata_document_sha256' => null,
             'metadata_document_etag' => null,
             'metadata_document_fetched_at' => null,
             'metadata_document_expires_at' => null,
@@ -291,9 +290,22 @@ final class ClientMetadataRegistryService
             && ! $this->redirectUriGuard->isHostBlocked($parsed->normalizedHost);
     }
 
+    /**
+     * The format-tagged lookup key of a client identifier URL. One format
+     * exists, so every row is found by exactly one digest; a row in an
+     * unknown format matches nothing (fail closed), and the exact URL is
+     * compared after the lookup anyway. A second format must be looked up
+     * side by side with this one, and claimed under one canonical digest, so
+     * a URL keeps its Passport client while both are in use.
+     */
+    private static function urlDigest(string $url): string
+    {
+        return 'sha256:'.hash('sha256', $url);
+    }
+
     private function findMetadata(string $url, bool $shouldLock = false): ?OAuthClientMetadata
     {
-        $query = OAuthClientMetadata::query()->where('metadata_document_url_sha256', hash('sha256', $url));
+        $query = OAuthClientMetadata::query()->where('metadata_document_url_digest', self::urlDigest($url));
 
         if ($shouldLock) {
             $query->lockForUpdate();
@@ -440,7 +452,7 @@ final class ClientMetadataRegistryService
             'token_endpoint_auth_method' => 'none',
             'client_id_issued_at' => now(),
             'metadata_document_url' => $url,
-            'metadata_document_url_sha256' => hash('sha256', $url),
+            'metadata_document_url_digest' => self::urlDigest($url),
         ]);
         $this->updateCache($metadata, $response, ['client_id' => $url, ...$validated]);
 
@@ -487,9 +499,6 @@ final class ClientMetadataRegistryService
 
         $metadata->fill([
             'metadata_document' => $response->shouldCache ? ($document ?? $metadata->getAttribute('metadata_document')) : null,
-            'metadata_document_sha256' => $response->shouldCache && $document !== null
-                ? hash('sha256', json_encode($document, JSON_THROW_ON_ERROR))
-                : ($response->shouldCache ? $metadata->getAttribute('metadata_document_sha256') : null),
             'metadata_document_etag' => $response->shouldCache ? ($response->etag ?? $previousEtag) : null,
             'metadata_document_fetched_at' => $fetchedAt,
             'metadata_document_expires_at' => $fetchedAt->copy()->addSeconds($freshnessSeconds),

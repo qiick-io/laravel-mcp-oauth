@@ -101,10 +101,10 @@ it('answers 405 with Allow: POST on other methods when OAuth is on', function (s
         ->assertHeader('Allow', 'POST');
 })->with(['GET', 'HEAD', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']);
 
-it('is named mcp.oauth.revoke, stateless and throttled with mcp-oauth-revoke', function (): void {
+it('is named mcp-oauth.revoke, stateless and throttled with mcp-oauth-revoke', function (): void {
     $this->enableOAuth();
     McpOAuthRoutes::register();
-    $route = app('router')->getRoutes()->getByName('mcp.oauth.revoke');
+    $route = app('router')->getRoutes()->getByName('mcp-oauth.revoke');
 
     expect($route)->not->toBeNull()
         ->and($route->uri())->toBe('oauth/revoke')

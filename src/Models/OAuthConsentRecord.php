@@ -6,6 +6,7 @@ namespace Qiick\McpOAuth\Models;
 
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Carbon;
 use LogicException;
 
 /**
@@ -19,9 +20,8 @@ final class OAuthConsentRecord extends Model
 {
     use HasUuids;
 
-    // PCOV has no line coverage for a declared property's initializer.
-    // @pest-mutate-ignore: FalseToTrue
-    public $timestamps = false;
+    /** Evidence is written once: no updated_at column. */
+    public const null UPDATED_AT = null;
 
     protected $table = 'oauth_consent_records';
 
@@ -34,6 +34,7 @@ final class OAuthConsentRecord extends Model
         'client_id',
         'user_identifier',
         'grant_id',
+        'organisation_id',
         'decision',
         'redirect_uri',
         'redirect_host',
@@ -84,6 +85,15 @@ final class OAuthConsentRecord extends Model
     }
 
     /**
+     * `created_at` has no time zone and no database default, so it is written
+     * here in UTC whatever `app.timezone` is.
+     */
+    public function freshTimestamp(): Carbon
+    {
+        return Carbon::now('UTC');
+    }
+
+    /**
      * @return array<string, string>
      */
     protected function casts(): array
@@ -98,7 +108,6 @@ final class OAuthConsentRecord extends Model
             'retention_until' => 'datetime',
             'metadata' => 'array',
             'schema_version' => 'integer',
-            'created_at' => 'datetime',
         ];
     }
 }

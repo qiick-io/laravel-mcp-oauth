@@ -146,5 +146,5 @@ it('neither serves nor advertises revocation when revocation_enabled is off', fu
         ->assertExactJson(Arr::except(AUTHORIZATION_SERVER_METADATA, ['revocation_endpoint', 'revocation_endpoint_auth_methods_supported']));
     $this->postJson('/oauth/revoke', ['token' => 'anything'])->assertNotFound();
 
-    expect(Route::has('mcp.oauth.revoke'))->toBeFalse();
+    expect(Route::has('mcp-oauth.revoke'))->toBeFalse();
 });

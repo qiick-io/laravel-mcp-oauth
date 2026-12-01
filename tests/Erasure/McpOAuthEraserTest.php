@@ -3,10 +3,12 @@
 declare(strict_types=1);
 
 use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Database\MySqlConnection;
 use Illuminate\Database\SQLiteConnection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Laravel\Passport\AuthCode;
+use Laravel\Passport\Client;
 use Laravel\Passport\Passport;
 use Laravel\Passport\RefreshToken;
 use Laravel\Passport\Token;
@@ -86,9 +88,14 @@ it('refuses erasure when a Passport credential store uses another connection', f
     $authCodeModel = Passport::authCodeModel();
     $tokenModel = Passport::tokenModel();
     $refreshTokenModel = Passport::refreshTokenModel();
+    $clientModel = Passport::clientModel();
 
     try {
         match ($store) {
+            'clients' => Passport::useClientModel((new class extends Client
+            {
+                protected $connection = 'erasure_split';
+            })::class),
             'authorization codes' => Passport::useAuthCodeModel((new class extends AuthCode
             {
                 protected $connection = 'erasure_split';
@@ -109,11 +116,12 @@ it('refuses erasure when a Passport credential store uses another connection', f
         Passport::useAuthCodeModel($authCodeModel);
         Passport::useTokenModel($tokenModel);
         Passport::useRefreshTokenModel($refreshTokenModel);
+        Passport::useClientModel($clientModel);
         DB::purge('erasure_split');
     }
-})->with(['authorization codes', 'access tokens', 'refresh tokens']);
+})->with(['authorization codes', 'access tokens', 'refresh tokens', 'clients']);
 
-it('keeps textual identity matching and only adds the bigint lookup for canonical keys', function (string $driver, string $userId, string $sqlType, array $bindings): void {
+it('keeps textual identity matching and only adds the bigint lookup for canonical keys', function (string $driver, string $userId, string $comparison, array $bindings): void {
     $defaultConnection = DB::getDefaultConnection();
     $passportConnection = config('passport.connection');
     config([
@@ -121,7 +129,16 @@ it('keeps textual identity matching and only adds the bigint lookup for canonica
         'passport.connection' => 'erasure_probe',
     ]);
     // Use a local PDO for the transaction and capture the queries without executing them.
-    DB::extend('erasure_probe', fn () => new SQLiteConnection(new PDO('sqlite::memory:'), ':memory:', config: ['driver' => $driver]));
+    DB::extend('erasure_probe', fn () => $driver === 'mysql-on-mariadb'
+        // A MariaDB server reached through Laravel's mysql driver.
+        ? new class(new PDO('sqlite::memory:'), ':memory:', config: ['driver' => 'mysql']) extends MySqlConnection
+        {
+            public function isMaria(): bool
+            {
+                return true;
+            }
+        }
+        : new SQLiteConnection(new PDO('sqlite::memory:'), ':memory:', config: ['driver' => $driver]));
     DB::setDefaultConnection('erasure_probe');
 
     try {
@@ -137,7 +154,7 @@ it('keeps textual identity matching and only adds the bigint lookup for canonica
         ));
 
         expect($hostQuery)->toBeInstanceOf(QueryExecuted::class)
-            ->and($hostQuery->sql)->toContain('cast(created_by as '.$sqlType.') = ?')
+            ->and($hostQuery->sql)->toContain($comparison)
             ->and($hostQuery->bindings)->toBe($bindings);
     } finally {
         DB::setDefaultConnection($defaultConnection);
@@ -145,12 +162,14 @@ it('keeps textual identity matching and only adds the bigint lookup for canonica
         DB::purge('erasure_probe');
     }
 })->with([
-    'SQLite canonical key' => ['sqlite', '42', 'text', ['42', '42']],
-    'MySQL leading zeros' => ['mysql', '0042', 'char', ['0042']],
-    'MariaDB UUID' => ['mariadb', 'd6908b27-1ee5-456e-aa31-7944435476a7', 'char', ['d6908b27-1ee5-456e-aa31-7944435476a7']],
+    'SQLite canonical key' => ['sqlite', '42', 'cast(created_by as text) collate binary = ?', ['42', '42']],
+    'PostgreSQL text key' => ['pgsql', 'abc', 'cast(created_by as text) collate "C" = ?', ['abc']],
+    'MySQL leading zeros' => ['mysql', '0042', 'cast(created_by as char character set utf8mb4) collate utf8mb4_0900_bin = ?', ['0042']],
+    'MariaDB through the mysql driver' => ['mysql-on-mariadb', 'abc', 'cast(created_by as char character set utf8mb4) collate utf8mb4_nopad_bin = ?', ['abc']],
+    'MariaDB UUID' => ['mariadb', 'd6908b27-1ee5-456e-aa31-7944435476a7', 'cast(created_by as char character set utf8mb4) collate utf8mb4_nopad_bin = ?', ['d6908b27-1ee5-456e-aa31-7944435476a7']],
 ]);
 
-it('erases both orphaned and legacy code exchanges while leaving unrelated Passport credentials', function (): void {
+it('erases orphaned and legacy code exchanges and the person\'s codes of every existing client', function (): void {
     $user = TestUser::query()->create();
     $userId = (string) $user->getKey();
     $mcpClientId = (string) Str::uuid();
@@ -158,11 +177,17 @@ it('erases both orphaned and legacy code exchanges while leaving unrelated Passp
     $grantId = (string) Str::uuid();
     $mcpCodeId = Str::random(80);
     $externalCodeId = Str::random(80);
+    $bystanderCodeId = Str::random(80);
     OAuthClientMetadata::query()->create(['client_id' => $mcpClientId, 'registration_source' => 'admin']);
+    DB::table('oauth_clients')->insert([
+        ['id' => $mcpClientId, 'name' => 'MCP client', 'redirect_uris' => '[]', 'grant_types' => '[]', 'revoked' => false],
+        ['id' => $externalClientId, 'name' => 'Product client', 'redirect_uris' => '[]', 'grant_types' => '[]', 'revoked' => false],
+    ]);
 
     DB::table('oauth_auth_codes')->insert([
         ['id' => $mcpCodeId, 'user_id' => $userId, 'client_id' => $mcpClientId, 'revoked' => true],
         ['id' => $externalCodeId, 'user_id' => $userId, 'client_id' => $externalClientId, 'revoked' => false],
+        ['id' => $bystanderCodeId, 'user_id' => $userId + 1, 'client_id' => $externalClientId, 'revoked' => false],
     ]);
     OAuthAuthCodeExchange::query()->create(['auth_code_id' => $mcpCodeId, 'grant_id' => (string) Str::uuid()]);
     OAuthAuthCodeExchange::query()->create(['auth_code_id' => 'legacy-orphan', 'grant_id' => $grantId]);
@@ -172,7 +197,10 @@ it('erases both orphaned and legacy code exchanges while leaving unrelated Passp
 
     $report = app(McpOAuthEraser::class)->erase($userId, (string) Str::uuid(), McpOAuthEraser::ANONYMISE, [$grantId]);
 
+    // A client without metadata may be the product's own or one whose row was
+    // lost: the person's code goes either way, in the same statement.
     expect($report->stores['oauth_auth_code_exchanges']['deleted'])->toBe(3)
+        ->and($report->stores['oauth_auth_codes']['deleted'])->toBe(2)
         ->and(OAuthAuthCodeExchange::query()->count())->toBe(0)
-        ->and(DB::table('oauth_auth_codes')->pluck('id')->all())->toBe([$externalCodeId]);
+        ->and(DB::table('oauth_auth_codes')->pluck('id')->all())->toBe([$bystanderCodeId]);
 });

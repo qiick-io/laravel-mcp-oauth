@@ -4,9 +4,12 @@ declare(strict_types=1);
 
 namespace Qiick\McpOAuth\Models;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 use Laravel\Passport\Client;
+use Laravel\Passport\Passport;
 use Qiick\McpOAuth\Models\Concerns\UsesPassportConnectionTrait;
 
 /**
@@ -46,12 +49,9 @@ final class OAuthClientMetadata extends Model
         'client_id_issued_at',
         'first_authorized_at',
         'client_secret_expires_at',
-        'registration_access_token_hash',
-        'registration_access_token_expires_at',
         'metadata_document_url',
-        'metadata_document_url_sha256',
+        'metadata_document_url_digest',
         'metadata_document',
-        'metadata_document_sha256',
         'metadata_document_etag',
         'metadata_document_fetched_at',
         'metadata_document_expires_at',
@@ -66,6 +66,30 @@ final class OAuthClientMetadata extends Model
         'metadata',
         'schema_version',
     ];
+
+    /**
+     * Metadata whose Passport client is gone: deleted outside the package. No
+     * foreign key covers it, because a freshly published Passport migration
+     * sorts after this package's (Laravel re-dates it on publish), so
+     * `mcp-oauth:prune-unused-clients` deletes these rows instead.
+     *
+     * @return Builder<self>
+     */
+    public static function orphaned(): Builder
+    {
+        $client = Passport::client();
+
+        // The table, not the model: a global scope on the product's client model
+        // must not make a live client look deleted.
+        return self::query()->whereNotIn('client_id', self::passportClientRows()->select($client->getKeyName()));
+    }
+
+    private static function passportClientRows(): QueryBuilder
+    {
+        $client = Passport::client();
+
+        return $client->getConnection()->table($client->getTable());
+    }
 
     /**
      * A client the package registered (DCR writes this row). Only those reach
@@ -102,7 +126,6 @@ final class OAuthClientMetadata extends Model
             'client_id_issued_at' => 'datetime',
             'first_authorized_at' => 'datetime',
             'client_secret_expires_at' => 'datetime',
-            'registration_access_token_expires_at' => 'datetime',
             'metadata_document_fetched_at' => 'datetime',
             'metadata_document_expires_at' => 'datetime',
             'require_pushed_authorization_requests' => 'boolean',

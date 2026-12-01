@@ -109,12 +109,12 @@ final class DatabaseGrantStore implements InstallationGrantStoreContract
             ->update(['revoked' => true, 'revocation_reason' => $reason->value, 'revoked_at' => now()]);
     }
 
-    public function revokeAllForClient(string $clientId, ?string $actorIdentifier): void
+    public function revokeAllForClient(string $clientId, ?string $actorIdentifier, RevocationReasonEnum $reason): void
     {
         DB::table(self::TABLE)
             ->where('client_id', $clientId)
             ->where('revoked', false)
-            ->update(['revoked' => true, 'revocation_reason' => RevocationReasonEnum::Admin->value, 'revoked_at' => now()]);
+            ->update(['revoked' => true, 'revocation_reason' => $reason->value, 'revoked_at' => now()]);
     }
 
     public function everAuthorized(array $clientIds): array

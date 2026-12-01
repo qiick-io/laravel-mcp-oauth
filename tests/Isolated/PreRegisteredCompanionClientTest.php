@@ -156,7 +156,7 @@ it('refuses outbound re-enrollment for a stored companion whose definition was r
         'registration_source' => 'companion',
         'has_per_install_grants' => true,
         'metadata_document_url' => PINNED_COMPANION_IDENTIFIER,
-        'metadata_document_url_sha256' => hash('sha256', PINNED_COMPANION_IDENTIFIER),
+        'metadata_document_url_digest' => 'sha256:'.hash('sha256', PINNED_COMPANION_IDENTIFIER),
     ]);
     $registry = app(ClientMetadataRegistryService::class);
 
@@ -301,9 +301,8 @@ it('replaces a previously fetched registration with the shipped definition and r
         'application_type' => 'web',
         'token_endpoint_auth_method' => null,
         'metadata_document_url' => PINNED_COMPANION_IDENTIFIER,
-        'metadata_document_url_sha256' => hash('sha256', PINNED_COMPANION_IDENTIFIER),
+        'metadata_document_url_digest' => 'sha256:'.hash('sha256', PINNED_COMPANION_IDENTIFIER),
         'metadata_document' => ['client_id' => PINNED_COMPANION_IDENTIFIER],
-        'metadata_document_sha256' => hash('sha256', PINNED_COMPANION_IDENTIFIER),
         'metadata_document_status' => 'valid',
         'metadata_document_error' => 'previous error',
         'metadata_document_etag' => '"previous-metadata"',
@@ -338,7 +337,7 @@ it('replaces a previously fetched registration with the shipped definition and r
         ->and(Passport::refreshToken()->newQuery()->sole()->getAttribute('revoked'))->toBeTrue()
         ->and($unexchangedCode->refresh()->getAttribute('revoked'))->toBeTrue();
 
-    foreach (['document', 'document_sha256', 'document_etag', 'document_fetched_at', 'document_expires_at', 'document_status', 'document_error'] as $field) {
+    foreach (['document', 'document_etag', 'document_fetched_at', 'document_expires_at', 'document_status', 'document_error'] as $field) {
         expect($pinnedMetadata->getAttribute('metadata_'.$field))->toBeNull();
     }
 });

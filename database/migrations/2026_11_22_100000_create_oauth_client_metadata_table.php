@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\MySqlConnection;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 
@@ -42,18 +43,17 @@ return new class extends Migration
             $table->string('token_endpoint_auth_method', 64)->nullable();
             $table->string('jwks_uri', 2048)->nullable();
             $table->json('jwks')->nullable();
-            $table->timestamp('client_id_issued_at')->nullable();
+            $table->dateTime('client_id_issued_at')->nullable();
             // Set at the first approval and never cleared: unlike a grant, it outlives the retention purge.
-            $table->timestamp('first_authorized_at')->nullable();
+            $table->dateTime('first_authorized_at')->nullable();
             $table->dateTime('client_secret_expires_at')->nullable();
-            $table->char('registration_access_token_hash', 64)->nullable()->unique();
-            $table->dateTime('registration_access_token_expires_at')->nullable();
             $table->text('metadata_document_url')->nullable();
-            $table->char('metadata_document_url_sha256', 64)->nullable()->unique();
+            // A format-tagged digest of the URL (`sha256:<hex>`): the unique
+            // lookup key, with room for a longer algorithm tag later.
+            $metadataDocumentUrlDigest = $table->string('metadata_document_url_digest', 160)->nullable()->unique();
             $table->json('metadata_document')->nullable();
-            $table->char('metadata_document_sha256', 64)->nullable();
             $table->string('metadata_document_etag')->nullable();
-            $table->timestamp('metadata_document_fetched_at')->nullable();
+            $table->dateTime('metadata_document_fetched_at')->nullable();
             $table->dateTime('metadata_document_expires_at')->nullable()->index();
             $table->string('metadata_document_status', 16)->nullable();
             $table->string('metadata_document_error', 512)->nullable();
@@ -61,12 +61,22 @@ return new class extends Migration
             $table->boolean('dpop_bound_access_tokens')->default(false);
             // Only trusted Companion enrollment sets this flag.
             $table->boolean('has_per_install_grants')->default(false);
-            $table->timestamp('revoked_at')->nullable()->index();
+            $table->dateTime('revoked_at')->nullable()->index();
             $table->string('revocation_reason', 32)->nullable();
             $table->dateTime('retention_until')->nullable()->index();
             $table->json('metadata')->nullable();
             $table->unsignedSmallInteger('schema_version')->default(1);
-            $table->timestamps();
+            // Not datetimes(): that makes both nullable, and every row has them.
+            $table->dateTime('created_at');
+            $table->dateTime('updated_at');
+
+            // The digest is an exact key: binary NO PAD on MySQL and MariaDB, as
+            // the other engines compare it.
+            $connection = Schema::getConnection();
+
+            if ($connection instanceof MySqlConnection) {
+                $metadataDocumentUrlDigest->collation($connection->isMaria() ? 'utf8mb4_nopad_bin' : 'utf8mb4_0900_bin');
+            }
         });
     }
 

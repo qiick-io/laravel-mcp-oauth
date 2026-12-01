@@ -1,6 +1,7 @@
 <?php
 
 declare(strict_types=1);
+use Illuminate\Support\Env;
 
 /*
  * qiick/laravel-mcp-oauth configuration.
@@ -91,7 +92,7 @@ return [
     'unused_client_retention_hours' => env('MCP_OAUTH_UNUSED_CLIENT_RETENTION_HOURS', '24'),
 
     /*
-     * Days a revoked client or grant stays before mcp-oauth:purge-revoked.
+     * Days a revoked client or grant stays before mcp-oauth:prune-revoked.
      */
     'revoked_retention_days' => env('MCP_OAUTH_REVOKED_RETENTION_DAYS', '90'),
 
@@ -132,9 +133,18 @@ return [
     'user_model' => null,
 
     /*
+     * The Laravel user provider whose people export and erasure act on: a
+     * Passport user key means a person only within one provider. Null takes
+     * auth.guards.api.provider, the provider Passport gives a client without
+     * one. Export and erasure refuse while the Passport clients do not make
+     * that provider unambiguous; mcp-oauth:check says why.
+     */
+    'subject_provider' => env('MCP_OAUTH_SUBJECT_PROVIDER'),
+
+    /*
      * The package schedules its retention commands itself (fleet convention
      * F9), on one server and never overlapping, while `enabled` is on:
-     * prune-unused-clients hourly, purge-revoked and prune-auth-code-exchanges
+     * prune-unused-clients hourly, prune-revoked and prune-auth-code-exchanges
      * daily. Set false to schedule them differently in the product.
      */
     'retention' => [
@@ -148,7 +158,12 @@ return [
      * Set false when the app publishes and owns the migration files.
      */
     'migrations' => [
-        'load' => env('MCP_OAUTH_LOAD_MIGRATIONS', true),
+        // The pre-1.0 name is refused, not aliased: a stale `false` under the
+        // old name would otherwise turn loading back on without a word. Read
+        // raw, before env() turns `null` or `(null)` into PHP null.
+        'load' => Env::getRepository()->get('MCP_OAUTH_LOAD_MIGRATIONS') === null
+            ? env('MCP_OAUTH_MIGRATIONS_LOAD', true)
+            : throw new InvalidArgumentException('MCP_OAUTH_LOAD_MIGRATIONS was renamed MCP_OAUTH_MIGRATIONS_LOAD: rename it in .env (UPGRADING.md).'),
     ],
 
 ];

@@ -54,12 +54,16 @@ case "${SCOPE}" in
 esac
 
 # Long-running classes keep their dedicated jobs. Other full-run paths are
-# distributed in stable order over the remaining shards.
+# distributed in stable order over the remaining shards. An entry may name a
+# mutator subset after "|": the provider alone came near the 45-minute job
+# cap, so its two jobs split the default mutators between them.
+PROVIDER_MUTATORS=SetRemoval,SetReturn,SetArray
 DEDICATED_FILES=(
   src/RedirectUriGuard.php
   src/McpOAuthServer.php
   src/McpOAuthRoutes.php
-  src/Laravel/McpOAuthServiceProvider.php
+  "src/Laravel/McpOAuthServiceProvider.php|--mutator=${PROVIDER_MUTATORS}"
+  "src/Laravel/McpOAuthServiceProvider.php|--except=${PROVIDER_MUTATORS}"
   src/Services/ClientMetadataRegistryService.php
 )
 DEDICATED_COUNT="${#DEDICATED_FILES[@]}"
@@ -83,9 +87,11 @@ while IFS= read -r file; do
   fi
 
   if [[ "${SCOPE}" == all ]] && (( SHARDS > 1 )); then
-    if [[ " ${DEDICATED_FILES[*]} " == *" ${file} "* ]]; then
-      continue
-    fi
+    for dedicated in "${DEDICATED_FILES[@]}"; do
+      if [[ "${dedicated%%|*}" == "${file}" ]]; then
+        continue 2
+      fi
+    done
   fi
 
   FILES+=("${file}")
@@ -96,7 +102,7 @@ if (( SHARDS == 1 )); then
   SELECTED=("${FILES[@]}")
 elif [[ "${SCOPE}" == all ]] && (( SHARD <= DEDICATED_COUNT )); then
   SELECTED=("${DEDICATED_FILES[SHARD - 1]}")
-  if [[ ! -f "${SELECTED[0]}" ]]; then
+  if [[ ! -f "${SELECTED[0]%%|*}" ]]; then
     echo "Missing dedicated mutation path: ${SELECTED[0]}" >&2
     exit 1
   fi
@@ -129,10 +135,16 @@ if [[ "${MUTATE_LIST:-}" == 1 ]]; then
 fi
 
 status=0
-for file in "${SELECTED[@]}"; do
-  echo "==> mutate ${file} (min=${MIN}, shard ${SHARD}/${SHARDS})"
+for entry in "${SELECTED[@]}"; do
+  file="${entry%%|*}"
+  mutator_options=()
+  if [[ "${entry}" == *"|"* ]]; then
+    mutator_options=("${entry#*|}")
+  fi
+
+  echo "==> mutate ${entry} (min=${MIN}, shard ${SHARD}/${SHARDS})"
   # Marker classes, constructor-only DTOs and case-only enums can have zero mutants.
-  if ! vendor/bin/pest --mutate --min="${MIN}" --path="${file}" --ignore-min-score-on-zero-mutations; then
+  if ! vendor/bin/pest --mutate --min="${MIN}" --path="${file}" --ignore-min-score-on-zero-mutations "${mutator_options[@]}"; then
     status=1
   fi
 done

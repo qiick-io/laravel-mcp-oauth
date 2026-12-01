@@ -1,0 +1,211 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Qiick\McpOAuth\Internal;
+
+use Illuminate\Database\Connection;
+use Illuminate\Database\MySqlConnection;
+use Illuminate\Database\Query\Builder;
+use Illuminate\Database\Query\Expression;
+use Laravel\Passport\Passport;
+use LogicException;
+use Qiick\McpOAuth\Exceptions\AmbiguousSubjectAttributionException;
+use Qiick\McpOAuth\Models\OAuthAuthCodeExchange;
+use Qiick\McpOAuth\Models\OAuthBlockedRedirectHost;
+use Qiick\McpOAuth\Models\OAuthClientMetadata;
+use Qiick\McpOAuth\Models\OAuthConsentRecord;
+use SensitiveParameter;
+
+/**
+ * One person's rows in every store the package erases and exports. The eraser
+ * and the exporter both read this inventory (fleet F37: the export mirrors the
+ * erasure), so a store or a selection rule cannot reach one and miss the other.
+ *
+ * Each query reads the primary. Clone a query before narrowing it further.
+ *
+ * A row that names its owner (`user_identifier`) belongs to that owner only: a
+ * grant id finds a row only once its owner was unlinked. The product passes the
+ * person's matching internal and public user keys and the grant UUIDs it
+ * verified as theirs.
+ *
+ * @internal
+ */
+final readonly class SubjectStores
+{
+    /**
+     * @param  array<string, Builder>  $credentials  table => query, in safe delete order
+     * @param  array{exchanges: string, refresh_tokens: string, auth_codes: string, access_tokens: string, blocked_hosts: string, consent_records: string}  $tables  store role => configured table (Passport models may rename theirs)
+     */
+    private function __construct(
+        public Connection $connection,
+        public array $tables,
+        public array $credentials,
+        public Builder $detachedRefreshTokens,
+        public string $clientMetadataTable,
+        public string $blockedHostsTable,
+        public Builder $blockedHosts,
+        public string $consentRecordsTable,
+        public Builder $consentRecords,
+    ) {}
+
+    /**
+     * @param  list<string>  $publicIds  validated grant UUIDs of the person
+     *
+     * @throws LogicException if the stores do not share one connection
+     * @throws AmbiguousSubjectAttributionException if a user key may name more than one person
+     */
+    public static function of(#[SensitiveParameter] string $userId, #[SensitiveParameter] array $publicIds, string $operation): self
+    {
+        $consent = new OAuthConsentRecord;
+        $blockedHost = new OAuthBlockedRedirectHost;
+        $exchange = new OAuthAuthCodeExchange;
+        $clientMetadata = new OAuthClientMetadata;
+        $authCode = Passport::authCode();
+        $accessToken = Passport::token();
+        $refreshToken = Passport::refreshToken();
+        $client = Passport::client();
+        $connection = $consent->getConnection();
+
+        // Consent records and host blocks use the default connection; code
+        // exchanges and client metadata share Passport's (passport.connection);
+        // each Passport model can be swapped on its own.
+        foreach ([$exchange, $authCode, $accessToken, $refreshToken, $client] as $store) {
+            if ($store->getConnection() !== $connection) {
+                throw new LogicException("MCP OAuth {$operation} requires its stores to share a database connection.");
+            }
+        }
+
+        $attribution = app(SubjectAttribution::class);
+        $attributionProblems = $attribution->problems();
+
+        if ($attributionProblems !== []) {
+            throw AmbiguousSubjectAttributionException::because($attributionProblems);
+        }
+
+        $subjectConsent = $connection->table($consent->getTable())->useWritePdo()->where(function (Builder $query) use ($userId, $publicIds): void {
+            $query->where('user_identifier', $userId)
+                ->orWhere(fn (Builder $unlinked) => $unlinked->whereNull('user_identifier')->whereIn('grant_id', $publicIds));
+        });
+        $subjectBlocks = $connection->table($blockedHost->getTable())->useWritePdo();
+        $engine = self::engine($connection);
+        self::whereUserKey($subjectBlocks, 'created_by', $userId, $engine);
+
+        // Every Passport credential of the person whose client still exists:
+        // SubjectAttribution has established that every client serves the
+        // subject provider, so the user key names the person. A credential whose
+        // client row is gone names no provider and is attributed to no one;
+        // mcp-oauth:prune-unused-clients deletes it. The metadata row only says
+        // whether the package registered the client (`client_registered`).
+        // The provider is required in the query itself, not only by the check
+        // above: a client of another provider added since cannot slip in.
+        $subjectClientIds = $connection->table($client->getTable())->useWritePdo()->select($client->getKeyName())->where(
+            static function (Builder $clients) use ($attribution, $engine): void {
+                self::whereExact($clients, 'provider', (string) $attribution->subjectProvider(), $engine);
+
+                if ($attribution->allowsProviderlessClients()) {
+                    $clients->orWhereNull('provider');
+                }
+            },
+        );
+        $subjectCodes = $connection->table($authCode->getTable())->useWritePdo()->whereIn('client_id', clone $subjectClientIds);
+        self::whereUserKey($subjectCodes, 'user_id', $userId, $engine);
+        $subjectTokens = $connection->table($accessToken->getTable())->useWritePdo()->whereIn('client_id', clone $subjectClientIds);
+        self::whereUserKey($subjectTokens, 'user_id', $userId, $engine);
+        $accessTokenId = self::exactAccessTokenId($connection);
+        $refreshTokensOf = static fn (Builder $tokens): Builder => $connection->table($refreshToken->getTable())->useWritePdo()
+            ->whereIn($accessTokenId, (clone $tokens)->select('id'));
+        // Passport's own purge deletes an expired access token before its refresh
+        // token: such a refresh token names no user any more, so it is nobody's.
+        $detachedRefreshTokens = $connection->table($refreshToken->getTable())->useWritePdo()
+            ->whereNotIn($accessTokenId, $connection->table($accessToken->getTable())->select('id'));
+        $subjectExchanges = $connection->table($exchange->getTable())->useWritePdo()
+            ->where('user_identifier', $userId)
+            ->orWhere(fn (Builder $unlinked) => $unlinked->whereNull('user_identifier')->where(fn (Builder $linked) => $linked
+                ->whereIn('auth_code_id', (clone $subjectCodes)->select('id'))
+                ->orWhereIn('grant_id', (clone $subjectConsent)->select('grant_id'))
+                ->orWhereIn('grant_id', $publicIds)));
+
+        return new self($connection, [
+            'exchanges' => $exchange->getTable(),
+            'refresh_tokens' => $refreshToken->getTable(),
+            'auth_codes' => $authCode->getTable(),
+            'access_tokens' => $accessToken->getTable(),
+            'blocked_hosts' => $blockedHost->getTable(),
+            'consent_records' => $consent->getTable(),
+        ], [
+            $exchange->getTable() => $subjectExchanges,
+            $refreshToken->getTable() => $refreshTokensOf($subjectTokens),
+            $authCode->getTable() => $subjectCodes,
+            $accessToken->getTable() => $subjectTokens,
+        ], $detachedRefreshTokens, $clientMetadata->getTable(), $blockedHost->getTable(), $subjectBlocks, $consent->getTable(), $subjectConsent);
+    }
+
+    /**
+     * `access_token_id` of Passport's refresh tokens, compared byte for byte.
+     * SQLite and PostgreSQL keep a column's declared collation through a
+     * comparison, so a NOCASE or nondeterministic ICU column would match
+     * another token's id; MySQL and MariaDB compare these ids as declared.
+     *
+     * @return Expression<'"access_token_id" collate binary'>|Expression<'"access_token_id" collate "C"'>|'access_token_id'
+     */
+    public static function exactAccessTokenId(Connection $connection): Expression|string
+    {
+        return match ($connection->getDriverName()) {
+            'sqlite' => new Expression('"access_token_id" collate binary'),
+            'pgsql' => new Expression('"access_token_id" collate "C"'),
+            default => 'access_token_id',
+        };
+    }
+
+    /**
+     * A textual comparison prevents MySQL from coercing a key to an unrelated
+     * integer. On MySQL and MariaDB the column is first converted to utf8mb4,
+     * whatever its own character set, then compared in a binary NO PAD
+     * collation: the connection's case-insensitive one would match 'Alice' to
+     * 'alice', and a cast to raw bytes would match a latin1 'Ã©' to a UTF-8
+     * 'é'. The key arrives in the connection's character set, which Laravel
+     * sets to utf8mb4. SQLite and PostgreSQL keep the column's collation
+     * through the cast, which may be case-insensitive (NOCASE, a
+     * nondeterministic ICU collation), so they compare in BINARY and "C".
+     *
+     * @param  'created_by'|'user_id'  $column
+     * @param  'mariadb'|'mysql'|'sqlite'|'pgsql'|'other'  $engine
+     */
+    private static function whereUserKey(Builder $query, string $column, #[SensitiveParameter] string $userId, string $engine): void
+    {
+        if (ctype_digit($userId) && (string) (int) $userId === $userId) {
+            // Allow the engine to use the normal lookup index for bigint keys.
+            $query->where($column, $userId);
+        }
+
+        self::whereExact($query, $column, $userId, $engine);
+    }
+
+    /**
+     * @param  'created_by'|'user_id'|'provider'  $column
+     * @param  'mariadb'|'mysql'|'sqlite'|'pgsql'|'other'  $engine
+     */
+    private static function whereExact(Builder $query, string $column, #[SensitiveParameter] string $value, string $engine): void
+    {
+        $query->whereRaw(match ($engine) {
+            'mariadb' => "cast({$column} as char character set utf8mb4) collate utf8mb4_nopad_bin = ?",
+            'mysql' => "cast({$column} as char character set utf8mb4) collate utf8mb4_0900_bin = ?",
+            'sqlite' => "cast({$column} as text) collate binary = ?",
+            'pgsql' => "cast({$column} as text) collate \"C\" = ?",
+            'other' => "cast({$column} as text) = ?",
+        }, [$value]);
+    }
+
+    /** @return 'mariadb'|'mysql'|'sqlite'|'pgsql'|'other' */
+    private static function engine(Connection $connection): string
+    {
+        return match (true) {
+            $connection->getDriverName() === 'mariadb', $connection instanceof MySqlConnection && $connection->isMaria() => 'mariadb',
+            $connection->getDriverName() === 'mysql' => 'mysql',
+            $connection->getDriverName() === 'sqlite' => 'sqlite',
+            $connection->getDriverName() === 'pgsql' => 'pgsql',
+            default => 'other',
+        };
+    }
+}

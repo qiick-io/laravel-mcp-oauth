@@ -8,10 +8,76 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `Export\McpOAuthExporter` answers GDPR access and portability requests
+  (fleet F37): `export($userId, $userPublicId, $publicIds)` returns the rows
+  the eraser would change, per store, with its GDPR basis (`observed` for all), without
+  credential ids or internal keys; a host block the person only authored is
+  exported as a reference (public id, action, time). The eraser and the exporter share one
+  subject selection, and an export conformance test (X1–X6) keeps them in step.
+- Consent records store the fleet request id (the http-basics `request_id`
+  context) in `correlation_id`; an id longer than 128 characters is left out,
+  never cut.
+
 ### Changed
 
+- **Breaking (schema, pre-release):** every date column is `dateTime`, past
+  events and `created_at` / `updated_at` included (MySQL `TIMESTAMP` ends in
+  2038). `oauth_consent_records.created_at` and
+  `oauth_auth_code_exchanges.created_at` have no database default: the models
+  write them in UTC. `correlation_id` widens to 128 characters. The
+  identifier columns `user_identifier`, `correlation_id`, `auth_code_id`, the
+  blocked `host` and the client metadata URL digest take a binary NO PAD
+  collation on MySQL and MariaDB. `created_at` and
+  `updated_at` of `oauth_client_metadata` and `oauth_blocked_redirect_hosts`
+  are NOT NULL. `oauth_consent_records` gains an indexed, nullable
+  `organisation_id`, written from the organisation chosen at approval when it
+  is a UUID. The `create_` migrations are edited in place; see UPGRADING.md.
+- **Breaking:** `MCP_OAUTH_LOAD_MIGRATIONS` becomes `MCP_OAUTH_MIGRATIONS_LOAD`
+  (the fleet `<PACKAGE>_MIGRATIONS_LOAD` form; the config key stays
+  `migrations.load`), and `mcp-oauth:purge-revoked` becomes
+  `mcp-oauth:prune-revoked` (the fleet retention verb). No aliases: the old
+  variable, if still set, stops the config from loading with an error.
+- **Breaking:** the package's own route names move from `mcp.oauth.*` (the
+  laravel/mcp namespace) to `mcp-oauth.*`: `mcp-oauth.register`,
+  `mcp-oauth.revoke`, `mcp-oauth.authorization-server[.mcp]` and
+  `mcp-oauth.protected-resource[.mcp]`. Paths and `passport.*` names are unchanged.
+- **Breaking:** `GrantStoreContract::revokeAllForClient()` takes a third
+  argument, `RevocationReasonEnum $reason` (`Admin` when a client is blocked),
+  like `revoke()`.
+- **Breaking:** `McpRevokedRecordsPurgedEvent` and `McpUnusedClientsPrunedEvent`
+  carry `\DateTimeImmutable $cutoff` instead of `string $cutoffIso8601`.
+- `mcp-oauth:prune-unused-clients` also deletes client metadata whose Passport
+  client was deleted outside the package, with that client's Passport codes
+  and tokens, never the client row, and each delete only while the client
+  is still absent (the cascade; no foreign key is possible because a published
+  Passport migration runs after the package's), and `mcp-oauth:check` reports
+  how many such rows exist, or that it cannot tell before the tables exist.
+- Export and erasure act on one user provider (`mcp-oauth.subject_provider`,
+  else `auth.guards.api.provider`) and throw
+  `AmbiguousSubjectAttributionException` before touching anything while the
+  Passport clients do not tie a user key to one person; `mcp-oauth:check`
+  reports why. They cover the person's credentials of every existing client,
+  registered or not, one statement per table (the export flags
+  `client_registered`), and compare keys and token links exactly on SQLite.
+- Credentials whose client row is gone are attributed to no one:
+  `mcp-oauth:prune-unused-clients` deletes them, and with erasure the refresh
+  tokens Passport's purge detached from their access token (the
+  `detached:<table>` store).
+- Export and erasure match a Passport user key byte for byte on MySQL and
+  MariaDB, in utf8mb4 whatever the column's character set, and a grant id no
+  longer finds a consent or exchange row that names another owner.
+- **Breaking (schema, pre-release):** `oauth_client_metadata.metadata_document_url_sha256`
+  becomes `metadata_document_url_digest`, a format-tagged digest
+  (`sha256:<hex>`, string(160)); the unused `metadata_document_sha256`,
+  `registration_access_token_hash` and `registration_access_token_expires_at`
+  columns are dropped (RFC 7592 support will add its own, tagged format).
+- The CIMD retry cache key gains a version segment (`mcp-oauth:v1:cimd:…`).
+- `docs/public-api.md` lists `retention.schedule` / `MCP_OAUTH_RETENTION_SCHEDULE`,
+  marks every contract as implemented by the product, and states that adding
+  a method or parameter to one is a breaking change.
 - Require PHP 8.4 or later.
-
 - Requires `qiick/laravel-outbound` 0.2.0-beta.5 or later: the client metadata
   fetcher imports its renamed `HostResolverContract` and `UnsafeUrlException`.
 - **Breaking:** every public type carries its role suffix: the nine contracts

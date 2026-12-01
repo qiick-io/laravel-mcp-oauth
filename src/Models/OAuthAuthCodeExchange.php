@@ -20,6 +20,7 @@ use Qiick\McpOAuth\Models\Concerns\UsesPassportConnectionTrait;
  * @property Carbon|null $expires_at Pending codes carry their expiry. Consumed codes carry null.
  * @property array<string, mixed>|null $metadata
  * @property int $schema_version
+ * @property Carbon $created_at
  *
  * @internal
  */
@@ -27,9 +28,8 @@ final class OAuthAuthCodeExchange extends Model
 {
     use UsesPassportConnectionTrait;
 
-    // PCOV has no line coverage for a declared property's initializer.
-    // @pest-mutate-ignore: FalseToTrue
-    public $timestamps = false;
+    /** The row records when it was written; it has no updated_at column. */
+    public const null UPDATED_AT = null;
 
     // PCOV has no line coverage for a declared property's initializer.
     // @pest-mutate-ignore: FalseToTrue
@@ -47,6 +47,15 @@ final class OAuthAuthCodeExchange extends Model
      * @var list<string>
      */
     protected $fillable = ['auth_code_id', 'grant_id', 'user_identifier', 'metadata', 'expires_at'];
+
+    /**
+     * `created_at` has no time zone and no database default, so it is written
+     * here in UTC whatever `app.timezone` is.
+     */
+    public function freshTimestamp(): Carbon
+    {
+        return Carbon::now('UTC');
+    }
 
     /**
      * `schema_version` is an int on every engine (PostgreSQL and MySQL drivers

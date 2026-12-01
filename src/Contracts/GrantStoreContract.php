@@ -53,7 +53,12 @@ interface GrantStoreContract
      */
     public function revoke(string $grantId, ?string $actorIdentifier, RevocationReasonEnum $reason): void;
 
-    public function revokeAllForClient(string $clientId, ?string $actorIdentifier): void;
+    /**
+     * Revoke every active grant of the client, with the reason the package
+     * gives (`Admin` when an operator blocks the client). Idempotent like
+     * revoke(), and called inside the same kind of transaction.
+     */
+    public function revokeAllForClient(string $clientId, ?string $actorIdentifier, RevocationReasonEnum $reason): void;
 
     /**
      * Retention: delete the grants revoked before the

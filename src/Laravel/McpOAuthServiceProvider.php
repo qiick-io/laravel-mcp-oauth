@@ -43,8 +43,8 @@ use Qiick\McpOAuth\ClientMetadataUriGuard;
 use Qiick\McpOAuth\ClientThrottleKey;
 use Qiick\McpOAuth\Console\Commands\CheckMcpOAuthCommand;
 use Qiick\McpOAuth\Console\Commands\PruneAuthCodeExchangesCommand;
+use Qiick\McpOAuth\Console\Commands\PruneRevokedRecordsCommand;
 use Qiick\McpOAuth\Console\Commands\PruneUnusedClientsCommand;
-use Qiick\McpOAuth\Console\Commands\PurgeRevokedRecordsCommand;
 use Qiick\McpOAuth\Contracts\AdminSwitchContract;
 use Qiick\McpOAuth\Contracts\ApiKeyAuthenticatorContract;
 use Qiick\McpOAuth\Contracts\AuditLoggerContract;
@@ -263,7 +263,7 @@ final class McpOAuthServiceProvider extends ServiceProvider
             }
 
             $schedule->command(PruneUnusedClientsCommand::class)->hourly()->onOneServer()->withoutOverlapping();
-            $schedule->command(PurgeRevokedRecordsCommand::class)->daily()->onOneServer()->withoutOverlapping();
+            $schedule->command(PruneRevokedRecordsCommand::class)->daily()->onOneServer()->withoutOverlapping();
             $schedule->command(PruneAuthCodeExchangesCommand::class)->daily()->onOneServer()->withoutOverlapping();
         });
     }
@@ -366,7 +366,7 @@ final class McpOAuthServiceProvider extends ServiceProvider
     {
         $this->commands([
             PruneAuthCodeExchangesCommand::class,
-            PurgeRevokedRecordsCommand::class,
+            PruneRevokedRecordsCommand::class,
             PruneUnusedClientsCommand::class,
             CheckMcpOAuthCommand::class,
         ]);
@@ -416,6 +416,12 @@ final class McpOAuthServiceProvider extends ServiceProvider
 
         if ($userModel !== null && (! is_string($userModel) || ! is_a($userModel, Model::class, true))) {
             throw new InvalidMcpOAuthConfigException('mcp-oauth config [user_model] must be an Eloquent model class or null.');
+        }
+
+        $subjectProvider = $config->get('mcp-oauth.subject_provider');
+
+        if ($subjectProvider !== null && (! is_string($subjectProvider) || trim($subjectProvider) === '')) {
+            throw new InvalidMcpOAuthConfigException('mcp-oauth config [subject_provider] must be a user provider name or null.');
         }
 
         GrantBindingColumn::from($config);

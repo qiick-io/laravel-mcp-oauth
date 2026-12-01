@@ -39,8 +39,8 @@ return new class implements ErasureFixture
                 'id', 'client_id', 'registration_source', 'spec_revision', 'application_type', 'client_uri',
                 'logo_uri', 'tos_uri', 'policy_uri', 'contacts', 'software_id', 'software_version', 'software_statement',
                 'token_endpoint_auth_method', 'jwks_uri', 'jwks', 'client_id_issued_at', 'first_authorized_at',
-                'client_secret_expires_at', 'registration_access_token_hash', 'registration_access_token_expires_at',
-                'metadata_document_url', 'metadata_document_url_sha256', 'metadata_document', 'metadata_document_sha256',
+                'client_secret_expires_at',
+                'metadata_document_url', 'metadata_document_url_digest', 'metadata_document',
                 'metadata_document_etag', 'metadata_document_fetched_at', 'metadata_document_expires_at',
                 'metadata_document_status', 'metadata_document_error', 'require_pushed_authorization_requests',
                 'dpop_bound_access_tokens', 'has_per_install_grants', 'revoked_at', 'revocation_reason', 'retention_until', 'metadata',
@@ -51,7 +51,7 @@ return new class implements ErasureFixture
                 'revoked', 'created_at', 'updated_at',
             ], 'other'),
             'oauth_consent_records' => [
-                ...array_fill_keys(['id', 'client_id', 'decision', 'all_resources', 'retention_until', 'schema_version', 'created_at'], 'other'),
+                ...array_fill_keys(['id', 'client_id', 'organisation_id', 'decision', 'all_resources', 'retention_until', 'schema_version', 'created_at'], 'other'),
                 ...array_fill_keys([
                     'user_identifier', 'grant_id', 'redirect_uri', 'redirect_host', 'resource', 'resource_scopes', 'requested_scopes',
                     'granted_scopes', 'role', 'resources', 'attributes', 'consent_version', 'locale', 'ip_address',
@@ -110,6 +110,8 @@ return new class implements ErasureFixture
             'id' => (string) Str::uuid(),
             'client_id' => $clientId,
             'registration_source' => 'admin',
+            'created_at' => now('UTC'),
+            'updated_at' => now('UTC'),
         ]);
         DB::table('oauth_consent_records')->insert([
             'id' => (string) Str::uuid(),
@@ -133,6 +135,7 @@ return new class implements ErasureFixture
             'user_agent' => $userAgent,
             'correlation_id' => (string) Str::uuid(),
             'metadata' => json_encode(['email' => $email], JSON_THROW_ON_ERROR),
+            'created_at' => now('UTC'),
         ]);
         DB::table('oauth_blocked_redirect_hosts')->insert([
             'public_id' => (string) Str::uuid(),
@@ -140,6 +143,8 @@ return new class implements ErasureFixture
             'created_by' => $person->userId,
             'reason' => "Reported by {$displayName}",
             'metadata' => json_encode(['email' => $email], JSON_THROW_ON_ERROR),
+            'created_at' => now('UTC'),
+            'updated_at' => now('UTC'),
         ]);
         DB::table('oauth_auth_codes')->insert([
             'id' => $authCodeId,
@@ -153,6 +158,7 @@ return new class implements ErasureFixture
             'grant_id' => $grantId,
             'user_identifier' => $person->userId,
             'metadata' => json_encode(['email' => $email], JSON_THROW_ON_ERROR),
+            'created_at' => now('UTC'),
         ]);
         DB::table('oauth_access_tokens')->insert([
             'id' => $accessTokenId,

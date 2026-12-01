@@ -8,7 +8,28 @@ use Qiick\McpOAuth\McpOAuthRoutes;
 it('registers DCR when no passport routes exist', function (): void {
     McpOAuthRoutes::register();
 
-    expect(Route::has('mcp.oauth.register'))->toBeTrue();
+    expect(Route::has('mcp-oauth.register'))->toBeTrue();
+});
+
+it('names every package route under the mcp-oauth namespace, apart from Passport\'s', function (): void {
+    $routeNamesOf = static fn (): array => array_values(array_filter(array_map(
+        static fn ($route): ?string => $route->getName(),
+        Route::getRoutes()->getRoutes(),
+    )));
+    // The framework may register its own routes (storage.local on Laravel 12).
+    $existingRouteNames = $routeNamesOf();
+
+    McpOAuthRoutes::register();
+
+    $packageRouteNames = array_values(array_diff($routeNamesOf(), $existingRouteNames));
+
+    expect($packageRouteNames)->toContain(
+        'mcp-oauth.register',
+        'mcp-oauth.authorization-server',
+        'mcp-oauth.authorization-server.mcp',
+        'mcp-oauth.protected-resource',
+        'mcp-oauth.protected-resource.mcp',
+    )->and(array_filter($packageRouteNames, static fn (string $routeName): bool => ! str_starts_with($routeName, 'mcp-oauth.') && ! str_starts_with($routeName, 'passport.')))->toBe([]);
 });
 
 it('ignores unnamed and non-passport named routes', function (): void {

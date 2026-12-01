@@ -9,6 +9,7 @@ use Laravel\Passport\Client;
 use Laravel\Passport\Passport;
 use Qiick\McpOAuth\Contracts\AuditLoggerContract;
 use Qiick\McpOAuth\Contracts\GrantStoreContract;
+use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Events\McpClientBlockedEvent;
 use Qiick\McpOAuth\Internal\PassportUserIdentifier;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
@@ -43,7 +44,7 @@ final class BlockClientAction
             OAuthClientMetadata::query()
                 ->where('client_id', $clientId)
                 ->whereNull('revoked_at')
-                ->update(['revoked_at' => now(), 'revocation_reason' => 'admin']);
+                ->update(['revoked_at' => now(), 'revocation_reason' => RevocationReasonEnum::Admin->value]);
 
             Passport::refreshToken()->newQuery()
                 ->whereIn('access_token_id', Passport::token()->newQuery()->select('id')->where('client_id', $clientId))
@@ -51,7 +52,7 @@ final class BlockClientAction
             Passport::token()->newQuery()->where('client_id', $clientId)->update(['revoked' => true]);
             Passport::authCode()->newQuery()->where('client_id', $clientId)->update(['revoked' => true]);
 
-            $this->grantStore->revokeAllForClient($clientId, $actorIdentifier);
+            $this->grantStore->revokeAllForClient($clientId, $actorIdentifier, RevocationReasonEnum::Admin);
             $this->auditLogger->record('oauth_client_blocked', $actor, null, ['client_id' => $clientId]);
         });
 

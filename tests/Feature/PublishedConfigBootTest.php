@@ -99,5 +99,7 @@ it('rejects invalid package values before boot completes', function (string $key
     'chunk size' => ['host_block_chunk_size', 0],
     'binding column' => ['grant_binding_column', false],
     'user model' => ['user_model', stdClass::class],
+    'blank subject provider' => ['subject_provider', ' '],
+    'non-string subject provider' => ['subject_provider', ['users']],
     'spec revision' => ['spec_revision', 'invalid'],
 ]);

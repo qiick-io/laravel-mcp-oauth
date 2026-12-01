@@ -430,7 +430,7 @@ it('allows register beside a non-passport named route', function (): void {
     Route::get('health', fn () => 'ok')->name('health.check');
 
     expect(fn () => McpOAuthRoutes::register())->not->toThrow(LogicException::class);
-    expect(Route::has('mcp.oauth.register'))->toBeTrue();
+    expect(Route::has('mcp-oauth.register'))->toBeTrue();
 });
 
 it('answers 405 with Allow POST for non-POST methods when OAuth is on', function (string $method): void {

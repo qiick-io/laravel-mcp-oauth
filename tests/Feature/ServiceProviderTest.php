@@ -86,3 +86,21 @@ it('pins laravel/mcp\'s authorization server to the issuer, unless the product s
     'unset' => [null, 'https://mcp-oauth.test'],
     'set by the product' => ['https://auth.example', 'https://auth.example'],
 ]);
+
+it('reads the migration switch from MCP_OAUTH_MIGRATIONS_LOAD and refuses the pre-1.0 name', function (): void {
+    $configFile = dirname(__DIR__, 2).'/config/mcp-oauth.php';
+    $loadConfig = static fn (): array => require $configFile;
+
+    try {
+        putenv('MCP_OAUTH_MIGRATIONS_LOAD=false');
+        expect($loadConfig()['migrations']['load'])->toBeFalse();
+
+        foreach (['false', 'null', '(null)', ''] as $legacyValue) {
+            putenv("MCP_OAUTH_LOAD_MIGRATIONS={$legacyValue}");
+            expect($loadConfig)->toThrow(InvalidArgumentException::class, 'MCP_OAUTH_LOAD_MIGRATIONS was renamed MCP_OAUTH_MIGRATIONS_LOAD');
+        }
+    } finally {
+        putenv('MCP_OAUTH_MIGRATIONS_LOAD');
+        putenv('MCP_OAUTH_LOAD_MIGRATIONS');
+    }
+});

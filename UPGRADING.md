@@ -12,6 +12,115 @@ Products pin an exact beta (`qiick/laravel-mcp-oauth:1.0.0-beta.2`) until `1.0.0
 
 ## Unreleased
 
+### Before the release candidate: recreate the package tables
+
+The four `create_…` migrations changed in place (the last change before they
+freeze at `1.0.0`): every date column is `dateTime`, `created_at` of
+`oauth_consent_records` and `oauth_auth_code_exchanges` has no database
+default, `created_at` / `updated_at` are NOT NULL on the other two tables,
+`oauth_consent_records` has a nullable `organisation_id`,
+`oauth_consent_records.correlation_id` is 128 characters, and the
+identifier columns (user and request ids, the code id, the blocked host and
+the client metadata URL digest) take a binary NO PAD collation on MySQL and
+MariaDB. `oauth_client_metadata.metadata_document_url_sha256` is now
+`metadata_document_url_digest` (`sha256:<hex>`), and the unused
+`metadata_document_sha256`, `registration_access_token_hash` and
+`registration_access_token_expires_at` columns are gone. Code
+or tests that insert into the two append-only tables with the query builder
+now set `created_at` themselves.
+
+Recreate the package tables on a development or test database (check which
+database `.env` points at first), in this order:
+
+1. **Package migrations not published** (the default, `migrations.load`
+   true): update the package, then run `php artisan migrate:fresh`.
+2. **Migrations published** (`--tag=mcp-oauth-migrations`, `migrations.load`
+   false), in this order, because a rollback needs the file names the
+   `migrations` table recorded:
+   1. Roll back only the four package migrations, while their old files are
+      still in `database/migrations`, by naming each file:
+
+      ```bash
+      php artisan migrate:rollback \
+          --path=database/migrations/<date>_create_oauth_client_metadata_table.php \
+          --path=database/migrations/<date>_create_oauth_blocked_redirect_hosts_table.php \
+          --path=database/migrations/<date>_create_oauth_consent_records_table.php \
+          --path=database/migrations/<date>_create_oauth_auth_code_exchanges_table.php
+      ```
+
+      Never a plain `migrate:rollback`: the package's migrations often share
+      a batch with the product's, and that would drop the product's tables
+      too. `--path` limits the rollback to these files within one batch: the
+      latest, or the one `--batch=<n>` names (`php artisan migrate:status`
+      shows each file's batch). If the four are in different batches, skip
+      this step and rebuild the whole development database with
+      `migrate:fresh` in step 4 (it drops every table).
+   2. Delete the four `*_create_oauth_{client_metadata,blocked_redirect_hosts,
+      consent_records,auth_code_exchanges}_table.php` files. Do not publish on
+      top of them: Laravel gives each publish a new date, so the app would hold
+      two `create_` migrations per table.
+   3. Publish once: `php artisan vendor:publish --tag=mcp-oauth-migrations`.
+   4. Run `php artisan migrate`, or `php artisan migrate:fresh` if you skipped
+      step 1 (deleted files are no longer rolled back, and a plain `migrate`
+      would then fail on the existing tables).
+
+   Instead of steps 2 and 3 you may copy the changes into your existing
+   files; then roll back and migrate as in steps 1 and 4.
+
+If you published the config (`config/mcp-oauth.php`), edit it too: change
+`env('MCP_OAUTH_LOAD_MIGRATIONS', true)` to `env('MCP_OAUTH_MIGRATIONS_LOAD',
+true)` before renaming the variable in `.env`. The published file wins over
+the package's, so renaming only the variable would turn migration loading
+back on (the old name is unset, so its default `true` applies). Then run
+`php artisan config:clear`, or `config:cache` where you cache it.
+
+### Erasure and export: one user provider, existing clients
+
+`McpOAuthEraser` and `McpOAuthExporter` now cover all of the person's Passport
+auth codes, access tokens and refresh tokens of existing clients, not only
+those of clients the package registered: a client whose
+`oauth_client_metadata` row was lost cannot be told apart from the product's
+own. A product that erases its own Passport credentials as well keeps
+working: the second delete finds nothing. The export marks credentials of
+clients without metadata with `client_registered` false.
+
+They act on the people of one user provider: the new
+`mcp-oauth.subject_provider` (`MCP_OAUTH_SUBJECT_PROVIDER`), else
+`auth.guards.api.provider`. They throw `AmbiguousSubjectAttributionException`
+before touching anything while the Passport clients do not tie a user key to
+one person: a client of another provider, or a client without a provider while
+more than one provider is configured. Run `mcp-oauth:check` after upgrading;
+it names each problem and its fix.
+
+No Passport row records which provider a providerless client's tokens were
+issued under: before changing the user provider those clients serve, revoke
+or prune their existing tokens and codes. Restoring a deleted Passport client
+under its old id is not supported.
+
+Credentials whose client row is gone are attributed to no one:
+`mcp-oauth:prune-unused-clients` deletes them, registered or not. Run it
+before an erasure if they must be gone too.
+
+### Renamed and changed public names
+
+| Before (beta) | 1.0 |
+| --- | --- |
+| route `mcp.oauth.register` | `mcp-oauth.register` |
+| route `mcp.oauth.revoke` | `mcp-oauth.revoke` |
+| route `mcp.oauth.authorization-server`, `.mcp` | `mcp-oauth.authorization-server`, `.mcp` |
+| route `mcp.oauth.protected-resource`, `.mcp` | `mcp-oauth.protected-resource`, `.mcp` |
+| `GrantStoreContract::revokeAllForClient($clientId, $actorIdentifier)` | `revokeAllForClient($clientId, $actorIdentifier, RevocationReasonEnum $reason)`: store `$reason` as you do for `revoke()` |
+| `McpRevokedRecordsPurgedEvent::$cutoffIso8601` (string) | `$cutoff` (`\DateTimeImmutable`; `->format(DATE_ATOM)` gives the old value) |
+| `McpUnusedClientsPrunedEvent::$cutoffIso8601` (string) | `$cutoff` (`\DateTimeImmutable`) |
+| env `MCP_OAUTH_LOAD_MIGRATIONS` | `MCP_OAUTH_MIGRATIONS_LOAD` (config key `migrations.load` unchanged); the old name, if still set, stops the config from loading with an error naming the new one |
+| command `mcp-oauth:purge-revoked` | `mcp-oauth:prune-revoked` (update any `Schedule::command()` line of your own) |
+| cache key `mcp-oauth:cimd:<sha256>` | `mcp-oauth:v1:cimd:<sha256>` (old entries expire on their own) |
+
+There are no aliases. Search the product for `mcp.oauth.` route names it
+generates URLs from (`route()`, `Route::has()`, Wayfinder), for its
+`GrantStoreContract` implementation, and for listeners of the two events.
+laravel/mcp's own `mcp.oauth.*` names are not the package's and stay as they are.
+
 ### Role suffixes and clearer names
 
 Every public type now ends with its role suffix, the "door" jargon is gone, and
@@ -45,7 +154,8 @@ config, route and event caches.
 | `Testing\FakeApiKeyDoor` | `Testing\FakeApiKeyAuthenticator` |
 | `McpOAuthServiceProvider` | `Laravel\McpOAuthServiceProvider` |
 | `Console\McpOAuthCheckCommand` | `Console\Commands\CheckMcpOAuthCommand` |
-| `Console\Prune*Command`, `Console\PurgeRevokedRecordsCommand` | `Console\Commands\…` (same class names) |
+| `Console\PruneAuthCodeExchangesCommand`, `Console\PruneUnusedClientsCommand` | `Console\Commands\…` (same class names) |
+| `Console\PurgeRevokedRecordsCommand` | `Console\Commands\PruneRevokedRecordsCommand` (the command is now `mcp-oauth:prune-revoked`) |
 | `Traits\UsesPassportConnectionTrait` | `Models\Concerns\UsesPassportConnectionTrait` |
 
 All names are under `Qiick\McpOAuth\`. Package discovery picks up the moved
