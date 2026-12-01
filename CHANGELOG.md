@@ -68,6 +68,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `docs/public-api.md` lists `retention.schedule` / `MCP_OAUTH_RETENTION_SCHEDULE`,
   marks every contract as implemented by the product, and states that adding
   a method or parameter to one is a breaking change.
+- Require PHP 8.4 or later.
 - Requires `qiick/laravel-outbound` 0.2.0-beta.5 or later: the client metadata
   fetcher imports its renamed `HostResolverContract` and `UnsafeUrlException`.
 - **Breaking:** every public type carries its role suffix: the nine contracts

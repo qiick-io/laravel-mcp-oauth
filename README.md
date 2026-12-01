@@ -32,7 +32,7 @@ maintainer's approval.
 
 ## Requirements
 
-- PHP `^8.3` with `ext-intl` and `ext-openssl`
+- PHP `^8.4` with `ext-intl` and `ext-openssl`
 - illuminate/console, contracts, database, http, routing, support
   `^12.41.1 \|\| ^13.0` (never `laravel/framework`)
 - `laravel/passport ^13.12`, `laravel/mcp ^1.2`, `league/uri ^7.8`
