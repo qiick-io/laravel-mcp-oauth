@@ -20,19 +20,32 @@ freeze at `1.0.0`): every date column is `dateTime`, `created_at` of
 default, `created_at` / `updated_at` are NOT NULL on the other two tables,
 `oauth_consent_records` has a nullable `organisation_id`,
 `oauth_consent_records.correlation_id` is 128 characters, and the
-identifier columns take a binary NO PAD collation on MySQL and MariaDB. A beta
-installation recreates the package tables on a development or test database
-(check which database `.env` points at first): `php artisan migrate:fresh`,
-or roll back and re-run the four package migrations. Code or tests that
-insert into the two append-only tables with the query builder now set
-`created_at` themselves.
+identifier columns take a binary NO PAD collation on MySQL and MariaDB. Code
+or tests that insert into the two append-only tables with the query builder
+now set `created_at` themselves.
 
-If you published the migrations (`--tag=mcp-oauth-migrations`), do not publish
-again on top of them: Laravel gives each publish a new date, so the app would
-hold two `create_` migrations per table. Either copy the changes into your
-existing files, or delete the four `*_create_oauth_{client_metadata,
-blocked_redirect_hosts,consent_records,auth_code_exchanges}_table.php` files
-from `database/migrations` first and then publish once.
+Recreate the package tables on a development or test database (check which
+database `.env` points at first), in this order:
+
+1. **Package migrations not published** (the default, `migrations.load`
+   true): update the package, then run `php artisan migrate:fresh`.
+2. **Migrations published** (`--tag=mcp-oauth-migrations`, `migrations.load`
+   false), in this order, because a rollback needs the file names the
+   `migrations` table recorded:
+   1. Roll back the four package migrations while their old files are still
+      in `database/migrations` (`php artisan migrate:rollback` for their
+      batch), or skip this step and rebuild everything in step 4.
+   2. Delete the four `*_create_oauth_{client_metadata,blocked_redirect_hosts,
+      consent_records,auth_code_exchanges}_table.php` files. Do not publish on
+      top of them: Laravel gives each publish a new date, so the app would hold
+      two `create_` migrations per table.
+   3. Publish once: `php artisan vendor:publish --tag=mcp-oauth-migrations`.
+   4. Run `php artisan migrate`, or `php artisan migrate:fresh` if you skipped
+      step 1 (deleted files are no longer rolled back, and a plain `migrate`
+      would then fail on the existing tables).
+
+   Instead of steps 2 and 3 you may copy the changes into your existing
+   files; then roll back and migrate as in steps 1 and 4.
 
 If you published the config (`config/mcp-oauth.php`), edit it too: change
 `env('MCP_OAUTH_LOAD_MIGRATIONS', true)` to `env('MCP_OAUTH_MIGRATIONS_LOAD',
@@ -94,7 +107,8 @@ config, route and event caches.
 | `Testing\FakeApiKeyDoor` | `Testing\FakeApiKeyAuthenticator` |
 | `McpOAuthServiceProvider` | `Laravel\McpOAuthServiceProvider` |
 | `Console\McpOAuthCheckCommand` | `Console\Commands\CheckMcpOAuthCommand` |
-| `Console\Prune*Command`, `Console\PurgeRevokedRecordsCommand` | `Console\Commands\…` (same class names) |
+| `Console\PruneAuthCodeExchangesCommand`, `Console\PruneUnusedClientsCommand` | `Console\Commands\…` (same class names) |
+| `Console\PurgeRevokedRecordsCommand` | `Console\Commands\PruneRevokedRecordsCommand` (the command is now `mcp-oauth:prune-revoked`) |
 | `Traits\UsesPassportConnectionTrait` | `Models\Concerns\UsesPassportConnectionTrait` |
 
 All names are under `Qiick\McpOAuth\`. Package discovery picks up the moved

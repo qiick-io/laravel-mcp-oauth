@@ -71,11 +71,6 @@ final class OAuthClientMetadata extends Model
     ];
 
     /**
-     * A client the package registered (DCR writes this row). Only those reach
-     * the authorize and token endpoints and get their tokens bound: a
-     * product's own Passport client never becomes an unbound MCP client.
-     */
-    /**
      * Metadata whose Passport client is gone: deleted outside the package. No
      * foreign key covers it, because a freshly published Passport migration
      * sorts after this package's (Laravel re-dates it on publish), so
@@ -92,15 +87,6 @@ final class OAuthClientMetadata extends Model
         return self::query()->whereNotIn('client_id', self::passportClientRows()->select($client->getKeyName()));
     }
 
-    /**
-     * Whether the Passport client row physically exists, read past any global
-     * scope and past an earlier snapshot (a locking read sees the latest commit).
-     */
-    public static function hasPassportClientRow(string $clientId): bool
-    {
-        return self::passportClientRows()->where(Passport::client()->getKeyName(), $clientId)->sharedLock()->exists();
-    }
-
     private static function passportClientRows(): QueryBuilder
     {
         $client = Passport::client();
@@ -108,6 +94,11 @@ final class OAuthClientMetadata extends Model
         return $client->getConnection()->table($client->getTable());
     }
 
+    /**
+     * A client the package registered (DCR writes this row). Only those reach
+     * the authorize and token endpoints and get their tokens bound: a
+     * product's own Passport client never becomes an unbound MCP client.
+     */
     public static function isRegisteredClient(Client|string $client): bool
     {
         $clientId = $client instanceof Client ? $client->getKey() : $client;

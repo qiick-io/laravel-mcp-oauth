@@ -7,6 +7,7 @@ namespace Qiick\McpOAuth\Actions;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Contracts\Events\Dispatcher;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Support\Facades\Date;
 use Laravel\Passport\Passport;
 use Qiick\McpOAuth\Contracts\GrantStoreContract;
@@ -82,40 +83,52 @@ final class PruneUnusedClientsAction
 
         $orphanedMetadataCount = 0;
 
-        /** @var list<string> $orphanedClientIds client ids are UUID strings */
-        $orphanedClientIds = OAuthClientMetadata::orphaned()->pluck('client_id')->all();
+        // By metadata id, so rows deleted along the way never shift a page.
+        OAuthClientMetadata::orphaned()->select(['id', 'client_id'])->chunkById($rowsPerChunk, function ($orphanedRows) use (&$orphanedMetadataCount): void {
+            /** @var list<string> $orphanedClientIds client ids are UUID strings */
+            $orphanedClientIds = $orphanedRows->pluck('client_id')->all();
 
-        foreach ($orphanedClientIds as $clientId) {
-            $orphanedMetadataCount += $this->deleteIfStillOrphaned($clientId) ? 1 : 0;
-        }
+            foreach ($orphanedClientIds as $clientId) {
+                $orphanedMetadataCount += $this->deleteOrphan($clientId) ? 1 : 0;
+            }
+        });
+
         $this->events->dispatch(new McpUnusedClientsPrunedEvent($prunedClientCount, $cutoff->toDateTimeImmutable()));
 
         return new UnusedClientsPruneData($prunedClientCount, $cutoff->toDateTimeImmutable(), $orphanedMetadataCount);
     }
 
     /**
-     * A product may restore a client under its old id between the selection
-     * and here. Lock the metadata row first (waiting for a restore that holds
-     * it), then check the client in a new, locking read, which sees a restore
-     * committed meanwhile. The client's Passport credentials go with the
-     * metadata: without it they would no longer count as the package's, and
-     * export and erasure would miss them.
+     * Deletes the Passport credentials of a client that is gone, then its
+     * metadata, and never the client row. Every statement deletes only while
+     * no `oauth_clients` row has the id, checked in that same statement, so a
+     * client restored under its old id keeps its metadata (at READ COMMITTED
+     * too). Credentials go first and the metadata last: while the metadata
+     * exists, export and erasure still count the credentials as the package's,
+     * and an interrupted run is finished by the next one. The tables are
+     * Passport's physical ones, past any global scope on its models, as in
+     * export and erasure; subqueries keep each statement to two bound values,
+     * however many tokens the client had.
      */
-    private function deleteIfStillOrphaned(string $clientId): bool
+    private function deleteOrphan(string $clientId): bool
     {
-        /** @var bool $isDeleted Laravel 12 types transaction() as mixed */
-        $isDeleted = OAuthClientMetadata::query()->getConnection()->transaction(function () use ($clientId): bool {
-            $hasMetadata = OAuthClientMetadata::query()->where('client_id', $clientId)->lockForUpdate()->exists();
-            $isStillOrphaned = $hasMetadata && ! OAuthClientMetadata::hasPassportClientRow($clientId);
+        $connection = OAuthClientMetadata::query()->getConnection();
+        $client = Passport::client();
+        $accessTokens = Passport::token()->getTable();
+        $isClientGone = static fn (QueryBuilder $query): QueryBuilder => $query->whereNotExists(
+            static fn (QueryBuilder $clientRows): QueryBuilder => $clientRows->from($client->getTable())->where($client->getKeyName(), $clientId),
+        );
 
-            if ($isStillOrphaned) {
-                $this->deleteClient->execute($clientId);
-            }
+        $connection->table(Passport::refreshToken()->getTable())
+            ->whereIn('access_token_id', static fn (QueryBuilder $tokens): QueryBuilder => $tokens->from($accessTokens)->select('id')->where('client_id', $clientId))
+            ->where($isClientGone)
+            ->delete();
 
-            return $isStillOrphaned;
-        });
+        foreach ([$accessTokens, Passport::authCode()->getTable()] as $credentialTable) {
+            $connection->table($credentialTable)->where('client_id', $clientId)->where($isClientGone)->delete();
+        }
 
-        return $isDeleted;
+        return $connection->table((new OAuthClientMetadata)->getTable())->where('client_id', $clientId)->where($isClientGone)->delete() > 0;
     }
 
     /**

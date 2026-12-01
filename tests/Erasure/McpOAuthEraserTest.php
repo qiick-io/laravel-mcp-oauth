@@ -113,7 +113,7 @@ it('refuses erasure when a Passport credential store uses another connection', f
     }
 })->with(['authorization codes', 'access tokens', 'refresh tokens']);
 
-it('keeps textual identity matching and only adds the bigint lookup for canonical keys', function (string $driver, string $userId, string $sqlType, array $bindings): void {
+it('keeps textual identity matching and only adds the bigint lookup for canonical keys', function (string $driver, string $userId, string $comparison, array $bindings): void {
     $defaultConnection = DB::getDefaultConnection();
     $passportConnection = config('passport.connection');
     config([
@@ -137,7 +137,7 @@ it('keeps textual identity matching and only adds the bigint lookup for canonica
         ));
 
         expect($hostQuery)->toBeInstanceOf(QueryExecuted::class)
-            ->and($hostQuery->sql)->toContain('cast(created_by as '.$sqlType.') = ?')
+            ->and($hostQuery->sql)->toContain($comparison)
             ->and($hostQuery->bindings)->toBe($bindings);
     } finally {
         DB::setDefaultConnection($defaultConnection);
@@ -145,9 +145,9 @@ it('keeps textual identity matching and only adds the bigint lookup for canonica
         DB::purge('erasure_probe');
     }
 })->with([
-    'SQLite canonical key' => ['sqlite', '42', 'text', ['42', '42']],
-    'MySQL leading zeros' => ['mysql', '0042', 'binary', ['0042']],
-    'MariaDB UUID' => ['mariadb', 'd6908b27-1ee5-456e-aa31-7944435476a7', 'binary', ['d6908b27-1ee5-456e-aa31-7944435476a7']],
+    'SQLite canonical key' => ['sqlite', '42', 'cast(created_by as text) = ?', ['42', '42']],
+    'MySQL leading zeros' => ['mysql', '0042', 'cast(created_by as char character set utf8mb4) collate utf8mb4_0900_bin = ?', ['0042']],
+    'MariaDB UUID' => ['mariadb', 'd6908b27-1ee5-456e-aa31-7944435476a7', 'cast(created_by as char character set utf8mb4) collate utf8mb4_nopad_bin = ?', ['d6908b27-1ee5-456e-aa31-7944435476a7']],
 ]);
 
 it('erases both orphaned and legacy code exchanges while leaving unrelated Passport credentials', function (): void {

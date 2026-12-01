@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Qiick\McpOAuth\Internal;
 
 use Illuminate\Database\Connection;
+use Illuminate\Database\MySqlConnection;
 use Illuminate\Database\Query\Builder;
 use Laravel\Passport\Passport;
 use LogicException;
@@ -74,15 +75,15 @@ final readonly class SubjectStores
                 ->orWhere(fn (Builder $unlinked) => $unlinked->whereNull('user_identifier')->whereIn('grant_id', $publicIds));
         });
         $subjectBlocks = $connection->table($blockedHost->getTable())->useWritePdo();
-        $driver = $connection->getDriverName();
-        self::whereUserKey($subjectBlocks, 'created_by', $userId, $driver);
+        $mySqlBinaryCollation = self::mySqlBinaryCollation($connection);
+        self::whereUserKey($subjectBlocks, 'created_by', $userId, $mySqlBinaryCollation);
 
         // Passport credentials of the package's own clients only.
         $clientIds = $connection->table($clientMetadata->getTable())->select('client_id');
         $subjectCodes = $connection->table($authCode->getTable())->useWritePdo()->whereIn('client_id', $clientIds);
-        self::whereUserKey($subjectCodes, 'user_id', $userId, $driver);
+        self::whereUserKey($subjectCodes, 'user_id', $userId, $mySqlBinaryCollation);
         $subjectTokens = $connection->table($accessToken->getTable())->useWritePdo()->whereIn('client_id', $clientIds);
-        self::whereUserKey($subjectTokens, 'user_id', $userId, $driver);
+        self::whereUserKey($subjectTokens, 'user_id', $userId, $mySqlBinaryCollation);
         $subjectRefreshTokens = $connection->table($refreshToken->getTable())->useWritePdo()
             ->whereIn('access_token_id', (clone $subjectTokens)->select('id'));
         $subjectExchanges = $connection->table($exchange->getTable())->useWritePdo()
@@ -109,19 +110,35 @@ final readonly class SubjectStores
 
     /**
      * A textual comparison prevents MySQL from coercing a key to an unrelated
-     * integer. On MySQL and MariaDB it is binary: a CHAR cast would compare in
-     * the connection's case-insensitive collation, so 'Alice' would match 'alice'.
+     * integer. On MySQL and MariaDB the column is first converted to utf8mb4,
+     * whatever its own character set, then compared in a binary NO PAD
+     * collation: the connection's case-insensitive one would match 'Alice' to
+     * 'alice', and a cast to raw bytes would match a latin1 'Ã©' to a UTF-8
+     * 'é'. The key arrives in the connection's character set, which Laravel
+     * sets to utf8mb4.
      *
      * @param  'created_by'|'user_id'  $column
+     * @param  'utf8mb4_nopad_bin'|'utf8mb4_0900_bin'|null  $mySqlBinaryCollation  null on other engines, which compare text byte for byte
      */
-    private static function whereUserKey(Builder $query, string $column, #[SensitiveParameter] string $userId, string $driver): void
+    private static function whereUserKey(Builder $query, string $column, #[SensitiveParameter] string $userId, ?string $mySqlBinaryCollation): void
     {
         if (ctype_digit($userId) && (string) (int) $userId === $userId) {
             // Allow the engine to use the normal lookup index for bigint keys.
             $query->where($column, $userId);
         }
 
-        $sqlType = in_array($driver, ['mysql', 'mariadb'], true) ? 'binary' : 'text';
-        $query->whereRaw("cast({$column} as {$sqlType}) = ?", [$userId]);
+        $query->whereRaw($mySqlBinaryCollation === null
+            ? "cast({$column} as text) = ?"
+            : "cast({$column} as char character set utf8mb4) collate {$mySqlBinaryCollation} = ?", [$userId]);
+    }
+
+    /** @return 'utf8mb4_nopad_bin'|'utf8mb4_0900_bin'|null */
+    private static function mySqlBinaryCollation(Connection $connection): ?string
+    {
+        return match (true) {
+            $connection->getDriverName() === 'mariadb', $connection instanceof MySqlConnection && $connection->isMaria() => 'utf8mb4_nopad_bin',
+            $connection->getDriverName() === 'mysql' => 'utf8mb4_0900_bin',
+            default => null,
+        };
     }
 }

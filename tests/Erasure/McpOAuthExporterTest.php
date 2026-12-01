@@ -408,3 +408,43 @@ it('never hands a row with another named owner to the subject through a grant id
     expect(array_column($export['oauth_consent_records']['rows'], 'grant_id'))->toBe([$subject->publicIds[1]])
         ->and(array_column($export['oauth_auth_code_exchanges']['rows'], 'grant_id'))->toBe([$subject->publicIds[1]]);
 });
+
+it('matches a non-ASCII user key by character, not raw bytes, on a column in another character set', function (): void {
+    Schema::dropIfExists('latin1_access_tokens');
+    Schema::create('latin1_access_tokens', function (Blueprint $table): void {
+        $table->string('id', 100)->primary();
+        $table->string('user_id', 64)->charset('latin1')->collation('latin1_bin')->nullable()->index();
+        $table->uuid('client_id');
+        $table->string('name')->nullable();
+        $table->text('scopes')->nullable();
+        $table->boolean('revoked');
+        $table->dateTime('created_at')->nullable();
+        $table->dateTime('updated_at')->nullable();
+        $table->dateTime('expires_at')->nullable();
+    });
+    $tokenModel = Passport::tokenModel();
+    $clientId = (string) Str::uuid();
+    DB::table('oauth_client_metadata')->insert(['id' => (string) Str::uuid(), 'client_id' => $clientId, 'registration_source' => 'dcr', 'created_at' => now('UTC'), 'updated_at' => now('UTC')]);
+    // Stored in latin1, the bystander's 'Ã©' has the same bytes as the subject's 'é' in UTF-8.
+    DB::table('latin1_access_tokens')->insert([
+        ['id' => 'token-subject', 'user_id' => 'é', 'client_id' => $clientId, 'name' => 'subject', 'scopes' => '[]', 'revoked' => false],
+        ['id' => 'token-bystander', 'user_id' => 'Ã©', 'client_id' => $clientId, 'name' => 'bystander', 'scopes' => '[]', 'revoked' => false],
+    ]);
+
+    try {
+        Passport::useTokenModel((new class extends Token
+        {
+            protected $table = 'latin1_access_tokens';
+        })::class);
+
+        $export = app(McpOAuthExporter::class)->export('é', (string) Str::uuid());
+        app(McpOAuthEraser::class)->erase('é', (string) Str::uuid(), McpOAuthEraser::DELETE);
+        $remainingTokenIds = DB::table('latin1_access_tokens')->pluck('id')->all();
+    } finally {
+        Passport::useTokenModel($tokenModel);
+        Schema::dropIfExists('latin1_access_tokens');
+    }
+
+    expect(array_column($export['latin1_access_tokens']['rows'], 'name'))->toBe(['subject'])
+        ->and($remainingTokenIds)->toBe(['token-bystander']);
+})->skip(fn (): bool => ! DB::connection() instanceof MySqlConnection, 'character sets per column are a MySQL and MariaDB feature');

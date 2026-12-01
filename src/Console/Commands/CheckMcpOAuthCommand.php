@@ -7,6 +7,7 @@ namespace Qiick\McpOAuth\Console\Commands;
 use Illuminate\Console\Command;
 use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Database\QueryException;
+use Laravel\Passport\Passport;
 use Qiick\McpOAuth\McpOAuthReadiness;
 use Qiick\McpOAuth\McpOAuthRoutes;
 use Qiick\McpOAuth\McpOAuthServer;
@@ -77,14 +78,25 @@ final class CheckMcpOAuthCommand extends Command
 
     /**
      * Informational only: a fresh or disabled install may not have migrated
-     * the tables yet, and that must not hide the rest of the report.
+     * the tables yet, and neither that nor a failing query (a permission, a
+     * broken custom schema) may hide the rest of the report. The two are told
+     * apart: only the first means "run the migrations".
      */
     private static function orphanedMetadataReport(): string
     {
+        $client = Passport::client();
+
         try {
+            $metadata = new OAuthClientMetadata;
+
+            if (! $metadata->getConnection()->getSchemaBuilder()->hasTable($metadata->getTable()) || ! $client->getConnection()->getSchemaBuilder()->hasTable($client->getTable())) {
+                return 'unknown (the OAuth tables are not migrated)';
+            }
+
             $orphanedMetadataCount = OAuthClientMetadata::orphaned()->count();
-        } catch (QueryException) {
-            return 'unknown (the OAuth tables are not migrated)';
+        } catch (QueryException $exception) {
+            // The SQLSTATE only: the message can carry bound values.
+            return "unknown (the query failed with SQLSTATE {$exception->getCode()})";
         }
 
         return $orphanedMetadataCount === 0 ? '0' : "{$orphanedMetadataCount} (mcp-oauth:prune-unused-clients deletes them)";
