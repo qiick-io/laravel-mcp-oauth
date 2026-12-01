@@ -88,7 +88,7 @@ final class CheckMcpOAuthCommand extends Command
             $orphanedMetadataCount = OAuthClientMetadata::orphaned()->count();
         } catch (QueryException $exception) {
             // MySQL and MariaDB 42S02, PostgreSQL 42P01; SQLite reports only HY000.
-            $isTableMissing = in_array((string) $exception->getCode(), ['42S02', '42P01'], true)
+            $isTableMissing = in_array($exception->getCode(), ['42S02', '42P01'], true)
                 || str_contains($exception->getMessage(), 'no such table');
 
             // The SQLSTATE only: the message can carry bound values.

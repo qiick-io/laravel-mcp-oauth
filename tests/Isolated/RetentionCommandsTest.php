@@ -485,27 +485,62 @@ it('rolls back an orphan\'s deletes when its client reappears after the metadata
         ->and(DB::table('oauth_auth_codes')->where('id', 'kept-code')->exists())->toBeTrue();
 });
 
-it('refuses to prune when a Passport model uses another connection, before deleting anything', function (): void {
+it('refuses to prune when a Passport model uses another connection, before deleting anything', function (string $model): void {
     $this->enableOAuth();
     $orphanId = (string) clientRegisteredHoursAgo($this, 1)->getKey();
     DB::table('oauth_clients')->where('id', $orphanId)->delete();
     config(['database.connections.prune_split' => ['driver' => 'sqlite', 'database' => ':memory:']]);
-    $tokenModel = Passport::tokenModel();
+    $models = [Passport::clientModel(), Passport::tokenModel(), Passport::refreshTokenModel(), Passport::authCodeModel()];
 
     try {
-        Passport::useTokenModel((new class extends Token
-        {
-            protected $connection = 'prune_split';
-        })::class);
+        match ($model) {
+            'client' => Passport::useClientModel((new class extends Client
+            {
+                protected $connection = 'prune_split';
+            })::class),
+            'access token' => Passport::useTokenModel((new class extends Token
+            {
+                protected $connection = 'prune_split';
+            })::class),
+            'refresh token' => Passport::useRefreshTokenModel((new class extends RefreshToken
+            {
+                protected $connection = 'prune_split';
+            })::class),
+            'authorization code' => Passport::useAuthCodeModel((new class extends AuthCode
+            {
+                protected $connection = 'prune_split';
+            })::class),
+        };
 
         expect(fn () => Artisan::call('mcp-oauth:prune-unused-clients'))
             ->toThrow(LogicException::class, 'MCP OAuth client pruning requires Passport and its client metadata to share a database connection.');
     } finally {
+        [$clientModel, $tokenModel, $refreshTokenModel, $authCodeModel] = $models;
+        Passport::useClientModel($clientModel);
         Passport::useTokenModel($tokenModel);
+        Passport::useRefreshTokenModel($refreshTokenModel);
+        Passport::useAuthCodeModel($authCodeModel);
         DB::purge('prune_split');
     }
 
     expect(OAuthClientMetadata::query()->where('client_id', $orphanId)->exists())->toBeTrue();
+})->with(['client', 'access token', 'refresh token', 'authorization code']);
+
+it('rolls back an orphan\'s credential deletes when a later statement fails, and leaves no transaction open', function (): void {
+    $this->enableOAuth();
+    $orphanId = (string) clientRegisteredHoursAgo($this, 1)->getKey();
+    DB::table('oauth_auth_codes')->insert(['id' => 'orphan-code', 'user_id' => 7, 'client_id' => $orphanId, 'scopes' => '[]', 'revoked' => false, 'expires_at' => now()->addMinute()]);
+    DB::table('oauth_clients')->where('id', $orphanId)->delete();
+    DB::connection()->beforeExecuting(static function (string $sql): void {
+        if (str_starts_with(strtolower($sql), 'delete') && str_contains($sql, 'oauth_client_metadata')) {
+            throw new RuntimeException('metadata delete failed');
+        }
+    });
+
+    expect(fn () => Artisan::call('mcp-oauth:prune-unused-clients'))->toThrow(RuntimeException::class, 'metadata delete failed')
+        ->and(DB::transactionLevel())->toBe(0)
+        ->and(DB::table('oauth_auth_codes')->where('id', 'orphan-code')->exists())->toBeTrue()
+        ->and(OAuthClientMetadata::query()->where('client_id', $orphanId)->exists())->toBeTrue();
 });
 
 it('deletes an orphan\'s credentials that a global scope on Passport\'s models hides', function (): void {
@@ -548,7 +583,8 @@ it('deletes an orphan\'s credentials that a global scope on Passport\'s models h
         Passport::useAuthCodeModel($authCodeModel);
     }
 
-    expect(OAuthClientMetadata::query()->where('client_id', $orphanId)->exists())->toBeFalse()
+    expect(DB::transactionLevel())->toBe(0)
+        ->and(OAuthClientMetadata::query()->where('client_id', $orphanId)->exists())->toBeFalse()
         ->and(DB::table('oauth_access_tokens')->where('id', 'revoked-token')->exists())->toBeFalse()
         ->and(DB::table('oauth_refresh_tokens')->where('id', 'revoked-refresh')->exists())->toBeFalse()
         ->and(DB::table('oauth_auth_codes')->where('id', 'revoked-code')->exists())->toBeFalse();
@@ -751,19 +787,23 @@ it('reports an incomplete env key pair as env keys that are not usable', functio
         ->assertFailed();
 });
 
-it('reports a failing inventory query as a failure, not as missing migrations', function (): void {
+it('tells a missing or hidden table apart from another failing inventory query', function (string $sqlState, string $report): void {
     config()->set('mcp-oauth.enabled', false);
-    // Both tables exist; the inventory query itself is refused, as with a missing SELECT grant.
-    DB::connection()->beforeExecuting(static function (string $sql): void {
+    // Both tables exist; the inventory query itself fails with this SQLSTATE.
+    DB::connection()->beforeExecuting(static function (string $sql) use ($sqlState): void {
         if (str_contains($sql, 'count(*)') && str_contains($sql, 'oauth_client_metadata')) {
-            throw new QueryException('testing', $sql, [], new class('permission denied') extends PDOException
-            {
-                protected $code = '42501';
-            });
+            $driverException = new PDOException('refused');
+            (new ReflectionProperty(Exception::class, 'code'))->setValue($driverException, $sqlState);
+
+            throw new QueryException('testing', $sql, [], $driverException);
         }
     });
 
     $this->artisan('mcp-oauth:check')
-        ->expectsOutput('Orphaned client metadata: unknown (the query failed with SQLSTATE 42501)')
+        ->expectsOutput("Orphaned client metadata: unknown ({$report})")
         ->assertSuccessful();
-});
+})->with([
+    'a permission refused' => ['42501', 'the query failed with SQLSTATE 42501'],
+    'a MySQL or MariaDB missing table' => ['42S02', 'an OAuth table is missing or not visible to this database user: SQLSTATE 42S02'],
+    'a PostgreSQL missing relation' => ['42P01', 'an OAuth table is missing or not visible to this database user: SQLSTATE 42P01'],
+]);

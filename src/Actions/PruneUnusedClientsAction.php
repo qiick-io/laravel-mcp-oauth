@@ -96,7 +96,7 @@ final class PruneUnusedClientsAction
             $orphanedClientIds = $orphanedRows->pluck('client_id')->all();
 
             foreach ($orphanedClientIds as $clientId) {
-                $orphanedMetadataCount += $this->deleteOrphan($clientId) ? 1 : 0;
+                $orphanedMetadataCount += $this->deleteOrphan($clientId);
             }
         });
 
@@ -119,7 +119,8 @@ final class PruneUnusedClientsAction
      * export and erasure; subqueries keep each statement to two bound values,
      * however many tokens the client had.
      */
-    private function deleteOrphan(string $clientId): bool
+    /** @return int how many metadata rows went: 0 or 1 */
+    private function deleteOrphan(string $clientId): int
     {
         $connection = OAuthClientMetadata::query()->getConnection();
         $client = Passport::client();
@@ -140,7 +141,7 @@ final class PruneUnusedClientsAction
                 $connection->table($credentialTable)->where('client_id', $clientId)->where($isClientGone)->delete();
             }
 
-            $isMetadataDeleted = $connection->table((new OAuthClientMetadata)->getTable())->where('client_id', $clientId)->where($isClientGone)->delete() > 0;
+            $deletedMetadataCount = $connection->table((new OAuthClientMetadata)->getTable())->where('client_id', $clientId)->where($isClientGone)->delete();
             $isClientRestored = $connection->table($client->getTable())->where($client->getKeyName(), $clientId)->sharedLock()->exists();
         } catch (Throwable $exception) {
             $connection->rollBack();
@@ -151,12 +152,12 @@ final class PruneUnusedClientsAction
         if ($isClientRestored) {
             $connection->rollBack();
 
-            return false;
+            return 0;
         }
 
         $connection->commit();
 
-        return $isMetadataDeleted;
+        return $deletedMetadataCount;
     }
 
     /**
