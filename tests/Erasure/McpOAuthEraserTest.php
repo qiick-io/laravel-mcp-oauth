@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Database\MySqlConnection;
 use Illuminate\Database\SQLiteConnection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -121,7 +122,16 @@ it('keeps textual identity matching and only adds the bigint lookup for canonica
         'passport.connection' => 'erasure_probe',
     ]);
     // Use a local PDO for the transaction and capture the queries without executing them.
-    DB::extend('erasure_probe', fn () => new SQLiteConnection(new PDO('sqlite::memory:'), ':memory:', config: ['driver' => $driver]));
+    DB::extend('erasure_probe', fn () => $driver === 'mysql-on-mariadb'
+        // A MariaDB server reached through Laravel's mysql driver.
+        ? new class(new PDO('sqlite::memory:'), ':memory:', config: ['driver' => 'mysql']) extends MySqlConnection
+        {
+            public function isMaria(): bool
+            {
+                return true;
+            }
+        }
+        : new SQLiteConnection(new PDO('sqlite::memory:'), ':memory:', config: ['driver' => $driver]));
     DB::setDefaultConnection('erasure_probe');
 
     try {
@@ -147,6 +157,7 @@ it('keeps textual identity matching and only adds the bigint lookup for canonica
 })->with([
     'SQLite canonical key' => ['sqlite', '42', 'cast(created_by as text) = ?', ['42', '42']],
     'MySQL leading zeros' => ['mysql', '0042', 'cast(created_by as char character set utf8mb4) collate utf8mb4_0900_bin = ?', ['0042']],
+    'MariaDB through the mysql driver' => ['mysql-on-mariadb', 'abc', 'cast(created_by as char character set utf8mb4) collate utf8mb4_nopad_bin = ?', ['abc']],
     'MariaDB UUID' => ['mariadb', 'd6908b27-1ee5-456e-aa31-7944435476a7', 'cast(created_by as char character set utf8mb4) collate utf8mb4_nopad_bin = ?', ['d6908b27-1ee5-456e-aa31-7944435476a7']],
 ]);
 
