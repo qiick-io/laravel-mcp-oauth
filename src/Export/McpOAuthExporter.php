@@ -12,6 +12,7 @@ use InvalidArgumentException;
 use LogicException;
 use Qiick\McpOAuth\Erasure\McpOAuthEraser;
 use Qiick\McpOAuth\Erasure\OrganisationScopeUnsupportedException;
+use Qiick\McpOAuth\Exceptions\AmbiguousSubjectAttributionException;
 use Qiick\McpOAuth\Internal\SubjectStores;
 use RuntimeException;
 use SensitiveParameter;
@@ -25,9 +26,9 @@ use SensitiveParameter;
  * person (their consent decisions, credentials and code exchanges). A host
  * block is instance-wide policy the person merely authored, so it is a
  * reference only: its public id, what they did and when. Every Passport
- * credential of the person is exported, through clients of their user provider, with
- * `client_registered` false where the client has no metadata row: a lost row
- * must never hide personal data. Credential ids
+ * credential of the person of an existing client is exported, with
+ * `client_registered` false where the package did not register the client
+ * (or its metadata row was lost). Credential ids
  * (Passport code, token and refresh token ids) are internal security material
  * and are left out entirely, like internal user keys and the product's grant
  * binding column; the person sets no secret of their own here. JSON columns
@@ -49,6 +50,7 @@ final class McpOAuthExporter
      * @throws InvalidArgumentException if the input fails validation
      * @throws OrganisationScopeUnsupportedException if an organisation is supplied
      * @throws LogicException if the stores do not share a connection
+     * @throws AmbiguousSubjectAttributionException if a user key may name more than one person
      */
     public function export(
         #[SensitiveParameter] string $userId,

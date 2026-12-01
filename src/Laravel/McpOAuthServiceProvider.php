@@ -418,6 +418,12 @@ final class McpOAuthServiceProvider extends ServiceProvider
             throw new InvalidMcpOAuthConfigException('mcp-oauth config [user_model] must be an Eloquent model class or null.');
         }
 
+        $subjectProvider = $config->get('mcp-oauth.subject_provider');
+
+        if ($subjectProvider !== null && (! is_string($subjectProvider) || trim($subjectProvider) === '')) {
+            throw new InvalidMcpOAuthConfigException('mcp-oauth config [subject_provider] must be a user provider name or null.');
+        }
+
         GrantBindingColumn::from($config);
         $this->app->make(McpOAuthServer::class)->specRevision();
     }

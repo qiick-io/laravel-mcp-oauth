@@ -218,5 +218,5 @@ it('still exports and erases a token restored between the sweep\'s last read and
         ->and(OAuthClientMetadata::query()->where('client_id', $clientId)->exists())->toBeFalse()
         ->and($export['oauth_access_tokens']['rows'])->toHaveCount(1)
         ->and($export['oauth_access_tokens']['rows'][0]['client_registered'])->toBeFalse()
-        ->and($report->stores['unclassified:oauth_access_tokens']['deleted'])->toBe(1);
+        ->and($report->stores['oauth_access_tokens']['deleted'])->toBe(1);
 })->skip(fn (): bool => getenv('DB_CONNECTION') !== 'pgsql', 'the ordering relies on PostgreSQL READ COMMITTED');

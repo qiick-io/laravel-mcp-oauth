@@ -91,7 +91,13 @@ it('compares identifiers byte for byte: case and trailing spaces stay distinct',
         ]);
     }
 
-    expect(OAuthAuthCodeExchange::query()->count())->toBe(3)
+    foreach (['Evil.example', 'evil.example', 'evil.example '] as $host) {
+        DB::table('oauth_blocked_redirect_hosts')->insert(['public_id' => (string) Str::uuid(), 'host' => $host, 'created_at' => now('UTC'), 'updated_at' => now('UTC')]);
+    }
+
+    expect(DB::table('oauth_blocked_redirect_hosts')->count())->toBe(3)
+        ->and(DB::table('oauth_blocked_redirect_hosts')->where('host', 'evil.example')->count())->toBe(1)
+        ->and(OAuthAuthCodeExchange::query()->count())->toBe(3)
         ->and(OAuthAuthCodeExchange::query()->whereKey('code-a')->pluck('auth_code_id')->all())->toBe(['code-a'])
         ->and(OAuthAuthCodeExchange::query()->where('user_identifier', 'User-A')->pluck('auth_code_id')->all())->toBe(['Code-A'])
         ->and(OAuthConsentRecord::query()->where('correlation_id', 'req-a')->count())->toBe(1)
@@ -110,7 +116,12 @@ it('gives identifier columns the binary NO PAD collation on MySQL and MariaDB', 
     $expectedCollation = $connection->isMaria() ? 'utf8mb4_nopad_bin' : 'utf8mb4_0900_bin';
     $collations = [];
 
-    foreach (['oauth_consent_records' => ['user_identifier', 'correlation_id'], 'oauth_auth_code_exchanges' => ['auth_code_id', 'user_identifier']] as $table => $columnNames) {
+    foreach ([
+        'oauth_consent_records' => ['user_identifier', 'correlation_id'],
+        'oauth_auth_code_exchanges' => ['auth_code_id', 'user_identifier'],
+        'oauth_blocked_redirect_hosts' => ['host'],
+        'oauth_client_metadata' => ['registration_access_token_hash', 'metadata_document_url_sha256'],
+    ] as $table => $columnNames) {
         foreach (Schema::getColumns($table) as $column) {
             if (in_array($column['name'], $columnNames, true)) {
                 $collations["{$table}.{$column['name']}"] = $column['collation'];
@@ -123,6 +134,9 @@ it('gives identifier columns the binary NO PAD collation on MySQL and MariaDB', 
         'oauth_consent_records.correlation_id' => $expectedCollation,
         'oauth_auth_code_exchanges.auth_code_id' => $expectedCollation,
         'oauth_auth_code_exchanges.user_identifier' => $expectedCollation,
+        'oauth_blocked_redirect_hosts.host' => $expectedCollation,
+        'oauth_client_metadata.registration_access_token_hash' => $expectedCollation,
+        'oauth_client_metadata.metadata_document_url_sha256' => $expectedCollation,
     ]);
 });
 

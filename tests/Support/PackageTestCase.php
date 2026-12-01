@@ -71,6 +71,9 @@ abstract class PackageTestCase extends TestCase
         $app['config']->set('session.driver', 'array');
         // Off by default: missing product adapters must not fail boot.
         $app['config']->set('mcp-oauth.enabled', false);
+        // Passport gives a client without a provider this guard's provider, and
+        // export and erasure attribute credentials to it.
+        $app['config']->set('auth.guards.api', ['driver' => 'passport', 'provider' => 'users']);
 
         TestDatabaseConnection::configure($app['config'], ':memory:');
     }

@@ -19,8 +19,10 @@ use Laravel\Passport\Token;
 use Qiick\McpOAuth\Contracts\GrantStoreContract;
 use Qiick\McpOAuth\Data\GrantRecordData;
 use Qiick\McpOAuth\Enums\RevocationReasonEnum;
+use Qiick\McpOAuth\Erasure\McpOAuthEraser;
 use Qiick\McpOAuth\Events\McpRevokedRecordsPurgedEvent;
 use Qiick\McpOAuth\Events\McpUnusedClientsPrunedEvent;
+use Qiick\McpOAuth\Export\McpOAuthExporter;
 use Qiick\McpOAuth\McpOAuthReadiness;
 use Qiick\McpOAuth\McpOAuthRoutes;
 use Qiick\McpOAuth\McpOAuthServer;
@@ -29,6 +31,7 @@ use Qiick\McpOAuth\Models\OAuthConsentRecord;
 use Qiick\McpOAuth\Testing\FakeAdminSwitch;
 use Qiick\McpOAuth\Tests\Support\AuthorizeFlowTestCase;
 use Qiick\McpOAuth\Tests\Support\HookedGrantStore;
+use Qiick\McpOAuth\Tests\Support\TestUser;
 
 uses(AuthorizeFlowTestCase::class);
 
@@ -464,12 +467,11 @@ it('keeps an orphan\'s metadata when its client is restored under the same id be
         ->and(OAuthClientMetadata::query()->where('client_id', $restoredId)->exists())->toBeTrue();
 });
 
-it('rolls back an orphan\'s deletes when its client reappears after the metadata delete', function (): void {
+it('rolls back an orphan\'s metadata delete when its client reappears after it', function (): void {
     $this->enableOAuth();
     $restored = clientRegisteredHoursAgo($this, 1);
     $restoredId = (string) $restored->getKey();
     $clientRow = (array) DB::table('oauth_clients')->where('id', $restoredId)->sole();
-    DB::table('oauth_auth_codes')->insert(['id' => 'kept-code', 'user_id' => 7, 'client_id' => $restoredId, 'scopes' => '[]', 'revoked' => false, 'expires_at' => now()->addMinute()]);
     DB::table('oauth_clients')->where('id', $restoredId)->delete();
     $isRestored = false;
     // Seen by the final locking read, as a restore committed while the metadata
@@ -486,8 +488,7 @@ it('rolls back an orphan\'s deletes when its client reappears after the metadata
         ->assertSuccessful();
 
     expect($isRestored)->toBeTrue()
-        ->and(OAuthClientMetadata::query()->where('client_id', $restoredId)->exists())->toBeTrue()
-        ->and(DB::table('oauth_auth_codes')->where('id', 'kept-code')->exists())->toBeTrue();
+        ->and(OAuthClientMetadata::query()->where('client_id', $restoredId)->exists())->toBeTrue();
 });
 
 it('refuses to prune when a Passport model uses another connection, before deleting anything', function (string $model): void {
@@ -585,6 +586,51 @@ it('deletes refresh tokens whose access token Passport\'s purge removed', functi
         ->assertSuccessful();
 
     expect(DB::table('oauth_refresh_tokens')->where('id', 'detached-refresh')->exists())->toBeFalse();
+});
+
+it('attributes credentials of deleted clients to no one, and prunes all of them, registered or not', function (): void {
+    $this->enableOAuth();
+    $registeredClientId = (string) clientRegisteredHoursAgo($this, 1)->getKey();
+    $productClientId = (string) Str::uuid();
+    DB::table('oauth_clients')->insert(['id' => $productClientId, 'name' => 'Product client', 'redirect_uris' => '[]', 'grant_types' => '[]', 'revoked' => false]);
+
+    foreach (['registered' => $registeredClientId, 'product' => $productClientId] as $kind => $clientId) {
+        DB::table('oauth_access_tokens')->insert(['id' => "{$kind}-token", 'user_id' => 7, 'client_id' => $clientId, 'scopes' => '[]', 'revoked' => false, 'created_at' => now(), 'updated_at' => now(), 'expires_at' => now()->addHour()]);
+        DB::table('oauth_refresh_tokens')->insert(['id' => "{$kind}-refresh", 'access_token_id' => "{$kind}-token", 'revoked' => false, 'expires_at' => now()->addDay()]);
+        DB::table('oauth_auth_codes')->insert(['id' => str_pad("{$kind}-code", 80, 'x'), 'user_id' => 7, 'client_id' => $clientId, 'scopes' => '[]', 'revoked' => false, 'expires_at' => now()->addMinute()]);
+    }
+
+    DB::table('oauth_clients')->whereIn('id', [$registeredClientId, $productClientId])->delete();
+
+    // The deleted clients named the provider; without them the key names no one.
+    $export = app(McpOAuthExporter::class)->export('7', (string) Str::uuid());
+    $report = app(McpOAuthEraser::class)->erase('7', (string) Str::uuid(), McpOAuthEraser::DELETE, dryRun: true);
+
+    expect($export['oauth_access_tokens']['rows'])->toBe([])
+        ->and($report->changed())->toBe(0);
+
+    $this->artisan('mcp-oauth:prune-unused-clients')
+        ->expectsOutput('Deleted 4 codes and access tokens whose client is gone.')
+        ->expectsOutput('Deleted 2 refresh tokens whose access token is gone.')
+        ->assertSuccessful();
+
+    expect(DB::table('oauth_access_tokens')->count())->toBe(0)
+        ->and(DB::table('oauth_refresh_tokens')->count())->toBe(0)
+        ->and(DB::table('oauth_auth_codes')->count())->toBe(0);
+});
+
+it('tells in mcp-oauth:check whether export and erasure can attribute credentials, and how to fix it', function (): void {
+    config()->set('mcp-oauth.enabled', false);
+
+    $this->artisan('mcp-oauth:check')->expectsOutput('Export and erasure: ready for user provider [users]');
+
+    config(['auth.providers.customers' => ['driver' => 'eloquent', 'model' => TestUser::class]]);
+    DB::table('oauth_clients')->insert(['id' => (string) Str::uuid(), 'name' => 'Customer portal', 'provider' => 'customers', 'redirect_uris' => '[]', 'grant_types' => '[]', 'revoked' => false]);
+
+    $this->artisan('mcp-oauth:check')
+        ->expectsOutput('Export and erasure: refused, a user key may name more than one person')
+        ->expectsOutputToContain('Keep only clients of [users] in this Passport database')
+        ->assertSuccessful();
 });
 
 it('deletes an orphan\'s credentials that a global scope on Passport\'s models hides', function (): void {

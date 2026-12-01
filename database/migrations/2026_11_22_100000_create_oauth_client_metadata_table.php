@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\MySqlConnection;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 
@@ -46,10 +47,10 @@ return new class extends Migration
             // Set at the first approval and never cleared: unlike a grant, it outlives the retention purge.
             $table->dateTime('first_authorized_at')->nullable();
             $table->dateTime('client_secret_expires_at')->nullable();
-            $table->char('registration_access_token_hash', 64)->nullable()->unique();
+            $registrationAccessTokenHash = $table->char('registration_access_token_hash', 64)->nullable()->unique();
             $table->dateTime('registration_access_token_expires_at')->nullable();
             $table->text('metadata_document_url')->nullable();
-            $table->char('metadata_document_url_sha256', 64)->nullable()->unique();
+            $metadataDocumentUrlHash = $table->char('metadata_document_url_sha256', 64)->nullable()->unique();
             $table->json('metadata_document')->nullable();
             $table->char('metadata_document_sha256', 64)->nullable();
             $table->string('metadata_document_etag')->nullable();
@@ -69,6 +70,16 @@ return new class extends Migration
             // Not datetimes(): that makes both nullable, and every row has them.
             $table->dateTime('created_at');
             $table->dateTime('updated_at');
+
+            // Digests are exact keys: binary NO PAD on MySQL and MariaDB, as the
+            // other engines compare them.
+            $connection = Schema::getConnection();
+
+            if ($connection instanceof MySqlConnection) {
+                $binaryCollation = $connection->isMaria() ? 'utf8mb4_nopad_bin' : 'utf8mb4_0900_bin';
+                $registrationAccessTokenHash->collation($binaryCollation);
+                $metadataDocumentUrlHash->collation($binaryCollation);
+            }
         });
     }
 

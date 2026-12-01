@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\MySqlConnection;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 
@@ -24,7 +25,7 @@ return new class extends Migration
         Schema::create('oauth_blocked_redirect_hosts', function (Blueprint $table) use ($userTable): void {
             $table->id();
             $table->uuid('public_id')->unique();
-            $table->string('host')->unique();
+            $host = $table->string('host')->unique();
             $table->string('host_original', 1024)->nullable();
             $table->string('match_mode', 24)->default('host_and_subdomains');
             $table->string('reason', 512)->nullable();
@@ -35,6 +36,14 @@ return new class extends Migration
             // Not datetimes(): that makes both nullable, and every row has them.
             $table->dateTime('created_at');
             $table->dateTime('updated_at');
+
+            // The normalised host is an exact key: on MySQL and MariaDB a
+            // case-insensitive or PAD SPACE collation would merge distinct values.
+            $connection = Schema::getConnection();
+
+            if ($connection instanceof MySqlConnection) {
+                $host->collation($connection->isMaria() ? 'utf8mb4_nopad_bin' : 'utf8mb4_0900_bin');
+            }
         });
     }
 

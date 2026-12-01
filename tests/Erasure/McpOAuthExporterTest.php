@@ -24,6 +24,7 @@ use Laravel\Passport\RefreshToken;
 use Laravel\Passport\Token;
 use Qiick\McpOAuth\Erasure\McpOAuthEraser;
 use Qiick\McpOAuth\Erasure\OrganisationScopeUnsupportedException;
+use Qiick\McpOAuth\Exceptions\AmbiguousSubjectAttributionException;
 use Qiick\McpOAuth\Export\McpOAuthExporter;
 use Qiick\McpOAuth\Models\OAuthConsentRecord;
 use Qiick\McpOAuth\Tests\Support\TestUser;
@@ -74,9 +75,7 @@ it('X1 exports every store the eraser erases, with the rows it would change', fu
     expect(array_keys($export))->toEqualCanonicalizing(array_keys($tableStores));
 
     foreach ($tableStores as $store => $counts) {
-        $unclassifiedCount = $report->stores["unclassified:{$store}"]['deleted'] ?? 0;
-
-        expect(count($export[$store]['rows']))->toBe($counts['deleted'] + $counts['anonymised'] + $unclassifiedCount, $store)
+        expect(count($export[$store]['rows']))->toBe($counts['deleted'] + $counts['anonymised'], $store)
             ->and($export[$store]['rows'])->not->toBe([], $store);
     }
 });
@@ -409,7 +408,6 @@ it('exports from a renamed Passport token table and never matches a user key tha
     }
 
     expect(array_keys($export))->toEqualCanonicalizing(array_values(array_filter(array_keys($report->stores), static fn (string $store): bool => ! str_contains($store, ':'))))
-        ->and($report->stores)->toHaveKey('unclassified:product_access_tokens')
         ->and($export)->toHaveKey('product_access_tokens')
         ->and($export)->not->toHaveKey('oauth_access_tokens')
         ->and(array_column($export['product_access_tokens']['rows'], 'name'))->toBe(['subject'])
@@ -468,7 +466,7 @@ it('matches a non-ASCII user key by character, not raw bytes, on a column in ano
         ->and($remainingTokenIds)->toBe(['token-bystander']);
 })->skip(fn (): bool => ! DB::connection() instanceof MySqlConnection, 'character sets per column are a MySQL and MariaDB feature');
 
-it('exports and erases the person\'s credentials of a client without metadata, flagged and counted apart', function (): void {
+it('exports and erases the person\'s credentials of a client without metadata, flagged in the export', function (): void {
     [, $subject] = seededSubjectAndBystander();
     $unregisteredClientId = (string) Str::uuid();
     DB::table('oauth_clients')->insert(['id' => $unregisteredClientId, 'name' => 'Product client', 'redirect_uris' => '[]', 'grant_types' => '[]', 'revoked' => false]);
@@ -483,44 +481,81 @@ it('exports and erases the person\'s credentials of a client without metadata, f
     expect($registrationOf($export['oauth_access_tokens']['rows']))->toEqualCanonicalizing([true, false])
         ->and($registrationOf($export['oauth_refresh_tokens']['rows']))->toEqualCanonicalizing([true, false])
         ->and($registrationOf($export['oauth_auth_codes']['rows']))->toEqualCanonicalizing([true, false])
-        ->and($report->stores['oauth_access_tokens']['deleted'])->toBe(1)
-        ->and($report->stores['unclassified:oauth_access_tokens']['deleted'])->toBe(1)
-        ->and($report->stores['oauth_refresh_tokens']['deleted'])->toBe(1)
-        ->and($report->stores['unclassified:oauth_refresh_tokens']['deleted'])->toBe(1)
-        ->and($report->stores['oauth_auth_codes']['deleted'])->toBe(1)
-        ->and($report->stores['unclassified:oauth_auth_codes']['deleted'])->toBe(1);
+        ->and($report->stores['oauth_access_tokens']['deleted'])->toBe(2)
+        ->and($report->stores['oauth_refresh_tokens']['deleted'])->toBe(2)
+        ->and($report->stores['oauth_auth_codes']['deleted'])->toBe(2);
 });
 
-it('never matches the same user key of another Passport provider', function (): void {
-    config([
-        'auth.guards.api.provider' => 'users',
-        'auth.providers.customers' => ['driver' => 'eloquent', 'model' => TestUser::class],
-    ]);
+it('refuses export and erasure while clients serve another user provider, touching nothing', function (): void {
+    config(['auth.providers.customers' => ['driver' => 'eloquent', 'model' => TestUser::class]]);
     $usersClientId = (string) Str::uuid();
     $customersClientId = (string) Str::uuid();
     DB::table('oauth_clients')->insert([
-        ['id' => $usersClientId, 'name' => 'MCP client', 'provider' => null, 'redirect_uris' => '[]', 'grant_types' => '[]', 'revoked' => false],
+        ['id' => $usersClientId, 'name' => 'MCP client', 'provider' => 'users', 'redirect_uris' => '[]', 'grant_types' => '[]', 'revoked' => false],
         ['id' => $customersClientId, 'name' => 'Customer portal', 'provider' => 'customers', 'redirect_uris' => '[]', 'grant_types' => '[]', 'revoked' => false],
     ]);
-    DB::table('oauth_client_metadata')->insert(['id' => (string) Str::uuid(), 'client_id' => $usersClientId, 'registration_source' => 'dcr', 'created_at' => now('UTC'), 'updated_at' => now('UTC')]);
 
     // User 7 of the users provider and customer 7 are two people.
     foreach (['user' => $usersClientId, 'customer' => $customersClientId] as $owner => $clientId) {
         DB::table('oauth_access_tokens')->insert(['id' => "{$owner}-token", 'user_id' => 7, 'client_id' => $clientId, 'name' => $owner, 'scopes' => '[]', 'revoked' => false, 'created_at' => now(), 'updated_at' => now(), 'expires_at' => now()->addHour()]);
-        DB::table('oauth_refresh_tokens')->insert(['id' => "{$owner}-refresh", 'access_token_id' => "{$owner}-token", 'revoked' => false, 'expires_at' => now()->addDay()]);
-        DB::table('oauth_auth_codes')->insert(['id' => str_pad("{$owner}-code", 80, 'x'), 'user_id' => 7, 'client_id' => $clientId, 'scopes' => '[]', 'revoked' => false, 'expires_at' => now()->addMinute()]);
     }
 
-    $export = app(McpOAuthExporter::class)->export('7', (string) Str::uuid());
-    $report = app(McpOAuthEraser::class)->erase('7', (string) Str::uuid(), McpOAuthEraser::DELETE);
+    expect(fn () => app(McpOAuthExporter::class)->export('7', (string) Str::uuid()))
+        ->toThrow(AmbiguousSubjectAttributionException::class, 'Passport clients serve other user providers [customers] than [users]')
+        ->and(fn () => app(McpOAuthEraser::class)->erase('7', (string) Str::uuid(), McpOAuthEraser::DELETE))
+        ->toThrow(AmbiguousSubjectAttributionException::class)
+        ->and(DB::table('oauth_access_tokens')->count())->toBe(2);
+});
 
-    expect(array_column($export['oauth_access_tokens']['rows'], 'name'))->toBe(['user'])
-        ->and($export['oauth_refresh_tokens']['rows'])->toHaveCount(1)
-        ->and($export['oauth_auth_codes']['rows'])->toHaveCount(1)
-        ->and($report->changed())->toBe(3)
-        ->and(array_map('rtrim', DB::table('oauth_access_tokens')->pluck('id')->all()))->toBe(['customer-token'])
-        ->and(array_map('rtrim', DB::table('oauth_refresh_tokens')->pluck('id')->all()))->toBe(['customer-refresh'])
-        ->and(DB::table('oauth_auth_codes')->count())->toBe(1);
+it('refuses while providerless clients exist and more than one user provider is configured', function (): void {
+    // Passport serves a providerless client to whichever guard authenticates:
+    // a customer may hold its tokens just as well as a user.
+    config(['auth.providers.customers' => ['driver' => 'eloquent', 'model' => TestUser::class]]);
+    DB::table('oauth_clients')->insert(['id' => (string) Str::uuid(), 'name' => 'Personal access', 'provider' => null, 'redirect_uris' => '[]', 'grant_types' => '[]', 'revoked' => false]);
+
+    expect(fn () => app(McpOAuthEraser::class)->erase('7', (string) Str::uuid(), McpOAuthEraser::DELETE))
+        ->toThrow(AmbiguousSubjectAttributionException::class, 'Passport clients without a provider serve whichever guard authenticates, and 2 user providers are configured');
+});
+
+it('refuses when two client providers differ only in case, which the database may fold', function (): void {
+    config([
+        'mcp-oauth.subject_provider' => 'users',
+        'auth.providers.Users' => ['driver' => 'eloquent', 'model' => TestUser::class],
+    ]);
+    DB::table('oauth_clients')->insert([
+        ['id' => (string) Str::uuid(), 'name' => 'Staff', 'provider' => 'users', 'redirect_uris' => '[]', 'grant_types' => '[]', 'revoked' => false],
+        ['id' => (string) Str::uuid(), 'name' => 'Other', 'provider' => 'Users', 'redirect_uris' => '[]', 'grant_types' => '[]', 'revoked' => false],
+    ]);
+
+    expect(fn () => app(McpOAuthExporter::class)->export('7', (string) Str::uuid()))
+        ->toThrow(AmbiguousSubjectAttributionException::class, 'other user providers [Users] than [users]');
+});
+
+it('refuses without a subject provider, and for one that is not configured', function (?string $subjectProvider, ?string $apiProvider, string $message): void {
+    config(['mcp-oauth.subject_provider' => $subjectProvider, 'auth.guards.api.provider' => $apiProvider]);
+
+    expect(fn () => app(McpOAuthExporter::class)->export('7', (string) Str::uuid()))
+        ->toThrow(AmbiguousSubjectAttributionException::class, $message);
+})->with([
+    'none at all' => [null, null, 'No user provider names the people to export and erase'],
+    'an unknown name' => ['staff', 'users', 'The subject provider [staff] is not one of auth.providers'],
+    'an empty api provider' => [null, '', 'No user provider names the people to export and erase'],
+]);
+
+it('refuses when no user provider is configured at all', function (): void {
+    config(['auth.providers' => null]);
+
+    expect(fn () => app(McpOAuthExporter::class)->export('7', (string) Str::uuid()))
+        ->toThrow(AmbiguousSubjectAttributionException::class, 'The subject provider [users] is not one of auth.providers');
+});
+
+it('attributes through mcp-oauth.subject_provider when the api guard names none', function (): void {
+    config(['mcp-oauth.subject_provider' => 'users', 'auth.guards.api.provider' => null]);
+    [, $subject] = seededSubjectAndBystander();
+
+    $export = app(McpOAuthExporter::class)->export($subject->userId, $subject->userPublicId, $subject->publicIds);
+
+    expect($export['oauth_access_tokens']['rows'])->toHaveCount(1);
 });
 
 it('compares user keys and token links exactly on SQLite, even on NOCASE columns', function (): void {
@@ -567,25 +602,25 @@ it('compares user keys and token links exactly on SQLite, even on NOCASE columns
         ->and($remainingRefreshTokens)->toBe(['bystander-refresh']);
 })->skip(fn (): bool => DB::connection()->getDriverName() !== 'sqlite', 'NOCASE is a SQLite collation');
 
-it('counts each credential class from the rows its own statement deleted, even when a row goes meanwhile', function (): void {
+it('erases a token in one statement even when its client gains metadata during the erasure', function (): void {
     [, $subject] = seededSubjectAndBystander();
     $productClientId = (string) Str::uuid();
     DB::table('oauth_clients')->insert(['id' => $productClientId, 'name' => 'Product client', 'redirect_uris' => '[]', 'grant_types' => '[]', 'revoked' => false]);
     DB::table('oauth_access_tokens')->insert(['id' => 'product-token', 'user_id' => $subject->userId, 'client_id' => $productClientId, 'scopes' => '[]', 'revoked' => false, 'created_at' => now(), 'updated_at' => now(), 'expires_at' => now()->addHour()]);
-    $isPurged = false;
-    // Passport's purge removes the product token while the erasure runs.
-    DB::connection()->beforeExecuting(static function (string $sql) use (&$isPurged): void {
-        if (! $isPurged && str_starts_with(strtolower($sql), 'delete') && str_contains($sql, 'oauth_access_tokens') && ! str_contains($sql, 'oauth_refresh_tokens')) {
-            $isPurged = true;
-            DB::table('oauth_access_tokens')->where('id', 'product-token')->delete();
+    $isRegistered = false;
+    // The client's metadata is restored while the erasure runs.
+    DB::connection()->beforeExecuting(static function (string $sql) use (&$isRegistered, $productClientId): void {
+        if (! $isRegistered && str_starts_with(strtolower($sql), 'delete') && str_contains($sql, 'oauth_access_tokens') && ! str_contains($sql, 'oauth_refresh_tokens')) {
+            $isRegistered = true;
+            DB::table('oauth_client_metadata')->insert(['id' => (string) Str::uuid(), 'client_id' => $productClientId, 'registration_source' => 'dcr', 'created_at' => now('UTC'), 'updated_at' => now('UTC')]);
         }
     });
 
     $report = app(McpOAuthEraser::class)->erase(...$subject->arguments(McpOAuthEraser::DELETE));
 
-    expect($isPurged)->toBeTrue()
-        ->and($report->stores['oauth_access_tokens']['deleted'])->toBe(1)
-        ->and($report->stores['unclassified:oauth_access_tokens']['deleted'])->toBe(0);
+    expect($isRegistered)->toBeTrue()
+        ->and($report->stores['oauth_access_tokens']['deleted'])->toBe(2)
+        ->and(DB::table('oauth_access_tokens')->where('user_id', $subject->userId)->exists())->toBeFalse();
 });
 
 it('erases refresh tokens Passport\'s purge detached from their access token, as their own store', function (): void {

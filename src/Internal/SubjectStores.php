@@ -10,6 +10,7 @@ use Illuminate\Database\Query\Builder;
 use Illuminate\Database\Query\Expression;
 use Laravel\Passport\Passport;
 use LogicException;
+use Qiick\McpOAuth\Exceptions\AmbiguousSubjectAttributionException;
 use Qiick\McpOAuth\Models\OAuthAuthCodeExchange;
 use Qiick\McpOAuth\Models\OAuthBlockedRedirectHost;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
@@ -34,14 +35,12 @@ final readonly class SubjectStores
 {
     /**
      * @param  array<string, Builder>  $credentials  table => query, in safe delete order
-     * @param  array<string, array{registered: Builder, unclassified: Builder}>  $credentialClasses  Passport table => that credential query split by whether the client has a metadata row, each with its condition in the statement
      * @param  array{exchanges: string, refresh_tokens: string, auth_codes: string, access_tokens: string, blocked_hosts: string, consent_records: string}  $tables  store role => configured table (Passport models may rename theirs)
      */
     private function __construct(
         public Connection $connection,
         public array $tables,
         public array $credentials,
-        public array $credentialClasses,
         public Builder $detachedRefreshTokens,
         public string $clientMetadataTable,
         public string $blockedHostsTable,
@@ -54,6 +53,7 @@ final readonly class SubjectStores
      * @param  list<string>  $publicIds  validated grant UUIDs of the person
      *
      * @throws LogicException if the stores do not share one connection
+     * @throws AmbiguousSubjectAttributionException if a user key may name more than one person
      */
     public static function of(#[SensitiveParameter] string $userId, #[SensitiveParameter] array $publicIds, string $operation): self
     {
@@ -76,6 +76,12 @@ final readonly class SubjectStores
             }
         }
 
+        $attributionProblems = app(SubjectAttribution::class)->problems();
+
+        if ($attributionProblems !== []) {
+            throw AmbiguousSubjectAttributionException::because($attributionProblems);
+        }
+
         $subjectConsent = $connection->table($consent->getTable())->useWritePdo()->where(function (Builder $query) use ($userId, $publicIds): void {
             $query->where('user_identifier', $userId)
                 ->orWhere(fn (Builder $unlinked) => $unlinked->whereNull('user_identifier')->whereIn('grant_id', $publicIds));
@@ -84,22 +90,13 @@ final readonly class SubjectStores
         $engine = self::engine($connection);
         self::whereUserKey($subjectBlocks, 'created_by', $userId, $engine);
 
-        // Every Passport credential of the person, whatever the client, as long
-        // as the client serves the person's user provider. The metadata row
-        // marks a client as the package's, but a row lost (a client restored
-        // under its old id while the orphan sweep ran) must never hide personal
-        // data, and a lost marker looks exactly like a product's own client:
-        // those credentials are "unclassified". The same user key can belong to
-        // another person in another provider, so the client's provider decides,
-        // as in Passport: a client without one serves the `api` guard's provider.
-        $subjectProvider = config('auth.guards.api.provider');
-        $subjectClientIds = $connection->table($client->getTable())->select($client->getKeyName())->where(
-            static fn (Builder $clients): Builder => $clients->whereNull('provider')->when(
-                is_string($subjectProvider),
-                static fn (Builder $named): Builder => $named->orWhere('provider', $subjectProvider),
-            ),
-        );
-        $registeredClientIds = $connection->table($clientMetadata->getTable())->select('client_id');
+        // Every Passport credential of the person whose client still exists:
+        // SubjectAttribution has established that every client serves the
+        // subject provider, so the user key names the person. A credential whose
+        // client row is gone names no provider and is attributed to no one;
+        // mcp-oauth:prune-unused-clients deletes it. The metadata row only says
+        // whether the package registered the client (`client_registered`).
+        $subjectClientIds = $connection->table($client->getTable())->select($client->getKeyName());
         $subjectCodes = $connection->table($authCode->getTable())->useWritePdo()->whereIn('client_id', clone $subjectClientIds);
         self::whereUserKey($subjectCodes, 'user_id', $userId, $engine);
         $subjectTokens = $connection->table($accessToken->getTable())->useWritePdo()->whereIn('client_id', clone $subjectClientIds);
@@ -107,8 +104,6 @@ final readonly class SubjectStores
         $accessTokenId = self::exactAccessTokenId($connection);
         $refreshTokensOf = static fn (Builder $tokens): Builder => $connection->table($refreshToken->getTable())->useWritePdo()
             ->whereIn($accessTokenId, (clone $tokens)->select('id'));
-        $registeredTokens = (clone $subjectTokens)->whereIn('client_id', clone $registeredClientIds);
-        $unclassifiedTokens = (clone $subjectTokens)->whereNotIn('client_id', clone $registeredClientIds);
         // Passport's own purge deletes an expired access token before its refresh
         // token: such a refresh token names no user any more, so it is nobody's.
         $detachedRefreshTokens = $connection->table($refreshToken->getTable())->useWritePdo()
@@ -132,13 +127,6 @@ final readonly class SubjectStores
             $refreshToken->getTable() => $refreshTokensOf($subjectTokens),
             $authCode->getTable() => $subjectCodes,
             $accessToken->getTable() => $subjectTokens,
-        ], [
-            $refreshToken->getTable() => ['registered' => $refreshTokensOf($registeredTokens), 'unclassified' => $refreshTokensOf($unclassifiedTokens)],
-            $authCode->getTable() => [
-                'registered' => (clone $subjectCodes)->whereIn('client_id', clone $registeredClientIds),
-                'unclassified' => (clone $subjectCodes)->whereNotIn('client_id', clone $registeredClientIds),
-            ],
-            $accessToken->getTable() => ['registered' => $registeredTokens, 'unclassified' => $unclassifiedTokens],
         ], $detachedRefreshTokens, $clientMetadata->getTable(), $blockedHost->getTable(), $subjectBlocks, $consent->getTable(), $subjectConsent);
     }
 

@@ -33,7 +33,9 @@ the append-only tables is written by the model in UTC, because a PostgreSQL
 
 Identifiers compared byte for byte (`oauth_consent_records.user_identifier`
 and `correlation_id`, `oauth_auth_code_exchanges.auth_code_id` and
-`user_identifier`) take a binary NO PAD collation on MySQL
+`user_identifier`, `oauth_blocked_redirect_hosts.host`, and the
+`oauth_client_metadata` digests `registration_access_token_hash` and
+`metadata_document_url_sha256`) take a binary NO PAD collation on MySQL
 (`utf8mb4_0900_bin`) and MariaDB (`utf8mb4_nopad_bin`), so case and trailing
 spaces stay distinct as on PostgreSQL and SQLite.
 
@@ -59,10 +61,10 @@ is nullable with **no** database default (registration writes the value).
 | `client_id_issued_at` | dateTime | yes | null | — |
 | `first_authorized_at` | dateTime | yes | null | — (set at the first approval; keeps the client out of the unused-client prune after its grant is purged) |
 | `client_secret_expires_at` | dateTime | yes | null | — |
-| `registration_access_token_hash` | char(64) | yes | null | unique |
+| `registration_access_token_hash` | char(64), binary collation | yes | null | unique |
 | `registration_access_token_expires_at` | dateTime | yes | null | — |
 | `metadata_document_url` | text | yes | null | Wire identifier for fetched or pre-registered clients |
-| `metadata_document_url_sha256` | char(64) | yes | null | unique |
+| `metadata_document_url_sha256` | char(64), binary collation | yes | null | unique |
 | `metadata_document` | json | yes | null | — |
 | `metadata_document_sha256` | char(64) | yes | null | — |
 | `metadata_document_etag` | string | yes | null | — |
@@ -93,7 +95,7 @@ for profiles with their own validation and trust policy.
 | --- | --- | --- | --- | --- |
 | `id` | bigIncrements | no | — | PK (internal) |
 | `public_id` | uuid | no | UUID v7 | unique (wire) |
-| `host` | string | no | — | unique (ASCII) |
+| `host` | string, binary collation | no | — | unique (ASCII) |
 | `host_original` | string(1024) | yes | null | — |
 | `match_mode` | string(24) | no | `host_and_subdomains` | — (`exact` blocks the host only; any other value also blocks subdomains) |
 | `reason` | string(512) | yes | null | — |

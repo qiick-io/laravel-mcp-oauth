@@ -168,7 +168,7 @@ it('keeps textual identity matching and only adds the bigint lookup for canonica
     'MariaDB UUID' => ['mariadb', 'd6908b27-1ee5-456e-aa31-7944435476a7', 'cast(created_by as char character set utf8mb4) collate utf8mb4_nopad_bin = ?', ['d6908b27-1ee5-456e-aa31-7944435476a7']],
 ]);
 
-it('erases orphaned and legacy code exchanges and the person\'s codes of any client, reporting unclassified ones apart', function (): void {
+it('erases orphaned and legacy code exchanges and the person\'s codes of every existing client', function (): void {
     $user = TestUser::query()->create();
     $userId = (string) $user->getKey();
     $mcpClientId = (string) Str::uuid();
@@ -197,10 +197,9 @@ it('erases orphaned and legacy code exchanges and the person\'s codes of any cli
     $report = app(McpOAuthEraser::class)->erase($userId, (string) Str::uuid(), McpOAuthEraser::ANONYMISE, [$grantId]);
 
     // A client without metadata may be the product's own or one whose row was
-    // lost: the person's code goes either way, counted apart.
+    // lost: the person's code goes either way, in the same statement.
     expect($report->stores['oauth_auth_code_exchanges']['deleted'])->toBe(3)
-        ->and($report->stores['oauth_auth_codes']['deleted'])->toBe(1)
-        ->and($report->stores['unclassified:oauth_auth_codes']['deleted'])->toBe(1)
+        ->and($report->stores['oauth_auth_codes']['deleted'])->toBe(2)
         ->and(OAuthAuthCodeExchange::query()->count())->toBe(0)
         ->and(DB::table('oauth_auth_codes')->pluck('id')->all())->toBe([$bystanderCodeId]);
 });

@@ -102,6 +102,7 @@ only consumed. See the deprecation policy for how they may change.
 
 ### `Qiick\McpOAuth\Exceptions`
 
+- `AmbiguousSubjectAttributionException` (class)
 - `InvalidMcpOAuthConfigException` (class)
 - `McpOAuthCannotBeEnabledException` (class)
 - `MissingPassportKeysException` (class)
@@ -223,6 +224,7 @@ A present invalid value stops boot with an error naming the key.
 | `cimd.cache_max_seconds` | `MCP_OAUTH_CIMD_CACHE_MAX_SECONDS` |
 | `grant_binding_column` | none |
 | `user_model` | none |
+| `subject_provider` | `MCP_OAUTH_SUBJECT_PROVIDER` (null: `auth.guards.api.provider`) |
 | `migrations.load` | `MCP_OAUTH_MIGRATIONS_LOAD` |
 
 ## Commands

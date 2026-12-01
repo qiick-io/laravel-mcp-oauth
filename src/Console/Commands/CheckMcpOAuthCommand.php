@@ -7,6 +7,7 @@ namespace Qiick\McpOAuth\Console\Commands;
 use Illuminate\Console\Command;
 use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Database\QueryException;
+use Qiick\McpOAuth\Internal\SubjectAttribution;
 use Qiick\McpOAuth\McpOAuthReadiness;
 use Qiick\McpOAuth\McpOAuthRoutes;
 use Qiick\McpOAuth\McpOAuthServer;
@@ -40,6 +41,7 @@ final class CheckMcpOAuthCommand extends Command
         McpOAuthReadiness $readiness,
         ConfigRepository $config,
         ClientMetadataRegistryService $clientMetadata,
+        SubjectAttribution $subjectAttribution,
     ): int {
         $checks = $readiness->checks();
         $isEnabled = $checks !== [];
@@ -62,6 +64,7 @@ final class CheckMcpOAuthCommand extends Command
         $this->line('Package routes: '.($servingProblems === [] ? 'served at the origin' : implode('; ', $servingProblems)));
 
         $this->line('Orphaned client metadata: '.self::orphanedMetadataReport());
+        $this->reportSubjectAttribution($subjectAttribution);
 
         $companionProblems = $clientMetadata->companionConfigurationProblems();
 
@@ -98,6 +101,34 @@ final class CheckMcpOAuthCommand extends Command
         }
 
         return $orphanedMetadataCount === 0 ? '0' : "{$orphanedMetadataCount} (mcp-oauth:prune-unused-clients deletes them)";
+    }
+
+    /**
+     * Informational, like the inventory: export and erasure refuse while a
+     * Passport user key may name more than one person, and this says why and
+     * how to fix it before an erasure request arrives.
+     */
+    private function reportSubjectAttribution(SubjectAttribution $subjectAttribution): void
+    {
+        try {
+            $problems = $subjectAttribution->problems();
+        } catch (QueryException $exception) {
+            $this->line("Export and erasure: unknown (the query failed with SQLSTATE {$exception->getCode()})");
+
+            return;
+        }
+
+        if ($problems === []) {
+            $this->line("Export and erasure: ready for user provider [{$subjectAttribution->subjectProvider()}]");
+
+            return;
+        }
+
+        $this->line('Export and erasure: refused, a user key may name more than one person');
+
+        foreach ($problems as $problem) {
+            $this->warn($problem);
+        }
     }
 
     private static function isFilled(mixed $value): bool

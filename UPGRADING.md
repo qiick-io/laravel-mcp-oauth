@@ -20,7 +20,8 @@ freeze at `1.0.0`): every date column is `dateTime`, `created_at` of
 default, `created_at` / `updated_at` are NOT NULL on the other two tables,
 `oauth_consent_records` has a nullable `organisation_id`,
 `oauth_consent_records.correlation_id` is 128 characters, and the
-identifier columns take a binary NO PAD collation on MySQL and MariaDB. Code
+identifier columns (user and request ids, the code id, the blocked host and
+the two digests) take a binary NO PAD collation on MySQL and MariaDB. Code
 or tests that insert into the two append-only tables with the query builder
 now set `created_at` themselves.
 
@@ -69,15 +70,27 @@ the package's, so renaming only the variable would turn migration loading
 back on (the old name is unset, so its default `true` applies). Then run
 `php artisan config:clear`, or `config:cache` where you cache it.
 
-### Erasure and export cover every Passport credential of the person
+### Erasure and export: one user provider, existing clients
 
-`McpOAuthEraser` now deletes all of the person's Passport auth codes, access
-tokens and refresh tokens of clients of their user provider, not only those of clients the
-package registered: a client whose `oauth_client_metadata` row was lost cannot
-be told apart from the product's own. Credentials of clients without metadata
-are reported apart, as `unclassified:<table>` stores. A product that erases
-its own Passport credentials as well keeps working: the second delete finds
-nothing. `McpOAuthExporter` exports them too, with `client_registered` false.
+`McpOAuthEraser` and `McpOAuthExporter` now cover all of the person's Passport
+auth codes, access tokens and refresh tokens of existing clients, not only
+those of clients the package registered: a client whose
+`oauth_client_metadata` row was lost cannot be told apart from the product's
+own. A product that erases its own Passport credentials as well keeps
+working: the second delete finds nothing. The export marks credentials of
+clients without metadata with `client_registered` false.
+
+They act on the people of one user provider: the new
+`mcp-oauth.subject_provider` (`MCP_OAUTH_SUBJECT_PROVIDER`), else
+`auth.guards.api.provider`. They throw `AmbiguousSubjectAttributionException`
+before touching anything while the Passport clients do not tie a user key to
+one person: a client of another provider, or a client without a provider while
+more than one provider is configured. Run `mcp-oauth:check` after upgrading;
+it names each problem and its fix.
+
+Credentials whose client row is gone are attributed to no one:
+`mcp-oauth:prune-unused-clients` deletes them, registered or not. Run it
+before an erasure if they must be gone too.
 
 ### Renamed and changed public names
 
@@ -90,7 +103,7 @@ nothing. `McpOAuthExporter` exports them too, with `client_registered` false.
 | `GrantStoreContract::revokeAllForClient($clientId, $actorIdentifier)` | `revokeAllForClient($clientId, $actorIdentifier, RevocationReasonEnum $reason)`: store `$reason` as you do for `revoke()` |
 | `McpRevokedRecordsPurgedEvent::$cutoffIso8601` (string) | `$cutoff` (`\DateTimeImmutable`; `->format(DATE_ATOM)` gives the old value) |
 | `McpUnusedClientsPrunedEvent::$cutoffIso8601` (string) | `$cutoff` (`\DateTimeImmutable`) |
-| env `MCP_OAUTH_LOAD_MIGRATIONS` | `MCP_OAUTH_MIGRATIONS_LOAD` (config key `migrations.load` unchanged) |
+| env `MCP_OAUTH_LOAD_MIGRATIONS` | `MCP_OAUTH_MIGRATIONS_LOAD` (config key `migrations.load` unchanged); the old name, if still set, stops the config from loading with an error naming the new one |
 | command `mcp-oauth:purge-revoked` | `mcp-oauth:prune-revoked` (update any `Schedule::command()` line of your own) |
 | cache key `mcp-oauth:cimd:<sha256>` | `mcp-oauth:v1:cimd:<sha256>` (old entries expire on their own) |
 

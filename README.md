@@ -171,12 +171,12 @@ DynamoDB); with a local store each server runs the jobs.
   Passport clients deleted outside the package: there is no foreign key to
   `oauth_clients`, because Laravel re-dates a published Passport migration
   so it runs after this package's, and this cleanup is the cascade instead.
-  It never deletes an `oauth_clients` row. It deletes the client's Passport
-  refresh tokens, access tokens and codes, then the metadata, each statement
+  That cleanup never deletes an `oauth_clients` row: it deletes the metadata
   only while `oauth_clients` has no row with that id (checked in the same
-  statement), so a client restored under its old id keeps its metadata. It
-  reads Passport's tables past any global scope on their models, and deletes
-  by subquery, so a client with any number of tokens takes four statements.
+  statement), then every Passport code and access token whose client row is
+  gone, registered or not, then every refresh token whose access token is
+  gone. It reads Passport's tables past any global scope on their models and
+  deletes by subquery, whatever the number of rows.
 - `mcp-oauth:prune-auth-code-exchanges` walks the exchange rows one at a time.
 
 Every command takes `--dry-run`.
@@ -203,27 +203,32 @@ and replay records can still be found. Pass `McpOAuthEraser::DELETE` or
 `McpOAuthEraser::ANONYMISE` for `$mode`.
 
 Both modes remove the person's code exchanges and all of their Passport auth
-codes, access tokens and refresh tokens, whatever the client of their user provider (below). A client the
-package registered is marked by its `oauth_client_metadata` row; a client
-whose row was lost (restored under its old id while the orphan sweep ran)
-looks exactly like a product's own client, and a lost marker must never leave
-personal data behind. The report counts the credentials of clients without
-metadata apart, as `unclassified:<table>` stores, so the product sees them.
+codes, access tokens and refresh tokens of existing clients, one statement
+per table, registered by the package or not (a client whose
+`oauth_client_metadata` row was lost looks exactly like the product's own).
+They unlink the author of each affected redirect-host block and erase its
+notes while keeping the block active. Consent decisions remain as evidence
+with identifying fields scrubbed until `retention_until`.
 
-A credential is the person's only through a client that serves their user
-provider: a client whose `provider` is null (Passport then uses the `api`
-guard's provider) or equal to `auth.guards.api.provider`. The same user key in
-another provider is another person, and a credential whose client row is gone
-names no provider, so it is left to the orphan cleanup of
-`mcp-oauth:prune-unused-clients`.
+A Passport user key names a person only within one Laravel user provider:
+`mcp-oauth.subject_provider` (`MCP_OAUTH_SUBJECT_PROVIDER`), or when it is
+null `auth.guards.api.provider`, the provider Passport gives a client without
+one. Export and erasure do not guess: they throw
+`AmbiguousSubjectAttributionException` before touching anything when no
+subject provider is configured, when a Passport client serves another
+provider (names are compared byte for byte, whatever the column collation),
+or when a client without a provider exists and more than one user provider
+is configured. `mcp-oauth:check` reports the same problems with their fix.
 
-A refresh token whose access token is gone, as Passport's `passport:purge`
-leaves one (it deletes expired access tokens first), holds no user key, so it
-cannot be attributed to anyone. Erasure deletes all such rows as housekeeping
-and reports them as the `detached:<table>` store; the export cannot include
-them; `mcp-oauth:prune-unused-clients` deletes them too. They unlink the author of each affected redirect-host
-block and erase its notes while keeping the block active. Consent decisions
-remain as evidence with identifying fields scrubbed until `retention_until`.
+A credential whose client row is gone names no provider, so export and
+erasure attribute it to no one. `mcp-oauth:prune-unused-clients` deletes every
+such code and access token, registered or not; run it before an erasure if
+those must be gone too. A refresh token whose access token is gone, as
+Passport's `passport:purge` leaves one (it deletes expired access tokens
+first), holds no user key either: erasure deletes all such rows as
+housekeeping and reports them as the `detached:<table>` store, the export
+cannot include them, and the prune deletes them too.
+
 An open consent record starts its configured retention period at erasure.
 The scheduled `mcp-oauth:prune-revoked` job still removes expired evidence.
 
@@ -252,8 +257,7 @@ observed. Records about the person are
 exported in full; a host block the person only authored is a reference
 (`public_id`, `action`, `created_at`), without the host or its notes. Rows
 hold scalars only: JSON columns as their JSON text, instants as RFC 3339 UTC.
-Every Passport credential of the person is exported, whatever the client of
-their user provider;
+Every Passport credential of the person of an existing client is exported;
 `client_registered` is false where the client has no metadata row.
 Credential ids (code, token and refresh token ids), internal user keys and the
 grant binding column are left out. On MySQL and MariaDB a Passport user key

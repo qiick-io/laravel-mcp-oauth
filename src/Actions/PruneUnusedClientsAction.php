@@ -29,9 +29,11 @@ use Throwable;
  * retention (`revoked_at` set) is left to `mcp-oauth:prune-revoked`, and a
  * product's own Passport client (no metadata row) is never touched.
  *
- * It also deletes metadata rows whose Passport client is gone (deleted outside
- * the package): the cascade a foreign key cannot provide here
- * ({@see OAuthClientMetadata::orphaned()}).
+ * It also cleans up after clients deleted outside the package: their metadata
+ * rows ({@see OAuthClientMetadata::orphaned()}), the cascade a foreign key
+ * cannot provide here; every Passport code and access token whose client row
+ * is gone, registered or not, which export and erasure attribute to no one;
+ * and refresh tokens whose access token is gone.
  *
  * @internal
  */
@@ -80,7 +82,13 @@ final class PruneUnusedClientsAction
             });
 
         if ($isDryRun) {
-            return new UnusedClientsPruneData(count($unusedClientIds), $cutoff->toDateTimeImmutable(), OAuthClientMetadata::orphaned()->count(), self::detachedRefreshTokens()->count());
+            return new UnusedClientsPruneData(
+                count($unusedClientIds),
+                $cutoff->toDateTimeImmutable(),
+                OAuthClientMetadata::orphaned()->count(),
+                array_sum(array_map(static fn (QueryBuilder $credentials): int => $credentials->count(), self::clientlessCredentials())),
+                self::detachedRefreshTokens()->count(),
+            );
         }
 
         $prunedClientCount = 0;
@@ -103,26 +111,25 @@ final class PruneUnusedClientsAction
 
         $this->events->dispatch(new McpUnusedClientsPrunedEvent($prunedClientCount, $cutoff->toDateTimeImmutable()));
 
-        // After the orphans: their refresh tokens are gone, not left detached.
+        // Then every code and access token whose client is gone, registered or
+        // not: export and erasure attribute them to no one. Their refresh tokens
+        // are left detached, and go with the last statement.
+        $clientlessCredentialCount = array_sum(array_map(static fn (QueryBuilder $credentials): int => $credentials->delete(), self::clientlessCredentials()));
         $detachedRefreshTokenCount = self::detachedRefreshTokens()->delete();
 
-        return new UnusedClientsPruneData($prunedClientCount, $cutoff->toDateTimeImmutable(), $orphanedMetadataCount, $detachedRefreshTokenCount);
+        return new UnusedClientsPruneData($prunedClientCount, $cutoff->toDateTimeImmutable(), $orphanedMetadataCount, $clientlessCredentialCount, $detachedRefreshTokenCount);
     }
 
     /**
-     * Deletes the access tokens and codes of a client that is gone (its refresh
-     * tokens are then detached, and the detached sweep takes them), then its
-     * metadata, and never the client row, in one transaction. Every statement
-     * deletes only while no `oauth_clients` row has the id, checked in that
-     * same statement. On PostgreSQL at READ COMMITTED a DELETE that waited for
-     * a row lock still works from its older snapshot, so a client restored
-     * under its old id while it waited would lose its metadata: a last,
-     * locking read in a new statement sees such a restore, and the whole
-     * transaction is rolled back. Credentials go first and the metadata last,
-     * so an interrupted run is finished by the next one. The tables are
-     * Passport's physical ones, past any global scope on its models, as in
-     * export and erasure; subqueries keep each statement to two bound values,
-     * however many tokens the client had.
+     * Deletes the metadata of a client that is gone, and never the client row,
+     * in one transaction. The DELETE runs only while no `oauth_clients` row has
+     * the id, checked in that same statement. On PostgreSQL at READ COMMITTED a
+     * DELETE that waited for a row lock still works from its older snapshot,
+     * so a client restored under its old id while it waited would lose its
+     * metadata: a last, locking read in a new statement sees such a restore,
+     * and the transaction is rolled back. A restore that commits after that
+     * read loses the metadata all the same; export and erasure do not depend
+     * on it.
      *
      * @return int how many metadata rows went: 0 or 1
      */
@@ -130,20 +137,13 @@ final class PruneUnusedClientsAction
     {
         $connection = (new OAuthClientMetadata)->getConnection();
         $client = Passport::client();
-        $accessTokens = Passport::token()->getTable();
-        $isClientGone = static fn (QueryBuilder $query): QueryBuilder => $query->whereNotExists(
-            static fn (QueryBuilder $clientRows): QueryBuilder => $clientRows->from($client->getTable())->where($client->getKeyName(), $clientId),
-        );
 
         $connection->beginTransaction();
 
         try {
-            // Its refresh tokens are left detached and go with the detached sweep below.
-            foreach ([$accessTokens, Passport::authCode()->getTable()] as $credentialTable) {
-                $connection->table($credentialTable)->where('client_id', $clientId)->where($isClientGone)->delete();
-            }
-
-            $deletedMetadataCount = $connection->table((new OAuthClientMetadata)->getTable())->where('client_id', $clientId)->where($isClientGone)->delete();
+            $deletedMetadataCount = $connection->table((new OAuthClientMetadata)->getTable())->where('client_id', $clientId)->whereNotExists(
+                static fn (QueryBuilder $clientRows): QueryBuilder => $clientRows->from($client->getTable())->where($client->getKeyName(), $clientId),
+            )->delete();
             $isClientRestored = $connection->table($client->getTable())->where($client->getKeyName(), $clientId)->sharedLock()->exists();
         } catch (Throwable $exception) {
             $connection->rollBack();
@@ -169,6 +169,24 @@ final class PruneUnusedClientsAction
         }
 
         return $deletedMetadataCount;
+    }
+
+    /**
+     * Passport's codes and access tokens whose client row is gone, on the
+     * physical tables, each one statement whatever their number.
+     *
+     * @return list<QueryBuilder>
+     */
+    private static function clientlessCredentials(): array
+    {
+        $connection = (new OAuthClientMetadata)->getConnection();
+        $client = Passport::client();
+        $clientIds = $connection->table($client->getTable())->select($client->getKeyName());
+
+        return array_map(
+            static fn (string $table): QueryBuilder => $connection->table($table)->whereNotIn('client_id', clone $clientIds),
+            [Passport::token()->getTable(), Passport::authCode()->getTable()],
+        );
     }
 
     /**

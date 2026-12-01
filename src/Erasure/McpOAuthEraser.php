@@ -13,6 +13,7 @@ use Illuminate\Support\Str;
 use InvalidArgumentException;
 use LogicException;
 use Qiick\McpOAuth\Events\SubjectErasedEvent;
+use Qiick\McpOAuth\Exceptions\AmbiguousSubjectAttributionException;
 use Qiick\McpOAuth\Internal\BoundedPositiveInt;
 use Qiick\McpOAuth\Internal\SubjectStores;
 use RuntimeException;
@@ -23,10 +24,11 @@ use SensitiveParameter;
  * keeping a host block in force after its author has been unlinked.
  *
  * It deletes all of the person's Passport codes, access tokens and refresh
- * tokens of clients of their user provider, registered or not: a client whose metadata row was lost cannot be
- * told apart from the product's own, and no personal data may stay behind.
- * Those of clients without metadata are reported apart, as
- * `unclassified:<table>` stores.
+ * tokens of existing clients, registered by the package or not, one
+ * statement per table. It refuses before touching anything when the Passport
+ * setup does not tie a user key to one person (SubjectAttribution). A
+ * credential whose client row is gone names no one and is left to
+ * `mcp-oauth:prune-unused-clients`.
  *
  * @api
  */
@@ -48,6 +50,7 @@ final class McpOAuthEraser
      * @throws InvalidArgumentException if the input fails validation
      * @throws OrganisationScopeUnsupportedException if an organisation is supplied
      * @throws LogicException if the stores cannot share a transaction
+     * @throws AmbiguousSubjectAttributionException if a user key may name more than one person
      */
     public function erase(
         #[SensitiveParameter] string $userId,
@@ -80,18 +83,7 @@ final class McpOAuthEraser
                 $stores["detached:{$refreshTable}"] = self::counts(deleted: self::deleteOrCount($subjectStores->detachedRefreshTokens, $dryRun));
 
                 foreach ($subjectCredentials as $table => $query) {
-                    $classes = $subjectStores->credentialClasses[$table] ?? null;
-
-                    if ($classes === null) {
-                        $stores[$table] = self::counts(deleted: self::deleteOrCount($query, $dryRun));
-
-                        continue;
-                    }
-
-                    // Each class is deleted with its own condition in the statement,
-                    // so a count is always what that statement removed.
-                    $stores[$table] = self::counts(deleted: self::deleteOrCount($classes['registered'], $dryRun));
-                    $stores["unclassified:{$table}"] = self::counts(deleted: self::deleteOrCount($classes['unclassified'], $dryRun));
+                    $stores[$table] = self::counts(deleted: self::deleteOrCount($query, $dryRun));
                 }
 
                 $stores[$subjectStores->blockedHostsTable] = self::counts(anonymised: $dryRun ? $subjectBlocks->count() : $subjectBlocks->update([

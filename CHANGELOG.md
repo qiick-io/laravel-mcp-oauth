@@ -27,8 +27,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   2038). `oauth_consent_records.created_at` and
   `oauth_auth_code_exchanges.created_at` have no database default: the models
   write them in UTC. `correlation_id` widens to 128 characters. The
-  identifier columns `user_identifier`, `correlation_id` and `auth_code_id`
-  take a binary NO PAD collation on MySQL and MariaDB. `created_at` and
+  identifier columns `user_identifier`, `correlation_id`, `auth_code_id`, the
+  blocked `host` and the two client metadata digests take a binary NO PAD
+  collation on MySQL and MariaDB. `created_at` and
   `updated_at` of `oauth_client_metadata` and `oauth_blocked_redirect_hosts`
   are NOT NULL. `oauth_consent_records` gains an indexed, nullable
   `organisation_id`, written from the organisation chosen at approval when it
@@ -36,7 +37,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking:** `MCP_OAUTH_LOAD_MIGRATIONS` becomes `MCP_OAUTH_MIGRATIONS_LOAD`
   (the fleet `<PACKAGE>_MIGRATIONS_LOAD` form; the config key stays
   `migrations.load`), and `mcp-oauth:purge-revoked` becomes
-  `mcp-oauth:prune-revoked` (the fleet retention verb). No aliases.
+  `mcp-oauth:prune-revoked` (the fleet retention verb). No aliases: the old
+  variable, if still set, stops the config from loading with an error.
 - **Breaking:** the package's own route names move from `mcp.oauth.*` (the
   laravel/mcp namespace) to `mcp-oauth.*`: `mcp-oauth.register`,
   `mcp-oauth.revoke`, `mcp-oauth.authorization-server[.mcp]` and
@@ -52,15 +54,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is still absent (the cascade; no foreign key is possible because a published
   Passport migration runs after the package's), and `mcp-oauth:check` reports
   how many such rows exist, or that it cannot tell before the tables exist.
-- Export and erasure match credentials only through clients of the person's
-  user provider, compare keys and token links exactly on SQLite too, count
-  each credential class from the rows its statement deleted, and erasure and
-  `mcp-oauth:prune-unused-clients` delete refresh tokens Passport's purge
-  detached from their access token (the `detached:<table>` store).
-- Export and erasure cover every Passport credential of the person, whatever
-  the client; those of clients without metadata are counted as
-  `unclassified:<table>` stores and exported with `client_registered` false,
-  so a lost metadata row never hides personal data.
+- Export and erasure act on one user provider (`mcp-oauth.subject_provider`,
+  else `auth.guards.api.provider`) and throw
+  `AmbiguousSubjectAttributionException` before touching anything while the
+  Passport clients do not tie a user key to one person; `mcp-oauth:check`
+  reports why. They cover the person's credentials of every existing client,
+  registered or not, one statement per table (the export flags
+  `client_registered`), and compare keys and token links exactly on SQLite.
+- Credentials whose client row is gone are attributed to no one:
+  `mcp-oauth:prune-unused-clients` deletes them, and with erasure the refresh
+  tokens Passport's purge detached from their access token (the
+  `detached:<table>` store).
 - Export and erasure match a Passport user key byte for byte on MySQL and
   MariaDB, in utf8mb4 whatever the column's character set, and a grant id no
   longer finds a consent or exchange row that names another owner.
