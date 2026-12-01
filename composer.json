@@ -23,7 +23,7 @@
         "source": "https://github.com/qiick-io/laravel-mcp-oauth"
     },
     "require": {
-        "php": "^8.3",
+        "php": "^8.4",
         "ext-intl": "*",
         "ext-openssl": "*",
         "illuminate/console": "^12.41.1 || ^13.0",
