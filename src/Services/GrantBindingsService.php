@@ -28,7 +28,7 @@ final class GrantBindingsService
         // database can coerce a Passport identifier into a different user.
         $userKey = filter_var($userIdentifier, FILTER_VALIDATE_INT, ['options' => ['min_range' => 0]]);
 
-        if ($userKey === false || (string) $userKey !== $userIdentifier) {
+        if (! is_int($userKey) || (string) $userKey !== $userIdentifier) {
             return null;
         }
 

@@ -409,9 +409,14 @@ it('matches only the original client, Passport owner and lowercase live ceiling 
         expect($bindings->principalId($userIdentifier.' ', null))->toBeNull()
             ->and($bindings->principalId('0'.$userIdentifier, null))->toBeNull()
             ->and($bindings->principalId('-'.$userIdentifier, null))->toBeNull()
+            ->and($bindings->principalId('', null))->toBeNull()
             ->and($bindings->hasLiveCeiling('invalid-id', $binding->principalId, null))->toBeFalse()
             ->and($bindings->hasLiveCeiling(strtoupper($binding->ceilingPrincipalId), $binding->principalId, null))->toBeFalse()
             ->and(DB::getQueryLog())->toBe([]);
+
+        expect($bindings->principalId('0', null))->toBeNull()
+            ->and(DB::getQueryLog())->toHaveCount(1)
+            ->and(DB::getQueryLog()[0]['bindings'])->toContain(0);
     } finally {
         DB::disableQueryLog();
         DB::flushQueryLog();
