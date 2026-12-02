@@ -15,6 +15,8 @@ on SQLite, PostgreSQL 17, MySQL 8.4, and MariaDB 10.11 and 11.4.
 | Access binding property | Covering test |
 | --- | --- |
 | A global client has independent tenant grants. Refresh keeps the original ceiling and the FK restricts ceiling deletion. | `Isolated/GrantCeilingsTest` |
+| The current client owner is checked on bearer use, refresh and code exchange. A live profile with broader choices rolls back approval. | `Isolated/GrantCeilingsTest` |
+| The authorizer sees the verified audience and scope with the product-selected operation. | `Isolated/RegisteredResourcesTest` |
 | Missing, expired, revoked or cross-boundary profiles refuse bearer authentication and refresh. | `Isolated/GrantCeilingsTest` |
 | Tenant snapshots survive source pruning, and scoped privacy operations only process the verified tenant. | `Isolated/GrantCeilingsTest` and `Erasure/ErasureConformanceTest` E10 and E12 |
 

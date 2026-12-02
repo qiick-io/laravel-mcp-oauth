@@ -10,6 +10,7 @@ use Illuminate\Support\Str;
 use Laravel\Passport\Passport;
 use Qiick\McpOAuth\Data\GrantBindingData;
 use Qiick\McpOAuth\Data\GrantRecordData;
+use Qiick\McpOAuth\Models\OAuthClientMetadata;
 
 /** Reads the durable OAuth grant witness from the same primary as Access and Passport.
  *
@@ -67,6 +68,12 @@ final class GrantBindingsService
         $binding = self::query()->where('grant_id', $grant->id)->where('client_id', $grant->clientId)
             ->where('user_identifier', $grant->userIdentifier)->whereNull('revoked_at')
             ->where(static fn (Builder $window): Builder => $window->whereNull('expires_at')->orWhere('expires_at', '>', Date::now('UTC')))
+            // The product can transfer a client independently of its existing grants.
+            ->whereExists(static function (Builder $client): void {
+                $client->from((new OAuthClientMetadata)->getTable())->whereColumn('client_id', GrantBindingData::TABLE.'.client_id')
+                    ->where(static fn (Builder $organisation): Builder => $organisation->whereNull('organisation_id')
+                        ->orWhereColumn('organisation_id', GrantBindingData::TABLE.'.organisation_id'));
+            })
             ->first();
 
         if ($binding === null || $this->principalId($grant->userIdentifier, $binding->organisation_id) !== $binding->principal_id

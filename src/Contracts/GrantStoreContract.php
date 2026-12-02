@@ -24,11 +24,6 @@ interface GrantStoreContract
     public function find(string $grantId): ?GrantRecordData;
 
     /**
-     * The newest active grant for this client and user, or null.
-     */
-    public function activeFor(string $clientId, string $userIdentifier): ?GrantRecordData;
-
-    /**
      * In one transaction with a row lock: revoke the active grant for
      * (client, user, organisation) in place, then create and return the new one. The package
      * revokes Passport credentials afterwards.

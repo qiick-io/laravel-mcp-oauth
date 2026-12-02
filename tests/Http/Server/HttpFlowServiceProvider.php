@@ -152,7 +152,7 @@ final class HttpFlowServiceProvider extends ServiceProvider
             $server->registerResource(new ProtectedResourceDefinitionData($resource, 'companion:device', ['companion']));
 
             Route::get('/companion', static function (Request $request, AccessTokenAuthenticator $authenticator) use ($resource) {
-                $outcome = $authenticator->authenticate($request, $resource);
+                $outcome = $authenticator->authenticate($request, $resource, operation: 'companion.read');
 
                 return $outcome instanceof GrantRecordData ? response()->json(['grant_id' => $outcome->id])
                     : response()->json(['error' => $outcome->error], $outcome->error === 'insufficient_scope' ? 403 : 401);

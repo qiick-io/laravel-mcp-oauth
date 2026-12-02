@@ -21,6 +21,12 @@ interface GrantCeilingContract
      */
     public function issue(ConsentDecisionData $decision, string $principalId): string;
 
+    /**
+     * Read persisted Access grants in the approval transaction. A different
+     * role, scope, resource or owner-equivalence decision must fail verification.
+     */
+    public function isCeilingForDecision(ConsentDecisionData $decision, string $ceilingPrincipalId): bool;
+
     /** Resolve the verified organisation of a denial from server context. Null means installation scope. */
     public function organisationForDenial(Request $request, Authenticatable $user): ?string;
 }

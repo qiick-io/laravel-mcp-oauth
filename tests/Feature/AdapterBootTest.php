@@ -18,10 +18,10 @@ use Qiick\McpOAuth\McpOAuthRoutes;
 use Qiick\McpOAuth\Testing\FakeApiKeyAuthenticator;
 use Qiick\McpOAuth\Testing\FakeConsentProvider;
 use Qiick\McpOAuth\Testing\FakeGrantAuthorizer;
+use Qiick\McpOAuth\Testing\FakeGrantCeiling;
 use Qiick\McpOAuth\Testing\FakeGrantStore;
 use Qiick\McpOAuth\Testing\FakeMcpCredentialBinder;
 use Qiick\McpOAuth\Tests\Support\AuthorizeFlowTestCase;
-use Qiick\McpOAuth\Tests\Support\TestGrantCeiling;
 use Qiick\McpOAuth\Views\InertiaConsentView;
 
 /**
@@ -34,7 +34,7 @@ function bindEveryAdapter(): void
     app()->instance(ConsentProviderContract::class, new FakeConsentProvider(AuthorizeFlowTestCase::defaultConsentOptions()));
     app()->bind(ConsentViewContract::class, InertiaConsentView::class);
     app()->singleton(GrantStoreContract::class, FakeGrantStore::class);
-    app()->singleton(GrantCeilingContract::class, TestGrantCeiling::class);
+    app()->singleton(GrantCeilingContract::class, FakeGrantCeiling::class);
     app()->instance(GrantAuthorizerContract::class, new FakeGrantAuthorizer);
     app()->instance(ApiKeyAuthenticatorContract::class, new FakeApiKeyAuthenticator);
     app()->instance(McpCredentialBinderContract::class, new FakeMcpCredentialBinder);

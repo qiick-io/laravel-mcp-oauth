@@ -33,8 +33,10 @@ MariaDB. `oauth_client_metadata.metadata_document_url_sha256` is now
 or tests that insert into the two append-only tables with the query builder
 now set `created_at` themselves.
 
-Recreate the package tables on a development or test database (check which
-database `.env` points at first), in this order:
+Install an Access revision with the [principals and resource grant schema](https://github.com/qiick-io/laravel-access/pull/112)
+and run those migrations before the OAuth grant binding migration. Then recreate
+the package tables on a development or test database (check which database
+`.env` points at first), in this order:
 
 1. **Package migrations not published** (the default, `migrations.load`
    true): update the package, then run `php artisan migrate:fresh`.
@@ -77,14 +79,19 @@ database `.env` points at first), in this order:
 Revoke previous beta credentials and ask clients to re-consent. A standalone
 Passport token or code has no approved ceiling and cannot acquire one during
 exchange or refresh. Bind `GrantCeilingContract` and provision Access ceilings
-using the approved resource choices. Update `GrantStoreContract::replace()`
-to replace within `(client, user, organisation)` and commit its changes on
-Passport's connection. Organisation options use UUIDs.
+using the approved resource choices. Implement `isCeilingForDecision()` to
+verify the persisted Access permissions before approval commits. Update
+`GrantStoreContract::replace()` to replace within `(client, user, organisation)`
+and commit its changes on Passport's connection. Remove the obsolete
+`GrantStoreContract::activeFor()` lookup. Organisation options use UUIDs.
 
-Pass the binding on the verified `GrantRecordData` to Access as described in
-the public API. Ensure product-initiated revocation retires the local witness
-in the same transaction. An explicitly approved owner-equivalent profile can
-follow the live owner; authorization still requires the actor lane and OAuth scopes.
+Update `GrantAuthorizerContract::authorize()` to accept `GrantOperationData`.
+Pass the binding on the verified `GrantRecordData` to Access and apply the
+operation against its live perimeter. The generic MCP transport has no concrete
+operation until a tool is selected. Use `RetireGrantBindingAction` in the same
+transaction as product revocation or client ownership reassignment. A retired
+binding retains its principal foreign keys until `mcp-oauth:prune-revoked` or
+subject erasure removes it. See [the public API](./docs/public-api.md).
 
 If you published the config (`config/mcp-oauth.php`), edit it too: change
 `env('MCP_OAUTH_LOAD_MIGRATIONS', true)` to `env('MCP_OAUTH_MIGRATIONS_LOAD',

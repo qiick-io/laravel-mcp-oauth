@@ -15,6 +15,7 @@ use Qiick\McpOAuth\Contracts\GrantStoreContract;
 use Qiick\McpOAuth\Data\GrantRecordData;
 use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Events\McpRefreshTokenReusedEvent;
+use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Qiick\McpOAuth\Services\GrantBindingsService;
 use Qiick\McpOAuth\Testing\FakeGrantStore;
 use Qiick\McpOAuth\Tests\Support\HookedGrantStore;
@@ -62,6 +63,7 @@ function seedBoundFamily(FakeGrantStore $grantStore, string $grantId = '19cb1730
         lastUsedAt: null,
     );
     $grantStore->seed($grant);
+    OAuthClientMetadata::query()->create(['client_id' => $grant->clientId, 'registration_source' => 'dcr']);
 
     $accessTokenId = 'access-token-primary';
     $refreshTokenId = 'refresh-token-primary';
@@ -420,8 +422,11 @@ it('stops the League-order race loser before any new tokens are issued', functio
             $table->dateTime('expires_at')->nullable();
         });
         TestGrantCeiling::createSchema();
-        $migration = require __DIR__.'/../../database/migrations/2026_12_02_100000_create_oauth_grant_bindings_table.php';
-        (fn (object $migrationToRun) => $this->runMigration($migrationToRun, 'up'))->call(app('migrator'), $migration);
+
+        foreach (['2026_11_22_100000_create_oauth_client_metadata_table.php', '2026_12_02_100000_create_oauth_grant_bindings_table.php'] as $migrationFile) {
+            $migration = require __DIR__.'/../../database/migrations/'.$migrationFile;
+            (fn (object $migrationToRun) => $this->runMigration($migrationToRun, 'up'))->call(app('migrator'), $migration);
+        }
     }
 
     /** @var FakeGrantStore $grantStore */

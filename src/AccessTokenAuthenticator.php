@@ -16,6 +16,7 @@ use Qiick\McpOAuth\Actions\RevokeConnectedAppAction;
 use Qiick\McpOAuth\Contracts\GrantAuthorizerContract;
 use Qiick\McpOAuth\Contracts\GrantStoreContract;
 use Qiick\McpOAuth\Data\AuthorizationDecisionData;
+use Qiick\McpOAuth\Data\GrantOperationData;
 use Qiick\McpOAuth\Data\GrantRecordData;
 use Qiick\McpOAuth\Data\ProtectedResourceDefinitionData;
 use Qiick\McpOAuth\Internal\GrantBindingColumn;
@@ -67,8 +68,9 @@ final class AccessTokenAuthenticator
      * TokenGuard converts it, never the container's current request: a
      * product calling this with a request of its own gets that request's
      * token checked. Omit the resource identifier to check the MCP endpoint.
+     * Pass the product-selected operation when authorizing a protected action.
      */
-    public function authenticate(Request $request, ?string $resource = null): GrantRecordData|AuthorizationDecisionData
+    public function authenticate(Request $request, ?string $resource = null, ?string $operation = null): GrantRecordData|AuthorizationDecisionData
     {
         $mcpResource = $this->mcpOAuthServer->resourceIdentifier();
         $resource ??= $mcpResource;
@@ -155,7 +157,7 @@ final class AccessTokenAuthenticator
         }
 
         $grant = $grant->withBinding($binding);
-        $decision = $this->grantAuthorizer->authorize($request, $grant);
+        $decision = $this->grantAuthorizer->authorize($request, $grant, new GrantOperationData($resource, $scope, $operation));
 
         return $decision->isAllowed ? $grant : $decision;
     }

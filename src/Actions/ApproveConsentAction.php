@@ -181,6 +181,10 @@ final class ApproveConsentAction
             throw new AccessDeniedHttpException('The approved grant has no usable credential ceiling.');
         }
 
+        if (! $this->grantCeilings->isCeilingForDecision($decision, $ceilingPrincipalId)) {
+            throw new AccessDeniedHttpException('The credential ceiling does not match the approved choices.');
+        }
+
         $grant = $decision->installation === null ? $this->grantStore->replace($decision) : $this->replaceInstallation($decision);
 
         if (! Str::isUuid($grant->id) || strtolower($grant->id) !== $grant->id || $grant->revoked

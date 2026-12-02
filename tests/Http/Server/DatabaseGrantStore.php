@@ -32,18 +32,6 @@ final class DatabaseGrantStore implements InstallationGrantStoreContract
         return $row === null ? null : self::recordFrom($row);
     }
 
-    public function activeFor(string $clientId, string $userIdentifier): ?GrantRecordData
-    {
-        $row = DB::table(self::TABLE)
-            ->where('client_id', $clientId)
-            ->where('user_identifier', $userIdentifier)
-            ->where('revoked', false)
-            ->orderByDesc('authorized_at')
-            ->first();
-
-        return $row === null ? null : self::recordFrom($row);
-    }
-
     public function replace(ConsentDecisionData $decision): GrantRecordData
     {
         return DB::transaction(function () use ($decision): GrantRecordData {

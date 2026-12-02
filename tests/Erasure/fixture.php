@@ -38,7 +38,7 @@ return new class implements ErasureFixture
         return [
             // The Access fixtures supply FK targets. Access owns their privacy lifecycle.
             'principals' => array_fill_keys(['id', 'type', 'user_id', 'organisation_id', 'owner_principal_id', 'deactivated_at', 'expires_at'], 'other'),
-            'resource_grants' => array_fill_keys(['id', 'principal_id', 'subject_kind', 'organisation_id', 'effect', 'starts_at', 'expires_at', 'revoked_at'], 'other'),
+            'resource_grants' => array_fill_keys(['id', 'principal_id', 'subject_kind', 'organisation_id', 'effect', 'approved_choices', 'starts_at', 'expires_at', 'revoked_at'], 'other'),
             'oauth_grant_bindings' => [
                 ...array_fill_keys(['client_id', 'organisation_id', 'ceiling_version', 'created_at', 'revoked_at', 'expires_at', 'principal_id', 'ceiling_principal_id'], 'other'),
                 ...array_fill_keys(['grant_id', 'user_identifier', 'passport_binding_key'], 'personal'),

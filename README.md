@@ -37,6 +37,9 @@ maintainer's approval.
   `^12.41.1 \|\| ^13.0` (never `laravel/framework`)
 - `laravel/passport ^13.12`, `laravel/mcp ^1.2`, `league/uri ^7.8`
 - `qiick/laravel-outbound ^0.2.0-beta.4 || ^1.0` for this beta
+- OAuth grant binding requires the host product to install Laravel Access with
+  the [resource grant and ceiling schema](https://github.com/qiick-io/laravel-access/pull/112)
+  and migrate it before the OAuth binding table.
 - Optional: `inertiajs/inertia-laravel ^3.0` (default `ConsentViewContract`)
 
 ## Install
@@ -344,11 +347,11 @@ and refresh. A grant may refresh into another approved audience. Rotation
 retires the selected audience's previous access token, and reuse still
 revokes the whole family.
 
-For an additional endpoint, pass its exact registered identifier to
-`AccessTokenAuthenticator::authenticate($request, $resource)`. It verifies
-the audience and scope before calling the product's `GrantAuthorizerContract`.
-The authorizer re-checks the principal and the bound organisation using
-current product data on every request.
+For an additional endpoint, pass its exact registered identifier and
+the server-selected operation to `AccessTokenAuthenticator::authenticate()`.
+It verifies the audience, wire scope and current client ownership before
+passing the operation to the product's `GrantAuthorizerContract`. The authorizer
+applies the live Access perimeter for that operation.
 
 ## Config
 

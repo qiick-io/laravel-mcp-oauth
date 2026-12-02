@@ -7,6 +7,7 @@ use GuzzleHttp\Psr7\Response as PsrResponse;
 use GuzzleHttp\Psr7\ServerRequest;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
@@ -19,7 +20,9 @@ use League\OAuth2\Server\Exception\OAuthServerException;
 use Qiick\McpOAuth\AccessTokenAuthenticator;
 use Qiick\McpOAuth\Bridge\ResourceAccessTokenRepository;
 use Qiick\McpOAuth\Bridge\ResourceScopeRepository;
+use Qiick\McpOAuth\Contracts\GrantAuthorizerContract;
 use Qiick\McpOAuth\Contracts\GrantStoreContract;
+use Qiick\McpOAuth\Data\GrantOperationData;
 use Qiick\McpOAuth\Data\GrantRecordData;
 use Qiick\McpOAuth\Data\ProtectedResourceDefinitionData;
 use Qiick\McpOAuth\Data\TokenResourceSelectionData;
@@ -320,6 +323,11 @@ it('exchanges a one-shot code for exactly one audience and refreshes the other w
     $mcpToken = $this->post('/oauth/token', $this->codeExchange($client, $responseParameters['code']))->assertOk();
     $boundGrant = $this->grantStore()->find(Passport::token()->newQuery()->sole()->api_key_id);
     expect($boundGrant)->toBeInstanceOf(GrantRecordData::class);
+    $storedChoices = DB::table('resource_grants')->where('principal_id', GrantBindingsService::query()
+        ->where('grant_id', $boundGrant->id)->value('ceiling_principal_id'))->sole()->approved_choices;
+    expect(json_decode($storedChoices, true, flags: JSON_THROW_ON_ERROR))->toEqual([
+        ['mcp:read'], 'editor', ['news'], false, [AuthorizeFlowTestCase::RESOURCE => 'mcp:use', COMPANION_RESOURCE => 'companion:device'],
+    ]);
     $this->grantStore()->seed(new GrantRecordData(
         (string) Str::uuid7(), $boundGrant->clientId, $boundGrant->userIdentifier, false,
         $boundGrant->scopes, $boundGrant->authorizedAt, null, resourceScopes: $boundGrant->resourceScopes,
@@ -338,9 +346,13 @@ it('exchanges a one-shot code for exactly one audience and refreshes the other w
     $mcpRequest = Request::create('/mcp', server: ['HTTP_AUTHORIZATION' => 'Bearer '.$mcpToken->json('access_token')]);
     $companionRequest = Request::create('/companion', server: ['HTTP_AUTHORIZATION' => 'Bearer '.$companionToken->json('access_token')]);
     expect($authenticate->authenticate($mcpRequest))->toBeInstanceOf(GrantRecordData::class)
-        ->and($authenticate->authenticate($companionRequest, COMPANION_RESOURCE))->toBeInstanceOf(GrantRecordData::class)
+        ->and($authenticate->authenticate($companionRequest, COMPANION_RESOURCE, operation: 'companion.read'))->toBeInstanceOf(GrantRecordData::class)
         ->and($authenticate->authenticate($mcpRequest, COMPANION_RESOURCE))->not->toBeInstanceOf(GrantRecordData::class)
         ->and($authenticate->authenticate($companionRequest))->not->toBeInstanceOf(GrantRecordData::class);
+    expect(app(GrantAuthorizerContract::class)->requestedOperations)->toEqual([
+        new GrantOperationData(AuthorizeFlowTestCase::RESOURCE, 'mcp:use', null),
+        new GrantOperationData(COMPANION_RESOURCE, 'companion:device', 'companion.read'),
+    ]);
     expect(Passport::token()->newQuery()->where('audience', COMPANION_RESOURCE)->sole()->scopes)->toBe(['companion:device'])
         ->and(Passport::token()->newQuery()->where('audience', AuthorizeFlowTestCase::RESOURCE)->sole()->scopes)->toBe(['mcp:use']);
 

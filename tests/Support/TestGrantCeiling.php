@@ -21,6 +21,8 @@ final class TestGrantCeiling implements GrantCeilingContract
 
     public ?string $ceilingOwnerOverride = null;
 
+    public bool $isIssuingAllResources = false;
+
     public static function createSchema(): void
     {
         $schema = Passport::token()->getConnection()->getSchemaBuilder();
@@ -39,6 +41,7 @@ final class TestGrantCeiling implements GrantCeilingContract
             $table->string('subject_kind');
             $table->uuid('organisation_id')->nullable();
             $table->string('effect');
+            $table->text('approved_choices')->nullable();
             $table->dateTime('starts_at')->nullable();
             $table->dateTime('expires_at')->nullable();
             $table->dateTime('revoked_at')->nullable();
@@ -61,7 +64,7 @@ final class TestGrantCeiling implements GrantCeilingContract
         return $principalId;
     }
 
-    public static function ceiling(string $principalId, ?string $organisationId): string
+    public static function ceiling(string $principalId, ?string $organisationId, ?string $approvedChoices = null): string
     {
         $ceilingPrincipalId = (string) Str::uuid7();
         $connection = Passport::token()->getConnection();
@@ -76,6 +79,7 @@ final class TestGrantCeiling implements GrantCeilingContract
             'subject_kind' => 'principal',
             'organisation_id' => $organisationId,
             'effect' => 'allow',
+            'approved_choices' => $approvedChoices,
         ]);
 
         return $ceilingPrincipalId;
@@ -83,7 +87,21 @@ final class TestGrantCeiling implements GrantCeilingContract
 
     public function issue(ConsentDecisionData $decision, string $principalId): string
     {
-        return self::ceiling($this->ceilingOwnerOverride ?? $principalId, $decision->organisationId);
+        return self::ceiling($this->ceilingOwnerOverride ?? $principalId, $decision->organisationId,
+            self::choices($decision, $decision->allResources || $this->isIssuingAllResources));
+    }
+
+    public function isCeilingForDecision(ConsentDecisionData $decision, string $ceilingPrincipalId): bool
+    {
+        $storedChoices = Passport::token()->getConnection()->table('resource_grants')
+            ->where('principal_id', $ceilingPrincipalId)->sole()->approved_choices;
+
+        return $storedChoices === self::choices($decision, $decision->allResources);
+    }
+
+    private static function choices(ConsentDecisionData $decision, bool $isAllResources): string
+    {
+        return json_encode([$decision->scopes, $decision->role, $decision->resources, $isAllResources, $decision->resourceScopes], JSON_THROW_ON_ERROR);
     }
 
     public function organisationForDenial(Request $request, Authenticatable $user): ?string

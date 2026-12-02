@@ -6,6 +6,7 @@ namespace Qiick\McpOAuth\Contracts;
 
 use Illuminate\Http\Request;
 use Qiick\McpOAuth\Data\AuthorizationDecisionData;
+use Qiick\McpOAuth\Data\GrantOperationData;
 use Qiick\McpOAuth\Data\GrantRecordData;
 
 /**
@@ -15,6 +16,6 @@ use Qiick\McpOAuth\Data\GrantRecordData;
  */
 interface GrantAuthorizerContract
 {
-    /** The result must also satisfy the live Access perimeter for the requested resource operation. */
-    public function authorize(Request $request, GrantRecordData $grant): AuthorizationDecisionData;
+    /** The requested operation must satisfy the live Access perimeter for the verified audience and scope. */
+    public function authorize(Request $request, GrantRecordData $grant, GrantOperationData $requestedOperation): AuthorizationDecisionData;
 }

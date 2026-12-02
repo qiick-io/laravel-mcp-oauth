@@ -62,11 +62,6 @@ final class HookedGrantStore implements GrantStoreContract
         return $grant;
     }
 
-    public function activeFor(string $clientId, string $userIdentifier): ?GrantRecordData
-    {
-        return $this->grantStore->activeFor($clientId, $userIdentifier);
-    }
-
     /** Runs once, before the next replace(), inside the approval's transaction. */
     public ?Closure $beforeNextReplace = null;
 

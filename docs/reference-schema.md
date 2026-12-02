@@ -171,6 +171,12 @@ One immutable binding per consented grant UUID. Refresh inherits the original
 grant ID. Re-consent creates a new grant and ceiling. Retiring a binding or
 deleting it denies the credential at the Access perimeter.
 
+The principal and ceiling foreign keys restrict deletion even after retirement.
+`mcp-oauth:prune-revoked` removes bindings after the retention window. Subject
+erasure removes them before Access removes principals. For member or tenant
+offboarding, retire the affected bindings in the product transaction and keep
+the referenced principals until the bindings are pruned or erased.
+
 | Column | Type | Null | Default | Index |
 | --- | --- | --- | --- | --- |
 | `grant_id` | uuid | no | — | PK, the product grant's public ID |
