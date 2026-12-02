@@ -27,6 +27,7 @@ commands are public by name and signature (below), not as PHP classes.
 
 ### `Qiick\McpOAuth\Actions`
 
+- `ReassignClientOrganisationAction` (class)
 - `RetireGrantBindingAction` (class)
 - `SwitchMcpOAuthAction` (class)
 
@@ -199,11 +200,19 @@ protected query. The witness ties that query to the same durable binding
 verified at the HTTP boundary. Use the same primary connection for Passport,
 the grant store, and Access. A product-initiated revocation calls
 `RetireGrantBindingAction::execute($grantId)` before updating the product grant in
-the same transaction. When transferring a client, retire bindings from the former
-tenant in the ownership transaction to keep its credentials unusable after any
-later transfer. Bearer authentication, refresh and code exchange also check the
-client's current owner on the primary.
-Use a new grant UUID and a new profile for re-consent. [Laravel Access credential contract](https://github.com/qiick-io/laravel-access/blob/develop/docs/resource-grants.md#live-subjects-tenant-boundary-and-credentials)
+the same transaction. Use that action in the transaction that edits a bound
+Access ceiling. It advances the witness version once, clears the principal
+references and retires the grant binding. Fresh consent gets a new grant UUID
+and ceiling profile. [Laravel Access credential contract](https://github.com/qiick-io/laravel-access/blob/develop/docs/resource-grants.md#live-subjects-tenant-boundary-and-credentials)
+
+Products authorize and then call
+`ReassignClientOrganisationAction::execute($clientId, $organisationId)` to
+change a client's owner. Pass null for a global client. The action retires
+all prior grant bindings and revokes their product grants, authorization codes,
+access tokens and refresh tokens in the ownership transaction. The grant store
+and Passport models must use the same primary connection. A retry for the same
+owner preserves approvals issued since the transfer. The database refuses a
+direct ownership update while an unretired binding exists.
 
 In product tests, bind `FakeGrantCeiling` with a ceiling principal seeded by your
 Access fixtures. It records the approved decision and lets you set the verified

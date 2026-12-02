@@ -89,9 +89,14 @@ Update `GrantAuthorizerContract::authorize()` to accept `GrantOperationData`.
 Pass the binding on the verified `GrantRecordData` to Access and apply the
 operation against its live perimeter. The generic MCP transport has no concrete
 operation until a tool is selected. Use `RetireGrantBindingAction` in the same
-transaction as product revocation or client ownership reassignment. A retired
-binding retains its principal foreign keys until `mcp-oauth:prune-revoked` or
-subject erasure removes it. See [the public API](./docs/public-api.md).
+transaction as product revocation or an Access ceiling change. Retirement
+advances the binding version and releases the principal references. Fresh
+consent is required after a ceiling change. Replace direct ownership updates
+with `ReassignClientOrganisationAction`, including moves to and from global
+ownership. Its transaction revokes the old credentials before setting the new
+owner. If the earlier beta binding migration already ran, recreate the
+development schema to install the ownership guard and nullable references.
+The migration role needs permission to create triggers. See [the public API](./docs/public-api.md).
 
 If you published the config (`config/mcp-oauth.php`), edit it too: change
 `env('MCP_OAUTH_LOAD_MIGRATIONS', true)` to `env('MCP_OAUTH_MIGRATIONS_LOAD',

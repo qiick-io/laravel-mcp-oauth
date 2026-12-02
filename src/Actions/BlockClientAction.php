@@ -6,14 +6,12 @@ namespace Qiick\McpOAuth\Actions;
 
 use Illuminate\Contracts\Auth\Authenticatable;
 use Laravel\Passport\Client;
-use Laravel\Passport\Passport;
 use Qiick\McpOAuth\Contracts\AuditLoggerContract;
 use Qiick\McpOAuth\Contracts\GrantStoreContract;
 use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Events\McpClientBlockedEvent;
 use Qiick\McpOAuth\Internal\PassportUserIdentifier;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
-use Qiick\McpOAuth\Services\GrantBindingsService;
 
 /**
  * An admin blocks a client: in one transaction the client is
@@ -31,6 +29,7 @@ final class BlockClientAction
     public function __construct(
         private readonly GrantStoreContract $grantStore,
         private readonly AuditLoggerContract $auditLogger,
+        private readonly RevokeGrantTokensAction $revokeGrantTokens,
     ) {}
 
     public function execute(Client $client, ?Authenticatable $actor): void
@@ -47,13 +46,7 @@ final class BlockClientAction
                 ->whereNull('revoked_at')
                 ->update(['revoked_at' => now(), 'revocation_reason' => RevocationReasonEnum::Admin->value]);
 
-            Passport::refreshToken()->newQuery()
-                ->whereIn('access_token_id', Passport::token()->newQuery()->select('id')->where('client_id', $clientId))
-                ->update(['revoked' => true]);
-            Passport::token()->newQuery()->where('client_id', $clientId)->update(['revoked' => true]);
-            Passport::authCode()->newQuery()->where('client_id', $clientId)->update(['revoked' => true]);
-
-            GrantBindingsService::retire(GrantBindingsService::query()->where('client_id', $clientId));
+            $this->revokeGrantTokens->revokeForClient($clientId);
             $this->grantStore->revokeAllForClient($clientId, $actorIdentifier, RevocationReasonEnum::Admin);
             $this->auditLogger->record('oauth_client_blocked', $actor, null, ['client_id' => $clientId]);
         });
