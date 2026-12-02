@@ -247,9 +247,13 @@ it('formats every credential row with its booleans and RFC 3339 UTC instants', f
     DB::table('oauth_auth_codes')->update(['expires_at' => '2027-01-02 03:04:06']);
     DB::table('oauth_access_tokens')->update(['created_at' => '2026-11-01 01:02:03', 'updated_at' => '2026-11-02 01:02:03', 'expires_at' => '2026-11-03 01:02:03']);
     DB::table('oauth_auth_code_exchanges')->update(['expires_at' => '2026-12-01 05:06:07', 'created_at' => '2026-11-30 05:06:07']);
+    DB::table('oauth_grant_bindings')->where('grant_id', $grantId)->update([
+        'created_at' => '2026-11-30 05:00:00', 'revoked_at' => '2026-12-01 07:00:00', 'expires_at' => '2027-01-02 07:00:00',
+    ]);
     $authCode = DB::table('oauth_auth_codes')->where('user_id', $subject->userId)->sole();
     $accessToken = DB::table('oauth_access_tokens')->where('user_id', $subject->userId)->sole();
     $exchange = DB::table('oauth_auth_code_exchanges')->where('user_identifier', $subject->userId)->sole();
+    $binding = DB::table('oauth_grant_bindings')->where('grant_id', $grantId)->sole();
 
     $export = app(McpOAuthExporter::class)->export($subject->userId, $subject->userPublicId, $subject->publicIds);
 
@@ -277,6 +281,16 @@ it('formats every credential row with its booleans and RFC 3339 UTC instants', f
             'expires_at' => '2026-12-01T05:06:07Z',
             'metadata' => $exchange->metadata,
             'created_at' => '2026-11-30T05:06:07Z',
+        ]])
+        ->and($export['oauth_grant_bindings']['rows'])->toBe([[
+            'grant_id' => $grantId,
+            'client_id' => $binding->client_id,
+            'organisation_id' => null,
+            'principal_id' => $binding->principal_id,
+            'ceiling_principal_id' => $binding->ceiling_principal_id,
+            'created_at' => '2026-11-30T05:00:00Z',
+            'revoked_at' => '2026-12-01T07:00:00Z',
+            'expires_at' => '2027-01-02T07:00:00Z',
         ]]);
 });
 

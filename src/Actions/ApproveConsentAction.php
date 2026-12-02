@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Qiick\McpOAuth\Actions;
 
+use DateInterval;
+use DateTimeZone;
 use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Database\ConnectionInterface;
@@ -282,8 +284,8 @@ final class ApproveConsentAction
             'organisation_id' => $decision->organisationId,
             'principal_id' => $principalId,
             'ceiling_principal_id' => $ceilingPrincipalId,
-            'expires_at' => $grant->installation === null ? null : $grant->authorizedAt?->setTimezone(new \DateTimeZone('UTC'))
-                ->modify('+'.InstallationGrantLifetimeService::maximumAgeDays($this->config).' days'),
+            'expires_at' => $grant->installation === null ? null : $grant->authorizedAt?->setTimezone(new DateTimeZone('UTC'))
+                ->add(new DateInterval('P'.InstallationGrantLifetimeService::maximumAgeDays($this->config).'D')),
             'created_at' => Date::now('UTC'),
         ]);
     }

@@ -26,13 +26,15 @@ final class GrantBindingsService
     {
         // Access's user_id is a bigint. Refuse noncanonical keys before the
         // database can coerce a Passport identifier into a different user.
-        if (! ctype_digit($userIdentifier) || (string) (int) $userIdentifier !== $userIdentifier) {
+        $userKey = filter_var($userIdentifier, FILTER_VALIDATE_INT, ['options' => ['min_range' => 0]]);
+
+        if ($userKey === false || (string) $userKey !== $userIdentifier) {
             return null;
         }
 
         /** @var string|null $principalId */
         $principalId = self::activePrincipals()->where('type', 'user')
-            ->where('user_id', (int) $userIdentifier)->where('organisation_id', $organisationId)->value('id');
+            ->where('user_id', $userKey)->where('organisation_id', $organisationId)->value('id');
 
         return $principalId;
     }

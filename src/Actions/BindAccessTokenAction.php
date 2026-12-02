@@ -7,7 +7,6 @@ namespace Qiick\McpOAuth\Actions;
 use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Laravel\Passport\Passport;
 use Qiick\McpOAuth\Contracts\GrantStoreContract;
-use Qiick\McpOAuth\Data\GrantRecordData;
 use Qiick\McpOAuth\Data\TokenResourceSelectionData;
 use Qiick\McpOAuth\Internal\ConsumedAuthCodeGrant;
 use Qiick\McpOAuth\Internal\GrantBindingColumn;
@@ -58,7 +57,8 @@ final class BindAccessTokenAction
 
         $bindingColumn = GrantBindingColumn::from($this->config);
         $selection = TokenResourceSelectionData::from(request());
-        $grant = $this->grantFor($selection?->grantId);
+        $grantId = $this->consumedAuthCodeGrant->take();
+        $grant = $grantId === null ? null : $this->grantStore->find($grantId);
         $accessTokenQuery = Passport::token()->newQuery()->whereKey($accessTokenId);
 
         if ($grant === null || $grant->revoked || $grant->clientId !== $clientId || $grant->userIdentifier !== $userIdentifier
@@ -79,18 +79,5 @@ final class BindAccessTokenAction
         if ($this->grantStore->find($grant->id)?->revoked !== false || $this->grantBindings->activeFor($grant) === null) {
             $accessTokenQuery->update(['revoked' => true]);
         }
-    }
-
-    /** A code exchange or refresh keeps the exact consented grant. */
-    private function grantFor(?string $selectedGrantId): ?GrantRecordData
-    {
-        if ($this->consumedAuthCodeGrant->isRecorded()) {
-            $consumedGrantId = $this->consumedAuthCodeGrant->take();
-
-            // Consumed with no active grant: nothing may be bound, not even a later consent.
-            return $consumedGrantId === null ? null : $this->grantStore->find($consumedGrantId);
-        }
-
-        return $selectedGrantId === null ? null : $this->grantStore->find($selectedGrantId);
     }
 }

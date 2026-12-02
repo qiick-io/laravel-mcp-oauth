@@ -22,6 +22,7 @@ use Qiick\McpOAuth\McpOAuthAdminRoutes;
 use Qiick\McpOAuth\McpOAuthRoutes;
 use Qiick\McpOAuth\Models\OAuthBlockedRedirectHost;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
+use Qiick\McpOAuth\Services\GrantBindingsService;
 use Qiick\McpOAuth\Tests\Support\AuthorizeFlowTestCase;
 use Qiick\McpOAuth\Tests\Support\TestUser;
 
@@ -91,6 +92,8 @@ it('blocks a client: revokes it, its grants, tokens and codes, and marks its met
     $metadata = OAuthClientMetadata::query()->where('client_id', $client->getKey())->sole();
 
     expect(isClientFullyRevoked($client))->toBeTrue()
+        ->and(GrantBindingsService::query()->where('client_id', $client->getKey())->sole()->revoked_at)->not->toBeNull()
+        ->and(GrantBindingsService::query()->where('client_id', $otherClient->getKey())->sole()->revoked_at)->toBeNull()
         ->and(DB::table('oauth_access_tokens')->where('client_id', $otherClient->getKey())->where('revoked', false)->exists())->toBeTrue()
         ->and($this->grantStore()->activeFor((string) $client->getKey(), (string) $user->getKey()))->toBeNull()
         ->and(collect($this->grantStore()->revocations)->pluck('reason')->unique()->all())->toBe([RevocationReasonEnum::Admin])

@@ -28,6 +28,7 @@ use Qiick\McpOAuth\McpOAuthRoutes;
 use Qiick\McpOAuth\McpOAuthServer;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Qiick\McpOAuth\Models\OAuthConsentRecord;
+use Qiick\McpOAuth\Services\GrantBindingsService;
 use Qiick\McpOAuth\Testing\FakeAdminSwitch;
 use Qiick\McpOAuth\Tests\Support\AuthorizeFlowTestCase;
 use Qiick\McpOAuth\Tests\Support\HookedGrantStore;
@@ -171,10 +172,13 @@ it('reports the clients it deleted, not a count taken before (Codex review of #6
 it('purges a revoked client only once 90 full days have passed', function (int $days, bool $isPurged): void {
     $this->enableOAuth();
     $client = clientRevokedDaysAgo($this, $days);
+    $grant = new GrantRecordData((string) Str::uuid7(), (string) $client->getKey(), (string) $this->createUser()->getKey(), false, [], null, null);
+    $this->grantStore()->seed($grant);
 
     $this->artisan('mcp-oauth:prune-revoked')->assertSuccessful();
 
     expect(Client::query()->whereKey($client->getKey())->exists())->toBe(! $isPurged)
+        ->and(GrantBindingsService::query()->where('grant_id', $grant->id)->exists())->toBe(! $isPurged)
         ->and(OAuthClientMetadata::query()->where('client_id', $client->getKey())->exists())->toBe(! $isPurged)
         ->and(DB::table('oauth_access_tokens')->where('client_id', $client->getKey())->exists())->toBe(! $isPurged)
         ->and(DB::table('oauth_refresh_tokens')->where('id', 'refresh-'.$client->getKey())->exists())->toBe(! $isPurged)

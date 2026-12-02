@@ -28,6 +28,7 @@ use Qiick\McpOAuth\Exceptions\InvalidMcpOAuthConfigException;
 use Qiick\McpOAuth\McpOAuthRoutes;
 use Qiick\McpOAuth\Models\OAuthBlockedRedirectHost;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
+use Qiick\McpOAuth\Services\GrantBindingsService;
 use Qiick\McpOAuth\Tests\Support\AuthorizeFlowTestCase;
 use Qiick\McpOAuth\Tests\Support\HookedGrantStore;
 
@@ -664,7 +665,7 @@ function hookGrantStore(AuthorizeFlowTestCase $testCase): HookedGrantStore
     return $hookedGrantStore;
 }
 
-it('revokes the grant before the tokens when a code comes back', function (): void {
+it('retires the binding and revokes the grant before the tokens when a code comes back', function (): void {
     $this->enableOAuth();
     McpOAuthRoutes::register();
     $client = $this->createClient();
@@ -672,14 +673,17 @@ it('revokes the grant before the tokens when a code comes back', function (): vo
     postToken($this, $this->codeExchange($client, $code))->assertOk();
     $hookedGrantStore = hookGrantStore($this);
     $liveTokensWhenGrantRevoked = null;
-    $hookedGrantStore->beforeRevoke = static function () use (&$liveTokensWhenGrantRevoked): void {
+    $bindingRetiredAt = null;
+    $hookedGrantStore->beforeRevoke = static function () use (&$liveTokensWhenGrantRevoked, &$bindingRetiredAt): void {
         $liveTokensWhenGrantRevoked = DB::table('oauth_access_tokens')->where('revoked', false)->count();
+        $bindingRetiredAt = GrantBindingsService::query()->value('revoked_at');
     };
 
     postToken($this, $this->codeExchange($client, $code))->assertStatus(400);
 
     // A race winner still binding its token sees a revoked grant and revokes it.
     expect($liveTokensWhenGrantRevoked)->toBe(1)
+        ->and($bindingRetiredAt)->not->toBeNull()
         ->and(DB::table('oauth_access_tokens')->where('revoked', false)->count())->toBe(0);
 });
 
@@ -878,6 +882,36 @@ it('revokes a token whose grant disappears while it is being bound', function ()
 
     expect(DB::table('oauth_access_tokens')->where('client_id', $client->getKey())->where('revoked', false)->count())->toBe(0);
 });
+
+it('revokes an already bound token when the grant or witness retires during minting', function (bool $hasLostGrant): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    $client = $this->createClient();
+    ['code' => $code] = $this->obtainAuthorizationCode($client);
+    $store = hookGrantStore($this);
+
+    // Let the code lookup and first binding read succeed. Change the current
+    // state while the listener rechecks its new token, without revoking it externally.
+    $store->afterNextFind = static function () use ($store, $hasLostGrant): void {
+        $store->afterNextFind = static function () use ($store, $hasLostGrant): void {
+            $store->beforeNextFind = static function () use ($store, $hasLostGrant): void {
+                if ($hasLostGrant) {
+                    $store->isGrantGone = true;
+
+                    return;
+                }
+
+                GrantBindingsService::retire(GrantBindingsService::query());
+            };
+        };
+    };
+
+    postToken($this, $this->codeExchange($client, $code))->assertOk();
+
+    $token = Passport::token()->newQuery()->sole();
+    expect($token->getAttribute('api_key_id'))->not->toBeNull()
+        ->and($token->getAttribute('revoked'))->toBeTrue();
+})->with(['grant disappeared' => true, 'binding retired' => false]);
 
 // --- Second re-review of #16: only registered clients reach the endpoints -----
 
