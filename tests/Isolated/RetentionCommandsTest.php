@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Illuminate\Config\Repository;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Database\QueryException;
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
@@ -823,6 +824,34 @@ it('reports an unreadable client organisation trigger catalog without failing re
     $this->artisan('mcp-oauth:check')
         ->expectsOutput('Client organisation trigger: unknown (the query failed with SQLSTATE 42501)')
         ->assertSuccessful();
+});
+
+it('reads the ownership trigger from the prefixed Passport primary instead of its replica', function (): void {
+    $previousDefault = DB::getDefaultConnection();
+    $previousPassport = config('passport.connection');
+    config([
+        'mcp-oauth.enabled' => false,
+        'database.connections.trigger_catalog' => ['driver' => 'sqlite', 'database' => ':memory:', 'prefix' => 'catalog_', 'foreign_key_constraints' => true],
+        'passport.connection' => 'trigger_catalog',
+    ]);
+    DB::setDefaultConnection('trigger_catalog');
+
+    try {
+        Schema::create('principals', static function (Blueprint $table): void {
+            $table->uuid('id')->primary();
+        });
+
+        foreach (['2026_11_22_100000_create_oauth_client_metadata_table.php', '2026_12_02_100000_create_oauth_grant_bindings_table.php'] as $migrationFile) {
+            (require __DIR__.'/../../database/migrations/'.$migrationFile)->up();
+        }
+        DB::connection()->setReadPdo(new PDO('sqlite::memory:'));
+
+        $this->artisan('mcp-oauth:check')->expectsOutput('Client organisation trigger: installed')->assertSuccessful();
+    } finally {
+        DB::setDefaultConnection($previousDefault);
+        config()->set('passport.connection', $previousPassport);
+        DB::purge('trigger_catalog');
+    }
 });
 
 it('reports usable Passport keys even with OAuth off', function (): void {
