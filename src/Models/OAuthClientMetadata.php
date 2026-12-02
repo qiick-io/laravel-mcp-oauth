@@ -10,6 +10,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Query\Builder as QueryBuilder;
 use Laravel\Passport\Client;
 use Laravel\Passport\Passport;
+use Qiick\McpOAuth\Builders\ClientMetadataBuilder;
 use Qiick\McpOAuth\Models\Concerns\UsesPassportConnectionTrait;
 
 /**
@@ -22,6 +23,8 @@ final class OAuthClientMetadata extends Model
 {
     use HasUuids;
     use UsesPassportConnectionTrait;
+
+    public const string ORGANISATION_GUARD_TRIGGER = 'oauth_client_organisation_guard';
 
     protected $table = 'oauth_client_metadata';
 
@@ -67,6 +70,11 @@ final class OAuthClientMetadata extends Model
         'metadata',
         'schema_version',
     ];
+
+    public function newEloquentBuilder($query): ClientMetadataBuilder
+    {
+        return new ClientMetadataBuilder($query);
+    }
 
     /**
      * Metadata whose Passport client is gone: deleted outside the package. No

@@ -2,9 +2,11 @@
 
 declare(strict_types=1);
 
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 
 /*
@@ -77,3 +79,47 @@ it('rolls back only the package migrations when the rollback names them with --p
         File::deleteDirectory($directory);
     }
 });
+
+it('keeps the binding migration usable when the optional trigger creation is denied', function (int $driverCode, string $sqlState, bool $isPermissionError): void {
+    $migration = require __DIR__.'/../../../database/migrations/2026_12_02_100000_create_oauth_grant_bindings_table.php';
+    $migration->down();
+    Log::spy();
+
+    DB::connection()->beforeExecuting(static function (string $sql) use ($driverCode, $sqlState): void {
+        if (str_starts_with($sql, 'CREATE TRIGGER')) {
+            $driverException = new PDOException('example driver information');
+            $driverException->errorInfo = [$sqlState, $driverCode, $driverException->getMessage()];
+            (new ReflectionProperty(Exception::class, 'code'))->setValue($driverException, $sqlState);
+
+            throw new QueryException('test', $sql, [], $driverException);
+        }
+    });
+
+    if (! $isPermissionError) {
+        expect(fn () => $migration->up())->toThrow(QueryException::class, 'example driver information');
+        Log::shouldNotHaveReceived('warning');
+
+        return;
+    }
+
+    $migration->up();
+
+    expect(Schema::hasTable('oauth_grant_bindings'))->toBeTrue();
+    Log::shouldHaveReceived('warning')->once()->withArgs(static fn (string $warning): bool => str_contains($warning, 'skipped the optional client organisation trigger')
+        && str_contains($warning, 'lacks permission') && str_contains($warning, 'ReassignClientOrganisationAction')
+        && ! str_contains($warning, 'example driver information'));
+
+    $this->artisan('mcp-oauth:check')
+        ->expectsOutput('Client organisation trigger: not installed or not visible')
+        ->assertSuccessful();
+
+    $migration->down();
+    expect(Schema::hasTable('oauth_grant_bindings'))->toBeFalse()
+        ->and(Schema::hasTable('oauth_client_metadata'))->toBeTrue();
+})->with([
+    'MySQL binary logging' => [1419, 'HY000', true],
+    'MySQL trigger table privilege' => [1142, '42000', true],
+    'MySQL administrative privilege' => [1227, '42000', true],
+    'PostgreSQL trigger privilege' => [7, '42501', true],
+    'unrelated DDL failure' => [1064, '42000', false],
+]);

@@ -2,16 +2,18 @@
 
 declare(strict_types=1);
 
+use Illuminate\Database\Connection;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\MySqlConnection;
+use Illuminate\Database\QueryException;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
+use Qiick\McpOAuth\Models\OAuthClientMetadata;
 
 /** Durable Passport-to-Access witness. The same grant ID is used on every rotation. */
 return new class extends Migration
 {
-    private const string OWNERSHIP_GUARD = 'oauth_client_organisation_guard';
-
     public function getConnection(): ?string
     {
         return $this->connection ?? config('passport.connection');
@@ -44,16 +46,38 @@ return new class extends Migration
             }
         });
 
-        $this->guardOwnershipChanges();
+        if (config('mcp-oauth.migrations.client_organisation_trigger', true)) {
+            $this->installOptionalOwnershipGuard(Schema::getConnection());
+        }
     }
 
-    private function guardOwnershipChanges(): void
+    private function installOptionalOwnershipGuard(Connection $connection): void
     {
-        $connection = Schema::getConnection();
+        try {
+            if ($connection->getDriverName() === 'pgsql') {
+                // A failed DDL statement aborts the current PostgreSQL transaction level.
+                $connection->transaction(fn () => $this->guardOwnershipChanges($connection));
+            } else {
+                $this->guardOwnershipChanges($connection);
+            }
+        } catch (QueryException $exception) {
+            // MySQL/MariaDB privilege denial, including binary logging's SUPER requirement.
+            $driverError = (int) ($exception->errorInfo[1] ?? 0);
+
+            if (! in_array($driverError, [1142, 1227, 1419], true) && $exception->getCode() !== '42501') {
+                throw $exception;
+            }
+
+            Log::warning('MCP OAuth skipped the optional client organisation trigger because the migration user lacks permission. Ownership transfers still require ReassignClientOrganisationAction. Run mcp-oauth:check to inspect the trigger.');
+        }
+    }
+
+    private function guardOwnershipChanges(Connection $connection): void
+    {
         $grammar = $connection->getQueryGrammar();
         $clients = $grammar->wrapTable('oauth_client_metadata');
         $bindings = $grammar->wrapTable('oauth_grant_bindings');
-        $guard = $grammar->wrapTable(self::OWNERSHIP_GUARD);
+        $guard = $grammar->wrapTable(OAuthClientMetadata::ORGANISATION_GUARD_TRIGGER);
         $hasLiveBinding = "EXISTS (SELECT 1 FROM {$bindings} WHERE client_id = OLD.client_id AND revoked_at IS NULL)";
         $message = 'Retire OAuth credentials before changing the client organisation.';
 
@@ -100,7 +124,7 @@ return new class extends Migration
     {
         $connection = Schema::getConnection();
         $grammar = $connection->getQueryGrammar();
-        $guard = $grammar->wrapTable(self::OWNERSHIP_GUARD);
+        $guard = $grammar->wrapTable(OAuthClientMetadata::ORGANISATION_GUARD_TRIGGER);
 
         if ($connection->getDriverName() === 'pgsql') {
             $clients = $grammar->wrapTable('oauth_client_metadata');

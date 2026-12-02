@@ -16,7 +16,8 @@ on SQLite, PostgreSQL 17, MySQL 8.4, and MariaDB 10.11 and 11.4.
 | --- | --- |
 | A global client has independent tenant grants. Refresh keeps the original ceiling and the FK restricts ceiling deletion. | `Isolated/GrantCeilingsTest` |
 | The current client owner is checked on bearer use, refresh and code exchange. A live profile with broader choices rolls back approval. | `Isolated/GrantCeilingsTest` |
-| Ownership transfers revoke existing credentials before publishing the new owner. A round trip cannot restore a retired grant. | `Isolated/GrantCeilingsTest` |
+| The ownership action revokes existing credentials before publishing the new owner. Model writes refuse ownership changes with or without the optional trigger. | `Isolated/GrantCeilingsTest` |
+| Known privilege denials during optional trigger creation leave the binding migration usable. Unrelated migration errors are reported. | `Feature/Schema/UpgradeRollbackTest` |
 | Retirement advances the Access witness version and releases both foreign keys without waiting for pruning. | `Isolated/GrantCeilingsTest` |
 | The authorizer sees the verified audience and scope with the product-selected operation. | `Isolated/RegisteredResourcesTest` |
 | Missing, expired, revoked or cross-boundary profiles refuse bearer authentication and refresh. | `Isolated/GrantCeilingsTest` |

@@ -95,8 +95,18 @@ consent is required after a ceiling change. Replace direct ownership updates
 with `ReassignClientOrganisationAction`, including moves to and from global
 ownership. Its transaction revokes the old credentials before setting the new
 owner. If the earlier beta binding migration already ran, recreate the
-development schema to install the ownership guard and nullable references.
-The migration role needs permission to create triggers. See [the public API](./docs/public-api.md).
+development schema to update the binding table and nullable references.
+
+The ownership trigger is an additional database-level defence and is enabled
+by default. MySQL with binary logging can require privileges that a managed
+database withholds. On a recognised privilege denial, the migration logs a
+warning and continues with the application guard. To skip the attempt, set
+`MCP_OAUTH_MIGRATIONS_CLIENT_ORGANISATION_TRIGGER=false` before migrating.
+Updating this setting on an existing schema does not drop an installed trigger.
+Use the ownership action for every transfer. Direct SQL bypasses the model guard,
+so do not use it to transfer ownership on databases without the trigger.
+`php artisan mcp-oauth:check` reports whether the trigger is visible.
+See [the public API](./docs/public-api.md).
 
 If you published the config (`config/mcp-oauth.php`), edit it too: change
 `env('MCP_OAUTH_LOAD_MIGRATIONS', true)` to `env('MCP_OAUTH_MIGRATIONS_LOAD',

@@ -170,7 +170,14 @@ it('preserves independent tenants and the original ceiling on refresh', function
         ->and($authenticator->authenticate(bearerWithCeiling($refreshed->json('access_token'))))->toBeInstanceOf(GrantRecordData::class);
 });
 
-it('retires issued credentials for transfers to global ownership and a tenant round trip', function (): void {
+it('retires issued credentials for transfers to global ownership and a tenant round trip', function (bool $hasTrigger): void {
+    if (! $hasTrigger) {
+        config()->set('mcp-oauth.migrations.client_organisation_trigger', false);
+        $migration = require __DIR__.'/../../database/migrations/2026_12_02_100000_create_oauth_grant_bindings_table.php';
+        $migration->down();
+        $migration->up();
+    }
+
     $previousOrganisation = (string) Str::uuid7();
     $currentOrganisation = (string) Str::uuid7();
     $this->enableOAuth(ceilingConsentOptions([$previousOrganisation, $currentOrganisation]));
@@ -179,7 +186,7 @@ it('retires issued credentials for transfers to global ownership and a tenant ro
     $otherClient = $this->createClient();
     $reassignment = app(ReassignClientOrganisationAction::class);
     $metadata = OAuthClientMetadata::query()->where('client_id', $client->getKey())->sole();
-    $metadata->update(['organisation_id' => $previousOrganisation]);
+    $reassignment->execute((string) $client->getKey(), $previousOrganisation);
     $user = $this->createUser();
     $code = approveCeilingGrant($this, $client, $user, $previousOrganisation);
     $tokens = $this->post('/oauth/token', $this->codeExchange($client, $code))->assertOk();
@@ -190,14 +197,41 @@ it('retires issued credentials for transfers to global ownership and a tenant ro
     $grant = $authenticator->authenticate($bearer);
     expect($grant)->toBeInstanceOf(GrantRecordData::class);
 
-    expect(fn () => OAuthClientMetadata::query()->whereKey($metadata->id)->update(['organisation_id' => $currentOrganisation]))
-        ->toThrow(QueryException::class, 'Retire OAuth credentials before changing the client organisation.');
+    expect(fn () => $metadata->refresh()->update(['organisation_id' => $currentOrganisation]))
+        ->toThrow(LogicException::class, 'Use ReassignClientOrganisationAction')
+        ->and(fn () => OAuthClientMetadata::query()->whereKey($metadata->id)->update(['oauth_client_metadata.ORGANISATION_ID' => $currentOrganisation]))
+        ->toThrow(LogicException::class, 'Use ReassignClientOrganisationAction');
+
+    $upsert = ['client_id' => $client->getKey(), 'registration_source' => 'dcr', 'organisation_id' => $currentOrganisation];
+    expect(fn () => OAuthClientMetadata::query()->upsert($upsert, ['client_id']))
+        ->toThrow(LogicException::class, 'Use ReassignClientOrganisationAction')
+        ->and(fn () => OAuthClientMetadata::query()->upsert([$upsert], ['client_id']))
+        ->toThrow(LogicException::class, 'Use ReassignClientOrganisationAction')
+        ->and(fn () => OAuthClientMetadata::query()->upsert($upsert, ['client_id'], ['organisation_id']))
+        ->toThrow(LogicException::class, 'Use ReassignClientOrganisationAction')
+        ->and(fn () => OAuthClientMetadata::query()->upsert($upsert, ['client_id'], ['organisation_id' => $currentOrganisation]))
+        ->toThrow(LogicException::class, 'Use ReassignClientOrganisationAction');
+    OAuthClientMetadata::query()->upsert([...$upsert, 'logo_uri' => 'https://mcp-oauth.test/logo.png'], ['client_id'], ['logo_uri']);
+    expect($metadata->refresh()->logo_uri)->toBe('https://mcp-oauth.test/logo.png')
+        ->and($metadata->organisation_id)->toBe($previousOrganisation);
+
+    if ($hasTrigger) {
+        expect(fn () => DB::table('oauth_client_metadata')->where('id', $metadata->id)->update(['organisation_id' => $currentOrganisation]))
+            ->toThrow(QueryException::class, 'Retire OAuth credentials before changing the client organisation.');
+
+        // The setting gates installation, while readiness reads the live catalog.
+        config()->set('mcp-oauth.migrations.client_organisation_trigger', false);
+    }
+
+    $this->artisan('mcp-oauth:check')->expectsOutput('Client organisation trigger: '.($hasTrigger ? 'installed' : 'not installed or not visible'))->assertSuccessful();
     $reassignment->execute(strtoupper((string) $client->getKey()), strtoupper($previousOrganisation));
     expect($authenticator->authenticate($bearer))->toBeInstanceOf(GrantRecordData::class);
 
+    $this->travel(2)->seconds();
     $reassignment->execute((string) $client->getKey(), null);
     $retiredBinding = GrantBindingsService::query()->where('grant_id', $grant->id)->sole();
     expect($metadata->refresh()->organisation_id)->toBeNull()
+        ->and($metadata->updated_at?->toDateTimeString())->toBe(now()->toDateTimeString())
         ->and($retiredBinding->revoked_at)->not->toBeNull()
         ->and((int) $retiredBinding->ceiling_version)->toBe($grant->binding->ceilingVersion + 1)
         ->and($this->grantStore()->find($grant->id)?->revocationReason)->toBe(RevocationReasonEnum::Security)
@@ -225,7 +259,7 @@ it('retires issued credentials for transfers to global ownership and a tenant ro
         'refresh_token' => $tokens->json('refresh_token'),
         'resource' => AuthorizeFlowTestCase::RESOURCE,
     ])->assertBadRequest()->assertJsonPath('error', 'invalid_grant');
-});
+})->with(['with the database trigger' => true, 'with only the application guard' => false]);
 
 it('requires the current client organisation when exchanging an authorization code', function (): void {
     $approvedOrganisation = (string) Str::uuid7();
@@ -458,7 +492,7 @@ it('refuses consent for a client owned by a different organisation', function ()
     $this->enableOAuth(ceilingConsentOptions([$anotherOrganisation]));
     McpOAuthRoutes::register();
     $client = $this->createClient();
-    OAuthClientMetadata::query()->where('client_id', $client->getKey())->update(['organisation_id' => $clientOrganisation]);
+    app(ReassignClientOrganisationAction::class)->execute((string) $client->getKey(), $clientOrganisation);
     $user = $this->createUser();
     TestGrantCeiling::owner((string) $user->getKey(), $anotherOrganisation);
     $page = $this->actingAs($user)->get($this->authorizeUrl($client), ['X-Inertia' => 'true'])->assertOk();
@@ -590,7 +624,7 @@ it('refuses incomplete or mismatched bindings even when the product grant is act
     $client = $this->createClient();
     $globalClient = $this->createClient();
     $organisationId = (string) Str::uuid7();
-    OAuthClientMetadata::query()->where('client_id', $client->getKey())->update(['organisation_id' => (string) Str::uuid7()]);
+    DB::table('oauth_client_metadata')->where('client_id', $client->getKey())->update(['organisation_id' => (string) Str::uuid7()]);
     $user = $this->createUser();
     $bindings = app(GrantBindingsService::class);
     $grant = new GrantRecordData((string) Str::uuid7(), (string) $client->getKey(), (string) $user->getKey(), false, ['mcp:use'], null, null,

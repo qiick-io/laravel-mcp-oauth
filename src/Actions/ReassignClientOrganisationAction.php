@@ -53,7 +53,10 @@ final class ReassignClientOrganisationAction
 
             $this->revokeGrantTokens->revokeForClient($clientId);
             $this->grantStore->revokeAllForClient($clientId, null, RevocationReasonEnum::Security);
-            $metadata->update(['organisation_id' => $organisationId]);
+            $client->toBase()->update([
+                'organisation_id' => $organisationId,
+                'updated_at' => $metadata->freshTimestampString(),
+            ]);
         });
     }
 }

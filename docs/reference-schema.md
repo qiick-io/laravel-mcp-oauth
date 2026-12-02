@@ -174,9 +174,20 @@ deleting it denies the credential at the Access perimeter.
 The principal and ceiling foreign keys restrict deletion while the binding is
 live. Retirement clears both references and advances `ceiling_version` in the
 same update that sets `revoked_at`. The retired row remains available for
-export or erasure until `mcp-oauth:prune-revoked` removes it. A database guard
-blocks direct changes to client ownership while any of its bindings remains
-unretired.
+export or erasure until `mcp-oauth:prune-revoked` removes it.
+
+`ReassignClientOrganisationAction` owns changes to `oauth_client_metadata.organisation_id`.
+The model rejects ordinary saves and bulk updates of ownership. The optional
+`oauth_client_organisation_guard` trigger also rejects direct SQL ownership
+updates while a binding is unretired. The migration attempts to install it by
+default. Set `mcp-oauth.migrations.client_organisation_trigger` to false
+(`MCP_OAUTH_MIGRATIONS_CLIENT_ORGANISATION_TRIGGER=false`) before migrating to
+skip installation. A recognised trigger privilege denial also skips installation
+and logs a warning. MySQL binary logging can impose additional privileges.
+[MySQL trigger privileges](https://dev.mysql.com/doc/refman/8.4/en/create-trigger.html)
+`mcp-oauth:check` inspects the database catalog and reports status independently
+of configuration. A database role without catalog visibility can only report
+that the trigger is absent or not visible.
 
 | Column | Type | Null | Default | Index |
 | --- | --- | --- | --- | --- |

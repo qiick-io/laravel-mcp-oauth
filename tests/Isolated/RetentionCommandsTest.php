@@ -809,6 +809,22 @@ it('reports OAuth off as a healthy state', function (): void {
         ->assertSuccessful();
 });
 
+it('reports an unreadable client organisation trigger catalog without failing readiness', function (): void {
+    config()->set('mcp-oauth.enabled', false);
+    DB::connection()->beforeExecuting(static function (string $sql): void {
+        if (preg_match('/sqlite_schema|information_schema\.TRIGGERS|pg_trigger/', $sql) === 1) {
+            $driverException = new PDOException('catalog refused');
+            (new ReflectionProperty(Exception::class, 'code'))->setValue($driverException, '42501');
+
+            throw new QueryException('testing', $sql, [], $driverException);
+        }
+    });
+
+    $this->artisan('mcp-oauth:check')
+        ->expectsOutput('Client organisation trigger: unknown (the query failed with SQLSTATE 42501)')
+        ->assertSuccessful();
+});
+
 it('reports usable Passport keys even with OAuth off', function (): void {
     $this->enableOAuth();
     config()->set('mcp-oauth.enabled', false);
