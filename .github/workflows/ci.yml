@@ -160,8 +160,8 @@ jobs:
     name: Mutation (shard ${{ matrix.shard }}/20)
     needs: [package-matrix, mutation-plan]
     runs-on: ubuntu-latest
-    # Shared shards run the suite for each class and can exceed 30 minutes.
-    timeout-minutes: 45
+    # Each class reruns the suite. The consent and export shard can exceed 45 minutes.
+    timeout-minutes: 55
     strategy:
       fail-fast: false
       matrix:
