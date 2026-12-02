@@ -21,9 +21,10 @@ return new class extends Migration
             $table->uuid('client_id')->index();
             $userIdentifier = $table->string('user_identifier', 64)->nullable()->index();
             $table->uuid('grant_id')->nullable()->index();
-            // The organisation the person granted access for, when the product offers
-            // one and its value is a UUID; null for a denial or a single-tenant grant.
-            $table->uuid('organisation_id')->nullable()->index();
+            // Snapshots survive the deletion of the grant or Access principal.
+            $table->uuid('organisation_id')->nullable();
+            $table->uuid('principal_id')->nullable()->index();
+            $table->index(['organisation_id', 'user_identifier'], 'oauth_consent_organisation_user_index');
             $table->string('decision', 16);
             $table->text('redirect_uri')->nullable();
             $table->string('redirect_host')->nullable();

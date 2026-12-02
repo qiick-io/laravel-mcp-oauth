@@ -8,6 +8,7 @@ use Closure;
 use Illuminate\Contracts\Validation\Factory as ValidationFactory;
 use Illuminate\Contracts\Validation\Validator;
 use Illuminate\Http\Request;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Qiick\McpOAuth\Data\ConsentDecisionData;
 use Qiick\McpOAuth\Data\ConsentOptionData;
@@ -82,6 +83,12 @@ final class ConsentDecisionService
 
         $isAllResources = $request->boolean('all_resources');
         $organisation = count($organisations) === 1 ? $organisations[0]->value : ($validated['organisation'] ?? null);
+        $organisationId = $organisation === null ? null : strtolower($organisation);
+
+        if ($organisationId !== null && ! Str::isUuid($organisationId)) {
+            throw ValidationException::withMessages(['organisation' => 'The organisation must have a UUID.']);
+        }
+
         $pendingInstallation = $pendingAuthorizationRequest->installation;
 
         return new ConsentDecisionData(
@@ -100,7 +107,8 @@ final class ConsentDecisionService
             resourceScopes: $pendingAuthorizationRequest->resourceScopes,
             installation: $pendingInstallation === null
                 ? null
-                : new GrantInstallationData($pendingInstallation->installId, $pendingInstallation->keyThumbprint, $organisation),
+                : new GrantInstallationData($pendingInstallation->installId, $pendingInstallation->keyThumbprint, $organisationId),
+            organisationId: $organisationId,
         );
     }
 

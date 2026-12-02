@@ -16,5 +16,6 @@ interface McpCredentialBinderContract
 {
     public function bindApiKey(Request $request, object $apiKey): void;
 
+    /** Carry the verified binding into Access for every protected tool operation. */
     public function bindGrant(Request $request, GrantRecordData $grant): void;
 }

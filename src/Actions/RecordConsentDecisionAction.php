@@ -8,6 +8,8 @@ use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Context;
 use Illuminate\Support\Str;
+use LogicException;
+use Qiick\McpOAuth\Contracts\GrantCeilingContract;
 use Qiick\McpOAuth\Data\ConsentDecisionData;
 use Qiick\McpOAuth\Data\GrantRecordData;
 use Qiick\McpOAuth\Data\PendingAuthorizationRequestData;
@@ -15,6 +17,7 @@ use Qiick\McpOAuth\Internal\BoundedPositiveInt;
 use Qiick\McpOAuth\Internal\PassportUserIdentifier;
 use Qiick\McpOAuth\Models\OAuthConsentRecord;
 use Qiick\McpOAuth\RedirectUriGuard;
+use Qiick\McpOAuth\Services\GrantBindingsService;
 
 /**
  * Writes one append-only `oauth_consent_records` row per consent decision,
@@ -31,6 +34,8 @@ final class RecordConsentDecisionAction
     public function __construct(
         private readonly RedirectUriGuard $redirectUriGuard,
         private readonly ConfigRepository $config,
+        private readonly GrantCeilingContract $grantCeilings,
+        private readonly GrantBindingsService $grantBindings,
     ) {}
 
     /**
@@ -43,18 +48,28 @@ final class RecordConsentDecisionAction
         string $redirectUri,
         ?ConsentDecisionData $decision,
         ?GrantRecordData $grant,
+        ?string $approvedPrincipalId = null,
     ): OAuthConsentRecord {
         $authorizationRequest = $pendingAuthorizationRequest->authorizationRequest;
         $isDenied = $decision === null;
         $userAgent = $request->userAgent();
         // The width of oauth_consent_records.user_agent, cut on a UTF-8 boundary.
         $userAgentMaxBytes = 512;
+        $userIdentifier = PassportUserIdentifier::of($pendingAuthorizationRequest->user);
+        $organisationId = $isDenied
+            ? $this->grantCeilings->organisationForDenial($request, $pendingAuthorizationRequest->user)
+            : $decision->organisationId;
+
+        if ($organisationId !== null && (! Str::isUuid($organisationId) || strtolower($organisationId) !== $organisationId)) {
+            throw new LogicException('Consent attribution requires a lowercase organisation UUID.');
+        }
 
         return OAuthConsentRecord::query()->create([
             'client_id' => $authorizationRequest->getClient()->getIdentifier(),
-            'user_identifier' => PassportUserIdentifier::of($pendingAuthorizationRequest->user),
+            'user_identifier' => $userIdentifier,
             'grant_id' => $grant?->id,
-            'organisation_id' => self::organisationId($decision),
+            'organisation_id' => $organisationId,
+            'principal_id' => $approvedPrincipalId ?? $this->grantBindings->principalId($userIdentifier, $organisationId),
             'decision' => $isDenied ? 'denied' : 'approved',
             'redirect_uri' => $redirectUri,
             'redirect_host' => $this->redirectUriGuard->displayHostOf($redirectUri),
@@ -81,18 +96,6 @@ final class RecordConsentDecisionAction
                 ))
                 : null,
         ]);
-    }
-
-    /**
-     * The organisation the person chose on the consent page (fleet F8: a
-     * lowercase UUID). A product whose organisation values are not UUIDs keeps
-     * them only in `attributes`.
-     */
-    private static function organisationId(?ConsentDecisionData $decision): ?string
-    {
-        $organisation = $decision?->attributes['organisation'] ?? null;
-
-        return is_string($organisation) && Str::isUuid($organisation) ? strtolower($organisation) : null;
     }
 
     /**

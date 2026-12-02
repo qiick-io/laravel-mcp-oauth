@@ -462,6 +462,7 @@ final class ClientMetadataRegistryService
     /** A terminal refusal or changed callback/grant policy retires credentials issued under the previous policy. */
     private function revokeIssuedCredentials(Client $client): void
     {
+        GrantBindingsService::retire(GrantBindingsService::query()->where('client_id', $client->getKey()));
         Passport::refreshToken()->newQuery()->whereIn('access_token_id', $client->tokens()->select('id'))->update(['revoked' => true]);
         $client->tokens()->update(['revoked' => true]);
         $client->authCodes()->update(['revoked' => true]);

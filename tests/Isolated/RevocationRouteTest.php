@@ -15,6 +15,7 @@ use Qiick\McpOAuth\Events\McpRefreshTokenReusedEvent;
 use Qiick\McpOAuth\Events\McpTokenRevokedEvent;
 use Qiick\McpOAuth\McpOAuthRoutes;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
+use Qiick\McpOAuth\Services\GrantBindingsService;
 use Qiick\McpOAuth\Tests\Support\AuthorizeFlowTestCase;
 
 uses(AuthorizeFlowTestCase::class);
@@ -130,6 +131,7 @@ it('revokes a refresh token with its family and grant', function (): void {
         ->and(DB::table('oauth_access_tokens')->where('revoked', false)->count())->toBe(0)
         ->and(DB::table('oauth_refresh_tokens')->count())->toBe(0)
         ->and($this->grantStore()->find($grant->id)?->revoked)->toBeTrue()
+        ->and(GrantBindingsService::query()->where('grant_id', $grant->id)->value('revoked_at'))->not->toBeNull()
         ->and(collect($this->grantStore()->revocations)->last())->toMatchArray([
             'grantId' => $grant->id,
             'reason' => RevocationReasonEnum::Client,
@@ -162,7 +164,8 @@ it('revokes an access token and its refresh token, but not the grant', function 
 
     expect(DB::table('oauth_access_tokens')->where('revoked', false)->count())->toBe(0)
         ->and(DB::table('oauth_refresh_tokens')->count())->toBe(0)
-        ->and($this->grantStore()->find($grant->id)?->revoked)->toBeFalse();
+        ->and($this->grantStore()->find($grant->id)?->revoked)->toBeFalse()
+        ->and(GrantBindingsService::query()->where('grant_id', $grant->id)->value('revoked_at'))->toBeNull();
 
     Event::assertDispatched(McpTokenRevokedEvent::class, static fn (McpTokenRevokedEvent $event): bool => $event->tokenType === 'access_token'
         && $event->grantId === $grant->id

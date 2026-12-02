@@ -37,6 +37,6 @@ class PassportBootedTestCase extends PackageTestCase
 
         // FamilyRevokingRefreshTokenRepository needs GrantStoreContract when Passport
         // resolves the AuthorizationServer.
-        $app->singleton(GrantStoreContract::class, FakeGrantStore::class);
+        $app->singleton(GrantStoreContract::class, static fn (): FakeGrantStore => new FakeGrantStore(TestGrantCeiling::seedGrant(...)));
     }
 }

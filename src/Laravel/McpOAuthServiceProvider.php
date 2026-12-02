@@ -52,6 +52,7 @@ use Qiick\McpOAuth\Contracts\ClientMetadataDocumentFetcherContract;
 use Qiick\McpOAuth\Contracts\ConsentProviderContract;
 use Qiick\McpOAuth\Contracts\ConsentViewContract;
 use Qiick\McpOAuth\Contracts\GrantAuthorizerContract;
+use Qiick\McpOAuth\Contracts\GrantCeilingContract;
 use Qiick\McpOAuth\Contracts\GrantStoreContract;
 use Qiick\McpOAuth\Contracts\McpCredentialBinderContract;
 use Qiick\McpOAuth\Exceptions\InvalidMcpOAuthConfigException;
@@ -69,6 +70,7 @@ use Qiick\McpOAuth\McpOAuthRoutes;
 use Qiick\McpOAuth\McpOAuthServer;
 use Qiick\McpOAuth\RedirectUriGuard;
 use Qiick\McpOAuth\Services\ConsentPageService;
+use Qiick\McpOAuth\Services\GrantBindingsService;
 use Qiick\McpOAuth\Services\InstallationGrantLifetimeService;
 use Qiick\McpOAuth\Services\ResourceIndicatorsService;
 use Qiick\McpOAuth\Views\InertiaConsentView;
@@ -178,6 +180,7 @@ final class McpOAuthServiceProvider extends ServiceProvider
                 $app->make(Dispatcher::class),
                 $app->make(GrantStoreContract::class),
                 $app->make(ConfigRepository::class),
+                $app->make(GrantBindingsService::class),
             );
         });
 
@@ -462,6 +465,7 @@ final class McpOAuthServiceProvider extends ServiceProvider
             ConsentViewContract::class => 'Install inertiajs/inertia-laravel for the default consent page, or bind your own ConsentViewContract.',
             ConsentProviderContract::class => 'Bind the product ConsentProviderContract that says what a user may grant.',
             GrantStoreContract::class => 'Bind the product GrantStoreContract that stores consented grants.',
+            GrantCeilingContract::class => 'Bind the product GrantCeilingContract that issues Access ceilings for approvals.',
             GrantAuthorizerContract::class => 'Bind the product GrantAuthorizerContract that decides what an OAuth grant may do at /mcp.',
             ApiKeyAuthenticatorContract::class => 'Bind the product ApiKeyAuthenticatorContract that authenticates its API keys at /mcp.',
             McpCredentialBinderContract::class => 'Bind the product McpCredentialBinderContract that puts the credential on the /mcp request.',

@@ -49,7 +49,6 @@ final class McpOAuthEraser
      * @param  list<string>  $identifiers
      *
      * @throws InvalidArgumentException if the input fails validation
-     * @throws OrganisationScopeUnsupportedException if an organisation is supplied
      * @throws LogicException if the stores cannot share a transaction
      * @throws AmbiguousSubjectAttributionException if a user key may name more than one person
      */
@@ -64,8 +63,8 @@ final class McpOAuthEraser
     ): ErasureReport {
         $this->validate($userPublicId, $mode, $publicIds, $identifiers);
 
-        if ($organisationId !== null) {
-            throw new OrganisationScopeUnsupportedException;
+        if ($organisationId !== null && ! Str::isUuid($organisationId)) {
+            throw new InvalidArgumentException('Invalid MCP OAuth erasure organisation identifier.');
         }
 
         $connection = (new OAuthConsentRecord)->getConnection();
@@ -73,8 +72,8 @@ final class McpOAuthEraser
         try {
             // The attribution check and every statement after it share one
             // transaction on the primary.
-            return $connection->transaction(function () use ($connection, $userId, $publicIds, $mode, $dryRun): ErasureReport {
-                $subjectStores = SubjectStores::of($userId, $publicIds, 'erasure');
+            return $connection->transaction(function () use ($connection, $userId, $publicIds, $mode, $organisationId, $dryRun): ErasureReport {
+                $subjectStores = SubjectStores::of($userId, $publicIds, 'erasure', $organisationId === null ? null : strtolower($organisationId));
                 // Delete credentials and replay keys in dependency order. They have no anonymous form.
                 $subjectCredentials = $subjectStores->credentials;
                 $subjectBlocks = $subjectStores->blockedHosts;
@@ -150,6 +149,7 @@ final class McpOAuthEraser
         return $consent->update([
             'user_identifier' => null,
             'grant_id' => null,
+            'principal_id' => null,
             'redirect_uri' => null,
             'redirect_host' => null,
             'resource' => null,

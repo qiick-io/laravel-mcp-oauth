@@ -32,24 +32,13 @@ final class DatabaseGrantStore implements InstallationGrantStoreContract
         return $row === null ? null : self::recordFrom($row);
     }
 
-    public function activeFor(string $clientId, string $userIdentifier): ?GrantRecordData
-    {
-        $row = DB::table(self::TABLE)
-            ->where('client_id', $clientId)
-            ->where('user_identifier', $userIdentifier)
-            ->where('revoked', false)
-            ->orderByDesc('authorized_at')
-            ->first();
-
-        return $row === null ? null : self::recordFrom($row);
-    }
-
     public function replace(ConsentDecisionData $decision): GrantRecordData
     {
         return DB::transaction(function () use ($decision): GrantRecordData {
             DB::table(self::TABLE)
                 ->where('client_id', $decision->clientId)
                 ->where('user_identifier', $decision->userIdentifier)
+                ->where('organisation_id', $decision->organisationId)
                 ->where('revoked', false)
                 ->lockForUpdate()
                 ->update(['revoked' => true, 'revocation_reason' => RevocationReasonEnum::Reconsent->value, 'revoked_at' => now()]);
@@ -93,7 +82,7 @@ final class DatabaseGrantStore implements InstallationGrantStoreContract
             'scopes' => json_encode($decision->scopes, JSON_THROW_ON_ERROR),
             'resource_scopes' => json_encode($decision->resourceScopes, JSON_THROW_ON_ERROR),
             'authorized_at' => now(),
-            'organisation_id' => $decision->installation?->organisationId,
+            'organisation_id' => $decision->organisationId,
             'install_id' => $decision->installation?->installId,
             'companion_jkt' => $decision->installation?->keyThumbprint,
         ]);

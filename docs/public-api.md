@@ -27,6 +27,7 @@ commands are public by name and signature (below), not as PHP classes.
 
 ### `Qiick\McpOAuth\Actions`
 
+- `RetireGrantBindingAction` (class)
 - `SwitchMcpOAuthAction` (class)
 
 ### `Qiick\McpOAuth\Bridge`
@@ -47,6 +48,7 @@ only consumed. See the deprecation policy for how they may change.
 - `ConsentProviderContract` (interface)
 - `ConsentViewContract` (interface)
 - `GrantAuthorizerContract` (interface)
+- `GrantCeilingContract` (interface)
 - `GrantStoreContract` (interface)
 - `InstallationGrantStoreContract` (interface)
 - `McpCredentialBinderContract` (interface)
@@ -62,7 +64,9 @@ only consumed. See the deprecation policy for how they may change.
 - `ConsentOptionData` (class)
 - `ConsentOptionsData` (class)
 - `ConsentPageData` (class)
+- `GrantBindingData` (class)
 - `GrantInstallationData` (class)
+- `GrantOperationData` (class)
 - `GrantRecordData` (class)
 - `GrantReplacementData` (class)
 - `ProtectedResourceDefinitionData` (class)
@@ -76,7 +80,6 @@ only consumed. See the deprecation policy for how they may change.
 
 - `ErasureReport` (class)
 - `McpOAuthEraser` (class)
-- `OrganisationScopeUnsupportedException` (class)
 
 ### `Qiick\McpOAuth\Events`
 
@@ -123,6 +126,7 @@ only consumed. See the deprecation policy for how they may change.
 - `FakeAuditLogger` (class)
 - `FakeConsentProvider` (class)
 - `FakeGrantAuthorizer` (class)
+- `FakeGrantCeiling` (class)
 - `FakeGrantStore` (class)
 - `FakeMcpCredentialBinder` (class)
 
@@ -141,8 +145,8 @@ registered identifier.
 Products that enable an additional resource persist
 `ConsentDecisionData::resourceScopes` unchanged and return it in
 `GrantRecordData::resourceScopes` on all reads. Legacy MCP-only grants may
-return an empty map. Use `AccessTokenAuthenticator::authenticate()` with the
-registered identifier as its second argument at the product endpoint.
+return an empty map. At the product endpoint, pass the registered identifier
+and the server-selected operation to `AccessTokenAuthenticator::authenticate()`.
 
 ## Server metadata builders
 
@@ -156,6 +160,54 @@ defaults to the MCP resource.
 registrations. `revocationEndpointUrl()` returns the RFC 7009 endpoint while
 enabled and null otherwise. `supportsClientIdMetadataDocuments()` reports
 whether live CIMD discovery is enabled and has a fetcher.
+
+## Access ceilings
+
+Bind `GrantCeilingContract` to a product adapter that creates a dedicated
+ceiling principal and grants through Laravel Access when consent is approved.
+Implement `isCeilingForDecision()` by reading the persisted Access grants on
+the primary in the same approval transaction. Compare the effective terms with
+the approved scopes, role, resource selection and audience scope pairs. Return
+false for a different profile or any unapproved privilege. The package checks
+the organisation, human owner and liveness and rolls back approval when the
+stored profile differs. Only explicit owner-approved or protected issuance can
+create the reserved `access.owner-equivalent` profile.
+
+`AccessTokenAuthenticator` passes the verified `GrantRecordData::binding` to
+`GrantAuthorizerContract` and the MCP credential binder. The authorizer receives
+`GrantOperationData` with the verified audience, wire scope and operation selected
+by the product. A null operation means the MCP transport is admitting a request
+before tool dispatch. Each tool must authorize its concrete operation against
+the verified grant before touching protected data. Build the
+`PerimeterActorData` with the binding's `principalId`, `organisationId`,
+and `ceilingPrincipalId`, and set `isCredential` and `isDelegated` to true.
+Supply the actor's current verified guard and audiences from the product.
+Use this local witness with the Access actor:
+
+```php
+new ResourceCredentialWitnessData(
+    table: GrantBindingData::TABLE,
+    credentialId: $binding->grantId,
+    version: $binding->ceilingVersion,
+    idColumn: 'grant_id',
+    organisationColumn: $binding->organisationId === null ? null : 'organisation_id',
+);
+```
+
+Access intersects the live actor relation with the ceiling relation inside the
+protected query. The witness ties that query to the same durable binding
+verified at the HTTP boundary. Use the same primary connection for Passport,
+the grant store, and Access. A product-initiated revocation calls
+`RetireGrantBindingAction::execute($grantId)` before updating the product grant in
+the same transaction. When transferring a client, retire bindings from the former
+tenant in the ownership transaction to keep its credentials unusable after any
+later transfer. Bearer authentication, refresh and code exchange also check the
+client's current owner on the primary.
+Use a new grant UUID and a new profile for re-consent. [Laravel Access credential contract](https://github.com/qiick-io/laravel-access/blob/develop/docs/resource-grants.md#live-subjects-tenant-boundary-and-credentials)
+
+In product tests, bind `FakeGrantCeiling` with a ceiling principal seeded by your
+Access fixtures. It records the approved decision and lets you set the verified
+organisation used for denials.
 
 ## Companion installation grants
 
@@ -274,8 +326,9 @@ product's group, under `mcp-oauth-clients` with names `mcp-oauth.admin.*`:
 ## Tables
 
 The package's migrations create `oauth_client_metadata`,
-`oauth_blocked_redirect_hosts`, `oauth_consent_records` and
-`oauth_auth_code_exchanges`, with the columns in `docs/reference-schema.md`.
+`oauth_blocked_redirect_hosts`, `oauth_consent_records`,
+`oauth_auth_code_exchanges` and `oauth_grant_bindings`, with the columns in
+`docs/reference-schema.md`.
 Passport's own tables stay as Passport publishes them, plus the product's grant
 binding column on `oauth_access_tokens` (`grant_binding_column`).
 

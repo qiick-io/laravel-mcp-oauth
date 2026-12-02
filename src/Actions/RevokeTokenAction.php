@@ -22,8 +22,8 @@ use Qiick\McpOAuth\Data\GrantRecordData;
 use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Events\McpTokenRevokedEvent;
 use Qiick\McpOAuth\Internal\GrantBindingColumn;
-use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Qiick\McpOAuth\Models\OAuthConsentRecord;
+use Qiick\McpOAuth\Services\GrantBindingsService;
 use Throwable;
 
 /**
@@ -195,6 +195,7 @@ final class RevokeTokenAction
 
     private function recordGrantRevokedByClient(GrantRecordData $grant): void
     {
+        GrantBindingsService::retire(GrantBindingsService::query()->where('grant_id', $grant->id));
         $this->auditLogger->record('oauth_grant_revoked', null, $grant->id, [
             'client_id' => $grant->clientId,
             'redirect_host' => OAuthConsentRecord::redirectHostOfGrant($grant->id),
@@ -239,9 +240,7 @@ final class RevokeTokenAction
         ['client_id' => $clientId, 'user_id' => $userIdentifier] = self::ownerOf($accessToken);
         $bindingColumn = GrantBindingColumn::from($this->config);
         $binding = $accessToken->getAttribute($bindingColumn);
-        $grant = OAuthClientMetadata::isPerInstallClient($clientId)
-            ? (is_string($binding) || is_int($binding) ? $this->grantStore->find((string) $binding) : null)
-            : $this->grantStore->activeFor($clientId, $userIdentifier);
+        $grant = is_string($binding) || is_int($binding) ? $this->grantStore->find((string) $binding) : null;
 
         // The database compares the binding, whatever type the product's key has.
         $isBoundToGrant = $grant !== null && ! $grant->revoked && $grant->clientId === $clientId && $grant->userIdentifier === $userIdentifier
@@ -254,9 +253,7 @@ final class RevokeTokenAction
 
     private function hasActiveGrant(GrantRecordData $grant): bool
     {
-        return $grant->installation === null
-            ? $this->grantStore->activeFor($grant->clientId, $grant->userIdentifier)?->id === $grant->id
-            : $this->grantStore->find($grant->id)?->revoked === false;
+        return $this->grantStore->find($grant->id)?->revoked === false;
     }
 
     /**

@@ -14,6 +14,9 @@ use Qiick\McpOAuth\Enums\RevocationReasonEnum;
  */
 final readonly class GrantRecordData
 {
+    /** @internal Hands the exact approved grant to Passport while it issues a code. */
+    public const string APPROVED_GRANT_ATTRIBUTE = 'mcp_oauth_approved_grant';
+
     /**
      * @param  list<string>  $scopes
      * @param  array<string, scalar|list<scalar>|null>  $display
@@ -34,5 +37,27 @@ final readonly class GrantRecordData
         public array $metadata = [],
         public array $resourceScopes = [],
         public ?GrantInstallationData $installation = null,
+        public ?GrantBindingData $binding = null,
     ) {}
+
+    /** Attaches the package-verified witness before the product authorizer or binder sees the grant. */
+    public function withBinding(GrantBindingData $binding): self
+    {
+        return new self(
+            $this->id,
+            $this->clientId,
+            $this->userIdentifier,
+            $this->revoked,
+            $this->scopes,
+            $this->authorizedAt,
+            $this->lastUsedAt,
+            $this->display,
+            $this->revokedAt,
+            $this->revocationReason,
+            $this->metadata,
+            $this->resourceScopes,
+            $this->installation,
+            $binding,
+        );
+    }
 }

@@ -33,11 +33,13 @@ use Qiick\McpOAuth\Events\McpTokenRevokedEvent;
 use Qiick\McpOAuth\McpOAuthRoutes;
 use Qiick\McpOAuth\Models\OAuthAuthCodeExchange;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
+use Qiick\McpOAuth\Services\GrantBindingsService;
 use Qiick\McpOAuth\Testing\FakeAuditLogger;
 use Qiick\McpOAuth\Testing\FakeConsentProvider;
 use Qiick\McpOAuth\Testing\FakeGrantStore;
 use Qiick\McpOAuth\Tests\Support\AuthorizeFlowTestCase;
 use Qiick\McpOAuth\Tests\Support\HookedGrantStore;
+use Qiick\McpOAuth\Tests\Support\TestGrantCeiling;
 use Qiick\McpOAuth\Tests\Support\TestUser;
 
 uses(AuthorizeFlowTestCase::class);
@@ -78,6 +80,7 @@ function installationApprovalFields(AuthorizeFlowTestCase $testCase, Client $cli
 
 function approveInstallation(AuthorizeFlowTestCase $testCase, Client $client, TestUser $user, string $installId, ?string $organisation = null): string
 {
+    TestGrantCeiling::owner((string) $user->getKey(), $organisation);
     $approval = $testCase->post('/oauth/authorize', [
         ...installationApprovalFields($testCase, $client, $user, $installId),
         'organisation' => $organisation,
@@ -385,6 +388,8 @@ it('pins codes and tokens to the consented installation and organisation', funct
             ->and($grant->installation?->organisationId)->toBe($organisation)
             ->and($grant->installation?->keyThumbprint)->toBe(FIRST_INSTALLATION_THUMBPRINT)
             ->and($grant->authorizedAt)->not->toBeNull();
+        expect(GrantBindingsService::query()->where('grant_id', $grant->id)->value('expires_at'))
+            ->toBe($grant->authorizedAt->setTimezone(new DateTimeZone('UTC'))->modify('+180 days')->format('Y-m-d H:i:s'));
         $bearers[] = $bearer;
         $grants[] = $grant;
         $refreshTokens[] = $tokens->json('refresh_token');

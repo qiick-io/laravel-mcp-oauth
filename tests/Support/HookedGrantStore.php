@@ -20,9 +20,6 @@ use Qiick\McpOAuth\Testing\FakeGrantStore;
  */
 final class HookedGrantStore implements GrantStoreContract
 {
-    /** Runs once, after the next activeFor(). */
-    public ?Closure $afterNextActiveFor = null;
-
     /** Runs once, before the next find() reads the grant. */
     public ?Closure $beforeNextFind = null;
 
@@ -31,6 +28,9 @@ final class HookedGrantStore implements GrantStoreContract
 
     /** When true, find() answers as if the product had deleted the grant. */
     public bool $isGrantGone = false;
+
+    /** @var array<int|string, string> Passport internal key to product public grant ID. */
+    public array $grantIdsByBindingKey = [];
 
     /** @var Closure(string): void|null runs before every revoke(), with the grant id */
     public ?Closure $beforeRevoke = null;
@@ -51,25 +51,12 @@ final class HookedGrantStore implements GrantStoreContract
             $beforeHook();
         }
 
-        $grant = $this->isGrantGone ? null : $this->grantStore->find($grantId);
+        $grant = $this->isGrantGone ? null : $this->grantStore->find($this->grantIdsByBindingKey[$grantId] ?? $grantId);
         $afterHook = $this->afterNextFind;
         $this->afterNextFind = null;
 
         if ($afterHook !== null) {
             $afterHook();
-        }
-
-        return $grant;
-    }
-
-    public function activeFor(string $clientId, string $userIdentifier): ?GrantRecordData
-    {
-        $grant = $this->grantStore->activeFor($clientId, $userIdentifier);
-        $hook = $this->afterNextActiveFor;
-        $this->afterNextActiveFor = null;
-
-        if ($hook !== null) {
-            $hook();
         }
 
         return $grant;
@@ -144,6 +131,8 @@ final class HookedGrantStore implements GrantStoreContract
 
     public function bindingKey(GrantRecordData $grant): string|int
     {
-        return $this->grantStore->bindingKey($grant);
+        $bindingKey = array_search($grant->id, $this->grantIdsByBindingKey, true);
+
+        return $bindingKey === false ? $this->grantStore->bindingKey($grant) : $bindingKey;
     }
 }

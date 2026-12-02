@@ -180,9 +180,9 @@ it('S4: oauth_consent_records is append-only evidence with every consent column'
     expect(Schema::hasColumn('oauth_consent_records', 'updated_at'))->toBeFalse();
 });
 
-it('records the grant each authorization code was consumed under', function (): void {
+it('records the grant and organisation each authorization code was issued for', function (): void {
     expect(Schema::hasTable('oauth_auth_code_exchanges'))->toBeTrue()
-        ->and(Schema::getColumnListing('oauth_auth_code_exchanges'))->toEqualCanonicalizing(['auth_code_id', 'grant_id', 'expires_at', 'user_identifier', 'metadata', 'schema_version', 'created_at']);
+        ->and(Schema::getColumnListing('oauth_auth_code_exchanges'))->toEqualCanonicalizing(['auth_code_id', 'grant_id', 'expires_at', 'user_identifier', 'organisation_id', 'metadata', 'schema_version', 'created_at']);
 });
 
 it('keeps package model insert fields and key behavior aligned with the create migrations', function (

@@ -48,7 +48,8 @@
         "phpstan/phpstan": "^2.1"
     },
     "suggest": {
-        "inertiajs/inertia-laravel": "Default ConsentViewContract (^3.0)"
+        "inertiajs/inertia-laravel": "Default ConsentViewContract (^3.0)",
+        "qiick/laravel-access": "Required product schema for Access principals and resource grants (includes laravel-access PR #112)"
     },
     "extra": {
         "laravel": {

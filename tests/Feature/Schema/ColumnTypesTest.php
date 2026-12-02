@@ -7,6 +7,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
+use Qiick\McpOAuth\Internal\ExactTextColumnExpression;
 use Qiick\McpOAuth\Models\OAuthAuthCodeExchange;
 use Qiick\McpOAuth\Models\OAuthConsentRecord;
 
@@ -17,7 +18,7 @@ use Qiick\McpOAuth\Models\OAuthConsentRecord;
  * compare byte for byte on every engine of the matrix.
  */
 
-const PACKAGE_TABLES = ['oauth_client_metadata', 'oauth_blocked_redirect_hosts', 'oauth_consent_records', 'oauth_auth_code_exchanges'];
+const PACKAGE_TABLES = ['oauth_client_metadata', 'oauth_blocked_redirect_hosts', 'oauth_consent_records', 'oauth_auth_code_exchanges', 'oauth_grant_bindings'];
 
 it('declares no TIMESTAMP column or database clock default in a package migration', function (): void {
     foreach (glob(dirname(__DIR__, 3).'/database/migrations/*.php') as $migration) {
@@ -51,7 +52,7 @@ it('stores every package date as DATETIME, never TIMESTAMP, on this engine', fun
         }
     }
 
-    expect($dateTimeColumnCount)->toBe(16);
+    expect($dateTimeColumnCount)->toBe(19);
 });
 
 it('writes created_at in UTC from PHP whatever the PHP time zone is', function (): void {
@@ -168,5 +169,19 @@ it('requires created_at and updated_at on the tables that have both', function (
 it('indexes the organisation of a consent record', function (): void {
     $indexedColumns = array_map(static fn (array $index): array => $index['columns'], Schema::getIndexes('oauth_consent_records'));
 
-    expect($indexedColumns)->toContain(['organisation_id']);
+    expect($indexedColumns)->toContain(['organisation_id', 'user_identifier']);
 });
+
+it('uses an exact textual Passport binding comparison for each dialect', function (string $engine, string $suffix): void {
+    $grammar = DB::connection()->getQueryGrammar();
+    $column = 'credential.binding_key';
+
+    expect((new ExactTextColumnExpression($column, $engine))->getValue($grammar))
+        ->toBe('cast('.$grammar->wrap($column).$suffix);
+})->with([
+    ['mariadb', ' as char character set utf8mb4) collate utf8mb4_nopad_bin'],
+    ['mysql', ' as char character set utf8mb4) collate utf8mb4_0900_bin'],
+    ['sqlite', ' as text) collate binary'],
+    ['pgsql', ' as text) collate "C"'],
+    ['other', ' as text)'],
+]);

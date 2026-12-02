@@ -6,6 +6,7 @@ namespace Qiick\McpOAuth\Actions;
 
 use Laravel\Passport\Passport;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
+use Qiick\McpOAuth\Services\GrantBindingsService;
 
 /**
  * Deletes a client the package registered with everything Passport keeps
@@ -30,6 +31,7 @@ final class DeleteClientAction
         Passport::refreshToken()->newQuery()->whereIn('access_token_id', $accessTokenIds)->delete();
         Passport::token()->newQuery()->whereIn('id', $accessTokenIds)->delete();
         Passport::authCode()->newQuery()->where('client_id', $clientId)->delete();
+        GrantBindingsService::query()->where('client_id', $clientId)->delete();
         OAuthClientMetadata::query()->where('client_id', $clientId)->delete();
         Passport::client()->newQuery()->whereKey($clientId)->delete();
     }

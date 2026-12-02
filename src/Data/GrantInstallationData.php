@@ -15,9 +15,6 @@ final readonly class GrantInstallationData
     /** @internal Carries only a validated, server-owned authorization request. */
     public const string REQUEST_ATTRIBUTE = 'mcp_oauth_grant_installation';
 
-    /** @internal Hands the approved grant to Passport while it issues its code. */
-    public const string APPROVED_GRANT_ATTRIBUTE = 'mcp_oauth_approved_installation_grant';
-
     public function __construct(
         public string $installId,
         public string $keyThumbprint,

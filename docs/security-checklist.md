@@ -9,7 +9,16 @@ Status:
 - **Product**: the scenario lives behind a product adapter (`ConsentProviderContract`, `GrantAuthorizerContract`, `ApiKeyAuthenticatorContract`, `McpCredentialBinderContract`, `AuditLoggerContract`) and belongs in the product's suite;
 - **Gap**: not proved yet.
 
-Paths are under `tests/`; `Http/RealHttpFlowTest` runs over real HTTP (`php -S`) on all four database engines.
+Paths are under `tests/`. `Http/RealHttpFlowTest` uses real HTTP (`php -S`)
+on SQLite, PostgreSQL 17, MySQL 8.4, and MariaDB 10.11 and 11.4.
+
+| Access binding property | Covering test |
+| --- | --- |
+| A global client has independent tenant grants. Refresh keeps the original ceiling and the FK restricts ceiling deletion. | `Isolated/GrantCeilingsTest` |
+| The current client owner is checked on bearer use, refresh and code exchange. A live profile with broader choices rolls back approval. | `Isolated/GrantCeilingsTest` |
+| The authorizer sees the verified audience and scope with the product-selected operation. | `Isolated/RegisteredResourcesTest` |
+| Missing, expired, revoked or cross-boundary profiles refuse bearer authentication and refresh. | `Isolated/GrantCeilingsTest` |
+| Tenant snapshots survive source pruning, and scoped privacy operations only process the verified tenant. | `Isolated/GrantCeilingsTest` and `Erasure/ErasureConformanceTest` E10 and E12 |
 
 | # | Property | Covering test | Status |
 | --- | --- | --- | --- |
@@ -66,7 +75,7 @@ Paths are under `tests/`; `Http/RealHttpFlowTest` runs over real HTTP (`php -S`)
 | S51 | An Inertia approve leaves with a full-page redirect | `Isolated/AuthorizeConsentRouteTest` "leaves an Inertia approval with a full-page location"; `Unit/Services/AuthorizationResponseServiceTest` | Covered |
 | S52 | Re-consent: new grant; old one and its tokens and codes revoked | `Isolated/AuthorizeConsentRouteTest` "revokes the earlier codes and tokens of the same client and user on a new consent" | Covered |
 | S53 | Old refresh token after re-consent does not revoke the new grant | `Isolated/FamilyRevokingRefreshTokenRepositoryTest` "does not revoke a newer grant…"; `Isolated/RevocationRouteTest` "never revokes a newer consent" | Covered |
-| S54 | Token minted for a grant revoked before the exchange revoked at once | `Isolated/TokenEndpointRouteTest` "revokes at once a token minted for a grant revoked before the exchange" | Covered |
+| S54 | Code exchange refuses a grant already revoked and revokes an in-flight token if revocation races with binding | `Isolated/TokenEndpointRouteTest` "refuses to mint a token when its grant was revoked before the exchange" and "keeps the approved grant when new consent lands during code consumption" | Covered |
 | S55 | A grant row never authenticates as an API key | `ApiKeyAuthenticatorContract` | Product |
 | S56 | Atomic rotation; reuse revokes the family | `Isolated/TokenEndpointRouteTest` "revokes the family and the grant when a used refresh token comes back"; `Isolated/FamilyRevokingRefreshTokenRepositoryTest`; `Http/RealHttpFlowTest` step 4 | Covered |
 | S57 | Parallel refresh from two processes: at most one usable pair | `Http/RealHttpFlowTest` "S57" (two `php -S` processes; SQLite, PostgreSQL, MySQL, MariaDB) | Covered |

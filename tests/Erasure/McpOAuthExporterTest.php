@@ -23,7 +23,6 @@ use Laravel\Passport\Passport;
 use Laravel\Passport\RefreshToken;
 use Laravel\Passport\Token;
 use Qiick\McpOAuth\Erasure\McpOAuthEraser;
-use Qiick\McpOAuth\Erasure\OrganisationScopeUnsupportedException;
 use Qiick\McpOAuth\Exceptions\AmbiguousSubjectAttributionException;
 use Qiick\McpOAuth\Export\McpOAuthExporter;
 use Qiick\McpOAuth\Models\OAuthConsentRecord;
@@ -107,6 +106,7 @@ it('X3 returns plain JSON-encodable rows with a basis per store', function (): v
             'oauth_auth_codes' => 'observed',
             'oauth_access_tokens' => 'observed',
             'oauth_blocked_redirect_hosts' => 'observed',
+            'oauth_grant_bindings' => 'observed',
             'oauth_consent_records' => 'observed',
         ]);
 
@@ -189,7 +189,7 @@ it('X6 refuses malformed input and organisation scope like the eraser', function
     'user public id' => [static fn () => app(McpOAuthExporter::class)->export('1', 'not-a-uuid'), InvalidArgumentException::class, 'Invalid MCP OAuth export user public identifier.'],
     'grant public id' => [static fn () => app(McpOAuthExporter::class)->export('1', (string) Str::uuid(), [(string) Str::uuid(), 'nope']), InvalidArgumentException::class, 'Invalid MCP OAuth export public identifier.'],
     'non-string grant id' => [static fn () => app(McpOAuthExporter::class)->export('1', (string) Str::uuid(), [42]), InvalidArgumentException::class, 'Invalid MCP OAuth export public identifier.'],
-    'organisation' => [static fn () => app(McpOAuthExporter::class)->export('1', (string) Str::uuid(), organisationId: (string) Str::uuid()), OrganisationScopeUnsupportedException::class, 'MCP OAuth stores do not support organisation-scoped erasure.'],
+    'organisation' => [static fn () => app(McpOAuthExporter::class)->export('1', (string) Str::uuid(), organisationId: 'invalid'), InvalidArgumentException::class, 'Invalid MCP OAuth export organisation identifier.'],
 ]);
 
 it('formats a consent row with exact columns, booleans and RFC 3339 UTC instants', function (): void {
@@ -217,6 +217,7 @@ it('formats a consent row with exact columns, booleans and RFC 3339 UTC instants
         'client_id' => $clientId,
         'grant_id' => $grantId,
         'organisation_id' => null,
+        'principal_id' => null,
         'decision' => 'approved',
         'redirect_uri' => 'https://client.example.test/callback',
         'redirect_host' => 'client.example.test',
@@ -246,9 +247,13 @@ it('formats every credential row with its booleans and RFC 3339 UTC instants', f
     DB::table('oauth_auth_codes')->update(['expires_at' => '2027-01-02 03:04:06']);
     DB::table('oauth_access_tokens')->update(['created_at' => '2026-11-01 01:02:03', 'updated_at' => '2026-11-02 01:02:03', 'expires_at' => '2026-11-03 01:02:03']);
     DB::table('oauth_auth_code_exchanges')->update(['expires_at' => '2026-12-01 05:06:07', 'created_at' => '2026-11-30 05:06:07']);
+    DB::table('oauth_grant_bindings')->where('grant_id', $grantId)->update([
+        'created_at' => '2026-11-30 05:00:00', 'revoked_at' => '2026-12-01 07:00:00', 'expires_at' => '2027-01-02 07:00:00',
+    ]);
     $authCode = DB::table('oauth_auth_codes')->where('user_id', $subject->userId)->sole();
     $accessToken = DB::table('oauth_access_tokens')->where('user_id', $subject->userId)->sole();
     $exchange = DB::table('oauth_auth_code_exchanges')->where('user_identifier', $subject->userId)->sole();
+    $binding = DB::table('oauth_grant_bindings')->where('grant_id', $grantId)->sole();
 
     $export = app(McpOAuthExporter::class)->export($subject->userId, $subject->userPublicId, $subject->publicIds);
 
@@ -272,9 +277,20 @@ it('formats every credential row with its booleans and RFC 3339 UTC instants', f
         ]])
         ->and($export['oauth_auth_code_exchanges']['rows'])->toBe([[
             'grant_id' => $grantId,
+            'organisation_id' => null,
             'expires_at' => '2026-12-01T05:06:07Z',
             'metadata' => $exchange->metadata,
             'created_at' => '2026-11-30T05:06:07Z',
+        ]])
+        ->and($export['oauth_grant_bindings']['rows'])->toBe([[
+            'grant_id' => $grantId,
+            'client_id' => $binding->client_id,
+            'organisation_id' => null,
+            'principal_id' => $binding->principal_id,
+            'ceiling_principal_id' => $binding->ceiling_principal_id,
+            'created_at' => '2026-11-30T05:00:00Z',
+            'revoked_at' => '2026-12-01T07:00:00Z',
+            'expires_at' => '2027-01-02T07:00:00Z',
         ]]);
 });
 

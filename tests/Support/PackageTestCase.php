@@ -11,6 +11,7 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Facades\Schema;
 use Orchestra\Testbench\TestCase;
+use Qiick\McpOAuth\Contracts\GrantCeilingContract;
 use Qiick\McpOAuth\Laravel\McpOAuthServiceProvider;
 
 /**
@@ -74,6 +75,7 @@ abstract class PackageTestCase extends TestCase
         // Passport gives a client without a provider this guard's provider, and
         // export and erasure attribute credentials to it.
         $app['config']->set('auth.guards.api', ['driver' => 'passport', 'provider' => 'users']);
+        $app->singleton(GrantCeilingContract::class, TestGrantCeiling::class);
 
         TestDatabaseConnection::configure($app['config'], ':memory:');
     }
@@ -90,6 +92,9 @@ abstract class PackageTestCase extends TestCase
         Schema::dropIfExists('oauth_auth_code_exchanges');
         Schema::dropIfExists('oauth_blocked_redirect_hosts');
         Schema::dropIfExists('oauth_client_metadata');
+        Schema::dropIfExists('oauth_grant_bindings');
+        Schema::dropIfExists('resource_grants');
+        Schema::dropIfExists('principals');
         Schema::dropIfExists('users');
 
         Schema::create('users', function (Blueprint $table): void {
@@ -98,6 +103,7 @@ abstract class PackageTestCase extends TestCase
             $table->timestamps();
         });
 
+        TestGrantCeiling::createSchema();
         $this->loadMigrationsFrom(__DIR__.'/../../database/migrations');
     }
 }

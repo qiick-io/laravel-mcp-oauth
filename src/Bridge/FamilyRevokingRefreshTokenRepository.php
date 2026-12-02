@@ -7,6 +7,7 @@ namespace Qiick\McpOAuth\Bridge;
 use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 use Laravel\Passport\Bridge\RefreshTokenRepository;
 use Laravel\Passport\Passport;
 use Laravel\Passport\RefreshToken;
@@ -18,6 +19,7 @@ use Qiick\McpOAuth\Data\GrantRecordData;
 use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Events\McpRefreshTokenReusedEvent;
 use Qiick\McpOAuth\Internal\ConsumedAuthCodeGrant;
+use Qiick\McpOAuth\Services\GrantBindingsService;
 use Qiick\McpOAuth\Services\InstallationGrantLifetimeService;
 
 /**
@@ -50,6 +52,7 @@ final class FamilyRevokingRefreshTokenRepository extends RefreshTokenRepository
         Dispatcher $events,
         private readonly GrantStoreContract $grantStore,
         private readonly ConfigRepository $config,
+        private readonly GrantBindingsService $grantBindings,
     ) {
         parent::__construct($events);
     }
@@ -101,6 +104,13 @@ final class FamilyRevokingRefreshTokenRepository extends RefreshTokenRepository
                 throw OAuthServerException::invalidRefreshToken(self::CLIENT_INVALID_REFRESH_HINT);
             }
 
+        }
+
+        if ($grant !== null) {
+            if ($this->grantBindings->activeFor($grant) === null) {
+                throw OAuthServerException::invalidRefreshToken(self::CLIENT_INVALID_REFRESH_HINT);
+            }
+
             app(ConsumedAuthCodeGrant::class)->record($grant->id);
         }
     }
@@ -136,7 +146,7 @@ final class FamilyRevokingRefreshTokenRepository extends RefreshTokenRepository
             return true;
         }
 
-        return false;
+        return $this->grantBindings->activeFor($grant) === null;
     }
 
     /**
@@ -229,11 +239,22 @@ final class FamilyRevokingRefreshTokenRepository extends RefreshTokenRepository
      * A reused refresh token means its grant leaked: the grant is revoked as
      * `reuse`, unless it already expired, and the event follows the commit.
      */
-    private function revokeGrantForReuse(string $grantId, string $clientId, string $userIdentifier, int $revokedTokenCount): void
+    private function revokeGrantForReuse(string $bindingKey, string $clientId, string $userIdentifier, int $revokedTokenCount): void
     {
-        $grant = $this->grantStore->find($grantId);
+        $grant = $this->grantStore->find($bindingKey);
 
         if ($grant?->revocationReason === RevocationReasonEnum::Expired) {
+            return;
+        }
+
+        GrantBindingsService::retire(GrantBindingsService::query()->where('passport_binding_key', $bindingKey)
+            ->where('client_id', $clientId)->where('user_identifier', $userIdentifier));
+
+        $grantId = $grant->id ?? $bindingKey;
+
+        // A purged grant can leave an internal integer key behind. It cannot
+        // be used as a public identifier in a product event.
+        if (! Str::isUuid($grantId)) {
             return;
         }
 
@@ -275,8 +296,15 @@ final class FamilyRevokingRefreshTokenRepository extends RefreshTokenRepository
 
         $grantId = $this->grantIdFromBinding($accessToken->getAttribute($this->bindingColumn()));
         $grant = $grantId === null ? null : $this->grantStore->find($grantId);
+        /** @var int|string|null $userIdentifier Passport stores a bigint unless the product overrides it. */
+        $userIdentifier = $accessToken->getAttribute('user_id');
 
-        return $grant?->revoked === false ? $grant : null;
+        if ($grant?->revoked !== false || $grant->clientId !== $accessToken->getAttribute('client_id')
+            || $grant->userIdentifier !== (string) $userIdentifier) {
+            return null;
+        }
+
+        return $grant;
     }
 
     /**

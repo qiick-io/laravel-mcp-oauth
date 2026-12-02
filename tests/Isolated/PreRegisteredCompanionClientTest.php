@@ -17,6 +17,7 @@ use Qiick\McpOAuth\McpOAuthServer;
 use Qiick\McpOAuth\Models\OAuthBlockedRedirectHost;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Qiick\McpOAuth\Services\ClientMetadataRegistryService;
+use Qiick\McpOAuth\Services\GrantBindingsService;
 use Qiick\McpOAuth\Tests\Support\AuthorizeFlowTestCase;
 
 uses(AuthorizeFlowTestCase::class);
@@ -335,6 +336,7 @@ it('replaces a previously fetched registration with the shipped definition and r
         ->and($storedClient->getAttribute('redirect_uris'))->toBe([PINNED_COMPANION_CALLBACK])
         ->and(Passport::token()->newQuery()->sole()->getAttribute('revoked'))->toBeTrue()
         ->and(Passport::refreshToken()->newQuery()->sole()->getAttribute('revoked'))->toBeTrue()
+        ->and(GrantBindingsService::query()->where('client_id', $previousClient->getKey())->sole()->revoked_at)->not->toBeNull()
         ->and($unexchangedCode->refresh()->getAttribute('revoked'))->toBeTrue();
 
     foreach (['document', 'document_etag', 'document_fetched_at', 'document_expires_at', 'document_status', 'document_error'] as $field) {

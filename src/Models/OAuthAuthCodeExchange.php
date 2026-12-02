@@ -17,6 +17,7 @@ use Qiick\McpOAuth\Models\Concerns\UsesPassportConnectionTrait;
  *
  * @property string $auth_code_id
  * @property string $grant_id
+ * @property string|null $organisation_id
  * @property Carbon|null $expires_at Pending codes carry their expiry. Consumed codes carry null.
  * @property array<string, mixed>|null $metadata
  * @property int $schema_version
@@ -46,7 +47,7 @@ final class OAuthAuthCodeExchange extends Model
     /**
      * @var list<string>
      */
-    protected $fillable = ['auth_code_id', 'grant_id', 'user_identifier', 'metadata', 'expires_at'];
+    protected $fillable = ['auth_code_id', 'grant_id', 'user_identifier', 'organisation_id', 'metadata', 'expires_at'];
 
     /**
      * `created_at` has no time zone and no database default, so it is written

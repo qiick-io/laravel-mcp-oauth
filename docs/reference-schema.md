@@ -24,6 +24,11 @@ reserved `oauth_personal_access_clients`) and asserts no package
 `config('mcp-oauth.user_model')`, falling back to
 `config('auth.providers.users.model')` (default `users`).
 
+Run Access's principal and resource grant migrations before the OAuth grant
+binding migration. `principals`, `resource_grants`, Passport and the package's
+stores share the primary database. The product owns ceiling issuance and the
+lifecycle of its grant and principal rows.
+
 Every date column is `dateTime`, holding UTC, past events (`created_at`,
 `revoked_at`, `first_authorized_at`) included: MySQL `TIMESTAMP` ends on
 2038-01-19 and converts through the session time zone, and these tables will
@@ -47,6 +52,7 @@ is nullable with **no** database default (registration writes the value).
 | --- | --- | --- | --- | --- |
 | `id` | uuid | no | UUID v7 | PK |
 | `client_id` | uuid | no | — | unique; no foreign key to `oauth_clients` (a published Passport migration runs after this one), `mcp-oauth:prune-unused-clients` deletes rows whose client is gone |
+| `organisation_id` | uuid | yes | null | index. Null is a global client. Approvals belong to individual grants. |
 | `registration_source` | string(16) | no | — | index, `dcr`, `cimd` or `companion` |
 | `spec_revision` | string(16) | yes | null | — |
 | `application_type` | string(16) | yes | null | — |
@@ -113,7 +119,8 @@ no `updated_at`.
 | `client_id` | uuid | no | — | index |
 | `user_identifier` | string(64), binary collation | yes | null | index |
 | `grant_id` | uuid | yes | null | index |
-| `organisation_id` | uuid | yes | null | index (the organisation chosen at approval, when the product's value is a UUID; organisation-scoped erasure is not offered yet) |
+| `organisation_id` | uuid | yes | null | composite index with `user_identifier`. Records the verified tenant at the decision, including a denial from an established tenant context. |
+| `principal_id` | uuid | yes | null | index. Snapshot of the verified Access principal, retained when that principal is deleted and cleared at erasure. |
 | `decision` | string(16) | no | — | — |
 | `redirect_uri` | text | yes | null | — |
 | `redirect_host` | string | yes | null | — |
@@ -137,9 +144,8 @@ no `updated_at`.
 
 ## `oauth_auth_code_exchanges` (package, MUST / RFC 9700 §4.5)
 
-The grant an authorization code was issued for (per-install clients) or
-consumed under (other clients). An installed client's pending row keeps the
-code's expiry until consumption. A consumed code presented again (before or
+The exact grant and organisation of an authorization code, recorded at
+issuance. A pending row keeps the code's expiry until consumption. A consumed code presented again (before or
 after it expired) revokes that grant and every token bound to it. Passport does not link tokens
 to their code and its tables are never altered, hence this side table.
 
@@ -154,11 +160,38 @@ and `schema_version` like every package table.
 | `grant_id` | uuid | no | — | index |
 | `expires_at` | dateTime | yes | null | index, pending code expiry, cleared at consumption |
 | `user_identifier` | string(64), binary collation | yes | null | index, preserves erasure lookup after the original code expires |
+| `organisation_id` | uuid | yes | null | composite index with `user_identifier`, preserves tenant attribution after the code or grant is deleted |
 | `metadata` | json | yes | null | — |
 | `schema_version` | unsignedSmallInteger | no | 1 | — |
 | `created_at` | dateTime | no | none (model writes UTC) | index (future prune after the refresh-token TTL) |
 
-## Grant binding (product stub, tag `mcp-oauth-binding-stub`)
+## `oauth_grant_bindings` (package)
+
+One immutable binding per consented grant UUID. Refresh inherits the original
+grant ID. Re-consent creates a new grant and ceiling. Retiring a binding or
+deleting it denies the credential at the Access perimeter.
+
+The principal and ceiling foreign keys restrict deletion even after retirement.
+`mcp-oauth:prune-revoked` removes bindings after the retention window. Subject
+erasure removes them before Access removes principals. For member or tenant
+offboarding, retire the affected bindings in the product transaction and keep
+the referenced principals until the bindings are pruned or erased.
+
+| Column | Type | Null | Default | Index |
+| --- | --- | --- | --- | --- |
+| `grant_id` | uuid | no | — | PK, the product grant's public ID |
+| `client_id` | uuid | no | — | leads the replacement index with `principal_id` and `revoked_at` |
+| `user_identifier` | string(64), binary collation | no | — | index |
+| `passport_binding_key` | string(64), binary collation | no | — | unique, the product token column's internal key |
+| `organisation_id` | uuid | yes | null | composite index with `user_identifier`. Null is installation scope. |
+| `principal_id` | uuid | no | — | indexed FK to `principals.id`, restrict delete |
+| `ceiling_principal_id` | uuid | no | — | unique FK to `principals.id`, restrict delete |
+| `ceiling_version` | unsignedSmallInteger | no | 1 | — |
+| `revoked_at` | dateTime | yes | null | index |
+| `expires_at` | dateTime | yes | null | index |
+| `created_at` | dateTime | no | — | — |
+
+## Passport token binding (product stub, tag `mcp-oauth-binding-stub`)
 
 Added to Passport’s `oauth_access_tokens` (product-owned; not in this package’s
 migrations):
