@@ -35,5 +35,6 @@ final readonly class ConsentDecisionData
         public ?string $locale = null,
         public array $resourceScopes = [],
         public ?GrantInstallationData $installation = null,
+        public ?string $organisationId = null,
     ) {}
 }

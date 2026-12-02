@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Qiick\McpOAuth\Testing;
 
+use Closure;
 use DateTimeImmutable;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Support\Facades\Date;
@@ -32,8 +33,12 @@ final class FakeGrantStore implements InstallationGrantStoreContract
     /** @var array<string, DateTimeImmutable> when each grant was revoked */
     private array $revokedAtById = [];
 
+    /** @param (Closure(GrantRecordData): void)|null $onSeed */
+    public function __construct(private readonly ?Closure $onSeed = null) {}
+
     public function seed(GrantRecordData $grant): void
     {
+        $this->onSeed?->__invoke($grant);
         $this->grantsById[$grant->id] = $grant;
     }
 
@@ -63,7 +68,14 @@ final class FakeGrantStore implements InstallationGrantStoreContract
      */
     public function replace(ConsentDecisionData $decision): GrantRecordData
     {
-        $earlierGrant = $this->activeFor($decision->clientId, $decision->userIdentifier);
+        $earlierGrant = null;
+
+        foreach ($this->grantsById as $grant) {
+            if (! $grant->revoked && $grant->clientId === $decision->clientId && $grant->userIdentifier === $decision->userIdentifier
+                && ($grant->metadata['organisation_id'] ?? null) === $decision->organisationId) {
+                $earlierGrant = $grant;
+            }
+        }
 
         return $this->storeReplacement($decision, $earlierGrant);
     }
@@ -103,6 +115,7 @@ final class FakeGrantStore implements InstallationGrantStoreContract
             authorizedAt: Date::now()->toDateTimeImmutable(),
             lastUsedAt: null,
             display: ['role' => $decision->role, 'resources' => $decision->resources],
+            metadata: $decision->organisationId === null ? [] : ['organisation_id' => $decision->organisationId],
             resourceScopes: $decision->resourceScopes,
             installation: $decision->installation,
         );

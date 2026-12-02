@@ -6,6 +6,7 @@ namespace Qiick\McpOAuth\Tests\Http\Server;
 
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
+use Qiick\McpOAuth\Tests\Support\TestGrantCeiling;
 
 /**
  * Builds, from scratch, the tables the served app uses: the users table,
@@ -18,9 +19,9 @@ final class HttpFlowSchema
     public static function create(): void
     {
         $passportTables = ['oauth_auth_codes', 'oauth_access_tokens', 'oauth_refresh_tokens', 'oauth_clients', 'oauth_device_codes'];
-        $packageTables = ['oauth_consent_records', 'oauth_auth_code_exchanges', 'oauth_blocked_redirect_hosts', 'oauth_client_metadata'];
+        $packageTables = ['oauth_consent_records', 'oauth_auth_code_exchanges', 'oauth_blocked_redirect_hosts', 'oauth_client_metadata', 'oauth_grant_bindings'];
 
-        foreach ([...$passportTables, ...$packageTables, DatabaseGrantStore::TABLE, 'users', 'migrations'] as $table) {
+        foreach ([...$passportTables, ...$packageTables, 'resource_grants', 'principals', DatabaseGrantStore::TABLE, 'users', 'migrations'] as $table) {
             Schema::dropIfExists($table);
         }
 
@@ -30,6 +31,7 @@ final class HttpFlowSchema
             $table->timestamps();
         });
 
+        TestGrantCeiling::createSchema();
         $passportMigrations = glob(__DIR__.'/../../../vendor/laravel/passport/database/migrations/*.php') ?: [];
         $packageMigrations = glob(__DIR__.'/../../../database/migrations/*.php') ?: [];
 

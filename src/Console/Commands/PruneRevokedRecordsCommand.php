@@ -27,6 +27,7 @@ final class PruneRevokedRecordsCommand extends Command
         $this->info($isDryRun
             ? "Would purge {$purge->clientCount} clients and {$purge->consentRecordCount} consent records revoked before {$cutoff}; product grants are purged only for real."
             : "Purged {$purge->clientCount} clients, {$purge->grantCount} grants and {$purge->consentRecordCount} consent records revoked before {$cutoff}.");
+        $this->info($isDryRun ? "Would purge {$purge->bindingCount} grant bindings." : "Purged {$purge->bindingCount} grant bindings.");
 
         return self::SUCCESS;
     }

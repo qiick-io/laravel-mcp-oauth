@@ -4,19 +4,22 @@ declare(strict_types=1);
 
 namespace Qiick\McpOAuth\Actions;
 
+use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Database\ConnectionInterface;
 use Illuminate\Database\SQLiteConnection;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Date;
+use Illuminate\Support\Str;
 use Laravel\Passport\Passport;
 use LogicException;
 use Qiick\McpOAuth\Contracts\AuditLoggerContract;
 use Qiick\McpOAuth\Contracts\ConsentProviderContract;
+use Qiick\McpOAuth\Contracts\GrantCeilingContract;
 use Qiick\McpOAuth\Contracts\GrantStoreContract;
 use Qiick\McpOAuth\Contracts\InstallationGrantStoreContract;
 use Qiick\McpOAuth\Data\ClientInfoData;
 use Qiick\McpOAuth\Data\ConsentDecisionData;
-use Qiick\McpOAuth\Data\GrantInstallationData;
 use Qiick\McpOAuth\Data\GrantRecordData;
 use Qiick\McpOAuth\Data\PendingAuthorizationRequestData;
 use Qiick\McpOAuth\Events\McpConsentApprovedEvent;
@@ -24,6 +27,8 @@ use Qiick\McpOAuth\Internal\PassportUserIdentifier;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Qiick\McpOAuth\Services\ConsentDecisionService;
 use Qiick\McpOAuth\Services\ConsentPageService;
+use Qiick\McpOAuth\Services\GrantBindingsService;
+use Qiick\McpOAuth\Services\InstallationGrantLifetimeService;
 use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
 
@@ -66,6 +71,9 @@ final class ApproveConsentAction
         private readonly ConnectionInterface $database,
         private readonly Dispatcher $events,
         private readonly AuditLoggerContract $auditLogger,
+        private readonly GrantCeilingContract $grantCeilings,
+        private readonly GrantBindingsService $grantBindings,
+        private readonly ConfigRepository $config,
     ) {}
 
     /**
@@ -93,16 +101,18 @@ final class ApproveConsentAction
 
         $this->consentProvider->validate($request, $user, $decision);
 
-        // The client's metadata row is locked on its own (Passport's)
-        // connection for the whole approval: the same lock
-        // mcp-oauth:prune-unused-clients takes before it deletes. A prune that
-        // committed first leaves no row and the approval is refused; one that
-        // comes later sees first_authorized_at and keeps the client. On one
-        // connection the inner transaction is a savepoint.
+        $connection = OAuthClientMetadata::query()->getConnection();
+
+        if ($connection !== $this->database || $connection !== Passport::token()->getConnection()
+            || $connection !== Passport::authCode()->getConnection() || $connection !== Passport::refreshToken()->getConnection()) {
+            throw new LogicException('OAuth approval requires consent, Passport and Access to share a database connection.');
+        }
+
+        // The metadata row lock serializes approval, re-consent and pruning.
         /** @var GrantRecordData $grant Laravel 12 types transaction() as mixed */
-        $grant = OAuthClientMetadata::query()->getConnection()->transaction(fn (): mixed => $this->database->transaction(
+        $grant = $connection->transaction(
             fn (): GrantRecordData => $this->persistApproval($request, $pendingAuthorizationRequest, $redirectUri, $decision, $clientInfo, $userIdentifier),
-        ));
+        );
 
         $this->events->dispatch(new McpConsentApprovedEvent(
             clientId: $clientInfo->id,
@@ -116,9 +126,7 @@ final class ApproveConsentAction
             installId: $grant->installation?->installId,
         ));
 
-        if ($decision->installation !== null) {
-            $request->attributes->set(GrantInstallationData::APPROVED_GRANT_ATTRIBUTE, $grant);
-        }
+        $request->attributes->set(GrantRecordData::APPROVED_GRANT_ATTRIBUTE, $grant);
 
         $authorizationRequest->setAuthorizationApproved(true);
     }
@@ -141,19 +149,42 @@ final class ApproveConsentAction
     ): GrantRecordData {
         $metadata = OAuthClientMetadata::query()->where('client_id', $clientInfo->id);
 
-        if ($decision->installation !== null && $metadata->getConnection() instanceof SQLiteConnection) {
+        if ($metadata->getConnection() instanceof SQLiteConnection) {
             // SQLite ignores FOR UPDATE. Acquire its write lock before reading,
             // so two deferred transactions cannot both read then try to upgrade.
             (clone $metadata)->where('has_per_install_grants', true)->toBase()->update(['has_per_install_grants' => true]);
         }
 
-        $isStillRegistered = $metadata->lockForUpdate()->exists();
+        $registeredClient = $metadata->lockForUpdate()->first();
 
-        if (! $isStillRegistered) {
+        if ($registeredClient === null) {
             throw new AccessDeniedHttpException('This client is no longer registered.');
         }
 
+        $clientOrganisation = $registeredClient->getAttribute('organisation_id');
+
+        if ($clientOrganisation !== null && $clientOrganisation !== $decision->organisationId) {
+            throw new AccessDeniedHttpException('This client belongs to another organisation.');
+        }
+
+        $principalId = $this->grantBindings->principalId($userIdentifier, $decision->organisationId);
+
+        if ($principalId === null) {
+            throw new AccessDeniedHttpException('You have no active principal in this organisation.');
+        }
+
+        $ceilingPrincipalId = $this->grantCeilings->issue($decision, $principalId);
+
+        if (! $this->grantBindings->hasLiveCeiling($ceilingPrincipalId, $principalId, $decision->organisationId)) {
+            throw new AccessDeniedHttpException('The approved grant has no usable credential ceiling.');
+        }
+
         $grant = $decision->installation === null ? $this->grantStore->replace($decision) : $this->replaceInstallation($decision);
+
+        if (! Str::isUuid($grant->id) || strtolower($grant->id) !== $grant->id || $grant->revoked
+            || $grant->clientId !== $decision->clientId || $grant->userIdentifier !== $decision->userIdentifier) {
+            throw new LogicException('The GrantStoreContract must return the new grant for the approved client and user.');
+        }
 
         if ($decision->resourceScopes !== []) {
             // JSON storage can reorder object keys. Compare the pairs
@@ -168,10 +199,8 @@ final class ApproveConsentAction
             }
         }
 
-        if ($decision->installation === null) {
-            $this->revokeEarlierCredentials($clientInfo->id, $userIdentifier);
-        }
-        $this->recordConsentDecision->execute($request, $pendingAuthorizationRequest, $redirectUri, $decision, $grant);
+        $this->storeBinding($decision, $grant, $principalId, $ceilingPrincipalId);
+        $this->recordConsentDecision->execute($request, $pendingAuthorizationRequest, $redirectUri, $decision, $grant, $principalId);
         OAuthClientMetadata::query()
             ->where('client_id', $clientInfo->id)
             ->whereNull('first_authorized_at')
@@ -223,21 +252,39 @@ final class ApproveConsentAction
         return $grant;
     }
 
-    private function revokeEarlierCredentials(string $clientId, string $userIdentifier): void
+    private function storeBinding(ConsentDecisionData $decision, GrantRecordData $grant, string $principalId, string $ceilingPrincipalId): void
     {
-        Passport::authCode()->newQuery()
-            ->where('client_id', $clientId)
-            ->where('user_id', $userIdentifier)
-            ->update(['revoked' => true]);
+        $bindings = GrantBindingsService::query();
 
-        $accessTokens = Passport::token()->newQuery()
-            ->where('client_id', $clientId)
-            ->where('user_id', $userIdentifier);
+        if ($decision->installation === null) {
+            // The product replaces within this principal's boundary. Other tenants
+            // and other users of a global client keep their independent grants.
+            $previousGrantIds = (clone $bindings)->where('client_id', $grant->clientId)->where('principal_id', $principalId)
+                ->whereNull('revoked_at')->pluck('grant_id');
 
-        Passport::refreshToken()->newQuery()
-            ->whereIn('access_token_id', (clone $accessTokens)->select('id'))
-            ->update(['revoked' => true]);
+            foreach ($previousGrantIds as $previousGrantId) {
+                /** @var string $previousGrantId */
+                $previousGrant = $this->grantStore->find($previousGrantId);
 
-        $accessTokens->update(['revoked' => true]);
+                if ($previousGrant !== null) {
+                    $this->revokeGrantTokens->execute($previousGrant);
+                }
+            }
+
+            GrantBindingsService::retire((clone $bindings)->whereIn('grant_id', $previousGrantIds));
+        }
+
+        $bindings->insert([
+            'grant_id' => $grant->id,
+            'client_id' => $grant->clientId,
+            'user_identifier' => $grant->userIdentifier,
+            'passport_binding_key' => (string) $this->grantStore->bindingKey($grant),
+            'organisation_id' => $decision->organisationId,
+            'principal_id' => $principalId,
+            'ceiling_principal_id' => $ceilingPrincipalId,
+            'expires_at' => $grant->installation === null ? null : $grant->authorizedAt?->setTimezone(new \DateTimeZone('UTC'))
+                ->modify('+'.InstallationGrantLifetimeService::maximumAgeDays($this->config).' days'),
+            'created_at' => Date::now('UTC'),
+        ]);
     }
 }

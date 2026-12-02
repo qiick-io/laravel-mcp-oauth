@@ -9,6 +9,7 @@ use League\OAuth2\Server\CryptTrait;
 use Qiick\McpOAuth\Contracts\GrantStoreContract;
 use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Models\OAuthAuthCodeExchange;
+use Qiick\McpOAuth\Services\GrantBindingsService;
 
 /**
  * An authorization code came back after it was consumed: revoke every token
@@ -16,13 +17,9 @@ use Qiick\McpOAuth\Models\OAuthAuthCodeExchange;
  * presentation means the code leaked.
  *
  * The tokens issued with a code are the tokens bound to the grant it was
- * consumed under ({@see OAuthAuthCodeExchange}), refreshed ones included:
- * every approval revokes the earlier codes and tokens of that client and
- * user, so a grant only ever carries the tokens of its own code. The grant is
- * revoked first ({@see RevocationReasonEnum::Reuse}), then its tokens; a grant
- * that is already revoked is left as it is. A code that was never consumed
- * has no row, so it revokes nothing, and an older code never touches the
- * grant of a newer consent.
+ * issued for ({@see OAuthAuthCodeExchange}), refreshed ones included. The
+ * local witness and the grant are retired before its tokens. Pending codes
+ * carry an expiry and cannot trigger replay revocation before consumption.
  *
  * @internal
  */
@@ -48,8 +45,9 @@ final class RevokeAuthCodeTokensAction
             return;
         }
 
-        // The grant first: a race winner still binding its token then finds it
-        // revoked and revokes that token itself (BindAccessTokenAction).
+        // Retire the local witness before the product grant. In-flight SQL
+        // resource queries and token issuance both recheck that witness.
+        GrantBindingsService::retire(GrantBindingsService::query()->where('grant_id', $grant->id));
         $this->grantStore->revoke($grant->id, null, RevocationReasonEnum::Reuse);
 
         $this->revokeGrantTokens->execute($grant);

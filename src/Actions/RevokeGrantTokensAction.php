@@ -10,6 +10,7 @@ use Qiick\McpOAuth\Contracts\GrantStoreContract;
 use Qiick\McpOAuth\Data\GrantRecordData;
 use Qiick\McpOAuth\Internal\GrantBindingColumn;
 use Qiick\McpOAuth\Models\OAuthAuthCodeExchange;
+use Qiick\McpOAuth\Services\GrantBindingsService;
 
 /**
  * Revokes every access token bound to a grant (the binding column holds
@@ -28,6 +29,8 @@ final class RevokeGrantTokensAction
 
     public function execute(GrantRecordData $grant): void
     {
+        GrantBindingsService::retire(GrantBindingsService::query()->where('grant_id', $grant->id));
+
         // Ids read first: MySQL refuses an UPDATE whose subquery reads the same table (error 1093).
         $grantAccessTokenIds = Passport::token()->newQuery()
             ->where('client_id', $grant->clientId)
@@ -38,10 +41,8 @@ final class RevokeGrantTokensAction
         Passport::refreshToken()->newQuery()->whereIn('access_token_id', $grantAccessTokenIds)->update(['revoked' => true]);
         Passport::token()->newQuery()->whereIn('id', $grantAccessTokenIds)->update(['revoked' => true]);
 
-        if ($grant->installation !== null) {
-            Passport::authCode()->newQuery()->whereIn('id', OAuthAuthCodeExchange::query()
-                ->where('grant_id', $grant->id)
-                ->select('auth_code_id'))->update(['revoked' => true]);
-        }
+        Passport::authCode()->newQuery()->whereIn('id', OAuthAuthCodeExchange::query()
+            ->where('grant_id', $grant->id)
+            ->select('auth_code_id'))->update(['revoked' => true]);
     }
 }

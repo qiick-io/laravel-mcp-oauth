@@ -8,6 +8,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\Date;
 use Qiick\McpOAuth\Contracts\GrantStoreContract;
 use Qiick\McpOAuth\Data\RevokedRecordsPurgeData;
@@ -15,6 +16,7 @@ use Qiick\McpOAuth\Events\McpRevokedRecordsPurgedEvent;
 use Qiick\McpOAuth\Internal\BoundedPositiveInt;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Qiick\McpOAuth\Models\OAuthConsentRecord;
+use Qiick\McpOAuth\Services\GrantBindingsService;
 
 /**
  * Retention (decisions of 2026-11-22): what was revoked
@@ -55,9 +57,10 @@ final class PurgeRevokedRecordsAction
 
         $clientCount = $this->purgeClients($cutoff, $isDryRun);
         $consentRecordCount = $this->purgeConsentRecords($now, $retentionDays, $isDryRun);
+        $bindingCount = $this->purgeBindings($cutoff->utc(), $isDryRun);
 
         if ($isDryRun) {
-            return new RevokedRecordsPurgeData($clientCount, null, $consentRecordCount, $cutoff->toDateTimeImmutable());
+            return new RevokedRecordsPurgeData($clientCount, null, $consentRecordCount, $cutoff->toDateTimeImmutable(), $bindingCount);
         }
 
         $grantCount = $this->grantStore->purgeRevokedBefore($cutoff->toDateTimeImmutable());
@@ -69,7 +72,25 @@ final class PurgeRevokedRecordsAction
             cutoff: $cutoff->toDateTimeImmutable(),
         ));
 
-        return new RevokedRecordsPurgeData($clientCount, $grantCount, $consentRecordCount, $cutoff->toDateTimeImmutable());
+        return new RevokedRecordsPurgeData($clientCount, $grantCount, $consentRecordCount, $cutoff->toDateTimeImmutable(), $bindingCount);
+    }
+
+    private function purgeBindings(CarbonImmutable $cutoff, bool $isDryRun): int
+    {
+        $retiredBindings = GrantBindingsService::query()->where(static fn (Builder $expired): Builder => $expired
+            ->where('revoked_at', '<', $cutoff)->orWhere('expires_at', '<', $cutoff));
+
+        if ($isDryRun) {
+            return $retiredBindings->count();
+        }
+
+        $deletedCount = 0;
+
+        foreach ((clone $retiredBindings)->select('grant_id')->lazyById(column: 'grant_id') as $binding) {
+            $deletedCount += (clone $retiredBindings)->where('grant_id', $binding->grant_id)->delete();
+        }
+
+        return $deletedCount;
     }
 
     private function purgeClients(CarbonImmutable $cutoff, bool $isDryRun): int
@@ -133,6 +154,7 @@ final class PurgeRevokedRecordsAction
             $grantId = $approval->getAttribute('grant_id');
 
             if ($this->grantStore->find($grantId)?->revoked !== false) {
+                GrantBindingsService::retire(GrantBindingsService::query()->where('grant_id', $grantId));
                 OAuthConsentRecord::query()->whereKey($approval->getKey())->update(['retention_until' => $now->addDays($retentionDays)]);
             }
         }

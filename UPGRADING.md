@@ -14,11 +14,15 @@ Products pin an exact beta (`qiick/laravel-mcp-oauth:1.0.0-beta.2`) until `1.0.0
 
 ### Before the release candidate: recreate the package tables
 
-The four `create_…` migrations changed in place (the last change before they
-freeze at `1.0.0`): every date column is `dateTime`, `created_at` of
+The four existing `create_…` migrations changed in place before they freeze
+at `1.0.0`. There is a fifth migration for `oauth_grant_bindings`. Run Access's
+principal and resource grant migrations first, on the same connection as
+Passport. Every date column is `dateTime`, `created_at` of
 `oauth_consent_records` and `oauth_auth_code_exchanges` has no database
 default, `created_at` / `updated_at` are NOT NULL on the other two tables,
-`oauth_consent_records` has a nullable `organisation_id`,
+`oauth_consent_records` has nullable `organisation_id` and `principal_id`,
+`oauth_auth_code_exchanges` snapshots `organisation_id`,
+`oauth_client_metadata` has nullable `organisation_id` (null is global),
 `oauth_consent_records.correlation_id` is 128 characters, and the
 identifier columns (user and request ids, the code id, the blocked host and
 the client metadata URL digest) take a binary NO PAD collation on MySQL and
@@ -65,7 +69,22 @@ database `.env` points at first), in this order:
       would then fail on the existing tables).
 
    Instead of steps 2 and 3 you may copy the changes into your existing
-   files; then roll back and migrate as in steps 1 and 4.
+   files and add `create_oauth_grant_bindings_table`; then roll back and
+   migrate as in steps 1 and 4.
+
+### Re-consent under an Access ceiling
+
+Revoke previous beta credentials and ask clients to re-consent. A standalone
+Passport token or code has no approved ceiling and cannot acquire one during
+exchange or refresh. Bind `GrantCeilingContract` and provision Access ceilings
+using the approved resource choices. Update `GrantStoreContract::replace()`
+to replace within `(client, user, organisation)` and commit its changes on
+Passport's connection. Organisation options use UUIDs.
+
+Pass the binding on the verified `GrantRecordData` to Access as described in
+the public API. Ensure product-initiated revocation retires the local witness
+in the same transaction. An explicitly approved owner-equivalent profile can
+follow the live owner; authorization still requires the actor lane and OAuth scopes.
 
 If you published the config (`config/mcp-oauth.php`), edit it too: change
 `env('MCP_OAUTH_LOAD_MIGRATIONS', true)` to `env('MCP_OAUTH_MIGRATIONS_LOAD',
@@ -75,6 +94,11 @@ back on (the old name is unset, so its default `true` applies). Then run
 `php artisan config:clear`, or `config:cache` where you cache it.
 
 ### Erasure and export: one user provider, existing clients
+
+Use `organisationId` to narrow export and erasure to tenant-attributed package
+data. Remove catches for `OrganisationScopeUnsupportedException`. Tenant
+selection uses the snapshots and bindings even after the code or product grant
+is gone. The protections against ambiguous Passport user providers still apply.
 
 `McpOAuthEraser` and `McpOAuthExporter` now cover all of the person's Passport
 auth codes, access tokens and refresh tokens of existing clients, not only

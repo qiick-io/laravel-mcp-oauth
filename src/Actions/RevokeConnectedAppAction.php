@@ -4,9 +4,7 @@ declare(strict_types=1);
 
 namespace Qiick\McpOAuth\Actions;
 
-use Carbon\CarbonInterface;
 use Illuminate\Contracts\Auth\Authenticatable;
-use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Database\SQLiteConnection;
 use Laravel\Passport\Passport;
@@ -15,7 +13,6 @@ use Qiick\McpOAuth\Contracts\GrantStoreContract;
 use Qiick\McpOAuth\Data\GrantRecordData;
 use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Events\McpGrantRevokedEvent;
-use Qiick\McpOAuth\Internal\BoundedPositiveInt;
 use Qiick\McpOAuth\Internal\PassportUserIdentifier;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Qiick\McpOAuth\Models\OAuthConsentRecord;
@@ -26,14 +23,8 @@ use Throwable;
  * of an expired installation. Its tokens and unexchanged authorization
  * codes are revoked so a credential already in flight cannot be used.
  *
- * Installation code bindings are revoked with the grant. For legacy clients,
- * the code's grant is inferred from time: only codes
- * issued before the revoke began (Passport writes `expires_at` as the issue
- * time plus the code TTL), and only while no newer grant is active for that
- * client and user. A newer consent already revoked the older codes when it
- * was approved, and its own code must survive (#49 review). A code issued in
- * the second the revoke began is kept: if it was the older grant's, its
- * exchange still fails (S54: a token for a revoked grant is revoked at once).
+ * Code bindings identify the exact grant, so another tenant's codes and
+ * credentials survive a revocation for the same client and user.
  *
  * Dispatches {@see McpGrantRevokedEvent}.
  *
@@ -44,7 +35,6 @@ final class RevokeConnectedAppAction
     public function __construct(
         private readonly GrantStoreContract $grantStore,
         private readonly RevokeGrantTokensAction $revokeGrantTokens,
-        private readonly ConfigRepository $config,
         private readonly AuditLoggerContract $auditLogger,
     ) {}
 
@@ -62,13 +52,6 @@ final class RevokeConnectedAppAction
     private function revoke(GrantRecordData $grant, ?Authenticatable $user, RevocationReasonEnum $reason): void
     {
         $actorIdentifier = $user === null ? null : PassportUserIdentifier::of($user);
-        $revokeStartedAt = now()->startOfSecond();
-
-        $authCodeTtlMinutes = BoundedPositiveInt::require(
-            $this->config->get('mcp-oauth.auth_code_ttl_minutes'),
-            'auth_code_ttl_minutes',
-            BoundedPositiveInt::AUTH_CODE_TTL_MINUTES_MAX,
-        );
 
         // One transaction on Passport's connection, holding the client's row
         // lock so two revokes of one grant run one after the other: the
@@ -81,7 +64,7 @@ final class RevokeConnectedAppAction
         $isGrantWriteStarted = false;
 
         try {
-            $isRevoked = Passport::token()->getConnection()->transaction(function () use ($grant, $user, $actorIdentifier, $reason, $revokeStartedAt, $authCodeTtlMinutes, &$isGrantWriteStarted): bool {
+            $isRevoked = Passport::token()->getConnection()->transaction(function () use ($grant, $user, $actorIdentifier, $reason, &$isGrantWriteStarted): bool {
                 $metadata = OAuthClientMetadata::query()->where('client_id', $grant->clientId);
 
                 if ($grant->installation !== null && $metadata->getConnection() instanceof SQLiteConnection) {
@@ -95,7 +78,7 @@ final class RevokeConnectedAppAction
                     return false;
                 }
 
-                $this->revokeCredentialsAndRecord($grant, $user, $reason, $revokeStartedAt, $authCodeTtlMinutes);
+                $this->revokeCredentialsAndRecord($grant, $user, $reason);
                 $isGrantWriteStarted = true;
                 $this->grantStore->revoke($grant->id, $actorIdentifier, $reason);
 
@@ -111,7 +94,7 @@ final class RevokeConnectedAppAction
             }
 
             app(ExceptionHandler::class)->report($transactionFailure);
-            Passport::token()->getConnection()->transaction(fn () => $this->revokeCredentialsAndRecord($grant, $user, $reason, $revokeStartedAt, $authCodeTtlMinutes));
+            Passport::token()->getConnection()->transaction(fn () => $this->revokeCredentialsAndRecord($grant, $user, $reason));
             $isRevoked = true;
         }
 
@@ -122,27 +105,16 @@ final class RevokeConnectedAppAction
 
     private function hasActiveGrant(GrantRecordData $grant): bool
     {
-        return $grant->installation === null
-            ? $this->grantStore->activeFor($grant->clientId, $grant->userIdentifier)?->id === $grant->id
-            : $this->grantStore->find($grant->id)?->revoked === false;
+        return $this->grantStore->find($grant->id)?->revoked === false;
     }
 
     /**
      * The grant's tokens and unexchanged codes, and its audit entry: every
      * write of the revoke except the grant's own.
      */
-    private function revokeCredentialsAndRecord(GrantRecordData $grant, ?Authenticatable $user, RevocationReasonEnum $reason, CarbonInterface $revokeStartedAt, int $authCodeTtlMinutes): void
+    private function revokeCredentialsAndRecord(GrantRecordData $grant, ?Authenticatable $user, RevocationReasonEnum $reason): void
     {
         $this->revokeGrantTokens->execute($grant);
-
-        if ($grant->installation === null) {
-            // Legacy codes are inferred from the client, user and issue time.
-            Passport::authCode()->newQuery()
-                ->where('client_id', $grant->clientId)
-                ->where('user_id', $grant->userIdentifier)
-                ->where('expires_at', '<', $revokeStartedAt->copy()->addMinutes($authCodeTtlMinutes))
-                ->update(['revoked' => true]);
-        }
 
         $this->auditLogger->record('oauth_grant_revoked', $user, $grant->id, [
             'client_id' => $grant->clientId,

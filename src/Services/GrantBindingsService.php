@@ -1,0 +1,89 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Qiick\McpOAuth\Services;
+
+use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Facades\Date;
+use Illuminate\Support\Str;
+use Laravel\Passport\Passport;
+use Qiick\McpOAuth\Data\GrantBindingData;
+use Qiick\McpOAuth\Data\GrantRecordData;
+
+/** Reads the durable OAuth grant witness from the same primary as Access and Passport.
+ *
+ * @internal
+ */
+final class GrantBindingsService
+{
+    public static function query(): Builder
+    {
+        return Passport::token()->getConnection()->table(GrantBindingData::TABLE)->useWritePdo();
+    }
+
+    public function principalId(string $userIdentifier, ?string $organisationId): ?string
+    {
+        // Access's user_id is a bigint. Refuse noncanonical keys before the
+        // database can coerce a Passport identifier into a different user.
+        if (! ctype_digit($userIdentifier) || (string) (int) $userIdentifier !== $userIdentifier) {
+            return null;
+        }
+
+        /** @var string|null $principalId */
+        $principalId = self::activePrincipals()->where('type', 'user')
+            ->where('user_id', (int) $userIdentifier)->where('organisation_id', $organisationId)->value('id');
+
+        return $principalId;
+    }
+
+    public function hasLiveCeiling(string $ceilingPrincipalId, string $principalId, ?string $organisationId): bool
+    {
+        if (! Str::isUuid($ceilingPrincipalId) || strtolower($ceilingPrincipalId) !== $ceilingPrincipalId) {
+            return false;
+        }
+
+        $instant = Date::now('UTC');
+
+        // This is a liveness precondition for minting credentials. Access evaluates
+        // the complete arms, provenance, scope and predicates in each protected query.
+        return self::activePrincipals()->where('id', $ceilingPrincipalId)->where('type', 'ceiling')
+            ->whereNull('user_id')->where('owner_principal_id', $principalId)->where('organisation_id', $organisationId)
+            ->whereExists(static function (Builder $grants) use ($instant, $organisationId): void {
+                $grants->from('resource_grants')->whereColumn('principal_id', 'principals.id')
+                    ->where('subject_kind', 'principal')->where('organisation_id', $organisationId)
+                    ->where('effect', 'allow')->whereNull('revoked_at')
+                    ->where(static fn (Builder $window): Builder => $window->whereNull('starts_at')->orWhere('starts_at', '<=', $instant))
+                    ->where(static fn (Builder $window): Builder => $window->whereNull('expires_at')->orWhere('expires_at', '>', $instant));
+            })->exists();
+    }
+
+    /** @phpstan-impure Each call rechecks the primary, including after minting or rotating a token. */
+    public function activeFor(GrantRecordData $grant): ?GrantBindingData
+    {
+        /** @var object{principal_id: string, ceiling_principal_id: string, organisation_id: ?string, ceiling_version: int|numeric-string}|null $binding */
+        $binding = self::query()->where('grant_id', $grant->id)->where('client_id', $grant->clientId)
+            ->where('user_identifier', $grant->userIdentifier)->whereNull('revoked_at')
+            ->where(static fn (Builder $window): Builder => $window->whereNull('expires_at')->orWhere('expires_at', '>', Date::now('UTC')))
+            ->first();
+
+        if ($binding === null || $this->principalId($grant->userIdentifier, $binding->organisation_id) !== $binding->principal_id
+            || ! $this->hasLiveCeiling($binding->ceiling_principal_id, $binding->principal_id, $binding->organisation_id)) {
+            return null;
+        }
+
+        return new GrantBindingData($grant->id, $binding->principal_id, $binding->ceiling_principal_id, $binding->organisation_id, (int) $binding->ceiling_version);
+    }
+
+    public static function retire(Builder $bindings): void
+    {
+        $bindings->whereNull('revoked_at')->update(['revoked_at' => Date::now('UTC')]);
+    }
+
+    private static function activePrincipals(): Builder
+    {
+        return Passport::token()->getConnection()->table('principals')->useWritePdo()
+            ->whereNull('deactivated_at')
+            ->where(static fn (Builder $window): Builder => $window->whereNull('expires_at')->orWhere('expires_at', '>', Date::now('UTC')));
+    }
+}

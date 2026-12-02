@@ -11,7 +11,6 @@ use Illuminate\Support\Str;
 use InvalidArgumentException;
 use LogicException;
 use Qiick\McpOAuth\Erasure\McpOAuthEraser;
-use Qiick\McpOAuth\Erasure\OrganisationScopeUnsupportedException;
 use Qiick\McpOAuth\Exceptions\AmbiguousSubjectAttributionException;
 use Qiick\McpOAuth\Internal\SubjectStores;
 use Qiick\McpOAuth\Models\OAuthConsentRecord;
@@ -49,7 +48,6 @@ final class McpOAuthExporter
      * @return array<string, array{basis: 'provided'|'observed', rows: list<array<string, scalar|null>>}> store (the eraser's table name) => rows
      *
      * @throws InvalidArgumentException if the input fails validation
-     * @throws OrganisationScopeUnsupportedException if an organisation is supplied
      * @throws LogicException if the stores do not share a connection
      * @throws AmbiguousSubjectAttributionException if a user key may name more than one person
      */
@@ -69,16 +67,16 @@ final class McpOAuthExporter
             }
         }
 
-        if ($organisationId !== null) {
-            throw new OrganisationScopeUnsupportedException;
+        if ($organisationId !== null && ! Str::isUuid($organisationId)) {
+            throw new InvalidArgumentException('Invalid MCP OAuth export organisation identifier.');
         }
 
         try {
             // The attribution check and every read after it share one
             // transaction on the primary, as in erasure.
             /** @var array<string, array{basis: 'provided'|'observed', rows: list<array<string, scalar|null>>}> $export Laravel 12 types transaction() as mixed */
-            $export = (new OAuthConsentRecord)->getConnection()->transaction(static function () use ($userId, $publicIds): array {
-                $subjectStores = SubjectStores::of($userId, $publicIds, 'export');
+            $export = (new OAuthConsentRecord)->getConnection()->transaction(static function () use ($userId, $publicIds, $organisationId): array {
+                $subjectStores = SubjectStores::of($userId, $publicIds, 'export', $organisationId === null ? null : strtolower($organisationId));
                 $queries = [
                     ...$subjectStores->credentials,
                     $subjectStores->blockedHostsTable => $subjectStores->blockedHosts,
@@ -111,14 +109,14 @@ final class McpOAuthExporter
      * A method, not a class constant: pcov never covers a constant, so
      * mutation testing could not reach these lists.
      *
-     * @return array<'exchanges'|'refresh_tokens'|'auth_codes'|'access_tokens'|'blocked_hosts'|'consent_records', array{basis: 'provided'|'observed', columns: list<string>, booleans: list<string>, instants: list<string>, reference?: string}> store role => projection
+     * @return array<'exchanges'|'refresh_tokens'|'auth_codes'|'access_tokens'|'bindings'|'blocked_hosts'|'consent_records', array{basis: 'provided'|'observed', columns: list<string>, booleans: list<string>, instants: list<string>, reference?: string}> store role => projection
      */
     private static function stores(): array
     {
         return [
             'exchanges' => [
                 'basis' => 'observed',
-                'columns' => ['grant_id', 'expires_at', 'metadata', 'created_at'],
+                'columns' => ['grant_id', 'organisation_id', 'expires_at', 'metadata', 'created_at'],
                 'booleans' => [],
                 'instants' => ['expires_at', 'created_at'],
             ],
@@ -147,13 +145,19 @@ final class McpOAuthExporter
                 'booleans' => [],
                 'instants' => ['created_at'],
             ],
+            'bindings' => [
+                'basis' => 'observed',
+                'columns' => ['grant_id', 'client_id', 'organisation_id', 'principal_id', 'ceiling_principal_id', 'created_at', 'revoked_at', 'expires_at'],
+                'booleans' => [],
+                'instants' => ['created_at', 'revoked_at', 'expires_at'],
+            ],
             // Mixed in every row: the decision and scopes are the person's, the IP
             // address, user agent and request id observed. No row is wholly
             // provided, so the store keeps the conservative floor (fleet F37).
             'consent_records' => [
                 'basis' => 'observed',
                 'columns' => [
-                    'id', 'client_id', 'grant_id', 'organisation_id', 'decision', 'redirect_uri', 'redirect_host', 'resource', 'resource_scopes',
+                    'id', 'client_id', 'grant_id', 'organisation_id', 'principal_id', 'decision', 'redirect_uri', 'redirect_host', 'resource', 'resource_scopes',
                     'requested_scopes', 'granted_scopes', 'role', 'resources', 'all_resources', 'attributes', 'consent_version',
                     'locale', 'ip_address', 'user_agent', 'correlation_id', 'retention_until', 'metadata', 'created_at',
                 ],

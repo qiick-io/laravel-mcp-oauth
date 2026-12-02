@@ -13,6 +13,7 @@ use Qiick\McpOAuth\Internal\ConsumedAuthCodeGrant;
 use Qiick\McpOAuth\Internal\GrantBindingColumn;
 use Qiick\McpOAuth\McpOAuthServer;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
+use Qiick\McpOAuth\Services\GrantBindingsService;
 
 /**
  * Binds a freshly issued access token to the grant it acts under and to its
@@ -22,9 +23,8 @@ use Qiick\McpOAuth\Models\OAuthClientMetadata;
  *
  * Only tokens of MCP clients (those with an `oauth_client_metadata` row, which
  * DCR writes) are bound; the product's own Passport clients, personal access
- * or not, are left alone. The code exchange or installation refresh supplies
- * the exact grant, and legacy refresh can use {@see GrantStoreContract::activeFor()}
- * for the token's client and user. The grant's {@see GrantStoreContract::bindingKey()}
+ * or not, are left alone. A code exchange or refresh supplies the exact
+ * grant. The grant's {@see GrantStoreContract::bindingKey()}
  * goes into the configured binding
  * column. The audience is the validated RFC 8707 resource selected at the
  * token endpoint, or the MCP identifier for the MCP-only flow.
@@ -46,6 +46,7 @@ final class BindAccessTokenAction
         private readonly McpOAuthServer $mcpOAuthServer,
         private readonly ConfigRepository $config,
         private readonly ConsumedAuthCodeGrant $consumedAuthCodeGrant,
+        private readonly GrantBindingsService $grantBindings,
     ) {}
 
     public function execute(string $accessTokenId, ?string $userIdentifier, string $clientId): void
@@ -56,10 +57,11 @@ final class BindAccessTokenAction
         }
 
         $selection = TokenResourceSelectionData::from(request());
-        $grant = $this->grantFor($clientId, $userIdentifier, $selection?->grantId);
+        $grant = $this->grantFor($selection?->grantId);
         $accessTokenQuery = Passport::token()->newQuery()->whereKey($accessTokenId);
 
-        if ($grant === null || $grant->revoked) {
+        if ($grant === null || $grant->revoked || $grant->clientId !== $clientId || $grant->userIdentifier !== $userIdentifier
+            || $this->grantBindings->activeFor($grant) === null) {
             $accessTokenQuery->update(['revoked' => true]);
 
             return;
@@ -73,16 +75,13 @@ final class BindAccessTokenAction
         // Bound first, then the grant read again: a concurrent replay of the
         // code either selects this token by its binding, or has already
         // revoked the grant, which this read then sees.
-        if ($this->grantStore->find($grant->id)?->revoked !== false) {
+        if ($this->grantStore->find($grant->id)?->revoked !== false || $this->grantBindings->activeFor($grant) === null) {
             $accessTokenQuery->update(['revoked' => true]);
         }
     }
 
-    /**
-     * A code exchange or refresh of a bound credential keeps its exact grant.
-     * A legacy refresh without an explicit selection uses the active grant.
-     */
-    private function grantFor(string $clientId, ?string $userIdentifier, ?string $selectedGrantId): ?GrantRecordData
+    /** A code exchange or refresh keeps the exact consented grant. */
+    private function grantFor(?string $selectedGrantId): ?GrantRecordData
     {
         if ($this->consumedAuthCodeGrant->isRecorded()) {
             $consumedGrantId = $this->consumedAuthCodeGrant->take();
@@ -91,10 +90,6 @@ final class BindAccessTokenAction
             return $consumedGrantId === null ? null : $this->grantStore->find($consumedGrantId);
         }
 
-        if ($selectedGrantId !== null) {
-            return $this->grantStore->find($selectedGrantId);
-        }
-
-        return $userIdentifier === null ? null : $this->grantStore->activeFor($clientId, $userIdentifier);
+        return $selectedGrantId === null ? null : $this->grantStore->find($selectedGrantId);
     }
 }

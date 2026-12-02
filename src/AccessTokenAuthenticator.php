@@ -20,6 +20,7 @@ use Qiick\McpOAuth\Data\GrantRecordData;
 use Qiick\McpOAuth\Data\ProtectedResourceDefinitionData;
 use Qiick\McpOAuth\Internal\GrantBindingColumn;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
+use Qiick\McpOAuth\Services\GrantBindingsService;
 use Qiick\McpOAuth\Services\InstallationGrantLifetimeService;
 use Symfony\Bridge\PsrHttpMessage\Factory\PsrHttpFactory;
 
@@ -58,6 +59,7 @@ final class AccessTokenAuthenticator
         private readonly GrantStoreContract $grantStore,
         private readonly GrantAuthorizerContract $grantAuthorizer,
         private readonly ConfigRepository $config,
+        private readonly GrantBindingsService $grantBindings,
     ) {}
 
     /**
@@ -88,6 +90,7 @@ final class AccessTokenAuthenticator
         // was purged right after the check above.
         /** @var Token|null $accessToken */
         $accessToken = Passport::token()->newQuery()
+            ->useWritePdo()
             ->whereKey($validatedRequest->getAttribute('oauth_access_token_id'))
             ->where('audience', $resource)
             ->first();
@@ -96,8 +99,13 @@ final class AccessTokenAuthenticator
             return AuthorizationDecisionData::invalidToken(self::NOT_VALID);
         }
 
+        if ($accessToken->getAttribute('revoked') === true) {
+            return AuthorizationDecisionData::invalidToken(self::REVOKED);
+        }
+
         /** @var Client|null $client */
         $client = Passport::client()->newQuery()
+            ->useWritePdo()
             ->whereKey($accessToken->getAttribute('client_id'))
             ->where('revoked', false)
             ->first();
@@ -136,6 +144,13 @@ final class AccessTokenAuthenticator
             return AuthorizationDecisionData::invalidToken(self::REVOKED);
         }
 
+        $binding = $this->grantBindings->activeFor($grant);
+
+        if ($binding === null) {
+            return AuthorizationDecisionData::invalidToken(self::REVOKED);
+        }
+
+        $grant = $grant->withBinding($binding);
         $decision = $this->grantAuthorizer->authorize($request, $grant);
 
         return $decision->isAllowed ? $grant : $decision;
@@ -143,7 +158,7 @@ final class AccessTokenAuthenticator
 
     private function hasUsableClientMetadata(Client $client, ?ProtectedResourceDefinitionData $resource): bool
     {
-        $metadata = OAuthClientMetadata::query()->where('client_id', $client->getKey())->first();
+        $metadata = OAuthClientMetadata::query()->useWritePdo()->where('client_id', $client->getKey())->first();
 
         if ($metadata === null || ($resource !== null && ! in_array($metadata->getAttribute('registration_source'), $resource->allowedClientClasses, true))) {
             return false;
@@ -169,10 +184,6 @@ final class AccessTokenAuthenticator
 
     private function grantFor(Token $accessToken, string $clientId, string $userIdentifier): ?GrantRecordData
     {
-        if ($this->mcpOAuthServer->registeredResources() === [] && ! OAuthClientMetadata::isPerInstallClient($clientId)) {
-            return $this->grantStore->activeFor($clientId, $userIdentifier);
-        }
-
         $binding = $accessToken->getAttribute(GrantBindingColumn::from($this->config));
         $grant = is_string($binding) || is_int($binding) ? $this->grantStore->find((string) $binding) : null;
 

@@ -244,16 +244,18 @@ An open consent record starts its configured retention period at erasure.
 The scheduled `mcp-oauth:prune-revoked` job still removes expired evidence.
 
 The package requires its erasure stores to share a database connection so
-all writes can roll back together. Its stores are global, so supplying
-`organisationId` throws `OrganisationScopeUnsupportedException` before any
-writes. Use `dryRun: true` to preview the counts. A real run dispatches
+all writes can roll back together. Supply `organisationId` to erase that
+person's verified grant bindings, consent and code snapshots, and associated
+Passport credentials in one tenant. Unscoped Passport credentials, detached
+refresh tokens and the instance-wide blocklist are outside a scoped run.
+Use `dryRun: true` to preview the counts. A real run dispatches
 `Qiick\McpOAuth\Events\SubjectErasedEvent` after commit with the counts-only
 `ErasureReport`. The product owns the user row, grants and sessions.
 
 ## Personal data export
 
 Resolve `Qiick\McpOAuth\Export\McpOAuthExporter` from the container and call
-`export($userId, $userPublicId, $publicIds)` from the product's export
+`export($userId, $userPublicId, $publicIds, $organisationId)` from the product's export
 orchestrator (GDPR Art. 15 and 20, fleet F37). It reads exactly the rows the
 eraser would change, writes nothing, and returns one entry per store:
 
@@ -318,7 +320,7 @@ Full table: design §16.
 ## Public API (contracts and data)
 
 Products implement `Qiick\McpOAuth\Contracts\*` (`AdminSwitchContract`, `GrantStoreContract`,
-`ConsentProviderContract`, `GrantAuthorizerContract`, `ApiKeyAuthenticatorContract`, `McpCredentialBinderContract`,
+`ConsentProviderContract`, `GrantCeilingContract`, `GrantAuthorizerContract`, `ApiKeyAuthenticatorContract`, `McpCredentialBinderContract`,
 `AuditLoggerContract`, `ConsentViewContract`, `OAuthUserResolverContract`). Wire and consent shapes are
 the `@api` DTOs under `Qiick\McpOAuth\Data` and events under
 `Qiick\McpOAuth\Events`. Package records use UUIDs. CIMD clients use their

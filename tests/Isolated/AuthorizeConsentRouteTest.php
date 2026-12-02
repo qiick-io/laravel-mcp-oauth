@@ -20,6 +20,7 @@ use Qiick\McpOAuth\Contracts\ConsentProviderContract;
 use Qiick\McpOAuth\Data\ConsentDecisionData;
 use Qiick\McpOAuth\Data\ConsentOptionData;
 use Qiick\McpOAuth\Data\ConsentOptionsData;
+use Qiick\McpOAuth\Data\GrantRecordData;
 use Qiick\McpOAuth\Events\McpConsentApprovedEvent;
 use Qiick\McpOAuth\Events\McpConsentDeniedEvent;
 use Qiick\McpOAuth\Exceptions\InvalidMcpOAuthConfigException;
@@ -32,6 +33,7 @@ use Qiick\McpOAuth\Testing\FakeConsentProvider;
 use Qiick\McpOAuth\Tests\Support\AuthorizeFlowTestCase;
 use Qiick\McpOAuth\Tests\Support\ForeignAuthorizationRequest;
 use Qiick\McpOAuth\Tests\Support\SkippingAuthorizationClient;
+use Qiick\McpOAuth\Tests\Support\TestGrantCeiling;
 use Qiick\McpOAuth\Tests\Support\TestUser;
 
 uses(AuthorizeFlowTestCase::class);
@@ -585,6 +587,7 @@ it('refuses an approval without the pending request it was rendered for', functi
 ]);
 
 it('accepts explicit nulls for an optional resources list and the only organisation', function (): void {
+    $organisation = (string) Str::uuid7();
     $defaultOptions = AuthorizeFlowTestCase::defaultConsentOptions();
     $this->enableOAuth(new ConsentOptionsData(
         scopes: $defaultOptions->scopes,
@@ -592,11 +595,13 @@ it('accepts explicit nulls for an optional resources list and the only organisat
         resources: $defaultOptions->resources,
         resourcesRequired: true,
         canGrant: true,
-        organisations: [new ConsentOptionData('acme', 'Acme', grantable: true)],
+        organisations: [new ConsentOptionData($organisation, 'Acme', grantable: true)],
     ));
     McpOAuthRoutes::register();
     $client = $this->createClient();
-    $props = renderConsentPage($this, $this->createUser(), $client);
+    $user = $this->createUser();
+    TestGrantCeiling::owner((string) $user->getKey(), $organisation);
+    $props = renderConsentPage($this, $user, $client);
 
     // Inertia forms send unselected fields as null.
     $this->postJson('/oauth/authorize', [
@@ -611,10 +616,10 @@ it('accepts explicit nulls for an optional resources list and the only organisat
     $decision = $this->grantStore()->replacedDecisions[0];
 
     expect($decision->allResources)->toBeTrue()
-        ->and($decision->attributes)->toBe(['organisation' => 'acme']);
+        ->and($decision->attributes)->toBe(['organisation' => $organisation]);
 });
 
-it('records the chosen organisation as organisation_id only when it is a UUID', function (string $organisation, ?string $expectedOrganisationId): void {
+it('requires a UUID organisation and records it in lowercase', function (string $organisation, ?string $expectedOrganisationId): void {
     $defaultOptions = AuthorizeFlowTestCase::defaultConsentOptions();
     $this->enableOAuth(new ConsentOptionsData(
         scopes: $defaultOptions->scopes,
@@ -625,15 +630,25 @@ it('records the chosen organisation as organisation_id only when it is a UUID', 
         organisations: [new ConsentOptionData($organisation, 'Acme', grantable: true)],
     ));
     McpOAuthRoutes::register();
-    $props = renderConsentPage($this, $this->createUser(), $this->createClient());
+    $user = $this->createUser();
+    TestGrantCeiling::owner((string) $user->getKey(), $expectedOrganisationId);
+    $props = renderConsentPage($this, $user, $this->createClient());
 
-    $this->postJson('/oauth/authorize', [
+    $response = $this->postJson('/oauth/authorize', [
         'auth_token' => $props['authToken'],
         'scopes' => ['mcp:read'],
         'role' => 'editor',
         'all_resources' => true,
-    ])->assertRedirect();
+    ]);
 
+    if ($expectedOrganisationId === null) {
+        $response->assertUnprocessable()->assertJsonValidationErrors(['organisation']);
+        expect(OAuthConsentRecord::query()->exists())->toBeFalse();
+
+        return;
+    }
+
+    $response->assertRedirect();
     expect(OAuthConsentRecord::query()->sole()->organisation_id)->toBe($expectedOrganisationId);
 })->with([
     'a UUID, lowercased' => ['9F1C2E4A-0B7D-4E3A-9C55-2D6F8A1B3C4D', '9f1c2e4a-0b7d-4e3a-9c55-2d6f8a1b3c4d'],
@@ -822,7 +837,9 @@ it('asks for the organisation when the user belongs to more than one', function 
     ));
     McpOAuthRoutes::register();
     $client = $this->createClient();
-    $props = renderConsentPage($this, $this->createUser(), $client);
+    $user = $this->createUser();
+    TestGrantCeiling::owner((string) $user->getKey(), $organisation);
+    $props = renderConsentPage($this, $user, $client);
 
     expect($props['options']['organisations'][1]['label'])->toBe('Globex');
 
@@ -848,6 +865,7 @@ it('asks for the organisation when the user belongs to more than one', function 
 ]);
 
 it('uses the only organisation without asking, and refuses one it was not offered', function (): void {
+    $organisation = (string) Str::uuid7();
     $defaultOptions = AuthorizeFlowTestCase::defaultConsentOptions();
     $this->enableOAuth(new ConsentOptionsData(
         scopes: $defaultOptions->scopes,
@@ -855,11 +873,13 @@ it('uses the only organisation without asking, and refuses one it was not offere
         resources: $defaultOptions->resources,
         resourcesRequired: true,
         canGrant: true,
-        organisations: [new ConsentOptionData('acme', 'Acme', grantable: true)],
+        organisations: [new ConsentOptionData($organisation, 'Acme', grantable: true)],
     ));
     McpOAuthRoutes::register();
     $client = $this->createClient();
-    $props = renderConsentPage($this, $this->createUser(), $client);
+    $user = $this->createUser();
+    TestGrantCeiling::owner((string) $user->getKey(), $organisation);
+    $props = renderConsentPage($this, $user, $client);
 
     $this->postJson('/oauth/authorize', validApproval($props['authToken'], ['organisation' => 'globex']))
         ->assertStatus(422)
@@ -867,7 +887,7 @@ it('uses the only organisation without asking, and refuses one it was not offere
 
     $this->post('/oauth/authorize', validApproval($props['authToken']))->assertRedirect();
 
-    expect($this->grantStore()->replacedDecisions[0]->attributes)->toBe(['organisation' => 'acme']);
+    expect($this->grantStore()->replacedDecisions[0]->attributes)->toBe(['organisation' => $organisation]);
 });
 
 it('refuses the only organisation when it is not grantable', function (): void {
@@ -918,9 +938,12 @@ it('revokes the earlier codes and tokens of the same client and user on a new co
     $otherUser = $this->createUser();
     $clientId = (string) $client->getKey();
 
-    $insertCredentials = static function (string $suffix, string $credentialClientId, string $userId): void {
+    $insertCredentials = function (string $suffix, string $credentialClientId, string $userId): void {
+        $grant = new GrantRecordData((string) Str::uuid7(), $credentialClientId, $userId, false, ['mcp:use'], null, null);
+        $this->grantStore()->seed($grant);
         DB::table('oauth_auth_codes')->insert(['id' => 'code-'.$suffix, 'user_id' => $userId, 'client_id' => $credentialClientId, 'scopes' => '["mcp:use"]', 'revoked' => false, 'expires_at' => now()->addMinutes(5)]);
-        DB::table('oauth_access_tokens')->insert(['id' => 'token-'.$suffix, 'user_id' => $userId, 'client_id' => $credentialClientId, 'scopes' => '["mcp:use"]', 'revoked' => false, 'created_at' => now(), 'updated_at' => now(), 'expires_at' => now()->addHour()]);
+        DB::table('oauth_auth_code_exchanges')->insert(['auth_code_id' => 'code-'.$suffix, 'grant_id' => $grant->id, 'user_identifier' => $userId, 'created_at' => now()]);
+        DB::table('oauth_access_tokens')->insert(['id' => 'token-'.$suffix, 'user_id' => $userId, 'client_id' => $credentialClientId, 'api_key_id' => $grant->id, 'scopes' => '["mcp:use"]', 'revoked' => false, 'created_at' => now(), 'updated_at' => now(), 'expires_at' => now()->addHour()]);
         DB::table('oauth_refresh_tokens')->insert(['id' => 'refresh-'.$suffix, 'access_token_id' => 'token-'.$suffix, 'revoked' => false, 'expires_at' => now()->addDays(30)]);
     };
 

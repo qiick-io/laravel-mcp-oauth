@@ -10,10 +10,10 @@ use Illuminate\Support\Facades\Schema;
 /*
  * UPGRADING.md, "Before the release candidate": the published package
  * migrations often share a batch with the product's, so the documented
- * rollback names the four files with --path. Run on its own connection, with
+ * rollback names only the package files with --path. Run on its own connection, with
  * a product migration in the same batch.
  */
-it('rolls back only the four package migrations when the rollback names them with --path', function (): void {
+it('rolls back only the package migrations when the rollback names them with --path', function (): void {
     $directory = sys_get_temp_dir().'/mcp-oauth-upgrade-'.bin2hex(random_bytes(6));
     File::makeDirectory($directory);
     File::put($directory.'/0001_01_01_000000_create_users_table.php', <<<'PHP'
@@ -30,10 +30,14 @@ it('rolls back only the four package migrations when the rollback names them wit
                 Schema::create('users', function (Blueprint $table): void {
                     $table->id();
                 });
+                Schema::create('principals', function (Blueprint $table): void {
+                    $table->uuid('id')->primary();
+                });
             }
 
             public function down(): void
             {
+                Schema::dropIfExists('principals');
                 Schema::dropIfExists('users');
             }
         };
@@ -63,6 +67,8 @@ it('rolls back only the four package migrations when the rollback names them wit
             ->and(Schema::hasTable('oauth_client_metadata'))->toBeFalse()
             ->and(Schema::hasTable('oauth_blocked_redirect_hosts'))->toBeFalse()
             ->and(Schema::hasTable('oauth_consent_records'))->toBeFalse()
+            ->and(Schema::hasTable('oauth_grant_bindings'))->toBeFalse()
+            ->and(Schema::hasTable('principals'))->toBeTrue()
             ->and(Schema::hasTable('oauth_auth_code_exchanges'))->toBeFalse();
     } finally {
         DB::setDefaultConnection($defaultConnection);

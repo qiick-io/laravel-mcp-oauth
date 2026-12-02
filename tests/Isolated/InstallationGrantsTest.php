@@ -38,6 +38,7 @@ use Qiick\McpOAuth\Testing\FakeConsentProvider;
 use Qiick\McpOAuth\Testing\FakeGrantStore;
 use Qiick\McpOAuth\Tests\Support\AuthorizeFlowTestCase;
 use Qiick\McpOAuth\Tests\Support\HookedGrantStore;
+use Qiick\McpOAuth\Tests\Support\TestGrantCeiling;
 use Qiick\McpOAuth\Tests\Support\TestUser;
 
 uses(AuthorizeFlowTestCase::class);
@@ -78,6 +79,7 @@ function installationApprovalFields(AuthorizeFlowTestCase $testCase, Client $cli
 
 function approveInstallation(AuthorizeFlowTestCase $testCase, Client $client, TestUser $user, string $installId, ?string $organisation = null): string
 {
+    TestGrantCeiling::owner((string) $user->getKey(), $organisation);
     $approval = $testCase->post('/oauth/authorize', [
         ...installationApprovalFields($testCase, $client, $user, $installId),
         'organisation' => $organisation,

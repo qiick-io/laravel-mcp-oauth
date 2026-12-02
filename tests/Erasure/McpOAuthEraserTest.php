@@ -14,15 +14,14 @@ use Laravel\Passport\RefreshToken;
 use Laravel\Passport\Token;
 use Qiick\McpOAuth\Actions\PurgeRevokedRecordsAction;
 use Qiick\McpOAuth\Erasure\McpOAuthEraser;
-use Qiick\McpOAuth\Erasure\OrganisationScopeUnsupportedException;
 use Qiick\McpOAuth\Models\OAuthAuthCodeExchange;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Qiick\McpOAuth\Models\OAuthConsentRecord;
 use Qiick\McpOAuth\Tests\Support\TestUser;
 
-it('explains why organisation-scoped erasure is refused', function (): void {
-    expect(fn () => app(McpOAuthEraser::class)->erase('42', (string) Str::uuid(), McpOAuthEraser::DELETE, organisationId: (string) Str::uuid()))
-        ->toThrow(OrganisationScopeUnsupportedException::class, 'MCP OAuth stores do not support organisation-scoped erasure.');
+it('refuses an invalid organisation before erasure', function (): void {
+    expect(fn () => app(McpOAuthEraser::class)->erase('42', (string) Str::uuid(), McpOAuthEraser::DELETE, organisationId: 'invalid'))
+        ->toThrow(InvalidArgumentException::class, 'Invalid MCP OAuth erasure organisation identifier.');
 });
 
 it('retains the decision through its existing or newly started retention window', function (): void {
@@ -154,7 +153,7 @@ it('keeps textual identity matching and only adds the bigint lookup for canonica
         ));
 
         expect($hostQuery)->toBeInstanceOf(QueryExecuted::class)
-            ->and($hostQuery->sql)->toContain($comparison)
+            ->and($hostQuery->sql)->toContain(str_replace('created_by', $connection->getQueryGrammar()->wrap('created_by'), $comparison))
             ->and($hostQuery->bindings)->toBe($bindings);
     } finally {
         DB::setDefaultConnection($defaultConnection);

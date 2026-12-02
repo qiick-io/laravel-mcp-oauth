@@ -38,6 +38,8 @@ return new class extends Migration
             $table->dateTime('expires_at')->nullable()->index();
             // Keep the exchange erasable after Passport prunes the original code.
             $userIdentifier = $table->string('user_identifier', 64)->nullable()->index();
+            $table->uuid('organisation_id')->nullable();
+            $table->index(['organisation_id', 'user_identifier'], 'oauth_exchange_organisation_user_index');
             $table->json('metadata')->nullable();
             $table->unsignedSmallInteger('schema_version')->default(1);
             // No database default: the model writes it in UTC. A PostgreSQL

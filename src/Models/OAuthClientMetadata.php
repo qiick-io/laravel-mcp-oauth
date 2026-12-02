@@ -32,6 +32,7 @@ final class OAuthClientMetadata extends Model
      */
     protected $fillable = [
         'client_id',
+        'organisation_id',
         'registration_source',
         'spec_revision',
         'application_type',

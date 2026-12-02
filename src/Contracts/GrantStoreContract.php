@@ -30,8 +30,11 @@ interface GrantStoreContract
 
     /**
      * In one transaction with a row lock: revoke the active grant for
-     * (client, user) in place, then create and return the new one. The package
+     * (client, user, organisation) in place, then create and return the new one. The package
      * revokes Passport credentials afterwards.
+     *
+     * Use the decision's verified organisation UUID. Null is installation scope.
+     * Use the Passport connection so the product row and Access binding commit together.
      *
      * Products that register extra protected resources persist the decision's
      * immutable resource-to-scope pairs on the grant and return them on reads.

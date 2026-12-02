@@ -21,6 +21,7 @@ use Qiick\McpOAuth\Contracts\ClientMetadataDocumentFetcherContract;
 use Qiick\McpOAuth\Contracts\ConsentProviderContract;
 use Qiick\McpOAuth\Contracts\ConsentViewContract;
 use Qiick\McpOAuth\Contracts\GrantAuthorizerContract;
+use Qiick\McpOAuth\Contracts\GrantCeilingContract;
 use Qiick\McpOAuth\Contracts\GrantStoreContract;
 use Qiick\McpOAuth\Contracts\McpCredentialBinderContract;
 use Qiick\McpOAuth\Data\AuthorizationDecisionData;
@@ -38,6 +39,7 @@ use Qiick\McpOAuth\Testing\FakeGrantAuthorizer;
 use Qiick\McpOAuth\Testing\FakeMcpCredentialBinder;
 use Qiick\McpOAuth\Tests\Support\AuthorizeFlowTestCase;
 use Qiick\McpOAuth\Tests\Support\TestDatabaseConnection;
+use Qiick\McpOAuth\Tests\Support\TestGrantCeiling;
 use Qiick\McpOAuth\Tests\Support\TestUser;
 use Qiick\Outbound\Http\OutboundHttpStackData;
 use Qiick\Outbound\Testing\FakeHostResolver;
@@ -126,6 +128,7 @@ final class HttpFlowServiceProvider extends ServiceProvider
         $this->app->instance(ConsentProviderContract::class, new FakeConsentProvider(AuthorizeFlowTestCase::defaultConsentOptions()));
         $this->app->bind(ConsentViewContract::class, HtmlConsentView::class);
         $this->app->bind(GrantStoreContract::class, DatabaseGrantStore::class);
+        $this->app->bind(GrantCeilingContract::class, TestGrantCeiling::class);
         $denial = is_file($storagePath.'/'.self::GRANT_DENIED_FLAG)
             ? AuthorizationDecisionData::insufficientScope('mcp:read', 'The product no longer permits this grant.')
             : null;

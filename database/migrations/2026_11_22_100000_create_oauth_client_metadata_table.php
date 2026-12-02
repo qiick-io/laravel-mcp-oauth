@@ -28,6 +28,8 @@ return new class extends Migration
         Schema::create('oauth_client_metadata', function (Blueprint $table): void {
             $table->uuid('id')->primary();
             $table->uuid('client_id')->unique();
+            // A global client may be approved independently in several organisations.
+            $table->uuid('organisation_id')->nullable()->index();
             $table->string('registration_source', 16)->index();
             $table->string('spec_revision', 16)->nullable();
             $table->string('application_type', 16)->nullable();

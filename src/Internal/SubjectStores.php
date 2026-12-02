@@ -4,17 +4,20 @@ declare(strict_types=1);
 
 namespace Qiick\McpOAuth\Internal;
 
+use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Database\Connection;
 use Illuminate\Database\MySqlConnection;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\Query\Expression;
 use Laravel\Passport\Passport;
 use LogicException;
+use Qiick\McpOAuth\Data\GrantBindingData;
 use Qiick\McpOAuth\Exceptions\AmbiguousSubjectAttributionException;
 use Qiick\McpOAuth\Models\OAuthAuthCodeExchange;
 use Qiick\McpOAuth\Models\OAuthBlockedRedirectHost;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Qiick\McpOAuth\Models\OAuthConsentRecord;
+use Qiick\McpOAuth\Services\GrantBindingsService;
 use SensitiveParameter;
 
 /**
@@ -35,7 +38,7 @@ final readonly class SubjectStores
 {
     /**
      * @param  array<string, Builder>  $credentials  table => query, in safe delete order
-     * @param  array{exchanges: string, refresh_tokens: string, auth_codes: string, access_tokens: string, blocked_hosts: string, consent_records: string}  $tables  store role => configured table (Passport models may rename theirs)
+     * @param  array{exchanges: string, refresh_tokens: string, auth_codes: string, access_tokens: string, bindings: string, blocked_hosts: string, consent_records: string}  $tables  store role => configured table (Passport models may rename theirs)
      */
     private function __construct(
         public Connection $connection,
@@ -55,7 +58,7 @@ final readonly class SubjectStores
      * @throws LogicException if the stores do not share one connection
      * @throws AmbiguousSubjectAttributionException if a user key may name more than one person
      */
-    public static function of(#[SensitiveParameter] string $userId, #[SensitiveParameter] array $publicIds, string $operation): self
+    public static function of(#[SensitiveParameter] string $userId, #[SensitiveParameter] array $publicIds, string $operation, ?string $organisationId = null): self
     {
         $consent = new OAuthConsentRecord;
         $blockedHost = new OAuthBlockedRedirectHost;
@@ -120,25 +123,56 @@ final readonly class SubjectStores
         $detachedRefreshTokens = $connection->table($refreshToken->getTable())->useWritePdo()
             ->whereNotIn($accessTokenId, $connection->table($accessToken->getTable())->select('id'));
         $subjectExchanges = $connection->table($exchange->getTable())->useWritePdo()
-            ->where('user_identifier', $userId)
-            ->orWhere(fn (Builder $unlinked) => $unlinked->whereNull('user_identifier')->where(fn (Builder $linked) => $linked
-                ->whereIn('auth_code_id', (clone $subjectCodes)->select('id'))
-                ->orWhereIn('grant_id', (clone $subjectConsent)->select('grant_id'))
-                ->orWhereIn('grant_id', $publicIds)));
+            ->where(function (Builder $rows) use ($userId, $subjectCodes, $subjectConsent, $publicIds): void {
+                $rows->where('user_identifier', $userId)
+                    ->orWhere(fn (Builder $unlinked) => $unlinked->whereNull('user_identifier')->where(fn (Builder $linked) => $linked
+                        ->whereIn('auth_code_id', (clone $subjectCodes)->select('id'))
+                        ->orWhereIn('grant_id', (clone $subjectConsent)->select('grant_id'))
+                        ->orWhereIn('grant_id', $publicIds)));
+            });
+        $subjectBindings = GrantBindingsService::query()->where('user_identifier', $userId);
+
+        if ($organisationId !== null) {
+            $subjectConsent->where('organisation_id', $organisationId);
+            // Tenant snapshots always record the user from the approved grant.
+            // The broad legacy fallback above needs Passport and has no tenant proof.
+            $subjectExchanges = $connection->table($exchange->getTable())->useWritePdo()
+                ->where('organisation_id', $organisationId)->where('user_identifier', $userId);
+            $subjectBindings->where('organisation_id', $organisationId);
+            // Only package credentials with a verified tenant snapshot qualify.
+            // There is no tenant attribution on unrelated Passport credentials,
+            // detached refresh tokens or the instance-wide blocklist.
+            $subjectBlocks->whereRaw('1 = 0');
+            $detachedRefreshTokens->whereRaw('1 = 0');
+            $subjectCodes->whereIn(new ExactTextColumnExpression('id', $engine), $connection->table($exchange->getTable())->select('auth_code_id')
+                ->where('organisation_id', $organisationId)->where('user_identifier', $userId));
+
+            $bindingColumn = GrantBindingColumn::from(app(ConfigRepository::class));
+            $accessTokenTable = $accessToken->getTable();
+            $subjectTokens->whereExists((clone $subjectBindings)->selectRaw('1')
+                ->whereColumn(GrantBindingData::TABLE.'.client_id', "{$accessTokenTable}.client_id")
+                ->whereColumn(new ExactTextColumnExpression("{$accessTokenTable}.{$bindingColumn}", $engine), GrantBindingData::TABLE.'.passport_binding_key'));
+        }
+
+        $passportCredentials = [
+            $refreshToken->getTable() => $refreshTokensOf($subjectTokens),
+            $authCode->getTable() => $subjectCodes,
+            $accessToken->getTable() => $subjectTokens,
+        ];
+        $exchangeRows = [$exchange->getTable() => $subjectExchanges];
+        // Full erasure still reads legacy exchange attribution through Passport.
+        // Scoped deletion removes codes first while their tenant snapshots exist.
+        $credentials = $organisationId === null ? $exchangeRows + $passportCredentials : $passportCredentials + $exchangeRows;
 
         return new self($connection, [
             'exchanges' => $exchange->getTable(),
             'refresh_tokens' => $refreshToken->getTable(),
             'auth_codes' => $authCode->getTable(),
             'access_tokens' => $accessToken->getTable(),
+            'bindings' => GrantBindingData::TABLE,
             'blocked_hosts' => $blockedHost->getTable(),
             'consent_records' => $consent->getTable(),
-        ], [
-            $exchange->getTable() => $subjectExchanges,
-            $refreshToken->getTable() => $refreshTokensOf($subjectTokens),
-            $authCode->getTable() => $subjectCodes,
-            $accessToken->getTable() => $subjectTokens,
-        ], $detachedRefreshTokens, $clientMetadata->getTable(), $blockedHost->getTable(), $subjectBlocks, $consent->getTable(), $subjectConsent);
+        ], $credentials + [GrantBindingData::TABLE => $subjectBindings], $detachedRefreshTokens, $clientMetadata->getTable(), $blockedHost->getTable(), $subjectBlocks, $consent->getTable(), $subjectConsent);
     }
 
     /**
@@ -188,13 +222,7 @@ final readonly class SubjectStores
      */
     private static function whereExact(Builder $query, string $column, #[SensitiveParameter] string $value, string $engine): void
     {
-        $query->whereRaw(match ($engine) {
-            'mariadb' => "cast({$column} as char character set utf8mb4) collate utf8mb4_nopad_bin = ?",
-            'mysql' => "cast({$column} as char character set utf8mb4) collate utf8mb4_0900_bin = ?",
-            'sqlite' => "cast({$column} as text) collate binary = ?",
-            'pgsql' => "cast({$column} as text) collate \"C\" = ?",
-            'other' => "cast({$column} as text) = ?",
-        }, [$value]);
+        $query->where(new ExactTextColumnExpression($column, $engine), $value);
     }
 
     /** @return 'mariadb'|'mysql'|'sqlite'|'pgsql'|'other' */

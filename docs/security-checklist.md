@@ -9,7 +9,14 @@ Status:
 - **Product**: the scenario lives behind a product adapter (`ConsentProviderContract`, `GrantAuthorizerContract`, `ApiKeyAuthenticatorContract`, `McpCredentialBinderContract`, `AuditLoggerContract`) and belongs in the product's suite;
 - **Gap**: not proved yet.
 
-Paths are under `tests/`; `Http/RealHttpFlowTest` runs over real HTTP (`php -S`) on all four database engines.
+Paths are under `tests/`. `Http/RealHttpFlowTest` uses real HTTP (`php -S`)
+on SQLite, PostgreSQL 17, MySQL 8.4, and MariaDB 10.11 and 11.4.
+
+| Access binding property | Covering test |
+| --- | --- |
+| A global client has independent tenant grants. Refresh keeps the original ceiling and the FK restricts ceiling deletion. | `Isolated/GrantCeilingsTest` |
+| Missing, expired, revoked or cross-boundary profiles refuse bearer authentication and refresh. | `Isolated/GrantCeilingsTest` |
+| Tenant snapshots survive source pruning, and scoped privacy operations only process the verified tenant. | `Isolated/GrantCeilingsTest` and `Erasure/ErasureConformanceTest` E10 and E12 |
 
 | # | Property | Covering test | Status |
 | --- | --- | --- | --- |

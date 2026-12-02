@@ -16,7 +16,9 @@ use Qiick\McpOAuth\Data\GrantRecordData;
 use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Events\McpRefreshTokenReusedEvent;
 use Qiick\McpOAuth\Testing\FakeGrantStore;
+use Qiick\McpOAuth\Tests\Support\HookedGrantStore;
 use Qiick\McpOAuth\Tests\Support\PassportBootedTestCase;
+use Qiick\McpOAuth\Tests\Support\TestGrantCeiling;
 
 uses(PassportBootedTestCase::class);
 
@@ -47,7 +49,7 @@ beforeEach(function (): void {
 /**
  * @return array{grant: GrantRecordData, accessTokenId: string, refreshTokenId: string, siblingAccessTokenId: string, siblingRefreshTokenId: string}
  */
-function seedBoundFamily(FakeGrantStore $grantStore, string $grantId = 'grant-uuid-1'): array
+function seedBoundFamily(FakeGrantStore $grantStore, string $grantId = '19cb1730-11c1-4375-aacf-dba1e44e7d59'): array
 {
     $grant = new GrantRecordData(
         id: $grantId,
@@ -335,9 +337,9 @@ it('S59: refuses a refresh token whose access token has no active bound grant', 
 it('does not revoke a newer grant when reuse hits a family bound to an older grant', function (): void {
     /** @var FakeGrantStore $grantStore */
     $grantStore = app(GrantStoreContract::class);
-    $oldFamily = seedBoundFamily($grantStore, 'grant-old');
+    $oldFamily = seedBoundFamily($grantStore, '0d515190-073c-4c94-b3d2-be8b2fd71408');
     $newGrant = new GrantRecordData(
-        id: 'grant-new',
+        id: '6e725ed5-97b8-4faf-9cbf-75afd468b691',
         clientId: $oldFamily['grant']->clientId,
         userIdentifier: '42',
         revoked: false,
@@ -363,8 +365,8 @@ it('does not revoke a newer grant when reuse hits a family bound to an older gra
     expect(fn () => $repository->revokeRefreshToken($oldFamily['refreshTokenId']))
         ->toThrow(OAuthServerException::class);
 
-    expect($grantStore->find('grant-old')?->revoked)->toBeTrue()
-        ->and($grantStore->find('grant-new')?->revoked)->toBeFalse()
+    expect($grantStore->find($oldFamily['grant']->id)?->revoked)->toBeTrue()
+        ->and($grantStore->find($newGrant->id)?->revoked)->toBeFalse()
         ->and(Passport::token()->newQuery()->whereKey('access-token-new')->value('revoked'))->toBeFalse();
 });
 
@@ -416,6 +418,9 @@ it('stops the League-order race loser before any new tokens are issued', functio
             $table->boolean('revoked');
             $table->dateTime('expires_at')->nullable();
         });
+        TestGrantCeiling::createSchema();
+        $migration = require __DIR__.'/../../database/migrations/2026_12_02_100000_create_oauth_grant_bindings_table.php';
+        (fn (object $migrationToRun) => $this->runMigration($migrationToRun, 'up'))->call(app('migrator'), $migration);
     }
 
     /** @var FakeGrantStore $grantStore */
@@ -616,7 +621,10 @@ it('resolves an integer binding to the grant it names', function (): void {
 
     /** @var FakeGrantStore $grantStore */
     $grantStore = app(GrantStoreContract::class);
-    $family = seedBoundFamily($grantStore, '7');
+    $family = seedBoundFamily($grantStore);
+    $aliasedGrantStore = new HookedGrantStore($grantStore);
+    $aliasedGrantStore->grantIdsByBindingKey[7] = $family['grant']->id;
+    app()->instance(GrantStoreContract::class, $aliasedGrantStore);
     Passport::token()->newQuery()->update(['grant_number' => 7, 'api_key_id' => null]);
     $repository = app(FamilyRevokingRefreshTokenRepository::class);
 
@@ -627,10 +635,10 @@ it('resolves an integer binding to the grant it names', function (): void {
     expect(fn () => $repository->revokeRefreshToken($family['refreshTokenId']))->toThrow(OAuthServerException::class);
 
     expect($grantStore->revocations)->toHaveCount(1)
-        ->and($grantStore->revocations[0]['grantId'])->toBe('7')
+        ->and($grantStore->revocations[0]['grantId'])->toBe($family['grant']->id)
         ->and(Passport::token()->newQuery()->whereKey($family['siblingAccessTokenId'])->value('revoked'))->toBeTrue();
 
-    Event::assertDispatched(McpRefreshTokenReusedEvent::class, fn (McpRefreshTokenReusedEvent $event): bool => $event->grantId === '7');
+    Event::assertDispatched(McpRefreshTokenReusedEvent::class, fn (McpRefreshTokenReusedEvent $event): bool => $event->grantId === $family['grant']->id);
 });
 
 it('falls back to api_key_id when the binding column is not configured', function (mixed $configuredColumn): void {

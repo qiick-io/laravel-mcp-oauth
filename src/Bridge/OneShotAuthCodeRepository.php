@@ -11,11 +11,11 @@ use League\OAuth2\Server\Entities\AuthCodeEntityInterface;
 use LogicException;
 use Qiick\McpOAuth\Actions\RevokeAuthCodeTokensAction;
 use Qiick\McpOAuth\Contracts\GrantStoreContract;
-use Qiick\McpOAuth\Data\GrantInstallationData;
 use Qiick\McpOAuth\Data\GrantRecordData;
 use Qiick\McpOAuth\Internal\ConsumedAuthCodeGrant;
 use Qiick\McpOAuth\Models\OAuthAuthCodeExchange;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
+use Qiick\McpOAuth\Services\GrantBindingsService;
 
 /**
  * Passport auth-code bridge that makes every code one-shot (RFC 9700 §4.5,
@@ -41,12 +41,13 @@ final class OneShotAuthCodeRepository extends AuthCodeRepository
         private readonly GrantStoreContract $grantStore,
         private readonly RevokeAuthCodeTokensAction $revokeAuthCodeTokens,
         private readonly ConsumedAuthCodeGrant $consumedAuthCodeGrant,
+        private readonly GrantBindingsService $grantBindings,
     ) {}
 
-    /** Persists a per-install code and its exact grant in one Passport transaction. */
+    /** Persists the code and its exact grant and organisation in one Passport transaction. */
     public function persistNewAuthCode(AuthCodeEntityInterface $authCodeEntity): void
     {
-        $grant = request()->attributes->get(GrantInstallationData::APPROVED_GRANT_ATTRIBUTE);
+        $grant = request()->attributes->get(GrantRecordData::APPROVED_GRANT_ATTRIBUTE);
 
         if (! $grant instanceof GrantRecordData) {
             parent::persistNewAuthCode($authCodeEntity);
@@ -56,15 +57,18 @@ final class OneShotAuthCodeRepository extends AuthCodeRepository
 
         if ($grant->clientId !== $authCodeEntity->getClient()->getIdentifier()
             || $grant->userIdentifier !== $authCodeEntity->getUserIdentifier()) {
-            throw new LogicException('The authorization code does not belong to the approved installation.');
+            throw new LogicException('The authorization code does not belong to the approved grant.');
         }
 
-        Passport::authCode()->getConnection()->transaction(function () use ($authCodeEntity, $grant): void {
+        $binding = $this->grantBindings->activeFor($grant) ?? throw new LogicException('The approved grant has no live credential binding.');
+
+        Passport::authCode()->getConnection()->transaction(function () use ($authCodeEntity, $grant, $binding): void {
             parent::persistNewAuthCode($authCodeEntity);
             OAuthAuthCodeExchange::query()->create([
                 'auth_code_id' => $authCodeEntity->getIdentifier(),
                 'grant_id' => $grant->id,
                 'user_identifier' => $grant->userIdentifier,
+                'organisation_id' => $binding->organisationId,
                 'expires_at' => $authCodeEntity->getExpiryDateTime(),
             ]);
         });
@@ -102,9 +106,8 @@ final class OneShotAuthCodeRepository extends AuthCodeRepository
 
     /**
      * The grant this exchange's token is bound to (BindAccessTokenAction,
-     * through ConsumedAuthCodeGrant) and a replay revokes: the active grant of
-     * the code's client and user at the moment the code is consumed, or the
-     * exact installation granted when an opted-in client's code was issued.
+     * through ConsumedAuthCodeGrant) and a replay revokes is the exact grant
+     * approved before the code was issued.
      */
     private function recordGrantOf(string $codeId): bool
     {
@@ -116,36 +119,20 @@ final class OneShotAuthCodeRepository extends AuthCodeRepository
         $userIdentifier = (string) $codeOwner['user_id'];
         $exchange = OAuthAuthCodeExchange::query()->find($codeId);
 
-        if ($exchange !== null) {
-            $grant = $this->grantStore->find($exchange->grant_id);
-
-            if ($exchange->expires_at === null || $grant === null || $grant->revoked || $grant->installation === null
-                || $grant->clientId !== $codeOwner['client_id'] || $grant->userIdentifier !== $userIdentifier
-                || ! OAuthClientMetadata::isPerInstallClient($grant->clientId)) {
-                return false;
-            }
-
-            $exchange->update(['expires_at' => null]);
-            $this->consumedAuthCodeGrant->record($grant->id);
-
-            return true;
+        if ($exchange === null) {
+            return ! OAuthClientMetadata::isRegisteredClient($codeOwner['client_id']);
         }
 
-        if (OAuthClientMetadata::isPerInstallClient($codeOwner['client_id'])) {
+        $grant = $this->grantStore->find($exchange->grant_id);
+
+        if ($exchange->expires_at === null || $grant === null || $grant->revoked
+            || $grant->clientId !== $codeOwner['client_id'] || $grant->userIdentifier !== $userIdentifier
+            || ($binding = $this->grantBindings->activeFor($grant)) === null || $binding->organisationId !== $exchange->organisation_id) {
             return false;
         }
 
-        $grant = $this->grantStore->activeFor($codeOwner['client_id'], $userIdentifier);
-
-        $this->consumedAuthCodeGrant->record($grant?->id);
-
-        if ($grant !== null) {
-            OAuthAuthCodeExchange::query()->create([
-                'auth_code_id' => $codeId,
-                'grant_id' => $grant->id,
-                'user_identifier' => $userIdentifier,
-            ]);
-        }
+        $exchange->update(['expires_at' => null]);
+        $this->consumedAuthCodeGrant->record($grant->id);
 
         return true;
     }

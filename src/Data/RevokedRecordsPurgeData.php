@@ -20,5 +20,6 @@ final readonly class RevokedRecordsPurgeData
         public ?int $grantCount,
         public int $consentRecordCount,
         public DateTimeImmutable $cutoff,
+        public int $bindingCount,
     ) {}
 }
