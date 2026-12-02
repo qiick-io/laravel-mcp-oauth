@@ -20,9 +20,6 @@ use Qiick\McpOAuth\Testing\FakeGrantStore;
  */
 final class HookedGrantStore implements GrantStoreContract
 {
-    /** Runs once, after the next activeFor(). */
-    public ?Closure $afterNextActiveFor = null;
-
     /** Runs once, before the next find() reads the grant. */
     public ?Closure $beforeNextFind = null;
 
@@ -67,15 +64,7 @@ final class HookedGrantStore implements GrantStoreContract
 
     public function activeFor(string $clientId, string $userIdentifier): ?GrantRecordData
     {
-        $grant = $this->grantStore->activeFor($clientId, $userIdentifier);
-        $hook = $this->afterNextActiveFor;
-        $this->afterNextActiveFor = null;
-
-        if ($hook !== null) {
-            $hook();
-        }
-
-        return $grant;
+        return $this->grantStore->activeFor($clientId, $userIdentifier);
     }
 
     /** Runs once, before the next replace(), inside the approval's transaction. */
@@ -147,6 +136,8 @@ final class HookedGrantStore implements GrantStoreContract
 
     public function bindingKey(GrantRecordData $grant): string|int
     {
-        return $this->grantStore->bindingKey($grant);
+        $bindingKey = array_search($grant->id, $this->grantIdsByBindingKey, true);
+
+        return $bindingKey === false ? $this->grantStore->bindingKey($grant) : $bindingKey;
     }
 }

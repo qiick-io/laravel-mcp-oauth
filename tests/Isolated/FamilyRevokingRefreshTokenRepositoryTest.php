@@ -15,6 +15,7 @@ use Qiick\McpOAuth\Contracts\GrantStoreContract;
 use Qiick\McpOAuth\Data\GrantRecordData;
 use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Events\McpRefreshTokenReusedEvent;
+use Qiick\McpOAuth\Services\GrantBindingsService;
 use Qiick\McpOAuth\Testing\FakeGrantStore;
 use Qiick\McpOAuth\Tests\Support\HookedGrantStore;
 use Qiick\McpOAuth\Tests\Support\PassportBootedTestCase;
@@ -625,6 +626,7 @@ it('resolves an integer binding to the grant it names', function (): void {
     $aliasedGrantStore = new HookedGrantStore($grantStore);
     $aliasedGrantStore->grantIdsByBindingKey[7] = $family['grant']->id;
     app()->instance(GrantStoreContract::class, $aliasedGrantStore);
+    GrantBindingsService::query()->where('grant_id', $family['grant']->id)->update(['passport_binding_key' => '7']);
     Passport::token()->newQuery()->update(['grant_number' => 7, 'api_key_id' => null]);
     $repository = app(FamilyRevokingRefreshTokenRepository::class);
 

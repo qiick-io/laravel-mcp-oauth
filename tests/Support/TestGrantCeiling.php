@@ -19,6 +19,8 @@ final class TestGrantCeiling implements GrantCeilingContract
 {
     public ?string $denialOrganisationId = null;
 
+    public ?string $ceilingOwnerOverride = null;
+
     public static function createSchema(): void
     {
         $schema = Passport::token()->getConnection()->getSchemaBuilder();
@@ -81,7 +83,7 @@ final class TestGrantCeiling implements GrantCeilingContract
 
     public function issue(ConsentDecisionData $decision, string $principalId): string
     {
-        return self::ceiling($principalId, $decision->organisationId);
+        return self::ceiling($this->ceilingOwnerOverride ?? $principalId, $decision->organisationId);
     }
 
     public function organisationForDenial(Request $request, Authenticatable $user): ?string

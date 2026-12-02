@@ -56,6 +56,7 @@ final class BindAccessTokenAction
             return;
         }
 
+        $bindingColumn = GrantBindingColumn::from($this->config);
         $selection = TokenResourceSelectionData::from(request());
         $grant = $this->grantFor($selection?->grantId);
         $accessTokenQuery = Passport::token()->newQuery()->whereKey($accessTokenId);
@@ -68,7 +69,7 @@ final class BindAccessTokenAction
         }
 
         $accessTokenQuery->update([
-            GrantBindingColumn::from($this->config) => $this->grantStore->bindingKey($grant),
+            $bindingColumn => $this->grantStore->bindingKey($grant),
             'audience' => $selection->identifier ?? $this->mcpOAuthServer->resourceIdentifier(),
         ]);
 

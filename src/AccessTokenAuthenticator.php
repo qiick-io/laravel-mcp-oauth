@@ -121,6 +121,10 @@ final class AccessTokenAuthenticator
         $grant = $this->grantFor($accessToken, $owner['client_id'], (string) $owner['user_id']);
 
         if ($grant === null) {
+            return AuthorizationDecisionData::invalidToken(self::NOT_VALID);
+        }
+
+        if ($grant->revoked) {
             return AuthorizationDecisionData::invalidToken(self::REVOKED);
         }
 
@@ -187,7 +191,7 @@ final class AccessTokenAuthenticator
         $binding = $accessToken->getAttribute(GrantBindingColumn::from($this->config));
         $grant = is_string($binding) || is_int($binding) ? $this->grantStore->find((string) $binding) : null;
 
-        return $grant !== null && ! $grant->revoked && $grant->clientId === $clientId && $grant->userIdentifier === $userIdentifier
+        return $grant !== null && $grant->clientId === $clientId && $grant->userIdentifier === $userIdentifier
             ? $grant
             : null;
     }

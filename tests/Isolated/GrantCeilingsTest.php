@@ -82,6 +82,8 @@ it('preserves independent tenants and the original ceiling on refresh', function
 
     approveCeilingGrant($this, $client, $user, $firstOrganisation);
     expect($authenticator->authenticate(bearerWithCeiling($firstTokens->json('access_token'))))->toBeInstanceOf(AuthorizationDecisionData::class);
+    expect(GrantBindingsService::query()->where('grant_id', $firstGrant->id)->value('revoked_at'))->not->toBeNull()
+        ->and(GrantBindingsService::query()->where('grant_id', $secondGrant->id)->value('revoked_at'))->toBeNull();
 
     $refreshed = $this->post('/oauth/token', [
         'grant_type' => 'refresh_token',
@@ -186,6 +188,30 @@ it('refuses consent for a client owned by a different organisation', function ()
     expect(GrantBindingsService::query()->exists())->toBeFalse();
 });
 
+it('refuses approval without a live owner and a ceiling issued for that owner', function (bool $hasPrincipal): void {
+    $organisation = (string) Str::uuid7();
+    $this->enableOAuth(ceilingConsentOptions([$organisation]));
+    McpOAuthRoutes::register();
+    $client = $this->createClient();
+    $user = $this->createUser();
+
+    if ($hasPrincipal) {
+        TestGrantCeiling::owner((string) $user->getKey(), $organisation);
+        app(GrantCeilingContract::class)->ceilingOwnerOverride = TestGrantCeiling::owner((string) $this->createUser()->getKey(), $organisation);
+    }
+
+    $page = $this->actingAs($user)->get($this->authorizeUrl($client), ['X-Inertia' => 'true'])->assertOk();
+    $this->post('/oauth/authorize', [
+        'auth_token' => $page->json('props.authToken'),
+        'scopes' => ['mcp:read'],
+        'role' => 'editor',
+        'resources' => ['news'],
+    ])->assertForbidden();
+    expect(GrantBindingsService::query()->exists())->toBeFalse()
+        ->and(OAuthConsentRecord::query()->exists())->toBeFalse()
+        ->and(DB::table('resource_grants')->exists())->toBeFalse();
+})->with(['missing tenant principal' => false, 'ceiling from another subject' => true]);
+
 it('prunes retired or expired credential bindings at the retention deadline', function (): void {
     $this->enableOAuth();
     $expiredClient = $this->createClient();
@@ -220,8 +246,17 @@ it('matches only the original client, Passport owner and lowercase live ceiling 
     expect($binding)->not->toBeNull()
         ->and($bindings->principalId($userIdentifier.' ', null))->toBeNull()
         ->and($bindings->principalId('-'.$userIdentifier, null))->toBeNull()
-        ->and($bindings->hasLiveCeiling('invalid-id', $binding->principalId, null))->toBeFalse()
-        ->and($bindings->hasLiveCeiling(strtoupper($binding->ceilingPrincipalId), $binding->principalId, null))->toBeFalse()
         ->and($bindings->activeFor(new GrantRecordData($grant->id, (string) Str::uuid7(), $userIdentifier, false, ['mcp:use'], null, null)))->toBeNull()
         ->and($bindings->activeFor(new GrantRecordData($grant->id, $grant->clientId, (string) $this->createUser()->getKey(), false, ['mcp:use'], null, null)))->toBeNull();
+
+    DB::enableQueryLog();
+
+    try {
+        expect($bindings->hasLiveCeiling('invalid-id', $binding->principalId, null))->toBeFalse()
+            ->and($bindings->hasLiveCeiling(strtoupper($binding->ceilingPrincipalId), $binding->principalId, null))->toBeFalse()
+            ->and(DB::getQueryLog())->toBe([]);
+    } finally {
+        DB::disableQueryLog();
+        DB::flushQueryLog();
+    }
 });

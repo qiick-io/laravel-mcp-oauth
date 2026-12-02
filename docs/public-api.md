@@ -190,7 +190,7 @@ protected query. The witness ties that query to the same durable binding
 verified at the HTTP boundary. Use the same primary connection for Passport,
 the grant store, and Access. A product-initiated revocation updates the grant
 and sets the matching binding's `revoked_at` in the same transaction. Use a new
-grant UUID and a new profile for re-consent.
+grant UUID and a new profile for re-consent. [Laravel Access credential contract](https://github.com/qiick-io/laravel-access/blob/develop/docs/resource-grants.md#live-subjects-tenant-boundary-and-credentials)
 
 ## Companion installation grants
 

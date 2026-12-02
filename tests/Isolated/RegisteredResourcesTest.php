@@ -32,6 +32,7 @@ use Qiick\McpOAuth\McpOAuthServer;
 use Qiick\McpOAuth\Models\OAuthAuthCodeExchange;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Qiick\McpOAuth\Models\OAuthConsentRecord;
+use Qiick\McpOAuth\Services\GrantBindingsService;
 use Qiick\McpOAuth\Services\ResourceIndicatorsService;
 use Qiick\McpOAuth\Tests\Support\AuthorizeFlowTestCase;
 use Qiick\McpOAuth\Tests\Support\HookedGrantStore;
@@ -453,17 +454,16 @@ it('refuses refresh before rotating credentials when its grant context changed a
 it('refreshes an approved resource bound through an integer product key', function (): void {
     $this->enableOAuth();
     registerCompanionResource();
+    $grantStore = new HookedGrantStore($this->grantStore());
+    app()->instance(GrantStoreContract::class, $grantStore);
     McpOAuthRoutes::register();
     $client = $this->createClient();
     ['code' => $code] = $this->obtainAuthorizationCode($client);
     $tokens = $this->post('/oauth/token', $this->codeExchange($client, $code))->assertOk();
     $accessToken = Passport::token()->newQuery()->sole();
-    $grantStore = $this->grantStore();
     $grant = $grantStore->find($accessToken->getAttribute('api_key_id'));
-    $grantStore->seed(new GrantRecordData(
-        '7', $grant->clientId, $grant->userIdentifier, false,
-        $grant->scopes, $grant->authorizedAt, null, resourceScopes: $grant->resourceScopes,
-    ));
+    $grantStore->grantIdsByBindingKey[7] = $grant->id;
+    GrantBindingsService::query()->where('grant_id', $grant->id)->update(['passport_binding_key' => '7']);
     Schema::table('oauth_access_tokens', static function (Blueprint $table): void {
         $table->unsignedBigInteger('grant_number')->nullable();
     });
@@ -523,7 +523,7 @@ it('fails a selected-audience refresh if the source token or its binding disappe
         ->toThrow(OAuthServerException::class, 'The refresh token is invalid.');
 })->with(['token deleted' => [true], 'binding cleared' => [false]]);
 
-it('preserves the revoked legacy exchange behavior when the product registers another resource', function (): void {
+it('refuses a revoked grant on code exchange when the product registers extra resources', function (): void {
     $this->enableOAuth();
     registerCompanionResource();
     McpOAuthRoutes::register();
@@ -532,12 +532,9 @@ it('preserves the revoked legacy exchange behavior when the product registers an
     $grant = $this->grantStore()->activeFor((string) $client->getKey(), (string) $user->getKey());
     $this->grantStore()->revoke($grant->id, null, RevocationReasonEnum::User);
 
-    $this->post('/oauth/token', $this->codeExchange($client, $code))->assertOk();
+    $this->post('/oauth/token', $this->codeExchange($client, $code))->assertStatus(400)->assertJsonPath('error', 'invalid_grant');
 
-    $token = Passport::token()->newQuery()->sole();
-    expect($token->revoked)->toBeTrue()
-        ->and($token->getAttribute('api_key_id'))->toBeNull()
-        ->and($token->getAttribute('audience'))->toBeNull();
+    expect(Passport::token()->newQuery()->exists())->toBeFalse();
 });
 
 it('limits the code exchange in Passport to the approved audience and its grant', function (string $state): void {
@@ -562,7 +559,7 @@ it('limits the code exchange in Passport to the approved audience and its grant'
         $this->grantStore()->seed(new GrantRecordData(
             id: $grantId,
             clientId: $state === 'another client' ? (string) $this->createClient()->getKey() : $clientId,
-            userIdentifier: $state === 'another user' ? 'another-principal' : $userIdentifier,
+            userIdentifier: $state === 'another user' ? (string) $this->createUser()->getKey() : $userIdentifier,
             revoked: $state === 'revoked',
             scopes: ['mcp:read'],
             authorizedAt: null,
