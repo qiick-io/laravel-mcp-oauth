@@ -14,7 +14,10 @@ use Qiick\McpOAuth\Services\GrantBindingsService;
  */
 final class RetireGrantBindingAction
 {
-    /** Call on the Passport connection before changing the product grant. Repeated calls preserve the first retirement time. */
+    /**
+     * Call on the Passport primary inside the transaction that changes the product grant or its Access ceiling.
+     * Retirement releases the principal references and advances the witness version once. A changed ceiling needs fresh consent.
+     */
     public function execute(string $grantId): void
     {
         if (! Str::isUuid($grantId)) {

@@ -27,7 +27,8 @@ it('fills missing keys in older published sections and keeps their overrides', f
         ->and(config('mcp-oauth.companion.grant_max_age_days'))->toBe('21')
         ->and(config('mcp-oauth.companion.enabled'))->toBe($shipped['companion']['enabled'])
         ->and(config('mcp-oauth.retention.schedule'))->toBe($shipped['retention']['schedule'])
-        ->and(config('mcp-oauth.migrations.load'))->toBe($shipped['migrations']['load']);
+        ->and(config('mcp-oauth.migrations.load'))->toBe($shipped['migrations']['load'])
+        ->and(config('mcp-oauth.migrations.client_organisation_trigger'))->toBeTrue();
 });
 
 it('rejects a present invalid section by name', function (string $section): void {
@@ -45,7 +46,7 @@ it('rejects a present invalid boolean by name during boot', function (string $ke
 
     expect(fn () => (new McpOAuthServiceProvider($this->app))->boot())
         ->toThrow(InvalidMcpOAuthConfigException::class, $key);
-})->with(['enabled', 'migrations.load', 'revocation_enabled', 'retention.schedule', 'cimd.enabled', 'companion.enabled']);
+})->with(['enabled', 'migrations.load', 'migrations.client_organisation_trigger', 'revocation_enabled', 'retention.schedule', 'cimd.enabled', 'companion.enabled']);
 
 it('normalizes supplied boolean switches and preserves product adapters', function (): void {
     $switches = [
@@ -55,6 +56,7 @@ it('normalizes supplied boolean switches and preserves product adapters', functi
         'revocation_enabled' => ['no', false],
         'retention.schedule' => ['on', true],
         'migrations.load' => ['false', false],
+        'migrations.client_organisation_trigger' => ['false', false],
     ];
     $productGate = static fn (): bool => true;
     config()->set('mcp-oauth.mcp_enabled', $productGate);

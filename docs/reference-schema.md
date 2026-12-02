@@ -52,7 +52,7 @@ is nullable with **no** database default (registration writes the value).
 | --- | --- | --- | --- | --- |
 | `id` | uuid | no | UUID v7 | PK |
 | `client_id` | uuid | no | — | unique; no foreign key to `oauth_clients` (a published Passport migration runs after this one), `mcp-oauth:prune-unused-clients` deletes rows whose client is gone |
-| `organisation_id` | uuid | yes | null | index. Null is a global client. Approvals belong to individual grants. |
+| `organisation_id` | uuid | yes | null | index. Null is a global client. Use `ReassignClientOrganisationAction` to transfer ownership and retire prior credentials. |
 | `registration_source` | string(16) | no | — | index, `dcr`, `cimd` or `companion` |
 | `spec_revision` | string(16) | yes | null | — |
 | `application_type` | string(16) | yes | null | — |
@@ -171,11 +171,23 @@ One immutable binding per consented grant UUID. Refresh inherits the original
 grant ID. Re-consent creates a new grant and ceiling. Retiring a binding or
 deleting it denies the credential at the Access perimeter.
 
-The principal and ceiling foreign keys restrict deletion even after retirement.
-`mcp-oauth:prune-revoked` removes bindings after the retention window. Subject
-erasure removes them before Access removes principals. For member or tenant
-offboarding, retire the affected bindings in the product transaction and keep
-the referenced principals until the bindings are pruned or erased.
+The principal and ceiling foreign keys restrict deletion while the binding is
+live. Retirement clears both references and advances `ceiling_version` in the
+same update that sets `revoked_at`. The retired row remains available for
+export or erasure until `mcp-oauth:prune-revoked` removes it.
+
+`ReassignClientOrganisationAction` owns changes to `oauth_client_metadata.organisation_id`.
+The model rejects ordinary saves and bulk updates of ownership. The optional
+`oauth_client_organisation_guard` trigger also rejects direct SQL ownership
+updates while a binding is unretired. The migration attempts to install it by
+default. Set `mcp-oauth.migrations.client_organisation_trigger` to false
+(`MCP_OAUTH_MIGRATIONS_CLIENT_ORGANISATION_TRIGGER=false`) before migrating to
+skip installation. A recognised trigger privilege denial also skips installation
+and logs a warning. MySQL binary logging can impose additional privileges.
+[MySQL trigger privileges](https://dev.mysql.com/doc/refman/8.4/en/create-trigger.html)
+`mcp-oauth:check` inspects the database catalog and reports status independently
+of configuration. A database role without catalog visibility can only report
+that the trigger is absent or not visible.
 
 | Column | Type | Null | Default | Index |
 | --- | --- | --- | --- | --- |
@@ -184,9 +196,9 @@ the referenced principals until the bindings are pruned or erased.
 | `user_identifier` | string(64), binary collation | no | — | index |
 | `passport_binding_key` | string(64), binary collation | no | — | unique, the product token column's internal key |
 | `organisation_id` | uuid | yes | null | composite index with `user_identifier`. Null is installation scope. |
-| `principal_id` | uuid | no | — | indexed FK to `principals.id`, restrict delete |
-| `ceiling_principal_id` | uuid | no | — | unique FK to `principals.id`, restrict delete |
-| `ceiling_version` | unsignedSmallInteger | no | 1 | — |
+| `principal_id` | uuid | yes | null | indexed FK to `principals.id`, restrict delete, cleared on retirement |
+| `ceiling_principal_id` | uuid | yes | null | unique FK to `principals.id`, restrict delete, cleared on retirement |
+| `ceiling_version` | unsignedSmallInteger | no | 1 | increments when the binding is retired |
 | `revoked_at` | dateTime | yes | null | index |
 | `expires_at` | dateTime | yes | null | index |
 | `created_at` | dateTime | no | — | — |

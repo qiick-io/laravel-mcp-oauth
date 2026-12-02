@@ -45,4 +45,16 @@ final class RevokeGrantTokensAction
             ->where('grant_id', $grant->id)
             ->select('auth_code_id'))->update(['revoked' => true]);
     }
+
+    /** The caller holds the client metadata lock in a transaction on the Passport primary. */
+    public function revokeForClient(string $clientId): void
+    {
+        GrantBindingsService::retire(GrantBindingsService::query()->where('client_id', $clientId));
+
+        Passport::refreshToken()->newQuery()
+            ->whereIn('access_token_id', Passport::token()->newQuery()->select('id')->where('client_id', $clientId))
+            ->update(['revoked' => true]);
+        Passport::token()->newQuery()->where('client_id', $clientId)->update(['revoked' => true]);
+        Passport::authCode()->newQuery()->where('client_id', $clientId)->update(['revoked' => true]);
+    }
 }

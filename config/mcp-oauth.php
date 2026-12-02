@@ -164,6 +164,7 @@ return [
         'load' => Env::getRepository()->get('MCP_OAUTH_LOAD_MIGRATIONS') === null
             ? env('MCP_OAUTH_MIGRATIONS_LOAD', true)
             : throw new InvalidArgumentException('MCP_OAUTH_LOAD_MIGRATIONS was renamed MCP_OAUTH_MIGRATIONS_LOAD: rename it in .env (UPGRADING.md).'),
+        'client_organisation_trigger' => env('MCP_OAUTH_MIGRATIONS_CLIENT_ORGANISATION_TRIGGER', true),
     ],
 
 ];

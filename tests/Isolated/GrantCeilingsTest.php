@@ -2,16 +2,20 @@
 
 declare(strict_types=1);
 
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Laravel\Passport\AuthCode;
 use Laravel\Passport\Bridge\Client as PassportClient;
 use Laravel\Passport\Client;
 use Laravel\Passport\Passport;
 use Laravel\Passport\RefreshToken;
+use Laravel\Passport\Token;
 use League\OAuth2\Server\Entities\AuthCodeEntityInterface;
 use Qiick\McpOAuth\AccessTokenAuthenticator;
+use Qiick\McpOAuth\Actions\ReassignClientOrganisationAction;
 use Qiick\McpOAuth\Actions\RetireGrantBindingAction;
 use Qiick\McpOAuth\Bridge\OneShotAuthCodeRepository;
 use Qiick\McpOAuth\Contracts\GrantCeilingContract;
@@ -19,7 +23,9 @@ use Qiick\McpOAuth\Contracts\GrantStoreContract;
 use Qiick\McpOAuth\Data\AuthorizationDecisionData;
 use Qiick\McpOAuth\Data\ConsentOptionData;
 use Qiick\McpOAuth\Data\ConsentOptionsData;
+use Qiick\McpOAuth\Data\GrantInstallationData;
 use Qiick\McpOAuth\Data\GrantRecordData;
+use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Erasure\McpOAuthEraser;
 use Qiick\McpOAuth\Export\McpOAuthExporter;
 use Qiick\McpOAuth\Internal\ConsumedAuthCodeGrant;
@@ -164,50 +170,142 @@ it('preserves independent tenants and the original ceiling on refresh', function
         ->and($authenticator->authenticate(bearerWithCeiling($refreshed->json('access_token'))))->toBeInstanceOf(GrantRecordData::class);
 });
 
-it('requires the current client organisation for bearer authentication and refresh', function (): void {
+it('retires issued credentials for transfers to global ownership and a tenant round trip', function (bool $hasTrigger): void {
+    if (! $hasTrigger) {
+        config()->set('mcp-oauth.migrations.client_organisation_trigger', false);
+        $migration = require __DIR__.'/../../database/migrations/2026_12_02_100000_create_oauth_grant_bindings_table.php';
+        $migration->down();
+        $migration->up();
+    }
+
     $previousOrganisation = (string) Str::uuid7();
     $currentOrganisation = (string) Str::uuid7();
     $this->enableOAuth(ceilingConsentOptions([$previousOrganisation, $currentOrganisation]));
     McpOAuthRoutes::register();
     $client = $this->createClient();
-    $this->createClient(); // A second global client cannot satisfy the tenant check.
+    $otherClient = $this->createClient();
+    $reassignment = app(ReassignClientOrganisationAction::class);
     $metadata = OAuthClientMetadata::query()->where('client_id', $client->getKey())->sole();
-    $metadata->update(['organisation_id' => $previousOrganisation]);
+    $reassignment->execute((string) $client->getKey(), $previousOrganisation);
     $user = $this->createUser();
     $code = approveCeilingGrant($this, $client, $user, $previousOrganisation);
     $tokens = $this->post('/oauth/token', $this->codeExchange($client, $code))->assertOk();
+    $otherCode = approveCeilingGrant($this, $otherClient, $user, $previousOrganisation);
+    $otherTokens = $this->post('/oauth/token', $this->codeExchange($otherClient, $otherCode))->assertOk();
     $authenticator = app(AccessTokenAuthenticator::class);
     $bearer = bearerWithCeiling($tokens->json('access_token'));
+    $grant = $authenticator->authenticate($bearer);
+    expect($grant)->toBeInstanceOf(GrantRecordData::class);
+
+    expect(fn () => $metadata->refresh()->update(['organisation_id' => $currentOrganisation]))
+        ->toThrow(LogicException::class, 'Use ReassignClientOrganisationAction')
+        ->and(fn () => OAuthClientMetadata::query()->whereKey($metadata->id)->update(['oauth_client_metadata.ORGANISATION_ID' => $currentOrganisation]))
+        ->toThrow(LogicException::class, 'Use ReassignClientOrganisationAction');
+
+    $upsert = ['client_id' => $client->getKey(), 'registration_source' => 'dcr', 'organisation_id' => $currentOrganisation];
+    expect(fn () => OAuthClientMetadata::query()->upsert($upsert, ['client_id']))
+        ->toThrow(LogicException::class, 'Use ReassignClientOrganisationAction')
+        ->and(fn () => OAuthClientMetadata::query()->upsert([$upsert], ['client_id']))
+        ->toThrow(LogicException::class, 'Use ReassignClientOrganisationAction')
+        ->and(fn () => OAuthClientMetadata::query()->upsert($upsert, ['client_id'], ['organisation_id']))
+        ->toThrow(LogicException::class, 'Use ReassignClientOrganisationAction')
+        ->and(fn () => OAuthClientMetadata::query()->upsert($upsert, ['client_id'], ['organisation_id' => $currentOrganisation]))
+        ->toThrow(LogicException::class, 'Use ReassignClientOrganisationAction');
+    OAuthClientMetadata::query()->upsert([...$upsert, 'logo_uri' => 'https://mcp-oauth.test/logo.png'], ['client_id'], ['logo_uri']);
+    expect($metadata->refresh()->logo_uri)->toBe('https://mcp-oauth.test/logo.png')
+        ->and($metadata->organisation_id)->toBe($previousOrganisation);
+
+    if ($hasTrigger) {
+        expect(fn () => DB::table('oauth_client_metadata')->where('id', $metadata->id)->update(['organisation_id' => $currentOrganisation]))
+            ->toThrow(QueryException::class, 'Retire OAuth credentials before changing the client organisation.');
+
+        // The setting gates installation, while readiness reads the live catalog.
+        config()->set('mcp-oauth.migrations.client_organisation_trigger', false);
+    }
+
+    $this->artisan('mcp-oauth:check')->expectsOutput('Client organisation trigger: '.($hasTrigger ? 'installed' : 'not installed or not visible'))->assertSuccessful();
+    $reassignment->execute(strtoupper((string) $client->getKey()), strtoupper($previousOrganisation));
     expect($authenticator->authenticate($bearer))->toBeInstanceOf(GrantRecordData::class);
 
-    $metadata->update(['organisation_id' => $currentOrganisation]);
-
+    $this->travel(2)->seconds();
+    $reassignment->execute((string) $client->getKey(), null);
+    $retiredBinding = GrantBindingsService::query()->where('grant_id', $grant->id)->sole();
+    expect($metadata->refresh()->organisation_id)->toBeNull()
+        ->and($metadata->updated_at?->toDateTimeString())->toBe(now()->toDateTimeString())
+        ->and($retiredBinding->revoked_at)->not->toBeNull()
+        ->and((int) $retiredBinding->ceiling_version)->toBe($grant->binding->ceilingVersion + 1)
+        ->and($this->grantStore()->find($grant->id)?->revocationReason)->toBe(RevocationReasonEnum::Security)
+        ->and(Passport::token()->newQuery()->where('client_id', $client->getKey())->sole()->revoked)->toBeTrue()
+        ->and(Passport::refreshToken()->newQuery()->whereIn('access_token_id', Passport::token()->newQuery()->where('client_id', $client->getKey())->select('id'))->sole()->revoked)->toBeTrue()
+        ->and(Passport::refreshToken()->newQuery()->whereIn('access_token_id', Passport::token()->newQuery()->where('client_id', $otherClient->getKey())->select('id'))->sole()->revoked)->toBeFalse();
     expect($authenticator->authenticate($bearer))->toBeInstanceOf(AuthorizationDecisionData::class);
+
+    $reassignment->execute((string) $client->getKey(), $currentOrganisation);
+    $currentCode = approveCeilingGrant($this, $client, $user, $currentOrganisation);
+    $currentTokens = $this->post('/oauth/token', $this->codeExchange($client, $currentCode))->assertOk();
+    $currentBearer = bearerWithCeiling($currentTokens->json('access_token'));
+    $currentGrant = $authenticator->authenticate($currentBearer);
+    expect($currentGrant)->toBeInstanceOf(GrantRecordData::class)
+        ->and($currentGrant->binding->organisationId)->toBe($currentOrganisation);
+
+    $reassignment->execute((string) $client->getKey(), $previousOrganisation);
+    expect($metadata->refresh()->organisation_id)->toBe($previousOrganisation)
+        ->and($authenticator->authenticate($bearer))->toBeInstanceOf(AuthorizationDecisionData::class)
+        ->and($authenticator->authenticate($currentBearer))->toBeInstanceOf(AuthorizationDecisionData::class)
+        ->and($authenticator->authenticate(bearerWithCeiling($otherTokens->json('access_token'))))->toBeInstanceOf(GrantRecordData::class);
     $this->post('/oauth/token', [
         'grant_type' => 'refresh_token',
         'client_id' => $client->getKey(),
         'refresh_token' => $tokens->json('refresh_token'),
         'resource' => AuthorizeFlowTestCase::RESOURCE,
     ])->assertBadRequest()->assertJsonPath('error', 'invalid_grant');
-    $currentCode = approveCeilingGrant($this, $client, $user, $currentOrganisation);
-    $currentTokens = $this->post('/oauth/token', $this->codeExchange($client, $currentCode))->assertOk();
-    $currentGrant = $authenticator->authenticate(bearerWithCeiling($currentTokens->json('access_token')));
-    expect($currentGrant)->toBeInstanceOf(GrantRecordData::class)
-        ->and($currentGrant->binding->organisationId)->toBe($currentOrganisation);
-});
+})->with(['with the database trigger' => true, 'with only the application guard' => false]);
 
 it('requires the current client organisation when exchanging an authorization code', function (): void {
     $approvedOrganisation = (string) Str::uuid7();
     $this->enableOAuth(ceilingConsentOptions([$approvedOrganisation]));
     McpOAuthRoutes::register();
     $client = $this->createClient();
-    $code = approveCeilingGrant($this, $client, $this->createUser(), $approvedOrganisation);
+    $otherClient = $this->createClient();
+    $user = $this->createUser();
+    $code = approveCeilingGrant($this, $client, $user, $approvedOrganisation);
+    $otherCode = approveCeilingGrant($this, $otherClient, $user, $approvedOrganisation);
 
-    OAuthClientMetadata::query()->where('client_id', $client->getKey())->update(['organisation_id' => (string) Str::uuid7()]);
+    app(ReassignClientOrganisationAction::class)->execute((string) $client->getKey(), (string) Str::uuid7());
 
     $this->post('/oauth/token', $this->codeExchange($client, $code))
         ->assertBadRequest()->assertJsonPath('error', 'invalid_grant');
-    expect(Passport::token()->newQuery()->exists())->toBeFalse();
+    expect(Passport::token()->newQuery()->exists())->toBeFalse()
+        ->and(Passport::authCode()->newQuery()->where('client_id', $client->getKey())->sole()->revoked)->toBeTrue();
+    $this->post('/oauth/token', $this->codeExchange($otherClient, $otherCode))->assertOk();
+});
+
+it('rolls back client and credential changes when an ownership transfer cannot revoke product grants', function (): void {
+    $organisationId = (string) Str::uuid7();
+    $this->enableOAuth(ceilingConsentOptions([$organisationId]));
+    McpOAuthRoutes::register();
+    $client = $this->createClient();
+    $code = approveCeilingGrant($this, $client, $this->createUser(), $organisationId);
+    $store = Mockery::mock(GrantStoreContract::class);
+    $store->shouldReceive('revokeAllForClient')->once()->andThrow(new RuntimeException('Revocation store failed.'));
+    app()->instance(GrantStoreContract::class, $store);
+
+    expect(fn () => app(ReassignClientOrganisationAction::class)->execute((string) $client->getKey(), $organisationId))
+        ->toThrow(RuntimeException::class, 'Revocation store failed.')
+        ->and(OAuthClientMetadata::query()->sole()->organisation_id)->toBeNull()
+        ->and(GrantBindingsService::query()->sole()->revoked_at)->toBeNull()
+        ->and(Passport::authCode()->newQuery()->sole()->revoked)->toBeFalse();
+});
+
+it('validates client ownership changes before writing', function (): void {
+    $this->enableOAuth();
+    $this->createClient();
+    $reassignment = app(ReassignClientOrganisationAction::class);
+    $unknownClient = (string) Str::uuid7();
+
+    expect(fn () => $reassignment->execute('invalid', null))->toThrow(InvalidArgumentException::class)
+        ->and(fn () => $reassignment->execute($unknownClient, 'invalid'))->toThrow(InvalidArgumentException::class)
+        ->and(fn () => $reassignment->execute($unknownClient, null))->toThrow(ModelNotFoundException::class);
 });
 
 it('retires the prior witness on re-consent when the product has already removed its grant', function (): void {
@@ -255,29 +353,42 @@ it('rejects a product grant that does not match the approved client and owner', 
         ->and(DB::table('resource_grants')->exists())->toBeFalse();
 })->with(['invalid ID', 'uppercase ID', 'client', 'owner', 'revoked']);
 
-it('refuses approvals when a Passport model uses a separate primary', function (): void {
+it('refuses approvals and reassignment when a Passport model uses a separate primary', function (string $credential): void {
     $this->enableOAuth();
     McpOAuthRoutes::register();
-    $page = $this->actingAs($this->createUser())->get($this->authorizeUrl($this->createClient()), ['X-Inertia' => 'true'])->assertOk();
+    $client = $this->createClient();
+    $page = $this->actingAs($this->createUser())->get($this->authorizeUrl($client), ['X-Inertia' => 'true'])->assertOk();
     config(['database.connections.approval_split' => ['driver' => 'sqlite', 'database' => ':memory:']]);
-    $refreshTokenModel = Passport::refreshTokenModel();
-    $separateRefreshToken = new class extends RefreshToken
-    {
-        protected $connection = 'approval_split';
+    [$originalModel, $useModel, $separateModel] = match ($credential) {
+        'code' => [Passport::authCodeModel(), Passport::useAuthCodeModel(...), (new class extends AuthCode
+        {
+            protected $connection = 'approval_split';
+        })::class],
+        'access' => [Passport::tokenModel(), Passport::useTokenModel(...), (new class extends Token
+        {
+            protected $connection = 'approval_split';
+        })::class],
+        'refresh' => [Passport::refreshTokenModel(), Passport::useRefreshTokenModel(...), (new class extends RefreshToken
+        {
+            protected $connection = 'approval_split';
+        })::class],
     };
-    Passport::useRefreshTokenModel($separateRefreshToken::class);
+    $useModel($separateModel);
     $this->withoutExceptionHandling();
 
     try {
         expect(fn () => $this->post('/oauth/authorize', [
             'auth_token' => $page->json('props.authToken'), 'scopes' => ['mcp:read'], 'role' => 'editor', 'resources' => ['news'],
         ]))->toThrow(LogicException::class, 'OAuth approval requires consent, Passport and Access to share a database connection.')
-            ->and(GrantBindingsService::query()->exists())->toBeFalse();
+            ->and(fn () => app(ReassignClientOrganisationAction::class)->execute((string) $client->getKey(), (string) Str::uuid7()))
+            ->toThrow(LogicException::class, 'OAuth client reassignment requires its stores to share a database connection.')
+            ->and(DB::table('oauth_grant_bindings')->exists())->toBeFalse()
+            ->and(OAuthClientMetadata::query()->sole()->organisation_id)->toBeNull();
     } finally {
-        Passport::useRefreshTokenModel($refreshTokenModel);
+        $useModel($originalModel);
         DB::purge('approval_split');
     }
-});
+})->with(['code', 'access', 'refresh']);
 
 it('refuses usable bearer and refresh credentials after the owner or the ceiling is retired', function (string $retirement): void {
     $this->travelTo(now()->startOfSecond());
@@ -295,7 +406,11 @@ it('refuses usable bearer and refresh credentials after the owner or the ceiling
         'future profile grant' => DB::table('resource_grants')->where('principal_id', $binding->ceiling_principal_id)->update(['starts_at' => now()->addSecond()]),
         'expired profile grant' => DB::table('resource_grants')->where('principal_id', $binding->ceiling_principal_id)->update(['expires_at' => now()]),
         'expired profile' => DB::table('principals')->where('id', $binding->ceiling_principal_id)->update(['expires_at' => now()]),
-        'retired binding' => GrantBindingsService::query()->update(['revoked_at' => now()]),
+        'changed ceiling' => DB::transaction(function () use ($binding): void {
+            app(RetireGrantBindingAction::class)->execute($binding->grant_id);
+            DB::table('resource_grants')->where('principal_id', $binding->ceiling_principal_id)->update(['approved_choices' => '[]']);
+            expect((int) GrantBindingsService::query()->sole()->ceiling_version)->toBe((int) $binding->ceiling_version + 1);
+        }),
         'wrong owner' => DB::table('principals')->where('id', $binding->ceiling_principal_id)->update(['owner_principal_id' => null]),
         'wrong boundary' => DB::table('principals')->where('id', $binding->ceiling_principal_id)->update(['organisation_id' => (string) Str::uuid()]),
         'missing binding' => GrantBindingsService::query()->delete(),
@@ -308,7 +423,7 @@ it('refuses usable bearer and refresh credentials after the owner or the ceiling
         'refresh_token' => $tokens->json('refresh_token'),
         'resource' => AuthorizeFlowTestCase::RESOURCE,
     ])->assertStatus(400)->assertJsonPath('error', 'invalid_grant');
-})->with(['owner', 'profile', 'profile grant', 'future profile grant', 'expired profile grant', 'expired profile', 'retired binding', 'wrong owner', 'wrong boundary', 'missing binding']);
+})->with(['owner', 'profile', 'profile grant', 'future profile grant', 'expired profile grant', 'expired profile', 'changed ceiling', 'wrong owner', 'wrong boundary', 'missing binding']);
 
 it('refuses to mint tokens for codes whose stored grant or tenant context was lost', function (string $change): void {
     $this->enableOAuth();
@@ -377,7 +492,7 @@ it('refuses consent for a client owned by a different organisation', function ()
     $this->enableOAuth(ceilingConsentOptions([$anotherOrganisation]));
     McpOAuthRoutes::register();
     $client = $this->createClient();
-    OAuthClientMetadata::query()->where('client_id', $client->getKey())->update(['organisation_id' => $clientOrganisation]);
+    app(ReassignClientOrganisationAction::class)->execute((string) $client->getKey(), $clientOrganisation);
     $user = $this->createUser();
     TestGrantCeiling::owner((string) $user->getKey(), $anotherOrganisation);
     $page = $this->actingAs($user)->get($this->authorizeUrl($client), ['X-Inertia' => 'true'])->assertOk();
@@ -436,7 +551,7 @@ it('rolls back a live ceiling that grants a broader choice than the user approve
         ->and(DB::table('principals')->where('type', 'ceiling')->exists())->toBeFalse();
 });
 
-it('lets products retire the exact binding transactionally and preserves the first retirement time', function (): void {
+it('releases the exact binding references and advances the version once in the product transaction', function (): void {
     $this->travelTo(now()->startOfSecond());
     $this->enableOAuth();
     $client = $this->createClient();
@@ -447,21 +562,34 @@ it('lets products retire the exact binding transactionally and preserves the fir
     $otherGrant = new GrantRecordData((string) Str::uuid7(), $grant->clientId, (string) $this->createUser()->getKey(), false, ['mcp:use'], null, null);
     $this->grantStore()->seed($otherGrant);
     $retireBinding = app(RetireGrantBindingAction::class);
+    $bindings = app(GrantBindingsService::class);
+    $activeWitness = $bindings->activeFor($grant);
+    $grantBinding = GrantBindingsService::query()->where('grant_id', $grantId);
+    $principal = DB::table('principals')->where('id', $activeWitness->principalId);
+    $ceiling = DB::table('principals')->where('id', $activeWitness->ceilingPrincipalId);
+    expect(fn () => (clone $principal)->delete())->toThrow(QueryException::class)
+        ->and(fn () => (clone $ceiling)->delete())->toThrow(QueryException::class);
 
     expect(fn () => $retireBinding->execute('invalid'))->toThrow(InvalidArgumentException::class);
     DB::beginTransaction();
     $retireBinding->execute(strtoupper($grantId));
-    expect(app(GrantBindingsService::class)->activeFor($grant))->toBeNull();
+    expect($bindings->activeFor($grant))->toBeNull();
     DB::rollBack();
-    expect(app(GrantBindingsService::class)->activeFor($grant))->not->toBeNull();
+    expect($bindings->activeFor($grant))->toEqual($activeWitness);
 
     $retireBinding->execute($grantId);
-    $retiredAt = GrantBindingsService::query()->where('grant_id', $grantId)->value('revoked_at');
+    $retiredWitness = (clone $grantBinding)->sole();
     $this->travel(1)->seconds();
     $retireBinding->execute($grantId);
-    expect($retiredAt)->not->toBeNull()
-        ->and(GrantBindingsService::query()->where('grant_id', $grantId)->value('revoked_at'))->toBe($retiredAt)
-        ->and(app(GrantBindingsService::class)->activeFor($otherGrant))->not->toBeNull();
+    expect($retiredWitness->revoked_at)->not->toBeNull()
+        ->and($retiredWitness->principal_id)->toBeNull()
+        ->and($retiredWitness->ceiling_principal_id)->toBeNull()
+        ->and((int) $retiredWitness->ceiling_version)->toBe($activeWitness->ceilingVersion + 1)
+        ->and((clone $grantBinding)->where('ceiling_version', $activeWitness->ceilingVersion)->exists())->toBeFalse()
+        ->and($grantBinding->sole())->toEqual($retiredWitness)
+        ->and($bindings->activeFor($otherGrant))->not->toBeNull()
+        ->and($ceiling->delete())->toBe(1)
+        ->and($principal->delete())->toBe(1);
 });
 
 it('prunes retired or expired credential bindings at the retention deadline', function (): void {
@@ -479,17 +607,42 @@ it('prunes retired or expired credential bindings at the retention deadline', fu
     }
 
     GrantBindingsService::query()->where('client_id', $expiredClient->getKey())->update(['expires_at' => now('UTC')->subDays(91)]);
-    GrantBindingsService::query()->where('client_id', $retiredClient->getKey())->update(['revoked_at' => now('UTC')->subDays(91)]);
-    GrantBindingsService::query()->where('client_id', $retainedClient->getKey())->update(['revoked_at' => now('UTC')->subDays(90)]);
-    $retiredCeiling = DB::table('principals')->where('id', GrantBindingsService::query()
-        ->where('client_id', $retiredClient->getKey())->value('ceiling_principal_id'));
-    expect(fn () => (clone $retiredCeiling)->delete())->toThrow(QueryException::class);
+
+    foreach ([[$retiredClient, 91], [$retainedClient, 90]] as [$client, $daysAgo]) {
+        $binding = GrantBindingsService::query()->where('client_id', $client->getKey());
+        app(RetireGrantBindingAction::class)->execute((clone $binding)->sole()->grant_id);
+        $binding->update(['revoked_at' => now('UTC')->subDays($daysAgo)]);
+    }
 
     $this->artisan('mcp-oauth:prune-revoked', ['--dry-run' => true])->expectsOutput('Would purge 2 grant bindings.')->assertSuccessful();
     expect(GrantBindingsService::query()->count())->toBe(3);
     $this->artisan('mcp-oauth:prune-revoked')->expectsOutput('Purged 2 grant bindings.')->assertSuccessful();
-    expect(GrantBindingsService::query()->pluck('client_id')->all())->toBe([$retainedClient->getKey()])
-        ->and($retiredCeiling->delete())->toBe(1);
+    expect(GrantBindingsService::query()->pluck('client_id')->all())->toBe([$retainedClient->getKey()]);
+});
+
+it('refuses incomplete or mismatched bindings even when the product grant is active', function (): void {
+    $client = $this->createClient();
+    $globalClient = $this->createClient();
+    $organisationId = (string) Str::uuid7();
+    DB::table('oauth_client_metadata')->where('client_id', $client->getKey())->update(['organisation_id' => (string) Str::uuid7()]);
+    $user = $this->createUser();
+    $bindings = app(GrantBindingsService::class);
+    $grant = new GrantRecordData((string) Str::uuid7(), (string) $client->getKey(), (string) $user->getKey(), false, ['mcp:use'], null, null,
+        installation: new GrantInstallationData((string) Str::uuid(), str_repeat('a', 43), $organisationId));
+    $this->grantStore()->seed($grant);
+    expect($bindings->activeFor($grant))->toBeNull();
+
+    $globalGrant = new GrantRecordData((string) Str::uuid7(), (string) $globalClient->getKey(), $grant->userIdentifier, false, ['mcp:use'], null, null);
+    $this->grantStore()->seed($globalGrant);
+    $binding = GrantBindingsService::query()->where('grant_id', $globalGrant->id);
+    $witness = $bindings->activeFor($globalGrant);
+    expect($witness)->not->toBeNull();
+
+    (clone $binding)->update(['ceiling_principal_id' => null]);
+    expect($bindings->activeFor($globalGrant))->toBeNull();
+    (clone $binding)->update(['principal_id' => null, 'ceiling_principal_id' => $witness->ceilingPrincipalId]);
+    DB::table('principals')->where('id', $witness->principalId)->update(['deactivated_at' => now('UTC')]);
+    expect($bindings->activeFor($globalGrant))->toBeNull();
 });
 
 it('matches only the original client, Passport owner and lowercase live ceiling ID', function (): void {

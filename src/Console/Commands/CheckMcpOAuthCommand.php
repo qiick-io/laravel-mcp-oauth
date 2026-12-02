@@ -23,7 +23,7 @@ use Qiick\McpOAuth\Services\ClientMetadataRegistryService;
  * OAuth route, when OAuth is on but not ready or not served, or when the
  * enabled Companion client has an unusable definition. It also counts
  * client metadata rows whose Passport client is gone (informational: the
- * hourly prune deletes them).
+ * hourly prune deletes them) and reports the optional client ownership trigger.
  *
  * The Passport key check comes from the same readiness probe products use.
  * The command supplements it with issuer, route and key source diagnostics.
@@ -64,6 +64,7 @@ final class CheckMcpOAuthCommand extends Command
         $this->line('Package routes: '.($servingProblems === [] ? 'served at the origin' : implode('; ', $servingProblems)));
 
         $this->line('Orphaned client metadata: '.self::orphanedMetadataReport());
+        $this->line('Client organisation trigger: '.self::clientOrganisationTriggerReport());
         $this->reportSubjectAttribution($subjectAttribution);
 
         $companionProblems = $clientMetadata->companionConfigurationProblems();
@@ -76,6 +77,32 @@ final class CheckMcpOAuthCommand extends Command
             && (! $isEnabled || ($hasUsableKeys && $mcpOAuthServer->hasAbsoluteIssuer() && $servingProblems === []));
 
         return $isHealthy ? self::SUCCESS : self::FAILURE;
+    }
+
+    private static function clientOrganisationTriggerReport(): string
+    {
+        $metadata = new OAuthClientMetadata;
+
+        try {
+            $connection = $metadata->getConnection();
+            $prefix = $connection->getTablePrefix();
+            $sql = match ($connection->getDriverName()) {
+                'sqlite' => "SELECT 1 FROM sqlite_schema WHERE type = 'trigger' AND tbl_name = ? AND name = ?",
+                'mysql', 'mariadb' => 'SELECT 1 FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = DATABASE() AND EVENT_OBJECT_TABLE = ? AND TRIGGER_NAME = ?',
+                'pgsql' => 'SELECT 1 FROM pg_trigger WHERE tgrelid = to_regclass(quote_ident(?)) AND tgname = ? AND NOT tgisinternal',
+                default => null,
+            };
+
+            if ($sql === null) {
+                return 'unknown (unsupported database driver)';
+            }
+
+            $trigger = $connection->selectOne($sql, [$prefix.$metadata->getTable(), $prefix.OAuthClientMetadata::ORGANISATION_GUARD_TRIGGER], false);
+
+            return $trigger === null ? 'not installed or not visible' : 'installed';
+        } catch (QueryException $exception) {
+            return "unknown (the query failed with SQLSTATE {$exception->getCode()})";
+        }
     }
 
     /**

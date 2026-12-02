@@ -27,6 +27,7 @@ commands are public by name and signature (below), not as PHP classes.
 
 ### `Qiick\McpOAuth\Actions`
 
+- `ReassignClientOrganisationAction` (class)
 - `RetireGrantBindingAction` (class)
 - `SwitchMcpOAuthAction` (class)
 
@@ -199,11 +200,20 @@ protected query. The witness ties that query to the same durable binding
 verified at the HTTP boundary. Use the same primary connection for Passport,
 the grant store, and Access. A product-initiated revocation calls
 `RetireGrantBindingAction::execute($grantId)` before updating the product grant in
-the same transaction. When transferring a client, retire bindings from the former
-tenant in the ownership transaction to keep its credentials unusable after any
-later transfer. Bearer authentication, refresh and code exchange also check the
-client's current owner on the primary.
-Use a new grant UUID and a new profile for re-consent. [Laravel Access credential contract](https://github.com/qiick-io/laravel-access/blob/develop/docs/resource-grants.md#live-subjects-tenant-boundary-and-credentials)
+the same transaction. Use that action in the transaction that edits a bound
+Access ceiling. It advances the witness version once, clears the principal
+references and retires the grant binding. Fresh consent gets a new grant UUID
+and ceiling profile. [Laravel Access credential contract](https://github.com/qiick-io/laravel-access/blob/develop/docs/resource-grants.md#live-subjects-tenant-boundary-and-credentials)
+
+Products authorize and then call
+`ReassignClientOrganisationAction::execute($clientId, $organisationId)` to
+change a client's owner. Pass null for a global client. The action retires
+all prior grant bindings and revokes their product grants, authorization codes,
+access tokens and refresh tokens in the ownership transaction. The grant store
+and Passport models must use the same primary connection. A retry for the same
+owner preserves approvals issued since the transfer. Model updates to ownership
+require the action. The optional database trigger also rejects direct SQL updates
+while an unretired binding exists.
 
 In product tests, bind `FakeGrantCeiling` with a ceiling principal seeded by your
 Access fixtures. It records the approved decision and lets you set the verified
@@ -278,6 +288,7 @@ A present invalid value stops boot with an error naming the key.
 | `user_model` | none |
 | `subject_provider` | `MCP_OAUTH_SUBJECT_PROVIDER` (null: `auth.guards.api.provider`) |
 | `migrations.load` | `MCP_OAUTH_MIGRATIONS_LOAD` |
+| `migrations.client_organisation_trigger` | `MCP_OAUTH_MIGRATIONS_CLIENT_ORGANISATION_TRIGGER` (default true) |
 
 ## Commands
 
@@ -286,8 +297,9 @@ A present invalid value stops boot with an error naming the key.
   enabled OAuth is unready or unavailable at the origin. With Companion
   enabled, it exits 1 and warns when a shipped definition is missing,
   blocked by a host rule or its host policy cannot be read. It also prints
-  how many client metadata rows have no Passport client left (informational;
-  `mcp-oauth:prune-unused-clients` deletes them).
+  how many client metadata rows have no Passport client left and whether the
+  optional ownership trigger is visible. These are informational.
+  `mcp-oauth:prune-unused-clients` deletes orphaned rows.
 - `mcp-oauth:prune-auth-code-exchanges {--dry-run}`
 - `mcp-oauth:prune-unused-clients {--dry-run}`
 - `mcp-oauth:prune-revoked {--dry-run}`

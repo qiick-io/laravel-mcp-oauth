@@ -67,6 +67,7 @@ final class GrantBindingsService
         /** @var object{principal_id: string, ceiling_principal_id: string, organisation_id: ?string, ceiling_version: int|numeric-string}|null $binding */
         $binding = self::query()->where('grant_id', $grant->id)->where('client_id', $grant->clientId)
             ->where('user_identifier', $grant->userIdentifier)->whereNull('revoked_at')
+            ->whereNotNull(['principal_id', 'ceiling_principal_id'])
             ->where(static fn (Builder $window): Builder => $window->whereNull('expires_at')->orWhere('expires_at', '>', Date::now('UTC')))
             // The product can transfer a client independently of its existing grants.
             ->whereExists(static function (Builder $client): void {
@@ -86,7 +87,13 @@ final class GrantBindingsService
 
     public static function retire(Builder $bindings): void
     {
-        $bindings->whereNull('revoked_at')->update(['revoked_at' => Date::now('UTC')]);
+        // The retired row preserves its grant identity for erasure and retention.
+        // Its principal references and version belong only to the live witness.
+        $bindings->whereNull('revoked_at')->increment('ceiling_version', extra: [
+            'revoked_at' => Date::now('UTC'),
+            'principal_id' => null,
+            'ceiling_principal_id' => null,
+        ]);
     }
 
     private static function activePrincipals(): Builder
