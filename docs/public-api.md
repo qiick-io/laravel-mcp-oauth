@@ -219,6 +219,12 @@ In product tests, bind `FakeGrantCeiling` with a ceiling principal seeded by you
 Access fixtures. It records the approved decision and lets you set the verified
 organisation used for denials.
 
+Install order: `oauth_grant_bindings` carries `principal_id` and `ceiling_principal_id` foreign keys to laravel-access's `principals.id`. Install and migrate laravel-access (its `principals` and `resource_grants` tables) before the mcp-oauth binding migration; the binding migration constrains `principals` and fails without it. Passport's own tables are never altered.
+
+Identifiers in `@api` events: `clientId`, `userIdentifier` and `grantId` on mcp-oauth events are Passport identifiers (Passport client id, Passport user identifier, grant id), not laravel-access public ids. They are wire values for auditors and webhooks; do not map them to Access `principals.public_id` or `resource_grants.public_id`.
+
+Products without laravel-access principals cannot adopt the grant binding or ceiling feature: both `oauth_grant_bindings` foreign keys reference `principals.id`.
+
 ## Companion installation grants
 
 Register a first-party Companion identity during product boot using
