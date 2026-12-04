@@ -103,7 +103,14 @@ final class OAuthSchemaService
         $principals = $schema->getConnection()->getTablePrefix().'principals';
         $referencedColumns = [];
 
-        foreach ($schema->getForeignKeys($table) as $foreignKey) {
+        /**
+         * Laravel 12 declares only array even though its drivers return structured foreign keys.
+         *
+         * @var list<array{columns: list<string>, foreign_table: string, foreign_columns: list<string>, on_delete: string|null}> $foreignKeys
+         */
+        $foreignKeys = $schema->getForeignKeys($table);
+
+        foreach ($foreignKeys as $foreignKey) {
             $referencedColumns[] = [$foreignKey['columns'], $foreignKey['foreign_table'], $foreignKey['foreign_columns'], $foreignKey['on_delete']];
         }
 
