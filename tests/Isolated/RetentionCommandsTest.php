@@ -736,14 +736,15 @@ it('deletes a heavily used orphan with a fixed number of bound values per statem
         ->and(DB::table('oauth_refresh_tokens')->where('id', 'like', 'bulk-refresh-%')->count())->toBe(0);
 });
 
-it('reports the orphan count as unknown, and the rest as usual, before the OAuth tables exist', function (): void {
+it('reports the orphan count as unknown and fails when an installed OAuth table is missing', function (): void {
     config()->set('mcp-oauth.enabled', false);
     Schema::drop('oauth_client_metadata');
 
     $this->artisan('mcp-oauth:check')
         ->expectsOutput('OAuth: off')
         ->expectsOutputToContain('Orphaned client metadata: unknown (an OAuth table is missing or not visible to this database user: SQLSTATE ')
-        ->assertSuccessful();
+        ->expectsOutput('Table [oauth_client_metadata] is missing or not visible.')
+        ->assertFailed();
 });
 
 it('counts the inventory when the catalog hides a readable clients table, instead of calling it missing', function (): void {
@@ -810,10 +811,10 @@ it('reports OAuth off as a healthy state', function (): void {
         ->assertSuccessful();
 });
 
-it('reports an unreadable client organisation trigger catalog without failing readiness', function (): void {
+it('fails readiness when a required client organisation trigger catalog cannot be read', function (): void {
     config()->set('mcp-oauth.enabled', false);
     DB::connection()->beforeExecuting(static function (string $sql): void {
-        if (preg_match('/sqlite_schema|information_schema\.TRIGGERS|pg_trigger/', $sql) === 1) {
+        if (preg_match('/tbl_name = \?|information_schema\.TRIGGERS|pg_trigger/', $sql) === 1) {
             $driverException = new PDOException('catalog refused');
             (new ReflectionProperty(Exception::class, 'code'))->setValue($driverException, '42501');
 
@@ -823,7 +824,8 @@ it('reports an unreadable client organisation trigger catalog without failing re
 
     $this->artisan('mcp-oauth:check')
         ->expectsOutput('Client organisation trigger: unknown (the query failed with SQLSTATE 42501)')
-        ->assertSuccessful();
+        ->expectsOutput('Expected client organisation trigger is unknown (the query failed with SQLSTATE 42501).')
+        ->assertFailed();
 });
 
 it('reads the ownership trigger from the prefixed Passport primary instead of its replica', function (): void {
@@ -841,10 +843,11 @@ it('reads the ownership trigger from the prefixed Passport primary instead of it
             $table->uuid('id')->primary();
         });
 
-        foreach (['2026_11_22_100000_create_oauth_client_metadata_table.php', '2026_12_02_100000_create_oauth_grant_bindings_table.php'] as $migrationFile) {
+        foreach (['2026_11_22_100000_create_oauth_client_metadata_table.php', '2026_11_23_100300_create_oauth_auth_code_exchanges_table.php', '2026_12_02_100000_create_oauth_grant_bindings_table.php', '2026_12_04_100000_upgrade_oauth_grant_bindings_from_beta.php'] as $migrationFile) {
             (require __DIR__.'/../../database/migrations/'.$migrationFile)->up();
         }
         DB::connection()->setReadPdo(new PDO('sqlite::memory:'));
+        DB::setDefaultConnection($previousDefault);
 
         $this->artisan('mcp-oauth:check')->expectsOutput('Client organisation trigger: installed')->assertSuccessful();
     } finally {

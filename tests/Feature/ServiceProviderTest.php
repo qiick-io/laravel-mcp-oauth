@@ -66,10 +66,11 @@ it('lets an app publish migrations under mcp-oauth-migrations', function (): voi
 
     $published = database_path('migrations');
     $migrationFiles = glob($published.'/*_create_oauth_*_table.php') ?: [];
+    $upgradeFiles = glob($published.'/*_upgrade_oauth_grant_bindings_from_beta.php') ?: [];
 
-    expect($migrationFiles)->toHaveCount(5);
+    expect($migrationFiles)->toHaveCount(5)->and($upgradeFiles)->toHaveCount(1);
 
-    foreach ($migrationFiles as $migrationFile) {
+    foreach ([...$migrationFiles, ...$upgradeFiles] as $migrationFile) {
         unlink($migrationFile);
     }
 });

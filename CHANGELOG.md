@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Connected apps disconnects revoke Passport access and refresh tokens even
+  when the grant or binding bookkeeping fails and must be retried.
+- A forward migration upgrades populated beta grant bindings. `mcp-oauth:check`
+  rejects incompatible installed schemas before the product upgrade proceeds.
+
 ### Added
 
 - `Export\McpOAuthExporter` answers GDPR access and portability requests
