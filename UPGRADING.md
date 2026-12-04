@@ -12,6 +12,21 @@ Products pin an exact beta (`qiick/laravel-mcp-oauth:1.0.0-beta.2`) until `1.0.0
 
 ## Unreleased
 
+### Upgrading from a beta
+
+Published betas used disposable databases. Laravel records migration file
+names, so `php artisan migrate` will not replay a create migration that ran
+on a beta.
+
+1. Select the disposable beta database in the application's configuration.
+   `php artisan migrate:fresh --seed` drops **every** table on that connection.
+2. Run `php artisan migrate:fresh --seed` with the new package installed.
+3. Run `php artisan mcp-oauth:check` before serving traffic. It compares the
+   live package schema against the current migrations and names each mismatch.
+
+If the product owns populated tables, keep the data and bring the schema up
+to date with product migrations.
+
 ### Before the release candidate: recreate the package tables
 
 If the four side tables already match the schema below and only the grant
