@@ -2,16 +2,24 @@
 
 declare(strict_types=1);
 
+use Illuminate\Database\QueryException;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Laravel\Passport\Client;
+use Laravel\Passport\Passport;
+use Qiick\McpOAuth\AccessTokenAuthenticator;
 use Qiick\McpOAuth\Actions\RevokeConnectedAppAction;
 use Qiick\McpOAuth\Contracts\GrantStoreContract;
+use Qiick\McpOAuth\Data\AuthorizationDecisionData;
 use Qiick\McpOAuth\Data\GrantRecordData;
 use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Events\McpGrantRevokedEvent;
+use Qiick\McpOAuth\McpOAuthRoutes;
 use Qiick\McpOAuth\McpOAuthSettingsRoutes;
 use Qiick\McpOAuth\Services\GrantBindingsService;
 use Qiick\McpOAuth\Tests\Support\AuthorizeFlowTestCase;
@@ -215,7 +223,7 @@ it('leaves a code issued while the revoke runs alone (#49 review)', function ():
         ->and(DB::table('oauth_auth_codes')->where('id', $codeIssuedDuringTheRevoke)->value('revoked'))->toBeFalsy();
 });
 
-it('rolls the whole revoke back, and tells no one, when a step fails (Devin review of #49)', function (): void {
+it('keeps the tokens revoked without announcing a failed grant write (Devin review of #49)', function (): void {
     Event::fake([McpGrantRevokedEvent::class]);
     $user = $this->createUser();
     ['grant' => $grant, 'accessTokenId' => $accessTokenId] = connectedApp($this, $user);
@@ -228,7 +236,76 @@ it('rolls the whole revoke back, and tells no one, when a step fails (Devin revi
 
     expect(fn () => app(RevokeConnectedAppAction::class)->execute($grant, $user))->toThrow(RuntimeException::class);
 
-    expect(DB::table('oauth_access_tokens')->where('id', $accessTokenId)->value('revoked'))->toBeFalsy()
-        ->and(DB::table('oauth_refresh_tokens')->where('access_token_id', $accessTokenId)->value('revoked'))->toBeFalsy();
+    expect(DB::table('oauth_access_tokens')->where('id', $accessTokenId)->value('revoked'))->toBeTruthy()
+        ->and(DB::table('oauth_refresh_tokens')->where('access_token_id', $accessTokenId)->value('revoked'))->toBeTruthy()
+        ->and($this->grantStore()->find($grant->id)?->revoked)->toBeFalse()
+        ->and(GrantBindingsService::query()->where('grant_id', $grant->id)->value('revoked_at'))->toBeNull();
     Event::assertNotDispatched(McpGrantRevokedEvent::class);
+});
+
+it('preserves populated beta bindings through migrate and keeps credentials revoked after a failed disconnect', function (): void {
+    $migration = '2026_12_04_100000_upgrade_oauth_grant_bindings_from_beta';
+    $migrationPath = __DIR__.'/../../database/migrations/'.$migration.'.php';
+    (require __DIR__.'/../../database/migrations/2026_12_02_100000_create_oauth_grant_bindings_table.php')->down();
+    (require __DIR__.'/../Fixtures/schema/beta-oauth-grant-bindings.php')->up();
+    $migrationRecord = DB::table('migrations')->where('migration', $migration);
+    $testbenchBatch = $migrationRecord->value('batch');
+    $migrationRecord->delete();
+
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    $client = $this->createClient();
+    ['code' => $code, 'user' => $user] = $this->obtainAuthorizationCode($client);
+    $tokens = $this->post('/oauth/token', $this->codeExchange($client, $code))->assertOk();
+    $authenticator = app(AccessTokenAuthenticator::class);
+    $bearer = Request::create('/mcp', server: ['HTTP_AUTHORIZATION' => 'Bearer '.$tokens->json('access_token')]);
+    $binding = GrantBindingsService::query()->sole();
+    $token = Passport::token()->newQuery()->where('client_id', $client->getKey())->sole();
+    $disconnectUrl = '/settings/connected-apps/'.$binding->grant_id;
+
+    $this->artisan('mcp-oauth:check')
+        ->expectsOutput('Column [oauth_grant_bindings.principal_id] must allow NULL.')
+        ->expectsOutput('Column [oauth_grant_bindings.ceiling_principal_id] must allow NULL.')
+        ->expectsOutput('Expected client organisation trigger is not installed or not visible.')
+        ->assertFailed();
+
+    expect($authenticator->authenticate($bearer))->toBeInstanceOf(GrantRecordData::class);
+    $this->actingAs($user)->deleteJson($disconnectUrl)->assertServerError();
+    expect($authenticator->authenticate($bearer))->toBeInstanceOf(AuthorizationDecisionData::class)
+        ->and($token->fresh()?->getAttribute('revoked'))->toBeTrue()
+        ->and(Passport::refreshToken()->newQuery()->where('access_token_id', $token->getKey())->where('revoked', true)->exists())->toBeTrue()
+        ->and(GrantBindingsService::query()->sole())->toEqual($binding);
+
+    Schema::create('product_grant_details', static function (Blueprint $table): void {
+        $table->foreignUuid('grant_id')->constrained('oauth_grant_bindings', 'grant_id')->cascadeOnDelete();
+    });
+
+    try {
+        DB::table('product_grant_details')->insert(['grant_id' => $binding->grant_id]);
+        $this->artisan('migrate', ['--path' => realpath($migrationPath), '--realpath' => true])->assertSuccessful();
+        // Testbench rolls back its own batch after the test on persistent engines.
+        $migrationRecord->update(['batch' => $testbenchBatch]);
+        (require $migrationPath)->up(); // A restart after DDL completed must also be safe.
+
+        expect(DB::table('product_grant_details')->sole()->grant_id)->toBe($binding->grant_id);
+    } finally {
+        Schema::drop('product_grant_details');
+    }
+
+    $this->artisan('mcp-oauth:check')->expectsOutput('Client organisation trigger: installed')->assertSuccessful();
+    expect(GrantBindingsService::query()->sole())->toEqual($binding);
+    expect(fn () => DB::table('oauth_client_metadata')->where('client_id', $client->getKey())->update(['organisation_id' => (string) Str::uuid()]))
+        ->toThrow(QueryException::class, 'Retire OAuth credentials before changing the client organisation.');
+
+    $this->actingAs($user)->deleteJson($disconnectUrl)->assertNoContent();
+    $retiredBinding = GrantBindingsService::query()->sole();
+    expect($retiredBinding->principal_id)->toBeNull()
+        ->and($retiredBinding->ceiling_principal_id)->toBeNull()
+        ->and($retiredBinding->revoked_at)->not->toBeNull();
+    $this->post('/oauth/token', [
+        'grant_type' => 'refresh_token',
+        'client_id' => $client->getKey(),
+        'refresh_token' => $tokens->json('refresh_token'),
+        'resource' => AuthorizeFlowTestCase::RESOURCE,
+    ])->assertStatus(400)->assertJsonPath('error', 'invalid_grant');
 });

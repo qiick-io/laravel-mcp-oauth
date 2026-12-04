@@ -31,6 +31,16 @@ final class RevokeGrantTokensAction
     {
         GrantBindingsService::retire(GrantBindingsService::query()->where('grant_id', $grant->id));
 
+        $this->revokePassportTokens($grant);
+
+        Passport::authCode()->newQuery()->whereIn('id', OAuthAuthCodeExchange::query()
+            ->where('grant_id', $grant->id)
+            ->select('auth_code_id'))->update(['revoked' => true]);
+    }
+
+    /** Revokes the token family without relying on the package bookkeeping tables. */
+    public function revokePassportTokens(GrantRecordData $grant): void
+    {
         // Ids read first: MySQL refuses an UPDATE whose subquery reads the same table (error 1093).
         $grantAccessTokenIds = Passport::token()->newQuery()
             ->where('client_id', $grant->clientId)
@@ -40,10 +50,6 @@ final class RevokeGrantTokensAction
 
         Passport::refreshToken()->newQuery()->whereIn('access_token_id', $grantAccessTokenIds)->update(['revoked' => true]);
         Passport::token()->newQuery()->whereIn('id', $grantAccessTokenIds)->update(['revoked' => true]);
-
-        Passport::authCode()->newQuery()->whereIn('id', OAuthAuthCodeExchange::query()
-            ->where('grant_id', $grant->id)
-            ->select('auth_code_id'))->update(['revoked' => true]);
     }
 
     /** The caller holds the client metadata lock in a transaction on the Passport primary. */

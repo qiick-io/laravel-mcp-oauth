@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Illuminate\Database\QueryException;
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
@@ -81,12 +82,14 @@ it('rolls back only the package migrations when the rollback names them with --p
 });
 
 it('keeps the binding migration usable when the optional trigger creation is denied', function (int $driverCode, string $sqlState, bool $isPermissionError): void {
-    $migration = require __DIR__.'/../../../database/migrations/2026_12_02_100000_create_oauth_grant_bindings_table.php';
-    $migration->down();
+    $bindings = require __DIR__.'/../../../database/migrations/2026_12_02_100000_create_oauth_grant_bindings_table.php';
+    $upgrade = require __DIR__.'/../../../database/migrations/2026_12_04_100000_upgrade_oauth_grant_bindings_from_beta.php';
+    $bindings->down();
+    $bindings->up();
     Log::spy();
 
     DB::connection()->beforeExecuting(static function (string $sql) use ($driverCode, $sqlState): void {
-        if (str_starts_with($sql, 'CREATE TRIGGER')) {
+        if (str_starts_with($sql, 'CREATE TRIGGER') || str_starts_with($sql, 'CREATE OR REPLACE TRIGGER')) {
             $driverException = new PDOException('example driver information');
             $driverException->errorInfo = [$sqlState, $driverCode, $driverException->getMessage()];
             (new ReflectionProperty(Exception::class, 'code'))->setValue($driverException, $sqlState);
@@ -96,13 +99,13 @@ it('keeps the binding migration usable when the optional trigger creation is den
     });
 
     if (! $isPermissionError) {
-        expect(fn () => $migration->up())->toThrow(QueryException::class, 'example driver information');
+        expect(fn () => $upgrade->up())->toThrow(QueryException::class, 'example driver information');
         Log::shouldNotHaveReceived('warning');
 
         return;
     }
 
-    $migration->up();
+    $upgrade->up();
 
     expect(Schema::hasTable('oauth_grant_bindings'))->toBeTrue();
     Log::shouldHaveReceived('warning')->once()->withArgs(static fn (string $warning): bool => str_contains($warning, 'skipped the optional client organisation trigger')
@@ -111,9 +114,15 @@ it('keeps the binding migration usable when the optional trigger creation is den
 
     $this->artisan('mcp-oauth:check')
         ->expectsOutput('Client organisation trigger: not installed or not visible')
+        ->expectsOutput('Expected client organisation trigger is not installed or not visible.')
+        ->assertFailed();
+
+    config()->set('mcp-oauth.migrations.client_organisation_trigger', false);
+    $this->artisan('mcp-oauth:check')
+        ->expectsOutput('Client organisation trigger: not installed or not visible')
         ->assertSuccessful();
 
-    $migration->down();
+    $bindings->down();
     expect(Schema::hasTable('oauth_grant_bindings'))->toBeFalse()
         ->and(Schema::hasTable('oauth_client_metadata'))->toBeTrue();
 })->with([
@@ -123,3 +132,112 @@ it('keeps the binding migration usable when the optional trigger creation is den
     'PostgreSQL trigger privilege' => [7, '42501', true],
     'unrelated DDL failure' => [1064, '42000', false],
 ]);
+
+it('rejects installed OAuth schema drift even when OAuth is switched off', function (Closure $change, string $problem): void {
+    $change();
+
+    $this->artisan('mcp-oauth:check')
+        ->expectsOutput('OAuth: off')
+        ->expectsOutput('OAuth schema check failed. Run the package migrations and check the database privileges.')
+        ->expectsOutput($problem)
+        ->assertFailed();
+})->with([
+    'missing column' => [
+        static fn () => Schema::table('oauth_consent_records', static fn (Blueprint $table) => $table->dropColumn('locale')),
+        'Column [oauth_consent_records.locale] is missing.',
+    ],
+    'unexpectedly nullable column' => [
+        static fn () => Schema::table('oauth_auth_code_exchanges', static fn (Blueprint $table) => $table->unsignedSmallInteger('schema_version')->nullable()->change()),
+        'Column [oauth_auth_code_exchanges.schema_version] must be NOT NULL.',
+    ],
+    'missing composite index' => [
+        static fn () => Schema::table('oauth_grant_bindings', static fn (Blueprint $table) => $table->dropIndex('oauth_binding_organisation_user_index')),
+        'Missing index on [oauth_grant_bindings.organisation_id, user_identifier].',
+    ],
+    'ordinary index instead of unique' => [
+        static fn () => Schema::table('oauth_grant_bindings', static function (Blueprint $table): void {
+            $table->dropUnique(['passport_binding_key']);
+            $table->index(['passport_binding_key']);
+        }),
+        'Missing unique index on [oauth_grant_bindings.passport_binding_key].',
+    ],
+    'missing primary index' => [
+        static function (): void {
+            Schema::drop('oauth_consent_records');
+            Schema::create('oauth_consent_records', static function (Blueprint $table): void {
+                $table->uuid('id')->unique();
+            });
+        },
+        'Missing primary index on [oauth_consent_records.id].',
+    ],
+    'missing restricted foreign key' => [
+        static function (): void {
+            $bindings = require __DIR__.'/../../../database/migrations/2026_12_02_100000_create_oauth_grant_bindings_table.php';
+            $bindings->down();
+            $bindings->up();
+            Schema::table('oauth_grant_bindings', static fn (Blueprint $table) => $table->dropForeign(['principal_id']));
+        },
+        'Missing restricted principal foreign key on [oauth_grant_bindings.principal_id].',
+    ],
+    'cascading ceiling foreign key' => [
+        static function (): void {
+            $bindings = require __DIR__.'/../../../database/migrations/2026_12_02_100000_create_oauth_grant_bindings_table.php';
+            $bindings->down();
+            $bindings->up();
+            Schema::table('oauth_grant_bindings', static function (Blueprint $table): void {
+                $table->dropForeign(['ceiling_principal_id']);
+                $table->foreign('ceiling_principal_id')->references('id')->on('principals')->cascadeOnDelete();
+            });
+        },
+        'Missing restricted principal foreign key on [oauth_grant_bindings.ceiling_principal_id].',
+    ],
+]);
+
+it('allows an off installation before any package table has been migrated', function (): void {
+    foreach (array_reverse(glob(__DIR__.'/../../../database/migrations/*.php')) as $migration) {
+        (require $migration)->down();
+    }
+
+    $this->artisan('mcp-oauth:check')->expectsOutput('OAuth: off')->assertSuccessful();
+});
+
+it('keeps the readiness schema contract in step with every column and index in a fresh install', function (): void {
+    $expectedTables = require __DIR__.'/../../../database/schema/mcp-oauth.php';
+    $installedTables = array_filter(
+        Schema::getTableListing(Schema::getCurrentSchemaName(), false),
+        static fn (string $table): bool => str_starts_with($table, 'oauth_'),
+    );
+    expect(array_values($installedTables))->toEqualCanonicalizing(array_keys($expectedTables));
+
+    foreach ($expectedTables as $table => $expected) {
+        $columns = array_column(Schema::getColumns($table), 'nullable', 'name');
+        expect($columns)->toEqual([...array_fill_keys($expected['required'], false), ...array_fill_keys($expected['nullable'], true)]);
+
+        $indexes = ['primary' => [], 'unique' => [], 'indexes' => []];
+
+        foreach (Schema::getIndexes($table) as $index) {
+            $type = $index['primary'] ? 'primary' : ($index['unique'] ? 'unique' : 'indexes');
+            $indexes[$type][] = implode(',', $index['columns']);
+        }
+
+        expect($indexes['primary'])->toBe([implode(',', $expected['primary'])])
+            ->and($indexes['unique'])->toEqualCanonicalizing(array_map(static fn (array $columns): string => implode(',', $columns), $expected['unique']))
+            ->and($indexes['indexes'])->toEqualCanonicalizing(array_map(static fn (array $columns): string => implode(',', $columns), $expected['indexes']));
+    }
+});
+
+it('makes unreadable schema fail readiness without leaking driver details', function (): void {
+    DB::connection()->beforeExecuting(static function (string $sql): void {
+        if (str_contains($sql, 'oauth_grant_bindings') && preg_match('/pragma_table_xinfo|information_schema\.columns|pg_attribute/i', $sql) === 1) {
+            $driverException = new PDOException('private driver details');
+            (new ReflectionProperty(Exception::class, 'code'))->setValue($driverException, '42501');
+
+            throw new QueryException('test', $sql, [], $driverException);
+        }
+    });
+
+    $this->artisan('mcp-oauth:check')
+        ->expectsOutput('Unable to inspect [oauth_grant_bindings] (SQLSTATE 42501).')
+        ->doesntExpectOutputToContain('private driver details')
+        ->assertFailed();
+});

@@ -13,6 +13,7 @@ use Qiick\McpOAuth\McpOAuthRoutes;
 use Qiick\McpOAuth\McpOAuthServer;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Qiick\McpOAuth\Services\ClientMetadataRegistryService;
+use Qiick\McpOAuth\Services\OAuthSchemaService;
 
 /**
  * `mcp-oauth:check`: reports whether OAuth is on, the issuer
@@ -23,7 +24,8 @@ use Qiick\McpOAuth\Services\ClientMetadataRegistryService;
  * OAuth route, when OAuth is on but not ready or not served, or when the
  * enabled Companion client has an unusable definition. It also counts
  * client metadata rows whose Passport client is gone (informational: the
- * hourly prune deletes them) and reports the optional client ownership trigger.
+ * hourly prune deletes them) and fails when the installed package schema
+ * differs from the schema required by this version.
  *
  * The Passport key check comes from the same readiness probe products use.
  * The command supplements it with issuer, route and key source diagnostics.
@@ -42,6 +44,7 @@ final class CheckMcpOAuthCommand extends Command
         ConfigRepository $config,
         ClientMetadataRegistryService $clientMetadata,
         SubjectAttribution $subjectAttribution,
+        OAuthSchemaService $schema,
     ): int {
         $checks = $readiness->checks();
         $isEnabled = $checks !== [];
@@ -64,8 +67,21 @@ final class CheckMcpOAuthCommand extends Command
         $this->line('Package routes: '.($servingProblems === [] ? 'served at the origin' : implode('; ', $servingProblems)));
 
         $this->line('Orphaned client metadata: '.self::orphanedMetadataReport());
-        $this->line('Client organisation trigger: '.self::clientOrganisationTriggerReport());
+        $triggerStatus = self::clientOrganisationTriggerReport();
+        $this->line('Client organisation trigger: '.$triggerStatus);
         $this->reportSubjectAttribution($subjectAttribution);
+
+        $triggerProblem = $config->get('mcp-oauth.migrations.client_organisation_trigger') === true && $triggerStatus !== 'installed'
+            ? "Expected client organisation trigger is {$triggerStatus}." : null;
+        $schemaProblems = $schema->problems($isEnabled, $triggerProblem);
+
+        if ($schemaProblems !== []) {
+            $this->error('OAuth schema check failed. Run the package migrations and check the database privileges.');
+
+            foreach ($schemaProblems as $problem) {
+                $this->error($problem);
+            }
+        }
 
         $companionProblems = $clientMetadata->companionConfigurationProblems();
 
@@ -73,7 +89,7 @@ final class CheckMcpOAuthCommand extends Command
             $this->warn($problem);
         }
 
-        $isHealthy = $foreignRouteNames === [] && $laravelMcpRouteNames === [] && $companionProblems === []
+        $isHealthy = $foreignRouteNames === [] && $laravelMcpRouteNames === [] && $companionProblems === [] && $schemaProblems === []
             && (! $isEnabled || ($hasUsableKeys && $mcpOAuthServer->hasAbsoluteIssuer() && $servingProblems === []));
 
         return $isHealthy ? self::SUCCESS : self::FAILURE;
@@ -88,8 +104,8 @@ final class CheckMcpOAuthCommand extends Command
             $prefix = $connection->getTablePrefix();
             $sql = match ($connection->getDriverName()) {
                 'sqlite' => "SELECT 1 FROM sqlite_schema WHERE type = 'trigger' AND tbl_name = ? AND name = ?",
-                'mysql', 'mariadb' => 'SELECT 1 FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = DATABASE() AND EVENT_OBJECT_TABLE = ? AND TRIGGER_NAME = ?',
-                'pgsql' => 'SELECT 1 FROM pg_trigger WHERE tgrelid = to_regclass(quote_ident(?)) AND tgname = ? AND NOT tgisinternal',
+                'mysql', 'mariadb' => "SELECT 1 FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = DATABASE() AND EVENT_OBJECT_TABLE = ? AND TRIGGER_NAME = ? AND ACTION_TIMING = 'BEFORE' AND EVENT_MANIPULATION = 'UPDATE'",
+                'pgsql' => "SELECT 1 FROM pg_trigger WHERE tgrelid = to_regclass(quote_ident(?)) AND tgname = ? AND NOT tgisinternal AND tgenabled IN ('O', 'A')",
                 default => null,
             };
 

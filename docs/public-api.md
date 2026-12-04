@@ -303,8 +303,9 @@ A present invalid value stops boot with an error naming the key.
   enabled OAuth is unready or unavailable at the origin. With Companion
   enabled, it exits 1 and warns when a shipped definition is missing,
   blocked by a host rule or its host policy cannot be read. It also prints
-  how many client metadata rows have no Passport client left and whether the
-  optional ownership trigger is visible. These are informational.
+  how many client metadata rows have no Passport client left. It checks the
+  live package tables, columns, nullability, indexes, grant foreign keys, and
+  client ownership trigger when configured. Schema problems cause exit 1.
   `mcp-oauth:prune-unused-clients` deletes orphaned rows.
 - `mcp-oauth:prune-auth-code-exchanges {--dry-run}`
 - `mcp-oauth:prune-unused-clients {--dry-run}`

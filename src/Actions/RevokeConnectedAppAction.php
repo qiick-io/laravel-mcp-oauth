@@ -58,13 +58,15 @@ final class RevokeConnectedAppAction
         // second finds it no longer active and changes and records nothing.
         // The grant is written last, after the tokens, codes and audit entry
         // (AuditLoggerContract): a failure before it leaves the grant active, even in
-        // a GrantStoreContract that commits on its own, and the revoke can be retried.
+        // a GrantStoreContract that commits on its own, and the bookkeeping can be retried.
         // The event follows the commit, so listeners never hear of a revoke
         // that rolled back.
         $isGrantWriteStarted = false;
 
+        $connection = Passport::token()->getConnection();
+
         try {
-            $isRevoked = Passport::token()->getConnection()->transaction(function () use ($grant, $user, $actorIdentifier, $reason, &$isGrantWriteStarted): bool {
+            $isRevoked = $connection->transaction(function () use ($grant, $user, $actorIdentifier, $reason, &$isGrantWriteStarted): bool {
                 $metadata = OAuthClientMetadata::query()->where('client_id', $grant->clientId);
 
                 if ($grant->installation !== null && $metadata->getConnection() instanceof SQLiteConnection) {
@@ -85,16 +87,20 @@ final class RevokeConnectedAppAction
                 return true;
             });
         } catch (Throwable $transactionFailure) {
+            // A failed binding, audit or grant write rolls back the first
+            // transaction. Commit the Passport revocation independently so
+            // the credentials cannot be used while bookkeeping is retried.
+            $connection->transaction(fn () => $this->revokeGrantTokens->revokePassportTokens($grant));
+
             // A GrantStoreContract on a connection of its own committed the revoke,
-            // then Passport's transaction failed (its commit): the grant cannot
-            // be un-revoked, so its credentials and its one entry are written
-            // again and the revoke completes. Anything else is rethrown untouched.
+            // then Passport's transaction failed (its commit): finish the
+            // remaining bookkeeping and record its one audit entry.
             if (! $isGrantWriteStarted || $this->hasActiveGrant($grant)) {
                 throw $transactionFailure;
             }
 
             app(ExceptionHandler::class)->report($transactionFailure);
-            Passport::token()->getConnection()->transaction(fn () => $this->revokeCredentialsAndRecord($grant, $user, $reason));
+            $connection->transaction(fn () => $this->revokeCredentialsAndRecord($grant, $user, $reason));
             $isRevoked = true;
         }
 
