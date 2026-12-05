@@ -1,4 +1,4 @@
-<!-- Generated from qiick-io/app-ui standards: do not edit, run the sync. The agent files hold the core of this page and point here. -->
+<!-- Generated from qiick-io/app-ui standards: do not edit, run the sync. -->
 
 # Personal data erasure
 
@@ -128,6 +128,8 @@ Names and logs follow the [fleet conventions](conventions.md): the event ends wi
 
 **Engines.** The suite runs on the package's own test database, and the harness that proves it runs on the engines and versions of the package matrix (`standards/package-matrix.json`): SQLite, PostgreSQL 17, MySQL 8.4 and MariaDB 11.4. MariaDB's system-versioned tables keep every erased row in a history the suite's queries cannot see, so a table with personal or retained columns must not use system versioning (E3b). PostgreSQL 17, MySQL 8.4 and SQLite have no built-in system versioning; a package that adds history some other way (a trigger, an audit or temporal extension) declares that table in `tables()` and erases it like any other store.
 
+Run `node tests/Erasure/run.mjs` on SQLite and in each server database job. Use the shared `run-databases` guard for the server database invocations, just as for the other steps in those jobs. The standards check still requires at least one unconditional invocation. When `requiredChecks` is configured, that invocation must be in a required job. The shared package matrix enables server database steps for changes to `src/Erasure/`, `tests/Erasure/`, the test bootstrap (`tests/Pest.php`, `*TestCase.php`, `phpunit.xml`), or workflow YAML files that could contain the erasure step. The docs-only rule still applies.
+
 **Known limits, tracked.** E9 counts and injects writes on the package's connection only (#250); the leak scans skip seeded values shorter than 6 characters, `retained` values and non-marker values in files and new cache keys (#251); the report's counts are checked for shape, not against what changed (#252).
 
 The suite proves one package's eraser. It is not an Art. 17 certificate: the product's C17 check proves the whole erasure.
@@ -161,7 +163,7 @@ Each product owns an `erasure_requests` table:
 | Step | What happens                                                                                                                                                                                                                                                                             |
 | ---- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 0    | Check Art. 17(3), and offer the export first if the person asked for one. Then, in one transaction: write the request and snapshot, set an unusable password, null `remember_token` and delete the user's sessions. From then on, the user provider refuses the user on every login path |
-| 1    | mcp-oauth (`GrantStore::eraseForUser()`), then api-keys: every credential, revoked by owner                                                                                                                                                                                              |
+| 1    | mcp-oauth (`GrantStoreContract::eraseForUser()`), then api-keys: every credential, revoked by owner                                                                                                                                                                                      |
 | 2    | oidc                                                                                                                                                                                                                                                                                     |
 | 3    | outbound: pending deliveries with the person's `subject_public_id` become `Cancelled` with a null payload. Collect the Art. 19 recipients before this step                                                                                                                               |
 | 4    | http-basics, settings, then the product's own tables                                                                                                                                                                                                                                     |
@@ -171,14 +173,14 @@ Each product owns an `erasure_requests` table:
 
 **Remove the person from an organisation** (`organisation_id` set). There is no lock-out and no user delete. The snapshot holds only that organisation's principal and its keys.
 
-| Step | What happens                                                  |
-| ---- | ------------------------------------------------------------- |
-| 0    | Write the request and deactivate that principal               |
-| 1    | mcp-oauth (`GrantStore::eraseForPrincipals()`), then api-keys |
-| 2    | http-basics and the product's organisation tables             |
-| 3    | `AccessEraser`                                                |
-| 4    | audit                                                         |
-| 5    | close                                                         |
+| Step | What happens                                                          |
+| ---- | --------------------------------------------------------------------- |
+| 0    | Write the request and deactivate that principal                       |
+| 1    | mcp-oauth (`GrantStoreContract::eraseForPrincipals()`), then api-keys |
+| 2    | http-basics and the product's organisation tables                     |
+| 3    | `AccessEraser`                                                        |
+| 4    | audit                                                                 |
+| 5    | close                                                                 |
 
 oidc, settings and outbound are not called in this branch.
 
