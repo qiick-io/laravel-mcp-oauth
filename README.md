@@ -67,8 +67,10 @@ See [Composer stability flags](https://getcomposer.org/doc/04-schema.md#package-
 Before running `php artisan migrate`, add a migration in the host app for
 [the Passport token binding columns](./docs/reference-schema.md#passport-token-binding).
 Order it after Passport creates `oauth_access_tokens` and use the key type of
-the product's grant table. Run `php artisan mcp-oauth:check` after migrating
-and wiring the host adapters.
+the product's grant table. On `develop`,
+`php artisan vendor:publish --tag=mcp-oauth-binding-stub` copies examples for
+both key types into `database/stubs/mcp-oauth`. Run
+`php artisan mcp-oauth:check` after migrating and wiring the host adapters.
 
 The service provider is auto-discovered. Products implement the contracts
 (`AdminSwitchContract`, `GrantStoreContract`, `ConsentProviderContract`, …), call

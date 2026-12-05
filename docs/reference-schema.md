@@ -209,6 +209,12 @@ The host application adds these columns in its own migration. Run it after
 Passport creates `oauth_access_tokens`, on the same connection. Make the
 binding column's type match the referenced product grant key.
 
+On `develop`, run `php artisan vendor:publish --tag=mcp-oauth-binding-stub`
+to copy the bigint and UUID examples to `database/stubs/mcp-oauth`. Copy the
+matching blueprint statements into the host migration, and adjust the column
+and target table to match the host's `grant_binding_column` setting and grant
+storage. The first two beta tags use the same schema with manual setup.
+
 | Column | Type | Notes |
 | --- | --- | --- |
 | `{grant_binding_column}` (default `api_key_id`) | `foreignId` or `foreignUuid` | Nullable, indexed, cascade on grant delete |

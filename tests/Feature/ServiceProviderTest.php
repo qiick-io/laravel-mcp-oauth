@@ -75,6 +75,19 @@ it('lets an app publish migrations under mcp-oauth-migrations', function (): voi
     }
 });
 
+it('publishes both Passport binding variants outside the migration directory', function (): void {
+    $publishedFiles = ServiceProvider::pathsToPublish(McpOAuthServiceProvider::class, 'mcp-oauth-binding-stub');
+
+    expect(array_values($publishedFiles))->toBe([
+        database_path('stubs/mcp-oauth/passport-token-binding-bigint.php.stub'),
+        database_path('stubs/mcp-oauth/passport-token-binding-uuid.php.stub'),
+    ]);
+
+    foreach (array_keys($publishedFiles) as $stub) {
+        expect($stub)->toBeFile();
+    }
+});
+
 it('pins laravel/mcp\'s authorization server to the issuer, unless the product set one (S13)', function (?string $configured, string $expected): void {
     config()->set('app.url', 'https://mcp-oauth.test/');
     config()->set('mcp.authorization_server', $configured);
