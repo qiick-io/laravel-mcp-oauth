@@ -444,7 +444,7 @@ Release-preparation changes to the changelog run the full gate on the PR head.
 
 CI runs the PHP 8.3/8.4/8.5 × Laravel 12/13 × lowest/stable matrix, Pint,
 PHPStan max, Pest, Composer validation and audit, real HTTP tests, and qiick
-standards drift against app-ui `v0.15.0`. The fleet erasure suite runs on
+standards drift against the App UI ref pinned in `qiick-standards.json`. The fleet erasure suite runs on
 SQLite, PostgreSQL, MySQL and MariaDB.
 
 ## License

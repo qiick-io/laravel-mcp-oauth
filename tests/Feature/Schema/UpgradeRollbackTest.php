@@ -191,7 +191,7 @@ it('rejects installed OAuth schema drift even when OAuth is switched off', funct
         },
         'Missing restricted principal foreign key on [oauth_grant_bindings.ceiling_principal_id].',
     ],
-]);
+])->group('schema-validation');
 
 it('allows an off installation before any package table has been migrated', function (): void {
     foreach (array_reverse(glob(__DIR__.'/../../../database/migrations/*.php')) as $migration) {
