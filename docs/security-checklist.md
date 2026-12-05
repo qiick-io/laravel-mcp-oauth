@@ -148,7 +148,9 @@ invalid sections, switches and adapter values at boot.
 
 ## Open items
 
-None.
+S3 covers the OAuth route gate in this package. The host app must also test
+that its own `/mcp` route returns 404 when its MCP switch is off, even if
+OAuth is enabled. No `Gap` rows remain in the package checklist.
 
 ## Pre-stable schema and API verification
 

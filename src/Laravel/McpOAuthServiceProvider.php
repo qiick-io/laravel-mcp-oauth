@@ -381,6 +381,11 @@ final class McpOAuthServiceProvider extends ServiceProvider
         $this->publishesMigrations([
             __DIR__.'/../../database/migrations' => database_path('migrations'),
         ], 'mcp-oauth-migrations');
+
+        $this->publishes([
+            __DIR__.'/../../resources/stubs/passport-token-binding-bigint.php.stub' => database_path('stubs/mcp-oauth/passport-token-binding-bigint.php.stub'),
+            __DIR__.'/../../resources/stubs/passport-token-binding-uuid.php.stub' => database_path('stubs/mcp-oauth/passport-token-binding-uuid.php.stub'),
+        ], 'mcp-oauth-binding-stub');
     }
 
     private function validateConfigSwitches(): void

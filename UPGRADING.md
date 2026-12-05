@@ -12,6 +12,10 @@ Products pin an exact beta (`qiick/laravel-mcp-oauth:1.0.0-beta.2`) until `1.0.0
 
 ## Unreleased
 
+Before adopting the first release candidate or stable 1.0, move the host to
+stable `qiick/laravel-outbound:^1.0`. See
+[MCP OAuth issue #78](https://github.com/qiick-io/laravel-mcp-oauth/issues/78).
+
 ### Upgrading from a beta
 
 Published betas used disposable databases. Laravel records migration file
@@ -303,12 +307,11 @@ composer require qiick/laravel-mcp-oauth:1.0.0-beta.1
 php artisan vendor:publish --tag=mcp-oauth-config
 php artisan vendor:publish --tag=passport-migrations
 php artisan vendor:publish --tag=mcp-oauth-migrations
-php artisan vendor:publish --tag=mcp-oauth-binding-stub
 php artisan passport:keys
-php artisan migrate
 ```
 
-then bind the product adapters (`AdminSwitch`, `GrantStore`, `ConsentProvider`,
+Add the [host migration for the Passport token binding columns](docs/reference-schema.md#passport-token-binding),
+then run `php artisan migrate`. Bind the product adapters (`AdminSwitch`, `GrantStore`, `ConsentProvider`,
 `GrantAuthorizer`, `ApiKeyDoor`, `McpCredentialBinder`, `AuditLogger`), call
 `McpOAuthRoutes::register()`, and keep OAuth off until `mcp-oauth:check` is green.
 
@@ -316,8 +319,9 @@ then bind the product adapters (`AdminSwitch`, `GrantStore`, `ConsentProvider`,
 
 A product that ran the package from `develop` before this tag takes these steps:
 
-- The package now schedules `mcp-oauth:prune-unused-clients`,
-  `mcp-oauth:purge-revoked` and `mcp-oauth:prune-auth-code-exchanges` itself.
+- Beta.1 introduced the package retention schedule. On `develop`, the package
+  schedules `mcp-oauth:prune-unused-clients` hourly, and schedules
+  `mcp-oauth:prune-revoked` and `mcp-oauth:prune-auth-code-exchanges` daily.
   Remove your own `Schedule::command('mcp-oauth:…')` lines, or keep them and set
   `MCP_OAUTH_RETENTION_SCHEDULE=false`: with both, each job is scheduled twice,
   and `onOneServer()` does not merge two schedule entries. Run
@@ -367,9 +371,7 @@ A product that ran the package from `develop` before this tag takes these steps:
 
   MySQL and MariaDB already index the foreign key.
 - `GrantStore` has a new method, `purgeRevokedBefore(\DateTimeImmutable $cutoff): int`:
-  delete the grants revoked before the cutoff and return how many went. The
-  package schedules `mcp-oauth:purge-revoked` daily and
-  `mcp-oauth:prune-unused-clients` hourly itself (see the first entry above).
+  delete grants revoked before the cutoff and return the number deleted.
 - Clients registered via DCR before `oauth_client_metadata` existed have no
   metadata row and are refused at authorize and token; they register again.
 - `oauth_client_metadata` has a new column, `first_authorized_at`, added to its

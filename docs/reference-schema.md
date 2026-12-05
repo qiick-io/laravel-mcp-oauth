@@ -203,10 +203,17 @@ that the trigger is absent or not visible.
 | `expires_at` | dateTime | yes | null | index |
 | `created_at` | dateTime | no | — | — |
 
-## Passport token binding (product stub, tag `mcp-oauth-binding-stub`)
+## Passport token binding
 
-Added to Passport’s `oauth_access_tokens` (product-owned; not in this package’s
-migrations):
+The host application adds these columns in its own migration. Run it after
+Passport creates `oauth_access_tokens`, on the same connection. Make the
+binding column's type match the referenced product grant key.
+
+On `develop`, run `php artisan vendor:publish --tag=mcp-oauth-binding-stub`
+to copy the bigint and UUID examples to `database/stubs/mcp-oauth`. Copy the
+matching blueprint statements into the host migration, and adjust the column
+and target table to match the host's `grant_binding_column` setting and grant
+storage. The first two beta tags use the same schema with manual setup.
 
 | Column | Type | Notes |
 | --- | --- | --- |

@@ -350,6 +350,9 @@ The package's migrations create `oauth_client_metadata`,
 `docs/reference-schema.md`.
 Passport's own tables stay as Passport publishes them, plus the product's grant
 binding column on `oauth_access_tokens` (`grant_binding_column`).
+`vendor:publish --tag=mcp-oauth-binding-stub` publishes bigint and UUID
+blueprints into `database/stubs/mcp-oauth` for the
+[host-owned binding columns](reference-schema.md#passport-token-binding).
 
 ## Error codes
 
