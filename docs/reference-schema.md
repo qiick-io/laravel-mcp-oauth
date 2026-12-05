@@ -203,10 +203,11 @@ that the trigger is absent or not visible.
 | `expires_at` | dateTime | yes | null | index |
 | `created_at` | dateTime | no | — | — |
 
-## Passport token binding (product stub, tag `mcp-oauth-binding-stub`)
+## Passport token binding
 
-Added to Passport’s `oauth_access_tokens` (product-owned; not in this package’s
-migrations):
+The host application adds these columns in its own migration. Run it after
+Passport creates `oauth_access_tokens`, on the same connection. Make the
+binding column's type match the referenced product grant key.
 
 | Column | Type | Notes |
 | --- | --- | --- |

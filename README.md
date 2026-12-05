@@ -12,7 +12,7 @@
 
 PHPStan at `max` and the existing CI checks cover PHP. CodeQL covers GitHub Actions and JavaScript/TypeScript.
 
-> **In development. Not released and not on Packagist yet: do not depend on it.**
+> **Pre-release.** The latest tagged release is `1.0.0-beta.2`.
 
 OAuth authorization server for `laravel/mcp` endpoints in qiick Laravel
 products. Consent plumbing, governed dynamic client registration, redirect URI
@@ -25,8 +25,9 @@ Part of the qiick fleet. Binding design:
 
 ## Status
 
-This guide targets `1.0.0-beta.2`. The public API and migrations may still
-change during the beta. Pin an exact version and check [UPGRADING.md](./UPGRADING.md)
+The install command selects `1.0.0-beta.2`. The requirements and upgrade
+notes also describe unreleased changes on `develop`, where the public API and
+migrations may still change. Pin an exact version and check [UPGRADING.md](./UPGRADING.md)
 before updating. Stable `1.0.0` requires an adopter besides externa and the
 maintainer's approval.
 
@@ -36,7 +37,7 @@ maintainer's approval.
 - illuminate/console, contracts, database, http, routing, support
   `^12.41.1 \|\| ^13.0` (never `laravel/framework`)
 - `laravel/passport ^13.12`, `laravel/mcp ^1.2`, `league/uri ^7.8`
-- `qiick/laravel-outbound ^0.2.0-beta.4 || ^1.0` for this beta
+- `qiick/laravel-outbound ^0.2.0-beta.5 || ^1.0` on `develop`
 - OAuth grant binding requires the host product to install Laravel Access with
   the [resource grant and ceiling schema](https://github.com/qiick-io/laravel-access/pull/112)
   and migrate it before the OAuth binding table.
@@ -44,12 +45,17 @@ maintainer's approval.
 
 ## Install
 
+**1.0 release blocker.** The first release candidate and stable 1.0 require
+stable `qiick/laravel-outbound:^1.0`. Outbound 1.0 must ship first. See
+[MCP OAuth issue #78](https://github.com/qiick-io/laravel-mcp-oauth/issues/78).
+
+To install the latest tagged beta with a compatible Outbound beta:
+
 ```bash
-composer require qiick/laravel-mcp-oauth:1.0.0-beta.2 'qiick/laravel-outbound:@beta'
+composer require qiick/laravel-mcp-oauth:1.0.0-beta.2 'qiick/laravel-outbound:^0.2.0-beta.5@beta'
 php artisan vendor:publish --tag=mcp-oauth-config
 php artisan vendor:publish --tag=passport-migrations
 php artisan vendor:publish --tag=mcp-oauth-migrations
-php artisan vendor:publish --tag=mcp-oauth-binding-stub
 php artisan passport:keys
 ```
 
@@ -57,6 +63,12 @@ The Outbound argument allows a compatible beta while keeping the project's
 minimum stability. If your project already allows a compatible Outbound
 version, keep its constraint and omit that argument.
 See [Composer stability flags](https://getcomposer.org/doc/04-schema.md#package-links).
+
+Before running `php artisan migrate`, add a migration in the host app for
+[the Passport token binding columns](./docs/reference-schema.md#passport-token-binding).
+Order it after Passport creates `oauth_access_tokens` and use the key type of
+the product's grant table. Run `php artisan mcp-oauth:check` after migrating
+and wiring the host adapters.
 
 The service provider is auto-discovered. Products implement the contracts
 (`AdminSwitchContract`, `GrantStoreContract`, `ConsentProviderContract`, …), call
@@ -442,7 +454,7 @@ The required CI aggregate includes both runs. See the
 [declaration mutation decision](docs/decisions/2026-11-28-declaration-mutation-gate.md).
 Release-preparation changes to the changelog run the full gate on the PR head.
 
-CI runs the PHP 8.3/8.4/8.5 × Laravel 12/13 × lowest/stable matrix, Pint,
+CI runs the PHP 8.4/8.5 × Laravel 12/13 × lowest/stable matrix, Pint,
 PHPStan max, Pest, Composer validation and audit, real HTTP tests, and qiick
 standards drift against the App UI ref pinned in `qiick-standards.json`. The fleet erasure suite runs on
 SQLite, PostgreSQL, MySQL and MariaDB.
