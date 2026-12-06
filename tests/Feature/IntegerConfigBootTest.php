@@ -40,7 +40,7 @@ it('hands the raw env string to boot validation instead of casting it', function
 
 it('rejects a scientific, non-numeric, zero or oversized integer at boot', function (string $configKey): void {
     $maximumsByConfigKey = [
-        'registrations_per_day' => BoundedPositiveInt::REGISTRATIONS_GLOBAL_CAP_MAX,
+        'registrations_per_day' => BoundedPositiveInt::REGISTRATIONS_PER_DAY_MAX,
         'registrations_global_cap' => BoundedPositiveInt::REGISTRATIONS_GLOBAL_CAP_MAX,
         'unused_client_retention_hours' => BoundedPositiveInt::UNUSED_CLIENT_RETENTION_HOURS_MAX,
         'revoked_retention_days' => BoundedPositiveInt::REVOKED_RETENTION_DAYS_MAX,
@@ -61,7 +61,7 @@ it('rejects a scientific, non-numeric, zero or oversized integer at boot', funct
 
 it('boots with the documented maximum of every integer key', function (): void {
     config([
-        'mcp-oauth.registrations_per_day' => (string) BoundedPositiveInt::REGISTRATIONS_GLOBAL_CAP_MAX,
+        'mcp-oauth.registrations_per_day' => (string) BoundedPositiveInt::REGISTRATIONS_PER_DAY_MAX,
         'mcp-oauth.registrations_global_cap' => (string) BoundedPositiveInt::REGISTRATIONS_GLOBAL_CAP_MAX,
         'mcp-oauth.unused_client_retention_hours' => (string) BoundedPositiveInt::UNUSED_CLIENT_RETENTION_HOURS_MAX,
         'mcp-oauth.revoked_retention_days' => (string) BoundedPositiveInt::REVOKED_RETENTION_DAYS_MAX,

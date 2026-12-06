@@ -54,6 +54,11 @@ final class BoundedPositiveInt
     // @pest-mutate-ignore: IncrementInteger,DecrementInteger
     public const int REGISTRATIONS_GLOBAL_CAP_MAX = 100_000;
 
+    /** Maximum daily registration budget for one caller address. */
+    // PCOV has no line coverage for a class constant initializer.
+    // @pest-mutate-ignore: IncrementInteger,DecrementInteger
+    public const int REGISTRATIONS_PER_DAY_MAX = 100_000;
+
     /** Ten years: retention beyond that is a legal hold, not a config value. */
     // PCOV has no line coverage for a class constant initializer.
     // @pest-mutate-ignore: IncrementInteger,DecrementInteger

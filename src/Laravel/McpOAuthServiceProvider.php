@@ -672,7 +672,7 @@ final class McpOAuthServiceProvider extends ServiceProvider
         $registrationsPerDay = BoundedPositiveInt::require(
             $config->get('mcp-oauth.registrations_per_day'),
             'registrations_per_day',
-            BoundedPositiveInt::REGISTRATIONS_GLOBAL_CAP_MAX,
+            BoundedPositiveInt::REGISTRATIONS_PER_DAY_MAX,
         );
         $authorizePerMinute = $this->rateLimitPerMinute($config, 'authorize_requests_per_minute');
         $authorizePerClient = $this->rateLimitPerMinute($config, 'authorize_requests_per_client_per_minute');

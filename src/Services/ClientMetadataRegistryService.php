@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Qiick\McpOAuth\Services;
 
 use DateTimeInterface;
+use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Contracts\Cache\Repository as CacheRepository;
 use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Contracts\Container\Container;
@@ -34,8 +35,6 @@ use Qiick\McpOAuth\RedirectUriGuard;
  */
 final class ClientMetadataRegistryService
 {
-    private const int REGISTRATION_QUOTA_SECONDS = 86_400;
-
     public function __construct(
         private readonly ConfigRepository $config,
         private readonly Container $container,
@@ -351,10 +350,12 @@ final class ClientMetadataRegistryService
         $limit = BoundedPositiveInt::require(
             $this->config->get('mcp-oauth.registrations_per_day'),
             'registrations_per_day',
-            BoundedPositiveInt::REGISTRATIONS_GLOBAL_CAP_MAX,
+            BoundedPositiveInt::REGISTRATIONS_PER_DAY_MAX,
         );
 
-        return RateLimiter::increment('mcp-oauth:v1:cimd-registration:'.$address, decaySeconds: self::REGISTRATION_QUOTA_SECONDS) <= $limit;
+        $quota = Limit::perDay($limit);
+
+        return RateLimiter::increment('mcp-oauth:v1:cimd-registration:'.$address, decaySeconds: $quota->decaySeconds) <= $quota->maxAttempts;
     }
 
     private function hasReachedRegistrationCapacity(): bool
