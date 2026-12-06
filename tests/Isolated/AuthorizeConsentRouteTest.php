@@ -16,6 +16,7 @@ use Laravel\Passport\Client;
 use Laravel\Passport\Passport;
 use League\OAuth2\Server\RequestTypes\AuthorizationRequest;
 use League\Uri\UriString;
+use Qiick\McpOAuth\Actions\BlockClientAction;
 use Qiick\McpOAuth\Contracts\ConsentProviderContract;
 use Qiick\McpOAuth\Data\ConsentDecisionData;
 use Qiick\McpOAuth\Data\ConsentOptionData;
@@ -101,6 +102,54 @@ function queryOfLocation(string $location): array
     /** @var array<string, string> $parameters */
     return $parameters;
 }
+
+it('authorizes a just-registered client while its registration has not replicated', function (): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    $user = $this->createUser();
+
+    $this->withLaggingReadReplica(
+        fn (): Client => $this->createClient(),
+        function (Client $client) use ($user): void {
+            renderConsentPage($this, $user, $client);
+        },
+    );
+});
+
+it('refuses to open consent for a blocked client even while the replica reports it active', function (): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    $client = $this->createClient();
+    $this->actingAs($this->createUser());
+
+    $this->withLaggingReadReplica(
+        static fn () => app(BlockClientAction::class)->execute($client, null),
+        function () use ($client): void {
+            $this->get($this->authorizeUrl($client), INERTIA_HEADERS)
+                ->assertBadRequest()
+                ->assertJsonPath('error', 'invalid_client');
+        },
+    );
+});
+
+it('refuses pending consent for a blocked client even while the replica reports it active', function (string $method): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    $client = $this->createClient();
+    $props = renderConsentPage($this, $this->createUser(), $client);
+
+    $this->withLaggingReadReplica(
+        static fn () => app(BlockClientAction::class)->execute($client, null),
+        function () use ($method, $props): void {
+            $this->call($method, '/oauth/authorize', validApproval($props['authToken']))
+                ->assertForbidden()
+                ->assertHeaderMissing('Location');
+        },
+    );
+
+    expect(OAuthConsentRecord::query()->exists())->toBeFalse()
+        ->and(Passport::authCode()->newQuery()->exists())->toBeFalse();
+})->with(['approve' => ['POST'], 'deny' => ['DELETE']]);
 
 // --- Off gate --------------------------------------------------
 

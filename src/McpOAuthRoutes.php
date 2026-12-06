@@ -19,6 +19,7 @@ use Qiick\McpOAuth\Http\Controllers\ProtectedResourceMetadataController;
 use Qiick\McpOAuth\Http\Controllers\RegisterClientController;
 use Qiick\McpOAuth\Http\Controllers\RevokeTokenController;
 use Qiick\McpOAuth\Http\Middleware\EnsureMcpOAuthEnabledMiddleware;
+use Qiick\McpOAuth\Http\Middleware\UsePrimaryPassportConnectionMiddleware;
 use Qiick\McpOAuth\Http\Middleware\ValidateAuthorizationRequestMiddleware;
 use Qiick\McpOAuth\Http\Middleware\ValidateTokenRequestMiddleware;
 use Symfony\Component\HttpKernel\Exception\HttpException;
@@ -85,7 +86,7 @@ final class McpOAuthRoutes
         });
 
         Route::post('oauth/token', [IssueTokenController::class, 'issueToken'])
-            ->middleware(['throttle:mcp-oauth-token', ValidateTokenRequestMiddleware::class])
+            ->middleware(['throttle:mcp-oauth-token', UsePrimaryPassportConnectionMiddleware::class, ValidateTokenRequestMiddleware::class])
             ->name('passport.token');
     }
 
@@ -162,13 +163,13 @@ final class McpOAuthRoutes
                 })->name('passport.authorizations.unsupported-method');
 
                 Route::get('oauth/authorize', [AuthorizeClientController::class, 'authorize'])
-                    ->middleware(ValidateAuthorizationRequestMiddleware::class)
+                    ->middleware([UsePrimaryPassportConnectionMiddleware::class, ValidateAuthorizationRequestMiddleware::class])
                     ->name('passport.authorizations.authorize');
 
                 $guard = config('passport.guard');
                 $authentication = is_string($guard) && $guard !== '' ? 'auth:'.$guard : 'auth';
 
-                Route::middleware([$authentication, 'verified'])->group(static function (): void {
+                Route::middleware([$authentication, 'verified', UsePrimaryPassportConnectionMiddleware::class])->group(static function (): void {
                     Route::post('oauth/authorize', ApproveClientController::class)
                         ->name('passport.authorizations.approve');
 

@@ -16,6 +16,14 @@ use Qiick\McpOAuth\Models\OAuthClientMetadata;
 /**
  * Probes the package's live schema before a deploy can serve OAuth traffic.
  *
+ * @phpstan-type SchemaContract array{
+ *     tables: array<string, array{required: array<string, string>, nullable: array<string, string>, primary: list<string>, unique: list<list<string>>, indexes: list<list<string>>}>,
+ *     binding_types: list<string>,
+ *     access_tables: array<string, array<string, string>>,
+ *     type_aliases: array<string, array<string, list<string>>>,
+ *     type_normalization: array<string, string>
+ * }
+ *
  * @internal
  */
 final class OAuthSchemaService
@@ -23,17 +31,9 @@ final class OAuthSchemaService
     /** @return list<string> Schema mismatches; an off and wholly unmigrated installation is allowed. */
     public function problems(bool $isEnabled, ?string $triggerProblem): array
     {
-        /**
-         * @var array{
-         *     tables: array<string, array{required: array<string, string>, nullable: array<string, string>, primary: list<string>, unique: list<list<string>>, indexes: list<list<string>>}>,
-         *     type_aliases: array<string, array<string, list<string>>>,
-         *     type_normalization: array<string, string>
-         * } $contract
-         */
+        /** @var SchemaContract $contract */
         $contract = require __DIR__.'/../../database/schema/mcp-oauth.php';
         $expectedTables = $contract['tables'];
-        $typePatterns = array_keys($contract['type_normalization']);
-        $typeReplacements = array_values($contract['type_normalization']);
         $passportSchema = (new OAuthClientMetadata)->getConnection()->getSchemaBuilder();
         $defaultSchema = Schema::connection(null);
         $missingTables = [];
@@ -55,8 +55,7 @@ final class OAuthSchemaService
                     continue;
                 }
 
-                $connection = $schema->getConnection();
-                $driver = $connection instanceof MySqlConnection && $connection->isMaria() ? 'mariadb' : $connection->getDriverName();
+                $driver = self::driverName($schema);
                 $typeAliases = $contract['type_aliases'][$driver] ?? [];
 
                 foreach ([...$expected['required'], ...$expected['nullable']] as $column => $expectedType) {
@@ -74,7 +73,7 @@ final class OAuthSchemaService
                         $problems[] = "Column [{$table}.{$column}] must {$nullability}.";
                     }
 
-                    $installedType = preg_replace($typePatterns, $typeReplacements, $installed['type']) ?? $installed['type'];
+                    $installedType = self::normaliseType($installed['type'], $contract['type_normalization']);
 
                     if (! self::columnTypeMatches($expectedType, $installedType, $driver, $typeAliases)) {
                         $problems[] = "Column [{$table}.{$column}] must have type [{$expectedType}], found [{$installedType}].";
@@ -102,7 +101,7 @@ final class OAuthSchemaService
             return [];
         }
 
-        $problems = [...$problems, ...$this->hostSchemaProblems($defaultSchema, $passportSchema)];
+        $problems = [...$problems, ...$this->hostSchemaProblems($defaultSchema, $passportSchema, $contract)];
 
         if ($triggerProblem !== null) {
             $problems[] = $triggerProblem;
@@ -111,7 +110,20 @@ final class OAuthSchemaService
         return [...$missingTables, ...$problems];
     }
 
-    /** @param array<string, list<string>> $aliases */
+    private static function driverName(Builder $schema): string
+    {
+        $connection = $schema->getConnection();
+
+        return $connection instanceof MySqlConnection && $connection->isMaria() ? 'mariadb' : $connection->getDriverName();
+    }
+
+    /** @param  array<string, string>  $normalization */
+    private static function normaliseType(string $type, array $normalization): string
+    {
+        return preg_replace(array_keys($normalization), array_values($normalization), $type) ?? $type;
+    }
+
+    /** @param  array<string, list<string>>  $aliases */
     private static function columnTypeMatches(string $expected, string $installed, string $driver, array $aliases): bool
     {
         return $installed === $expected
@@ -120,8 +132,25 @@ final class OAuthSchemaService
             || ($driver === 'sqlite' && $installed === 'varchar' && str_starts_with($expected, 'varchar('));
     }
 
-    /** @return list<string> */
-    private function hostSchemaProblems(Builder $defaultSchema, Builder $passportSchema): array
+    /** @param  array<string, list<string>>  $aliases */
+    private static function compatibleHostType(string $expected, string $installed, string $driver, array $aliases): bool
+    {
+        if (self::columnTypeMatches($expected, $installed, $driver, $aliases)) {
+            return true;
+        }
+
+        $varchar = '/\Avarchar\((\d+)\)\z/';
+
+        return preg_match($varchar, $expected, $minimumWidth) === 1
+            && preg_match($varchar, $installed, $installedWidth) === 1
+            && (int) $installedWidth[1] >= (int) $minimumWidth[1];
+    }
+
+    /**
+     * @param  SchemaContract  $contract
+     * @return list<string>
+     */
+    private function hostSchemaProblems(Builder $defaultSchema, Builder $passportSchema, array $contract): array
     {
         $connection = $defaultSchema->getConnection();
 
@@ -133,12 +162,23 @@ final class OAuthSchemaService
         }
 
         $problems = [];
+        $driver = self::driverName($defaultSchema);
+        $aliases = $contract['type_aliases'][$driver] ?? [];
+        $normalization = $contract['type_normalization'];
         $tokenTable = Passport::token()->getTable();
         $bindingColumn = GrantBindingColumn::from(config());
 
         try {
-            if (! in_array($bindingColumn, $passportSchema->getColumnListing($tokenTable), true)) {
+            $tokenTypes = array_column($passportSchema->getColumns($tokenTable), 'type', 'name');
+
+            if (! isset($tokenTypes[$bindingColumn])) {
                 $problems[] = "Passport token binding column [{$tokenTable}.{$bindingColumn}] is missing. Set mcp-oauth.grant_binding_column to the installed column or add the configured column.";
+            } else {
+                $installed = self::normaliseType($tokenTypes[$bindingColumn], $normalization);
+
+                if (! array_any($contract['binding_types'], static fn (string $expected): bool => self::compatibleHostType($expected, $installed, $driver, $aliases))) {
+                    $problems[] = "Passport token binding column [{$tokenTable}.{$bindingColumn}] must store a UUID or bigint, found [{$installed}].";
+                }
             }
         } catch (QueryException $exception) {
             $problems[] = "Unable to inspect Passport token table [{$tokenTable}] (SQLSTATE {$exception->getCode()}).";
@@ -156,15 +196,23 @@ final class OAuthSchemaService
             }
         }
 
-        $expectedAccessColumns = [
-            'principals' => ['id', 'type', 'user_id', 'organisation_id', 'owner_principal_id', 'deactivated_at', 'expires_at'],
-            'resource_grants' => ['principal_id', 'subject_kind', 'organisation_id', 'effect', 'revoked_at', 'starts_at', 'expires_at'],
-        ];
-
-        foreach ($expectedAccessColumns as $table => $columns) {
+        foreach ($contract['access_tables'] as $table => $columns) {
             try {
-                foreach (array_diff($columns, $defaultSchema->getColumnListing($table)) as $column) {
-                    $problems[] = "Laravel Access column [{$table}.{$column}] is missing.";
+                $accessTypes = array_column($defaultSchema->getColumns($table), 'type', 'name');
+
+                foreach ($columns as $column => $expected) {
+                    if (! isset($accessTypes[$column])) {
+                        $problems[] = "Laravel Access column [{$table}.{$column}] is missing.";
+
+                        continue;
+                    }
+
+                    $installed = self::normaliseType($accessTypes[$column], $normalization);
+
+                    if (! self::compatibleHostType($expected, $installed, $driver, $aliases)) {
+                        $width = str_starts_with($expected, 'varchar(') ? ' or a wider string' : '';
+                        $problems[] = "Laravel Access column [{$table}.{$column}] must have type [{$expected}]{$width}, found [{$installed}].";
+                    }
                 }
             } catch (QueryException $exception) {
                 $problems[] = "Unable to inspect Laravel Access table [{$table}] (SQLSTATE {$exception->getCode()}).";

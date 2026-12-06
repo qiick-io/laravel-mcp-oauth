@@ -157,6 +157,27 @@ $tables = [
 // Catalog spellings for types Laravel emits differently on supported engines.
 return [
     'tables' => $tables,
+    'binding_types' => ['uuid', 'bigint', 'bigint unsigned', 'varchar(36)'],
+    'access_tables' => [
+        'principals' => [
+            'id' => 'uuid',
+            'type' => 'varchar(32)',
+            'user_id' => 'bigint unsigned',
+            'organisation_id' => 'uuid',
+            'owner_principal_id' => 'uuid',
+            'deactivated_at' => 'datetime',
+            'expires_at' => 'datetime',
+        ],
+        'resource_grants' => [
+            'principal_id' => 'uuid',
+            'subject_kind' => 'varchar(16)',
+            'organisation_id' => 'uuid',
+            'effect' => 'varchar(96)',
+            'revoked_at' => 'datetime',
+            'starts_at' => 'datetime',
+            'expires_at' => 'datetime',
+        ],
+    ],
     // Integer display widths do not affect storage. PostgreSQL spells out varchar.
     'type_normalization' => [
         '/^(bigint|smallint)\(\d+\) unsigned$/' => '$1 unsigned',

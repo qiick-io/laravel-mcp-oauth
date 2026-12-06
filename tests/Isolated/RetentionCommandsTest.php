@@ -1079,6 +1079,38 @@ it('fails readiness with OAuth off when the Passport binding and Access columns 
         ->assertFailed();
 });
 
+it('rejects short Passport binding and Access columns before enabling OAuth', function (): void {
+    Schema::table('oauth_access_tokens', static fn (Blueprint $table) => $table->renameColumn('grant_binding_id', 'previous_binding_id'));
+    Schema::table('resource_grants', static fn (Blueprint $table) => $table->dropColumn(['subject_kind', 'revoked_at']));
+    Schema::table('resource_grants', static fn (Blueprint $table) => $table->text('revoked_at')->nullable());
+
+    if (DB::connection()->getDriverName() === 'sqlite') {
+        DB::statement('ALTER TABLE oauth_access_tokens ADD grant_binding_id varchar(16)');
+        DB::statement('ALTER TABLE resource_grants ADD subject_kind varchar(8)');
+    } else {
+        Schema::table('oauth_access_tokens', static fn (Blueprint $table) => $table->string('grant_binding_id', 16)->nullable());
+        Schema::table('resource_grants', static fn (Blueprint $table) => $table->string('subject_kind', 8));
+    }
+
+    $this->artisan('mcp-oauth:check')
+        ->expectsOutput('Passport token binding column [oauth_access_tokens.grant_binding_id] must store a UUID or bigint, found [varchar(16)].')
+        ->expectsOutput('Laravel Access column [resource_grants.subject_kind] must have type [varchar(16)] or a wider string, found [varchar(8)].')
+        ->expectsOutput('Laravel Access column [resource_grants.revoked_at] must have type [datetime], found [text].')
+        ->assertFailed();
+});
+
+it('accepts a bigint Passport binding and wider Access string columns', function (): void {
+    Schema::table('oauth_access_tokens', static fn (Blueprint $table) => $table->renameColumn('grant_binding_id', 'previous_binding_id'));
+    Schema::table('oauth_access_tokens', static fn (Blueprint $table) => $table->unsignedBigInteger('grant_binding_id')->nullable());
+
+    if (DB::connection()->getDriverName() === 'sqlite') {
+        Schema::table('resource_grants', static fn (Blueprint $table) => $table->dropColumn('subject_kind'));
+        DB::statement('ALTER TABLE resource_grants ADD subject_kind varchar(20)');
+    }
+
+    $this->artisan('mcp-oauth:check')->assertSuccessful();
+});
+
 it('reports when the Passport token columns cannot be inspected', function (): void {
     $this->enableOAuth();
     McpOAuthRoutes::register();

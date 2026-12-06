@@ -25,8 +25,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the primary database.
 - Readiness checks installed package column types and declared lengths. It
   checks the host schema even when OAuth is disabled.
-- Token refresh, exchange and revocation read credentials from the primary,
-  so a client can refresh a newly issued token while a replica catches up.
+- Authorization, consent, token exchange, refresh and revocation read client
+  and credential state from the primary so replica lag cannot serve stale state.
 
 ### Added
 

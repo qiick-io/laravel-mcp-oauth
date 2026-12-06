@@ -330,7 +330,8 @@ A present invalid value stops boot with an error naming the key.
   live package tables, column types, declared lengths, nullability, indexes,
   grant foreign keys and client ownership trigger when configured. With the
   package tables installed, it also checks the configured Passport binding
-  column and the required Access columns, including while OAuth is off.
+  column and required Access column types and minimum declared string
+  widths, including while OAuth is off.
   Schema problems cause exit 1. An off installation before any package
   migration can still report healthy.
   `mcp-oauth:prune-unused-clients` deletes orphaned rows.

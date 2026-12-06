@@ -212,8 +212,9 @@ Behind a reverse proxy, configure Laravel's
 to trust only your proxy infrastructure. The package uses the resulting
 caller address for throttles and consent evidence. On read/write split
 connections, enable [sticky reads](https://laravel.com/docs/12.x/database#the-sticky-option)
-so the host's ordinary reads see writes in the same request. Token exchange,
-refresh, credential binding checks and revocation selection use the primary.
+so the host's ordinary reads see writes in the same request. Authorization
+and consent, token exchange and refresh, credential binding checks and
+revocation selection use the primary.
 Product grant adapters must also read current grant state from the primary.
 
 ## Personal data erasure
