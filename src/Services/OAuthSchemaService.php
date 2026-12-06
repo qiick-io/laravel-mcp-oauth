@@ -74,10 +74,10 @@ final class OAuthSchemaService
                         $problems[] = "Column [{$table}.{$column}] must {$nullability}.";
                     }
 
-                    $installedType = preg_replace($typePatterns, $typeReplacements, $installed['type']);
+                    $installedType = preg_replace($typePatterns, $typeReplacements, $installed['type']) ?? $installed['type'];
 
                     if (! self::columnTypeMatches($expectedType, $installedType, $driver, $typeAliases)) {
-                        $problems[] = "Column [{$table}.{$column}] must have type [{$expectedType}], found [{$installed['type']}].";
+                        $problems[] = "Column [{$table}.{$column}] must have type [{$expectedType}], found [{$installedType}].";
                     }
                 }
 
@@ -112,7 +112,7 @@ final class OAuthSchemaService
     }
 
     /** @param array<string, list<string>> $aliases */
-    private static function columnTypeMatches(string $expected, ?string $installed, string $driver, array $aliases): bool
+    private static function columnTypeMatches(string $expected, string $installed, string $driver, array $aliases): bool
     {
         return $installed === $expected
             || in_array($installed, $aliases[$expected] ?? [], true)

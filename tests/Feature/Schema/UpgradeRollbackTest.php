@@ -149,7 +149,7 @@ it('rejects installed OAuth schema drift even when OAuth is switched off', funct
         static function (): void {
             if (DB::connection()->getDriverName() === 'sqlite') {
                 Schema::table('oauth_client_metadata', static fn (Blueprint $table) => $table->dropColumn('token_endpoint_auth_method'));
-                DB::statement('ALTER TABLE oauth_client_metadata ADD token_endpoint_auth_method varchar(64)');
+                DB::statement('ALTER TABLE oauth_client_metadata ADD token_endpoint_auth_method character varying(64)');
 
                 return;
             }
