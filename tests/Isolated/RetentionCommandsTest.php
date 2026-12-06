@@ -34,6 +34,7 @@ use Qiick\McpOAuth\Services\GrantBindingsService;
 use Qiick\McpOAuth\Testing\FakeAdminSwitch;
 use Qiick\McpOAuth\Tests\Support\AuthorizeFlowTestCase;
 use Qiick\McpOAuth\Tests\Support\HookedGrantStore;
+use Qiick\McpOAuth\Tests\Support\TestGrantCeiling;
 use Qiick\McpOAuth\Tests\Support\TestUser;
 
 uses(AuthorizeFlowTestCase::class);
@@ -645,7 +646,8 @@ it('reports export and erasure as unknown in mcp-oauth:check when the clients ca
 
     $this->artisan('mcp-oauth:check')
         ->expectsOutputToContain('Export and erasure: unknown (the query failed with SQLSTATE ')
-        ->assertSuccessful();
+        ->expectsOutputToContain('Passport token binding column [oauth_access_tokens.grant_binding_id] is missing.')
+        ->assertFailed();
 });
 
 it('tells in mcp-oauth:check whether export and erasure can attribute credentials, and how to fix it', function (): void {
@@ -845,15 +847,14 @@ it('reads the ownership trigger from the prefixed Passport primary instead of it
     DB::setDefaultConnection('trigger_catalog');
 
     try {
-        Schema::create('principals', static function (Blueprint $table): void {
-            $table->uuid('id')->primary();
-        });
+        TestGrantCeiling::createSchema();
+        Schema::create('users', static fn (Blueprint $table) => $table->id());
+        Schema::create('oauth_access_tokens', static fn (Blueprint $table) => $table->uuid('grant_binding_id'));
 
-        foreach (['2026_11_22_100000_create_oauth_client_metadata_table.php', '2026_11_23_100300_create_oauth_auth_code_exchanges_table.php', '2026_12_02_100000_create_oauth_grant_bindings_table.php'] as $migrationFile) {
-            (require __DIR__.'/../../database/migrations/'.$migrationFile)->up();
+        foreach (glob(__DIR__.'/../../database/migrations/*.php') as $migrationFile) {
+            (require $migrationFile)->up();
         }
         DB::connection()->setReadPdo(new PDO('sqlite::memory:'));
-        DB::setDefaultConnection($previousDefault);
 
         $this->artisan('mcp-oauth:check')->expectsOutput('Client organisation trigger: installed')->assertSuccessful();
     } finally {
@@ -1062,6 +1063,20 @@ it('reports a missing configured Passport binding column and accepts the legacy 
 
     config()->set('mcp-oauth.grant_binding_column', 'api_key_id');
     $this->artisan('mcp-oauth:check')->assertSuccessful();
+});
+
+it('fails readiness with OAuth off when the Passport binding and Access columns are missing', function (): void {
+    Schema::table('oauth_access_tokens', static fn (Blueprint $table) => $table->renameColumn('grant_binding_id', 'api_key_id'));
+    Schema::table('resource_grants', static fn (Blueprint $table) => $table->dropColumn('subject_kind'));
+    Schema::table('oauth_client_metadata', static fn (Blueprint $table) => $table->dropColumn(['spec_revision', 'application_type']));
+
+    $this->artisan('mcp-oauth:check')
+        ->expectsOutput('OAuth: off')
+        ->expectsOutput('Column [oauth_client_metadata.spec_revision] is missing.')
+        ->expectsOutput('Column [oauth_client_metadata.application_type] is missing.')
+        ->expectsOutput('Passport token binding column [oauth_access_tokens.grant_binding_id] is missing. Set mcp-oauth.grant_binding_column to the installed column or add the configured column.')
+        ->expectsOutput('Laravel Access column [resource_grants.subject_kind] is missing.')
+        ->assertFailed();
 });
 
 it('reports when the Passport token columns cannot be inspected', function (): void {

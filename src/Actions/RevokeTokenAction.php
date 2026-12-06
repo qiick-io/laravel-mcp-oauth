@@ -94,7 +94,7 @@ final class RevokeTokenAction
         }
 
         /** @var RefreshToken|null $refreshToken */
-        $refreshToken = Passport::refreshToken()->newQuery()->find($refreshTokenPayload['refresh_token_id']);
+        $refreshToken = Passport::refreshToken()->newQuery()->useWritePdo()->find($refreshTokenPayload['refresh_token_id']);
 
         // Unknown, or already revoked through this endpoint (its row is deleted).
         if ($refreshToken === null) {
@@ -109,7 +109,7 @@ final class RevokeTokenAction
             return;
         }
 
-        $accessToken = Passport::token()->newQuery()->find($refreshTokenPayload['access_token_id']);
+        $accessToken = Passport::token()->newQuery()->useWritePdo()->find($refreshTokenPayload['access_token_id']);
 
         if (! $accessToken instanceof Token) {
             return;
@@ -217,7 +217,7 @@ final class RevokeTokenAction
         }
 
         $accessToken = $validatedRequest->getAttribute('oauth_client_id') === $client->getKey()
-            ? Passport::token()->newQuery()->find($validatedRequest->getAttribute('oauth_access_token_id'))
+            ? Passport::token()->newQuery()->useWritePdo()->find($validatedRequest->getAttribute('oauth_access_token_id'))
             : null;
 
         if (! $accessToken instanceof Token) {

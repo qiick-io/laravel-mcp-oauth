@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Qiick\McpOAuth\Services;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\MySqlConnection;
 use Illuminate\Database\QueryException;
 use Illuminate\Database\Schema\Builder;
 use Illuminate\Support\Facades\Schema;
@@ -22,8 +23,17 @@ final class OAuthSchemaService
     /** @return list<string> Schema mismatches; an off and wholly unmigrated installation is allowed. */
     public function problems(bool $isEnabled, ?string $triggerProblem): array
     {
-        /** @var array<string, array{required: list<string>, nullable: list<string>, primary: list<string>, unique: list<list<string>>, indexes: list<list<string>>}> $expectedTables */
-        $expectedTables = require __DIR__.'/../../database/schema/mcp-oauth.php';
+        /**
+         * @var array{
+         *     tables: array<string, array{required: array<string, string>, nullable: array<string, string>, primary: list<string>, unique: list<list<string>>, indexes: list<list<string>>}>,
+         *     type_aliases: array<string, array<string, list<string>>>,
+         *     type_normalization: array<string, string>
+         * } $contract
+         */
+        $contract = require __DIR__.'/../../database/schema/mcp-oauth.php';
+        $expectedTables = $contract['tables'];
+        $typePatterns = array_keys($contract['type_normalization']);
+        $typeReplacements = array_values($contract['type_normalization']);
         $passportSchema = (new OAuthClientMetadata)->getConnection()->getSchemaBuilder();
         $defaultSchema = Schema::connection(null);
         $missingTables = [];
@@ -37,7 +47,7 @@ final class OAuthSchemaService
 
             try {
                 // Column and index introspection reads from the primary.
-                $columns = array_column($schema->getColumns($table), 'nullable', 'name');
+                $columns = array_column($schema->getColumns($table), null, 'name');
 
                 if ($columns === []) {
                     $missingTables[] = "Table [{$table}] is missing or not visible.";
@@ -45,12 +55,29 @@ final class OAuthSchemaService
                     continue;
                 }
 
-                foreach ([...array_fill_keys($expected['required'], false), ...array_fill_keys($expected['nullable'], true)] as $column => $isNullable) {
-                    if (! array_key_exists($column, $columns)) {
+                $connection = $schema->getConnection();
+                $driver = $connection instanceof MySqlConnection && $connection->isMaria() ? 'mariadb' : $connection->getDriverName();
+                $typeAliases = $contract['type_aliases'][$driver] ?? [];
+
+                foreach ([...$expected['required'], ...$expected['nullable']] as $column => $expectedType) {
+                    if (! isset($columns[$column])) {
                         $problems[] = "Column [{$table}.{$column}] is missing.";
-                    } elseif ($columns[$column] !== $isNullable) {
+
+                        continue;
+                    }
+
+                    $isNullable = isset($expected['nullable'][$column]);
+                    $installed = $columns[$column];
+
+                    if ($installed['nullable'] !== $isNullable) {
                         $nullability = $isNullable ? 'allow NULL' : 'be NOT NULL';
                         $problems[] = "Column [{$table}.{$column}] must {$nullability}.";
+                    }
+
+                    $installedType = preg_replace($typePatterns, $typeReplacements, $installed['type']);
+
+                    if (! self::columnTypeMatches($expectedType, $installedType, $driver, $typeAliases)) {
+                        $problems[] = "Column [{$table}.{$column}] must have type [{$expectedType}], found [{$installed['type']}].";
                     }
                 }
 
@@ -75,15 +102,22 @@ final class OAuthSchemaService
             return [];
         }
 
-        if ($isEnabled) {
-            $problems = [...$problems, ...$this->hostSchemaProblems($defaultSchema, $passportSchema)];
-        }
+        $problems = [...$problems, ...$this->hostSchemaProblems($defaultSchema, $passportSchema)];
 
         if ($triggerProblem !== null) {
             $problems[] = $triggerProblem;
         }
 
         return [...$missingTables, ...$problems];
+    }
+
+    /** @param array<string, list<string>> $aliases */
+    private static function columnTypeMatches(string $expected, ?string $installed, string $driver, array $aliases): bool
+    {
+        return $installed === $expected
+            || in_array($installed, $aliases[$expected] ?? [], true)
+            // SQLite's string grammar omits the width. Check any declared width.
+            || ($driver === 'sqlite' && $installed === 'varchar' && str_starts_with($expected, 'varchar('));
     }
 
     /** @return list<string> */

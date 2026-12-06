@@ -13,6 +13,7 @@ use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
+use Laravel\Passport\Bridge\RefreshTokenRepository;
 use Laravel\Passport\Client;
 use Laravel\Passport\Events\AccessTokenCreated;
 use Laravel\Passport\Passport;
@@ -108,6 +109,37 @@ function refreshRequest(Client $client, string $refreshToken, array $overrides =
         'resource' => AuthorizeFlowTestCase::RESOURCE,
     ], $overrides), static fn (mixed $value): bool => $value !== null);
 }
+
+it('rotates a just-issued refresh token while the replica is behind', function (): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    $connection = Passport::token()->getConnection();
+    $previousReplica = $connection->getRawReadPdo();
+    $snapshot = tempnam(sys_get_temp_dir(), 'oauth-read-');
+    assert(is_string($snapshot));
+
+    try {
+        if ($connection->getDriverName() === 'sqlite') {
+            $connection->statement('VACUUM INTO ?', [$snapshot]);
+        }
+
+        $replica = new PDO('sqlite:'.$snapshot);
+        $client = $this->createClient();
+        $issued = issueTokens($this, $client);
+        $original = Passport::refreshToken()->newQuery()->sole();
+        $connection->setReadPdo($replica);
+
+        expect(app(RefreshTokenRepository::class)->isRefreshTokenRevoked((string) $original->getKey()))->toBeFalse();
+        postToken($this, refreshRequest($client, $issued['refresh_token']))
+            ->assertOk()
+            ->assertJsonStructure(['access_token', 'refresh_token']);
+        expect($connection->getRawReadPdo())->toBe($replica)
+            ->and(Passport::refreshToken()->newQuery()->useWritePdo()->findOrFail($original->getKey())->revoked)->toBeTrue();
+    } finally {
+        $connection->setReadPdo($previousReplica);
+        unlink($snapshot);
+    }
+});
 
 // --- Off gate --------------------------------------------------
 

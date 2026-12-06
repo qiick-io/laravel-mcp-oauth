@@ -26,7 +26,7 @@ final class DeleteClientAction
     public function execute(string $clientId): void
     {
         // Ids read first: MySQL refuses an UPDATE or DELETE whose subquery reads the same table.
-        $accessTokenIds = Passport::token()->newQuery()->where('client_id', $clientId)->pluck('id')->all();
+        $accessTokenIds = Passport::token()->newQuery()->useWritePdo()->where('client_id', $clientId)->pluck('id')->all();
 
         Passport::refreshToken()->newQuery()->whereIn('access_token_id', $accessTokenIds)->delete();
         Passport::token()->newQuery()->whereIn('id', $accessTokenIds)->delete();

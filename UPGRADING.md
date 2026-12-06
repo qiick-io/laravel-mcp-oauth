@@ -1,20 +1,15 @@
 # Upgrading
 
-The package is in its **`1.0.0` beta** line (`1.0.0-beta.N`). A beta may still
-break the public API (`docs/public-api.md`) and change the migrations: until the
-first stable release the `create_…` migrations are edited in place, so an
-upgrade from one beta to the next may need a fresh database for the package's
-tables (`php artisan migrate:fresh` on a development database). Every break is
-recorded here before its tag. From `1.0.0` on, the API and the migrations follow
-Semantic Versioning and the deprecation policy.
-
-Products pin an exact beta (`qiick/laravel-mcp-oauth:1.0.0-beta.2`) until `1.0.0`.
+The first release candidate, `1.0.0-rc.1`, freezes the package's
+`create_…` migrations. Later schema changes use new migrations. Published
+betas used disposable schemas and could change the public API. From
+`1.0.0` on, the API follows Semantic Versioning and the deprecation policy.
 
 ## Unreleased
 
-Before adopting the first release candidate or stable 1.0, move the host to
-stable `qiick/laravel-outbound:^1.0`. See
-[MCP OAuth issue #78](https://github.com/qiick-io/laravel-mcp-oauth/issues/78).
+The release candidate needs stable `qiick/laravel-outbound:^1.0`.
+If the host pins an Outbound beta, update its Composer constraint before
+installing the release candidate.
 
 ### Upgrading from a beta
 
@@ -244,16 +239,6 @@ provider; an app that lists it in `bootstrap/providers.php` updates that line.
 Drain queued jobs that serialise a renamed DTO or the enum before deploying.
 
 ## 1.0.0-beta.2
-
-Update an existing beta installation with:
-
-```bash
-composer require qiick/laravel-mcp-oauth:1.0.0-beta.2 'qiick/laravel-outbound:@beta'
-```
-
-Keep any existing compatible Outbound constraint and omit the Outbound
-argument in that case. For an Outbound beta, the root `@beta` allowance lets
-Composer resolve it without changing the application's minimum stability.
 
 Compare any published migration copies with the three revised package
 `create_…` migrations below. Bring the copies up to date and test them on a

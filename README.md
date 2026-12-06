@@ -12,7 +12,7 @@
 
 PHPStan at `max` and the existing CI checks cover PHP. CodeQL covers GitHub Actions and JavaScript/TypeScript.
 
-> **Pre-release.** The latest tagged release is `1.0.0-beta.2`.
+> **Pre-release.** These instructions target `1.0.0-rc.1`.
 
 OAuth authorization server for `laravel/mcp` endpoints in qiick Laravel
 products. Consent plumbing, governed dynamic client registration, redirect URI
@@ -23,10 +23,9 @@ See the [public API](docs/public-api.md) and [security checklist](docs/security-
 
 ## Status
 
-The first 1.0 release candidate is in preparation. Published betas have
-disposable schemas and pre-release contracts. Pin the version you are
-evaluating and follow [the upgrade instructions](./UPGRADING.md) before
-moving from a beta to the release candidate.
+The first 1.0 release candidate freezes the package's create migrations.
+Published betas used disposable schemas and pre-release contracts. Follow
+[the upgrade instructions](./UPGRADING.md) before moving from a beta.
 
 ## Requirements
 
@@ -34,7 +33,7 @@ moving from a beta to the release candidate.
 - illuminate/console, contracts, database, http, routing, support
   `^12.41.1 \|\| ^13.0` (never `laravel/framework`)
 - `laravel/passport ^13.12`, `laravel/mcp ^1.2`, `league/uri ^7.8`
-- `qiick/laravel-outbound ^0.2.0-beta.5 || ^1.0` on `develop`
+- `qiick/laravel-outbound ^1.0`
 - Laravel Access 1.x or a beta with the [principal and resource grant schema](https://github.com/qiick-io/laravel-access/pull/112).
   Apply those migrations before the OAuth binding migration.
   `mcp-oauth:check` verifies the required live schema.
@@ -48,24 +47,18 @@ moving from a beta to the release candidate.
 
 ## Install
 
-**1.0 release blocker.** The first release candidate and stable 1.0 require
-stable `qiick/laravel-outbound:^1.0`. Outbound 1.0 must ship first. See
-[MCP OAuth issue #78](https://github.com/qiick-io/laravel-mcp-oauth/issues/78).
-
-To install the latest tagged beta with a compatible Outbound beta:
+Use these commands after the release candidate is published.
 
 ```bash
-composer require qiick/laravel-mcp-oauth:1.0.0-beta.2 'qiick/laravel-outbound:^0.2.0-beta.5@beta'
+composer require qiick/laravel-mcp-oauth:1.0.0-rc.1
 php artisan vendor:publish --tag=mcp-oauth-config
 php artisan vendor:publish --tag=passport-migrations
 php artisan vendor:publish --tag=mcp-oauth-migrations
 php artisan passport:keys
 ```
 
-The Outbound argument allows a compatible beta while keeping the project's
-minimum stability. If your project already allows a compatible Outbound
-version, keep its constraint and omit that argument.
-See [Composer stability flags](https://getcomposer.org/doc/04-schema.md#package-links).
+If your app explicitly pins Outbound to a beta, update its Composer
+constraint to `^1.0` before installing the release candidate.
 
 Before running `php artisan migrate`, add a migration in the host app for
 [the Passport token binding columns](./docs/reference-schema.md#passport-token-binding).
@@ -218,8 +211,9 @@ Behind a reverse proxy, configure Laravel's
 to trust only your proxy infrastructure. The package uses the resulting
 caller address for throttles and consent evidence. On read/write split
 connections, enable [sticky reads](https://laravel.com/docs/12.x/database#the-sticky-option)
-so the host's ordinary reads see writes in the same request. Credential binding
-checks and revocation selection use the primary.
+so the host's ordinary reads see writes in the same request. Token exchange,
+refresh, credential binding checks and revocation selection use the primary.
+Product grant adapters must also read current grant state from the primary.
 
 ## Personal data erasure
 

@@ -52,6 +52,24 @@ final class ValidateTokenRequestMiddleware
      */
     public function handle(Request $request, Closure $next): Response
     {
+        // Passport also reads the client through its own repository. Pin this
+        // request to the primary without changing the host's default routing.
+        $connection = Passport::client()->getConnection();
+        $replica = $connection->getRawReadPdo();
+        $connection->setReadPdo(null);
+
+        try {
+            return $this->validate($request, $next);
+        } finally {
+            $connection->setReadPdo($replica);
+        }
+    }
+
+    /**
+     * @param  Closure(Request): Response  $next
+     */
+    private function validate(Request $request, Closure $next): Response
+    {
         $bodyParameters = $request->request->all();
 
         if (! in_array($bodyParameters['grant_type'] ?? null, McpOAuthServer::supportedGrantTypes(), true)) {

@@ -45,7 +45,7 @@ final class ResourceRefreshGrant extends RefreshTokenGrant
         }
 
         /** @var Token|null $accessToken */
-        $accessToken = Passport::token()->newQuery()->find($oldRefreshToken['access_token_id']);
+        $accessToken = Passport::token()->newQuery()->useWritePdo()->find($oldRefreshToken['access_token_id']);
         $binding = $accessToken?->getAttribute(GrantBindingColumn::from($this->config));
         $userIdentifier = $oldRefreshToken['user_id'];
         $grant = is_string($binding) || is_int($binding) ? app(GrantStoreContract::class)->find((string) $binding) : null;
