@@ -10,6 +10,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Str;
 use Laravel\Passport\Client;
 use Laravel\Passport\Passport;
+use Qiick\McpOAuth\ClientThrottleKey;
 use Qiick\McpOAuth\Data\GrantInstallationData;
 use Qiick\McpOAuth\Exceptions\ClientMetadataUnavailableException;
 use Qiick\McpOAuth\McpOAuthServer;
@@ -21,7 +22,7 @@ use Symfony\Component\HttpFoundation\Response;
 
 /**
  * What `GET oauth/authorize` requires before Passport and league see the
- * request (S16, S17, S20, S37):
+ * request:
  *
  * - `response_type=code`, a `code_challenge` and `code_challenge_method=S256`
  *   (OAuth 2.1; `plain` and missing PKCE are refused even for confidential
@@ -144,7 +145,7 @@ final class ValidateAuthorizationRequestMiddleware
         $isUuid = Str::isUuid($clientId);
 
         try {
-            $client = $isUuid ? $this->activeClient($clientId) : $this->metadataClients->resolve($clientId, canRegister: true);
+            $client = $isUuid ? $this->activeClient($clientId) : $this->metadataClients->resolve($clientId, canRegister: true, registrationAddress: ClientThrottleKey::fromRequest($request));
         } catch (ClientMetadataUnavailableException) {
             return self::oauthError('temporarily_unavailable', 'Client metadata is temporarily unavailable.', 503);
         }
@@ -199,7 +200,7 @@ final class ValidateAuthorizationRequestMiddleware
             return self::oauthError('invalid_request', 'A random UUIDv4 installation id and SHA-256 key thumbprint are required.');
         }
 
-        $request->attributes->set(GrantInstallationData::REQUEST_ATTRIBUTE, new GrantInstallationData(strtolower($installId), $keyThumbprint));
+        $request->attributes->set(GrantInstallationData::REQUEST_ATTRIBUTE, new GrantInstallationData(strtolower($installId), 'sha256:'.$keyThumbprint));
 
         return null;
     }

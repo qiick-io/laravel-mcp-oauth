@@ -10,6 +10,7 @@ use Illuminate\Support\Str;
 use Laravel\Passport\Passport;
 use Qiick\McpOAuth\Data\GrantBindingData;
 use Qiick\McpOAuth\Data\GrantRecordData;
+use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
 
 /** Reads the durable OAuth grant witness from the same primary as Access and Passport.
@@ -85,12 +86,15 @@ final class GrantBindingsService
         return new GrantBindingData($grant->id, $binding->principal_id, $binding->ceiling_principal_id, $binding->organisation_id, (int) $binding->ceiling_version);
     }
 
-    public static function retire(Builder $bindings): void
+    public static function retire(Builder $bindings, ?RevocationReasonEnum $reason = null): void
     {
         // The retired row preserves its grant identity for erasure and retention.
         // Its principal references and version belong only to the live witness.
+        $retiredAt = Date::now('UTC');
         $bindings->whereNull('revoked_at')->increment('ceiling_version', extra: [
-            'revoked_at' => Date::now('UTC'),
+            'revoked_at' => $retiredAt,
+            'updated_at' => $retiredAt,
+            'revocation_reason' => $reason?->value,
             'principal_id' => null,
             'ceiling_principal_id' => null,
         ]);

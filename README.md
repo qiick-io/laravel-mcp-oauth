@@ -19,17 +19,14 @@ products. Consent plumbing, governed dynamic client registration, redirect URI
 rules, refresh-token family revocation, RFC 6750 errors, fail-closed Passport
 keys, and the `/mcp` Bearer authentication — built on Passport and `laravel/mcp`.
 
-Part of the qiick fleet. Binding design:
-`projects/qiick/packages/laravel-mcp-oauth-design.md` in the knowledge base
-(answers: `decisions/2026-11-22-mcp-oauth-and-access-design-answers.md`).
+See the [public API](docs/public-api.md) and [security checklist](docs/security-checklist.md) for the package contracts.
 
 ## Status
 
-The install command selects `1.0.0-beta.2`. The requirements and upgrade
-notes also describe unreleased changes on `develop`, where the public API and
-migrations may still change. Pin an exact version and check [UPGRADING.md](./UPGRADING.md)
-before updating. Stable `1.0.0` requires an adopter besides externa and the
-maintainer's approval.
+The first 1.0 release candidate is in preparation. Published betas have
+disposable schemas and pre-release contracts. Pin the version you are
+evaluating and follow [the upgrade instructions](./UPGRADING.md) before
+moving from a beta to the release candidate.
 
 ## Requirements
 
@@ -38,9 +35,15 @@ maintainer's approval.
   `^12.41.1 \|\| ^13.0` (never `laravel/framework`)
 - `laravel/passport ^13.12`, `laravel/mcp ^1.2`, `league/uri ^7.8`
 - `qiick/laravel-outbound ^0.2.0-beta.5 || ^1.0` on `develop`
-- OAuth grant binding requires the host product to install Laravel Access with
-  the [resource grant and ceiling schema](https://github.com/qiick-io/laravel-access/pull/112)
-  and migrate it before the OAuth binding table.
+- Laravel Access 1.x with its principal and resource grant migrations applied
+  before the OAuth binding migration. For pre-release integration use an
+  Access development revision containing [the ceiling schema](https://github.com/qiick-io/laravel-access/pull/112).
+- An integer user key and one default database connection shared by Passport,
+  MCP OAuth and Laravel Access. Use PostgreSQL 14+, MySQL 8.4+, MariaDB
+  10.11+ or SQLite for evaluation and tests.
+- Package dates are persisted in UTC regardless of `app.timezone`. The
+  exporter interprets stock Passport date columns in the host's PHP time
+  zone, then renders those instants in UTC.
 - Optional: `inertiajs/inertia-laravel ^3.0` (default `ConsentViewContract`)
 
 ## Install
@@ -210,6 +213,14 @@ To schedule them differently, set `MCP_OAUTH_RETENTION_SCHEDULE=false` (then
 `php artisan config:cache` if you cache config) and add your own lines; a value
 that is not a boolean stops the boot.
 
+Behind a reverse proxy, configure Laravel's
+[trusted proxies](https://laravel.com/docs/12.x/requests#configuring-trusted-proxies)
+to trust only your proxy infrastructure. The package uses the resulting
+caller address for throttles and consent evidence. On read/write split
+connections, enable [sticky reads](https://laravel.com/docs/12.x/database#the-sticky-option)
+so the host's ordinary reads see writes in the same request. Credential binding
+checks and revocation selection use the primary.
+
 ## Personal data erasure
 
 Resolve `Qiick\McpOAuth\Erasure\McpOAuthEraser` from the container and call
@@ -295,8 +306,8 @@ is matched after converting the column to utf8mb4 and comparing it byte for
 byte, so the database connection must use utf8mb4 (Laravel's default). Pass
 the person's matching internal and
 public user keys and only grant UUIDs you verified as theirs: a row that names
-another owner is never exported for a grant id, but an unlinked row is. Like
-the eraser it refuses an `organisationId`.
+another owner is never exported for a grant id, but an unlinked row is. Both
+export and erasure accept an optional `organisationId` to scope the request.
 
 ## Keys, digests and rotation
 
@@ -316,14 +327,19 @@ the eraser it refuses an `organisationId`.
   hashed by Laravel's hasher (bcrypt or Argon2, with the algorithm in the
   stored string); `mcp-oauth`'s revocation endpoint verifies it with the same
   hasher. Changing the hashing driver needs a rehash plan or new secrets.
-- **Passport signing keys.** Rotating them invalidates issued access tokens;
-  see the README of `laravel/passport`.
+- **Passport signing keys.** Replace the RSA pair together. Issued access
+  tokens stop verifying immediately and clients refresh once. Passport
+  keeps a single active verification key.
+- **Companion key thumbprints.** The wire parameter carries an RFC 7638
+  SHA-256 thumbprint. The grant adapter receives it as `sha256:<base64url>`
+  for algorithm-tagged storage.
 
 ## Threat model (short)
 
 | Threat | Mitigation |
 | --- | --- |
-| Public DCR flood / phishing | Off by default (three gates); per-key and global caps; prune; admin block |
+| Public DCR flood / phishing | Off by default (three gates), address-based limits, a daily registration quota, global cap, retention and admin block |
+| Shared proxy addresses | Trust only your reverse proxies so address-based limits and consent evidence use the caller address |
 | Hostile redirect hosts | League URI only; ASCII hosts; UTS #46; exact/subdomain block |
 | Host-header discovery poisoning | Issuer and resource from `APP_URL` only |
 | Refresh-token theft / races | Atomic rotation; family + grant revocation; live binding required |
@@ -332,7 +348,7 @@ the eraser it refuses an `organisationId`.
 | Credential guessing at `/mcp` | Per-address failure brake (429 before the credential is read). Clients behind one shared address (carrier NAT, a corporate egress) share the counter: raise `mcp_auth_failures_per_minute` or throttle sharper at the edge |
 | Missing Passport keys | 503 `temporarily_unavailable`; switch refuses to turn on |
 
-Full table: design §16.
+See the [security checklist](docs/security-checklist.md) for tested controls.
 
 ## Public API (contracts and data)
 

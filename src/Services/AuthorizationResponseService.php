@@ -22,7 +22,7 @@ use Symfony\Component\HttpFoundation\Response;
  * - every redirect to the client carries `iss` = the issuer (RFC 9207 §2),
  *   error redirects included;
  * - an Inertia visit gets a 409 `X-Inertia-Location` so the browser leaves
- *   for the client's origin with a full page load (S51), without the package
+ *   for the client's origin with a full page load, without the package
  *   depending on Inertia.
  *
  * @internal

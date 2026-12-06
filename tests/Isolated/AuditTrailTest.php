@@ -280,7 +280,7 @@ it('keeps Connected apps tokens revoked while the audit sink recovers and record
     app()->instance(AuditLoggerContract::class, $auditLogger);
 
     expect(fn () => app(RevokeConnectedAppAction::class)->execute($grant, $user))->toThrow(RuntimeException::class, 'The audit sink is down.');
-    expect($this->grantStore()->find($grant->id)?->revoked)->toBeFalse()
+    expect($this->grantStore()->find($grant->id)?->isRevoked)->toBeFalse()
         ->and(Passport::token()->newQuery()->where('revoked', true)->count())->toBe(1)
         ->and(Passport::refreshToken()->newQuery()->where('revoked', true)->count())->toBe(1);
     Event::assertNotDispatched(McpGrantRevokedEvent::class);
@@ -288,7 +288,7 @@ it('keeps Connected apps tokens revoked while the audit sink recovers and record
     $auditLogger->isDown = false;
     app(RevokeConnectedAppAction::class)->execute($grant, $user);
 
-    expect($this->grantStore()->find($grant->id)?->revoked)->toBeTrue()
+    expect($this->grantStore()->find($grant->id)?->isRevoked)->toBeTrue()
         ->and(array_column($this->auditLogger->entries, 'event'))->toBe(['oauth_consent_approved', 'oauth_grant_revoked']);
     Event::assertDispatchedTimes(McpGrantRevokedEvent::class, 1);
 });

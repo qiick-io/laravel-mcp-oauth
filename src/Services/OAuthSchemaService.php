@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace Qiick\McpOAuth\Services;
 
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\QueryException;
 use Illuminate\Database\Schema\Builder;
 use Illuminate\Support\Facades\Schema;
+use Laravel\Passport\Passport;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
 
 /**
@@ -72,11 +74,58 @@ final class OAuthSchemaService
             return [];
         }
 
+        if ($isEnabled) {
+            $problems = [...$problems, ...$this->hostSchemaProblems($defaultSchema, $passportSchema)];
+        }
+
         if ($triggerProblem !== null) {
             $problems[] = $triggerProblem;
         }
 
         return [...$missingTables, ...$problems];
+    }
+
+    /** @return list<string> */
+    private function hostSchemaProblems(Builder $defaultSchema, Builder $passportSchema): array
+    {
+        $connection = $defaultSchema->getConnection();
+
+        foreach ([$passportSchema->getConnection(), Passport::client()->getConnection(), Passport::token()->getConnection(),
+            Passport::refreshToken()->getConnection(), Passport::authCode()->getConnection()] as $passportConnection) {
+            if ($passportConnection !== $connection) {
+                return ['Passport, MCP OAuth and Laravel Access must use the default database connection.'];
+            }
+        }
+
+        $problems = [];
+        $guard = config('passport.guard') ?: config('auth.defaults.guard');
+        $provider = is_string($guard) ? config("auth.guards.{$guard}.provider") : null;
+        $modelClass = is_string($provider) ? config("auth.providers.{$provider}.model") : null;
+
+        if (is_string($modelClass) && is_subclass_of($modelClass, Model::class)) {
+            $userModel = new $modelClass;
+
+            if (! in_array($userModel->getKeyType(), ['int', 'integer'], true)) {
+                $problems[] = 'The Passport session user model must use integer user identifiers.';
+            }
+        }
+
+        $expectedAccessColumns = [
+            'principals' => ['id', 'type', 'user_id', 'organisation_id', 'owner_principal_id', 'deactivated_at', 'expires_at'],
+            'resource_grants' => ['principal_id', 'subject_kind', 'organisation_id', 'effect', 'revoked_at', 'starts_at', 'expires_at'],
+        ];
+
+        foreach ($expectedAccessColumns as $table => $columns) {
+            try {
+                foreach (array_diff($columns, $defaultSchema->getColumnListing($table)) as $column) {
+                    $problems[] = "Laravel Access column [{$table}.{$column}] is missing.";
+                }
+            } catch (QueryException $exception) {
+                $problems[] = "Unable to inspect Laravel Access table [{$table}] (SQLSTATE {$exception->getCode()}).";
+            }
+        }
+
+        return $problems;
     }
 
     /**

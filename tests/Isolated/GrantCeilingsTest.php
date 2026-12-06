@@ -6,6 +6,7 @@ use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Str;
 use Laravel\Passport\AuthCode;
 use Laravel\Passport\Bridge\Client as PassportClient;
@@ -18,6 +19,7 @@ use Qiick\McpOAuth\AccessTokenAuthenticator;
 use Qiick\McpOAuth\Actions\ReassignClientOrganisationAction;
 use Qiick\McpOAuth\Actions\RetireGrantBindingAction;
 use Qiick\McpOAuth\Bridge\OneShotAuthCodeRepository;
+use Qiick\McpOAuth\Contracts\AuditLoggerContract;
 use Qiick\McpOAuth\Contracts\GrantCeilingContract;
 use Qiick\McpOAuth\Contracts\GrantStoreContract;
 use Qiick\McpOAuth\Data\AuthorizationDecisionData;
@@ -27,6 +29,7 @@ use Qiick\McpOAuth\Data\GrantInstallationData;
 use Qiick\McpOAuth\Data\GrantRecordData;
 use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Erasure\McpOAuthEraser;
+use Qiick\McpOAuth\Events\McpClientOrganisationReassignedEvent;
 use Qiick\McpOAuth\Export\McpOAuthExporter;
 use Qiick\McpOAuth\Internal\ConsumedAuthCodeGrant;
 use Qiick\McpOAuth\McpOAuthRoutes;
@@ -34,6 +37,7 @@ use Qiick\McpOAuth\Models\OAuthAuthCodeExchange;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Qiick\McpOAuth\Models\OAuthConsentRecord;
 use Qiick\McpOAuth\Services\GrantBindingsService;
+use Qiick\McpOAuth\Testing\FakeAuditLogger;
 use Qiick\McpOAuth\Tests\Support\AuthorizeFlowTestCase;
 use Qiick\McpOAuth\Tests\Support\HookedGrantStore;
 use Qiick\McpOAuth\Tests\Support\TestGrantCeiling;
@@ -47,7 +51,7 @@ function ceilingConsentOptions(array $organisationIds): ConsentOptionsData
     $defaults = AuthorizeFlowTestCase::defaultConsentOptions();
 
     return new ConsentOptionsData($defaults->scopes, $defaults->roles, $defaults->resources, true, true,
-        organisations: array_map(static fn (string $organisationId): ConsentOptionData => new ConsentOptionData($organisationId, $organisationId, grantable: true), $organisationIds));
+        organisations: array_map(static fn (string $organisationId): ConsentOptionData => new ConsentOptionData($organisationId, $organisationId, isGrantable: true), $organisationIds));
 }
 
 function approveCeilingGrant(AuthorizeFlowTestCase $test, Client $client, TestUser $user, string $organisationId): string
@@ -233,6 +237,9 @@ it('retires issued credentials for transfers to global ownership and a tenant ro
     expect($metadata->refresh()->organisation_id)->toBeNull()
         ->and($metadata->updated_at?->toDateTimeString())->toBe(now()->toDateTimeString())
         ->and($retiredBinding->revoked_at)->not->toBeNull()
+        ->and($retiredBinding->updated_at)->toBe($retiredBinding->revoked_at)
+        ->and($retiredBinding->revocation_reason)->toBe('security')
+        ->and((int) $retiredBinding->schema_version)->toBe(1)
         ->and((int) $retiredBinding->ceiling_version)->toBe($grant->binding->ceilingVersion + 1)
         ->and($this->grantStore()->find($grant->id)?->revocationReason)->toBe(RevocationReasonEnum::Security)
         ->and(Passport::token()->newQuery()->where('client_id', $client->getKey())->sole()->revoked)->toBeTrue()
@@ -686,4 +693,30 @@ it('matches only the original client, Passport owner and lowercase live ceiling 
     } finally {
         $pdo->setAttribute(PDO::ATTR_STRINGIFY_FETCHES, $previousStringifyFetches);
     }
+});
+
+it('records a client ownership transfer once and dispatches its IDs after the transaction commits', function (): void {
+    $this->enableOAuth();
+    Event::fake([McpClientOrganisationReassignedEvent::class]);
+    $audit = new FakeAuditLogger;
+    app()->instance(AuditLoggerContract::class, $audit);
+    $clientId = (string) $this->createClient()->getKey();
+    $organisationId = (string) Str::uuid();
+    $reassignment = app(ReassignClientOrganisationAction::class);
+
+    DB::transaction(function () use ($reassignment, $clientId, $organisationId): void {
+        $reassignment->execute($clientId, $organisationId);
+        $reassignment->execute($clientId, $organisationId);
+        Event::assertNotDispatched(McpClientOrganisationReassignedEvent::class);
+    });
+
+    expect($audit->entries)->toBe([[
+        'event' => 'oauth_client_organisation_reassigned',
+        'causer' => null,
+        'grantId' => null,
+        'properties' => ['client_id' => $clientId, 'previous_organisation_id' => null, 'organisation_id' => $organisationId],
+    ]]);
+    Event::assertDispatchedTimes(McpClientOrganisationReassignedEvent::class, 1);
+    Event::assertDispatched(McpClientOrganisationReassignedEvent::class, static fn (McpClientOrganisationReassignedEvent $event): bool => $event->clientId === $clientId
+        && $event->previousOrganisationId === null && $event->organisationId === $organisationId);
 });

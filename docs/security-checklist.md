@@ -1,6 +1,6 @@
 # Security checklist: design scenarios S1–S81 and the tests that cover them
 
-Each scenario of the design's test table (§11, `projects/qiick/packages/laravel-mcp-oauth-design.md` in the knowledge base) names the test that fails when the property breaks, so the 1.0 checklist ("every security item has a red-first test that names it") can be checked line by line. The S-numbers here are the design's. Some test titles carry the standards review's own S-numbers (`S2: CIMD runtime…`), which are a different list.
+The table below is the public index of the package security scenarios and their tests. Some test titles also cite the schema review IDs.
 
 Status:
 
@@ -93,7 +93,7 @@ on SQLite, PostgreSQL 17, MySQL 8.4, and MariaDB 10.11 and 11.4.
 | S66 | Grant without the product's MCP scope: 403 naming it | `Isolated/McpDoorRouteTest` "renders the product's refusal: 403 insufficient_scope or 401 invalid_token" (the decision is the product's `GrantAuthorizerContract`) | Covered |
 | S67 | Owner deactivation revokes grants | `GrantAuthorizerContract`, `GrantStoreContract` | Product |
 | S68 | Demoted owner loses access on the next call | `GrantAuthorizerContract` | Product |
-| S69 | externa 1.x: plain `mcp:read` key keeps working | `ApiKeyAuthenticatorContract` | Product |
+| S69 | Existing product: plain `mcp:read` key keeps working | `ApiKeyAuthenticatorContract` | Product |
 | S70 | Bare challenge; RFC 6750 codes survive; `resource_metadata` when on | `Isolated/McpDoorRouteTest` "asks for credentials with the resource metadata and the scope, without an error code", "renders the product's refusal"; `Http/RealHttpFlowTest` step 3 | Covered |
 | S71 | API keys keep their wording when OAuth is on | `Isolated/McpDoorRouteTest` "keeps API keys working with OAuth on", "names insufficient_scope when the product refuses an API key with 403" | Covered |
 | S72 | Both authentication paths bind identically | `McpCredentialBinderContract` | Product |

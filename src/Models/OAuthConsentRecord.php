@@ -6,11 +6,11 @@ namespace Qiick\McpOAuth\Models;
 
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Support\Carbon;
 use LogicException;
+use Qiick\McpOAuth\Models\Concerns\StoresUtcDatesTrait;
 
 /**
- * Append-only consent evidence row (S4). No updated_at; the model refuses
+ * Append-only consent evidence row. No updated_at; the model refuses
  * update and delete to protect the audit trail. The retention and erasure
  * operations use the query builder for their limited writes.
  *
@@ -19,6 +19,7 @@ use LogicException;
 final class OAuthConsentRecord extends Model
 {
     use HasUuids;
+    use StoresUtcDatesTrait;
 
     /** Evidence is written once: no updated_at column. */
     public const null UPDATED_AT = null;
@@ -60,7 +61,7 @@ final class OAuthConsentRecord extends Model
 
     /**
      * The redirect host the grant was approved for, named by the audit entry
-     * of its revoke (S78); null once its evidence is purged or for a grant
+     * of its revoke; null once its evidence is purged or for a grant
      * the package did not approve.
      */
     public static function redirectHostOfGrant(string $grantId): ?string
@@ -83,15 +84,6 @@ final class OAuthConsentRecord extends Model
         self::deleting(static function (): never {
             throw new LogicException('oauth_consent_records is append-only; deletes are refused.');
         });
-    }
-
-    /**
-     * `created_at` has no time zone and no database default, so it is written
-     * here in UTC whatever `app.timezone` is.
-     */
-    public function freshTimestamp(): Carbon
-    {
-        return Carbon::now('UTC');
     }
 
     /**

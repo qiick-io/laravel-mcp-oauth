@@ -40,10 +40,10 @@ final class BlockedHostCatalog
             );
         }
 
-        $blockedHostRows = OAuthBlockedRedirectHost::query()
+        $blockedHostRows = OAuthBlockedRedirectHost::query()->useWritePdo()
             ->where(static function ($hostQuery): void {
                 $hostQuery->whereNull('expires_at')
-                    ->orWhere('expires_at', '>', now());
+                    ->orWhere('expires_at', '>', now('UTC'));
             })
             ->get(['host', 'match_mode']);
         $blockedHosts = [];

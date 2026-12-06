@@ -13,7 +13,7 @@ use Qiick\McpOAuth\Contracts\AdminSwitchContract;
  */
 final class DisabledAdminSwitch implements AdminSwitchContract
 {
-    public function enabled(): bool
+    public function isEnabled(): bool
     {
         return false;
     }

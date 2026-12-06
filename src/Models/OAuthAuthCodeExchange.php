@@ -6,6 +6,7 @@ namespace Qiick\McpOAuth\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Carbon;
+use Qiick\McpOAuth\Models\Concerns\StoresUtcDatesTrait;
 use Qiick\McpOAuth\Models\Concerns\UsesPassportConnectionTrait;
 
 /**
@@ -27,6 +28,7 @@ use Qiick\McpOAuth\Models\Concerns\UsesPassportConnectionTrait;
  */
 final class OAuthAuthCodeExchange extends Model
 {
+    use StoresUtcDatesTrait;
     use UsesPassportConnectionTrait;
 
     /** The row records when it was written; it has no updated_at column. */
@@ -48,15 +50,6 @@ final class OAuthAuthCodeExchange extends Model
      * @var list<string>
      */
     protected $fillable = ['auth_code_id', 'grant_id', 'user_identifier', 'organisation_id', 'metadata', 'expires_at'];
-
-    /**
-     * `created_at` has no time zone and no database default, so it is written
-     * here in UTC whatever `app.timezone` is.
-     */
-    public function freshTimestamp(): Carbon
-    {
-        return Carbon::now('UTC');
-    }
 
     /**
      * `schema_version` is an int on every engine (PostgreSQL and MySQL drivers

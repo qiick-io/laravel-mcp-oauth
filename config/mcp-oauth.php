@@ -6,7 +6,6 @@ use Illuminate\Support\Env;
 /*
  * qiick/laravel-mcp-oauth configuration.
  *
- * Defaults match the binding design (projects/qiick/packages/laravel-mcp-oauth-design.md).
  * Every integer key is validated at boot; an invalid value fails
  * closed with a message instead of being cast or replaced.
  */
@@ -53,15 +52,13 @@ return [
     ],
 
     /*
-     * Named rate limiters: throttle:mcp-oauth-{register,authorize,
-     * token,revoke}. Per-IP via ClientThrottleKey; per-client when client_id
-     * (or HTTP Basic user) is present. DCR is IP-only (no client yet). Raw
-     * env strings; boot validates 1..10000. 429 responses include Retry-After.
-     *
-     * DCR attaches `throttle:mcp-oauth-register` via McpOAuthRoutes. Follow-up:
-     * authorize / token / revoke middleware and HTTP 429 proofs on those routes.
+     * OAuth route limits use the caller's address. A client-specific limit
+     * only counts traffic from that address. DCR also has a daily limit.
+     * Raw env strings are bounded at boot. 429 responses include Retry-After.
      */
     'registrations_per_minute' => env('MCP_OAUTH_REGISTRATIONS_PER_MINUTE', '10'),
+
+    'registrations_per_day' => env('MCP_OAUTH_REGISTRATIONS_PER_DAY', '120'),
 
     'authorize_requests_per_minute' => env('MCP_OAUTH_AUTHORIZE_REQUESTS_PER_MINUTE', '30'),
 
@@ -110,7 +107,7 @@ return [
     'spec_revision' => env('MCP_OAUTH_SPEC_REVISION', '2026-07-28'),
 
     /*
-     * Client ID Metadata Documents (S2). Runtime off by default; schema cache
+     * Client ID Metadata Documents. Runtime off by default; schema cache
      * columns ship in oauth_client_metadata regardless.
      */
     'cimd' => [
@@ -124,7 +121,7 @@ return [
     /*
      * Column on oauth_access_tokens holding GrantStoreContract::bindingKey().
      */
-    'grant_binding_column' => 'api_key_id',
+    'grant_binding_column' => 'grant_binding_id',
 
     /*
      * User model for created_by on blocked hosts. Null falls back to

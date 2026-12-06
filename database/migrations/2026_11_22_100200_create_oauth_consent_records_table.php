@@ -8,7 +8,7 @@ use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 
 /**
- * Append-only consent evidence (S4 / §2.4). Written on approve and deny; purged
+ * Append-only consent evidence. Written on approve and deny; purged
  * with the 90-day retention rule. No updated_at: retention and erasure
  * are the only operations allowed to modify existing evidence.
  */

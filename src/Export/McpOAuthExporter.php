@@ -87,7 +87,9 @@ final class McpOAuthExporter
                 // Keyed by the configured table, the eraser's store names.
                 foreach (self::stores() as $role => $store) {
                     $table = $subjectStores->tables[$role];
-                    $export[$table] = ['basis' => $store['basis'], 'rows' => self::rows($queries[$table], $store, self::registration($subjectStores, $role))];
+                    $registration = self::registration($subjectStores, $role);
+                    $storageTimezone = $registration === null ? 'UTC' : date_default_timezone_get();
+                    $export[$table] = ['basis' => $store['basis'], 'rows' => self::rows($queries[$table], $store, $registration, $storageTimezone)];
                 }
 
                 return $export;
@@ -192,7 +194,7 @@ final class McpOAuthExporter
      * @param  array{columns: list<string>, booleans: list<string>, instants: list<string>, reference?: string}  $store
      * @return list<array<string, scalar|null>>
      */
-    private static function rows(Builder $query, array $store, ?Builder $registration): array
+    private static function rows(Builder $query, array $store, ?Builder $registration, string $storageTimezone): array
     {
         $rows = [];
         $projection = (clone $query)->select($store['columns']);
@@ -210,7 +212,7 @@ final class McpOAuthExporter
                 $row[$column] = match (true) {
                     $value === null => null,
                     in_array($column, $store['booleans'], true) => (bool) $value,
-                    in_array($column, $store['instants'], true) => Carbon::parse((string) $value, 'UTC')->format('Y-m-d\TH:i:s\Z'),
+                    in_array($column, $store['instants'], true) => Carbon::parse((string) $value, $storageTimezone)->utc()->format('Y-m-d\TH:i:s\Z'),
                     default => $value,
                 };
             }

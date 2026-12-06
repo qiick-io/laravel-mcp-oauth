@@ -9,7 +9,7 @@ use Illuminate\Contracts\Auth\Authenticatable;
 /**
  * Audit sink. Ids and hosts only; never token material.
  *
- * Failure semantics (Codex review of #60): the package calls record() inside
+ * Failure semantics: the package calls record() inside
  * the database transaction of the change it describes, on the connection
  * that change writes (Passport's for grants, tokens and clients, the
  * package's for blocked hosts and consent evidence), and before the change's

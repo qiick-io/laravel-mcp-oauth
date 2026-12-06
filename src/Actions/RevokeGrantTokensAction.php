@@ -8,6 +8,7 @@ use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Laravel\Passport\Passport;
 use Qiick\McpOAuth\Contracts\GrantStoreContract;
 use Qiick\McpOAuth\Data\GrantRecordData;
+use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Internal\GrantBindingColumn;
 use Qiick\McpOAuth\Models\OAuthAuthCodeExchange;
 use Qiick\McpOAuth\Services\GrantBindingsService;
@@ -27,9 +28,9 @@ final class RevokeGrantTokensAction
         private readonly ConfigRepository $config,
     ) {}
 
-    public function execute(GrantRecordData $grant): void
+    public function execute(GrantRecordData $grant, RevocationReasonEnum $reason): void
     {
-        GrantBindingsService::retire(GrantBindingsService::query()->where('grant_id', $grant->id));
+        GrantBindingsService::retire(GrantBindingsService::query()->where('grant_id', $grant->id), $reason);
 
         $this->revokePassportTokens($grant);
 
@@ -53,9 +54,9 @@ final class RevokeGrantTokensAction
     }
 
     /** The caller holds the client metadata lock in a transaction on the Passport primary. */
-    public function revokeForClient(string $clientId): void
+    public function revokeForClient(string $clientId, RevocationReasonEnum $reason): void
     {
-        GrantBindingsService::retire(GrantBindingsService::query()->where('client_id', $clientId));
+        GrantBindingsService::retire(GrantBindingsService::query()->where('client_id', $clientId), $reason);
 
         Passport::refreshToken()->newQuery()
             ->whereIn('access_token_id', Passport::token()->newQuery()->select('id')->where('client_id', $clientId))

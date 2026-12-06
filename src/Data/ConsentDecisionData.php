@@ -28,7 +28,7 @@ final readonly class ConsentDecisionData
         public array $scopes,
         public ?string $role,
         public array $resources,
-        public bool $allResources,
+        public bool $hasAllResources,
         public array $attributes = [],
         public ?string $resource = null,
         public ?string $consentVersion = null,

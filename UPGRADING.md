@@ -33,12 +33,10 @@ to date with product migrations.
 
 ### Before the release candidate: recreate the package tables
 
-If the four side tables already match the schema below and only the grant
-binding migration predates credential retirement, use the forward migration
-under [Re-consent under an Access ceiling](#re-consent-under-an-access-ceiling).
-
-The four existing `create_…` migrations changed in place before they freeze
-at `1.0.0`. There is a fifth migration for `oauth_grant_bindings`. Run Access's
+The five `create_…` migrations define the release candidate schema.
+Recreate the package tables from a beta, including any existing
+`oauth_grant_bindings` table. Its create migration installs the optional
+ownership trigger. The beta-only upgrade migration has been removed. Run Access's
 principal and resource grant migrations first, on the same connection as
 Passport. Every date column is `dateTime`, `created_at` of
 `oauth_consent_records` and `oauth_auth_code_exchanges` has no database
@@ -66,7 +64,7 @@ the package tables on a development or test database (check which database
 2. **Migrations published** (`--tag=mcp-oauth-migrations`, `migrations.load`
    false), in this order, because a rollback needs the file names the
    `migrations` table recorded:
-   1. Roll back only the four package migrations, while their old files are
+   1. Roll back only the package migrations that ran, while their old files are
       still in `database/migrations`, by naming each file:
 
       ```bash
@@ -77,26 +75,22 @@ the package tables on a development or test database (check which database
           --path=database/migrations/<date>_create_oauth_auth_code_exchanges_table.php
       ```
 
+      Also include the binding and beta upgrade migration paths if the
+      beta ran them. Use the actual paths and batches from `migrate:status`.
       Never a plain `migrate:rollback`: the package's migrations often share
       a batch with the product's, and that would drop the product's tables
       too. `--path` limits the rollback to these files within one batch: the
       latest, or the one `--batch=<n>` names (`php artisan migrate:status`
-      shows each file's batch). If the four are in different batches, skip
+      shows each file's batch). If the package files are in different batches, skip
       this step and rebuild the whole development database with
       `migrate:fresh` in step 4 (it drops every table).
-   2. Delete the four `*_create_oauth_{client_metadata,blocked_redirect_hosts,
-      consent_records,auth_code_exchanges}_table.php` files. Do not publish on
+   2. Delete the old package migration files listed in step 1. Do not publish on
       top of them: Laravel gives each publish a new date, so the app would hold
       two `create_` migrations per table.
    3. Publish once: `php artisan vendor:publish --tag=mcp-oauth-migrations`.
    4. Run `php artisan migrate`, or `php artisan migrate:fresh` if you skipped
       step 1 (deleted files are no longer rolled back, and a plain `migrate`
       would then fail on the existing tables).
-
-   Instead of steps 2 and 3 you may copy the changes into your existing
-   files and add `create_oauth_grant_bindings_table` and
-   `upgrade_oauth_grant_bindings_from_beta`; then roll back and migrate as in
-   steps 1 and 4.
 
 ### Re-consent under an Access ceiling
 
@@ -118,13 +112,9 @@ advances the binding version and releases the principal references. Fresh
 consent is required after a ceiling change. Replace direct ownership updates
 with `ReassignClientOrganisationAction`, including moves to and from global
 ownership. Its transaction revokes the old credentials before setting the new
-owner. Run `php artisan migrate --force` to apply the forward migration
-`2026_12_04_100000_upgrade_oauth_grant_bindings_from_beta`. It preserves existing
-bindings, makes the principal references nullable and installs the ownership
-trigger when configured. If the product owns its published migrations, add
-the new file to its migrations before running the upgrade. A code rollback can
-keep the expanded schema, since retired bindings can already contain NULLs.
-Back up the application database before upgrading a populated installation.
+owner. The transfer records both organisation IDs and emits
+`McpClientOrganisationReassignedEvent` after commit. Rebuild the beta schema
+as described above before issuing new credentials.
 
 The ownership trigger is an additional database-level defence and is enabled
 by default. MySQL with binary logging can require privileges that a managed
@@ -180,6 +170,19 @@ Credentials whose client row is gone are attributed to no one:
 before an erasure if they must be gone too.
 
 ### Renamed and changed public names
+
+Before enabling OAuth after the beta reset, update the product consent page
+and adapters for `AdminSwitchContract::isEnabled()`, `GrantRecordData::isRevoked`,
+`ConsentOptionData::isGrantable`, `ConsentDecisionData::hasAllResources`,
+`ConsentOptionsData::isResourceSelectionRequired` and `ClientInfoData::isNameSelfAsserted`.
+The advanced consent rows have stable keys. The page translates pairing and
+operator notices from their structured props.
+
+The default Passport binding column is now `grant_binding_id`. Set
+`mcp-oauth.grant_binding_column` to your existing column name when keeping a
+product-owned column. The stubs leave the product to choose its FK target.
+Store Companion thumbprints in a `string(128)` column using the tagged value
+provided to the grant adapter.
 
 | Before (beta) | 1.0 |
 | --- | --- |

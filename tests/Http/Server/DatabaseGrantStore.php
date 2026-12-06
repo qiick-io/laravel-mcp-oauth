@@ -152,7 +152,7 @@ final class DatabaseGrantStore implements InstallationGrantStoreContract
             id: $row->id,
             clientId: $row->client_id,
             userIdentifier: $row->user_identifier,
-            revoked: (bool) $row->revoked,
+            isRevoked: (bool) $row->revoked,
             scopes: $scopes,
             authorizedAt: new DateTimeImmutable($row->authorized_at),
             lastUsedAt: null,

@@ -55,7 +55,7 @@ final class ResourceScopeRepository extends ScopeRepository
             $exchange = OAuthAuthCodeExchange::query()->find($authCodeId);
             $grant = $exchange === null ? null : app(GrantStoreContract::class)->find($exchange->grant_id);
 
-            if ($grant === null || $grant->revoked || $grant->clientId !== $clientEntity->getIdentifier()
+            if ($grant === null || $grant->isRevoked || $grant->clientId !== $clientEntity->getIdentifier()
                 || $grant->userIdentifier !== $userIdentifier
                 || $this->resourceIndicators->scopeInGrant($grant, $selection->identifier) !== $selection->scope) {
                 throw new OAuthServerException('The resource was not approved.', 0, 'invalid_target');

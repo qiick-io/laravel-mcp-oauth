@@ -50,7 +50,7 @@ final class ResourceRefreshGrant extends RefreshTokenGrant
         $userIdentifier = $oldRefreshToken['user_id'];
         $grant = is_string($binding) || is_int($binding) ? app(GrantStoreContract::class)->find((string) $binding) : null;
 
-        if ($grant === null || $grant->revoked || $grant->clientId !== $clientId
+        if ($grant === null || $grant->isRevoked || $grant->clientId !== $clientId
             || (! is_int($userIdentifier) && ! is_string($userIdentifier)) || $grant->userIdentifier !== (string) $userIdentifier) {
             throw OAuthServerException::invalidRefreshToken('Token has been revoked');
         }

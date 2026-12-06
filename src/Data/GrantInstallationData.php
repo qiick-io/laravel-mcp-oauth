@@ -17,6 +17,7 @@ final readonly class GrantInstallationData
 
     public function __construct(
         public string $installId,
+        /** Algorithm-tagged RFC 7638 thumbprint. The current format is sha256:<base64url>. */
         public string $keyThumbprint,
         public ?string $organisationId = null,
     ) {}

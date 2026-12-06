@@ -44,9 +44,9 @@ final class BlockClientAction
             OAuthClientMetadata::query()
                 ->where('client_id', $clientId)
                 ->whereNull('revoked_at')
-                ->update(['revoked_at' => now(), 'revocation_reason' => RevocationReasonEnum::Admin->value]);
+                ->update(['revoked_at' => now('UTC'), 'revocation_reason' => RevocationReasonEnum::Admin->value]);
 
-            $this->revokeGrantTokens->revokeForClient($clientId);
+            $this->revokeGrantTokens->revokeForClient($clientId, RevocationReasonEnum::Admin);
             $this->grantStore->revokeAllForClient($clientId, $actorIdentifier, RevocationReasonEnum::Admin);
             $this->auditLogger->record('oauth_client_blocked', $actor, null, ['client_id' => $clientId]);
         });

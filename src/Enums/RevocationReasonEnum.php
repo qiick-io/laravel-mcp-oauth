@@ -6,7 +6,7 @@ namespace Qiick\McpOAuth\Enums;
 
 /**
  * Why a grant was revoked. Carried on events and audit only as this string.
- * Cases may be added before 1.0: a consumer's `match` needs a default arm.
+ * A minor release may add cases. Consumers should provide a default arm.
  *
  * @api
  */

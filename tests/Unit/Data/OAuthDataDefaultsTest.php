@@ -12,7 +12,7 @@ use Qiick\McpOAuth\Data\TokenResourceSelectionData;
 it('defaults a client name to self-asserted and its callback to regular HTTPS', function (): void {
     $client = new ClientInfoData('client', 'Client', 'app.example', ['https://app.example/return']);
 
-    expect($client->nameIsSelfAsserted)->toBeTrue()
+    expect($client->isNameSelfAsserted)->toBeTrue()
         ->and($client->isRedirectLoopback)->toBeFalse();
 });
 

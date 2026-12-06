@@ -321,7 +321,7 @@ it('exchanges a one-shot code for exactly one audience and refreshes the other w
     $this->flushSession();
 
     $mcpToken = $this->post('/oauth/token', $this->codeExchange($client, $responseParameters['code']))->assertOk();
-    $boundGrant = $this->grantStore()->find(Passport::token()->newQuery()->sole()->api_key_id);
+    $boundGrant = $this->grantStore()->find(Passport::token()->newQuery()->sole()->grant_binding_id);
     expect($boundGrant)->toBeInstanceOf(GrantRecordData::class);
     $storedChoices = DB::table('resource_grants')->where('principal_id', GrantBindingsService::query()
         ->where('grant_id', $boundGrant->id)->value('ceiling_principal_id'))->sole()->approved_choices;
@@ -340,7 +340,7 @@ it('exchanges a one-shot code for exactly one audience and refreshes the other w
         'resource' => COMPANION_RESOURCE_NORMALIZABLE,
     ];
     $companionToken = $this->post('/oauth/token', $refreshRequest)->assertOk();
-    expect(Passport::token()->newQuery()->where('audience', COMPANION_RESOURCE)->sole()->api_key_id)->toBe($boundGrant->id);
+    expect(Passport::token()->newQuery()->where('audience', COMPANION_RESOURCE)->sole()->grant_binding_id)->toBe($boundGrant->id);
 
     $authenticate = app(AccessTokenAuthenticator::class);
     $mcpRequest = Request::create('/mcp', server: ['HTTP_AUTHORIZATION' => 'Bearer '.$mcpToken->json('access_token')]);
@@ -438,7 +438,7 @@ it('refuses refresh before rotating credentials when its grant context changed a
     ['code' => $code] = $this->obtainAuthorizationCode($client);
     $tokens = $this->post('/oauth/token', $this->codeExchange($client, $code))->assertOk();
     $accessToken = Passport::token()->newQuery()->sole();
-    $grant = $store->find($accessToken->getAttribute('api_key_id'));
+    $grant = $store->find($accessToken->getAttribute('grant_binding_id'));
     $store->afterNextFind = static function () use ($change, $store, $grant, $accessToken): void {
         match ($change) {
             'access token gone' => $accessToken->delete(),
@@ -473,7 +473,7 @@ it('refreshes an approved resource bound through an integer product key', functi
     ['code' => $code] = $this->obtainAuthorizationCode($client);
     $tokens = $this->post('/oauth/token', $this->codeExchange($client, $code))->assertOk();
     $accessToken = Passport::token()->newQuery()->sole();
-    $grant = $grantStore->find($accessToken->getAttribute('api_key_id'));
+    $grant = $grantStore->find($accessToken->getAttribute('grant_binding_id'));
     $grantStore->grantIdsByBindingKey[7] = $grant->id;
     GrantBindingsService::query()->where('grant_id', $grant->id)->update(['passport_binding_key' => '7']);
     Schema::table('oauth_access_tokens', static function (Blueprint $table): void {
@@ -522,13 +522,13 @@ it('fails a selected-audience refresh if the source token or its binding disappe
     $token = Passport::token()->newQuery()->sole();
 
     request()->attributes->set(TokenResourceSelectionData::REQUEST_ATTRIBUTE, new TokenResourceSelectionData(
-        AuthorizeFlowTestCase::RESOURCE, 'mcp:use', $token->getAttribute('api_key_id'),
+        AuthorizeFlowTestCase::RESOURCE, 'mcp:use', $token->getAttribute('grant_binding_id'),
     ));
 
     if ($shouldDeleteToken) {
         $token->delete();
     } else {
-        $token->forceFill(['api_key_id' => null])->save();
+        $token->forceFill(['grant_binding_id' => null])->save();
     }
 
     expect(fn () => app(ResourceAccessTokenRepository::class)->revokeAccessToken($token->getKey()))
@@ -572,7 +572,7 @@ it('limits the code exchange in Passport to the approved audience and its grant'
             id: $grantId,
             clientId: $state === 'another client' ? (string) $this->createClient()->getKey() : $clientId,
             userIdentifier: $state === 'another user' ? (string) $this->createUser()->getKey() : $userIdentifier,
-            revoked: $state === 'revoked',
+            isRevoked: $state === 'revoked',
             scopes: ['mcp:read'],
             authorizedAt: null,
             lastUsedAt: null,
@@ -623,9 +623,9 @@ it('requires the registered audience, exact approved pair and live bound grant a
     expect($grant)->toBeInstanceOf(GrantRecordData::class);
 
     $token = Passport::token()->newQuery()->sole();
-    $token->forceFill(['api_key_id' => (string) Str::uuid7()])->save();
+    $token->forceFill(['grant_binding_id' => (string) Str::uuid7()])->save();
     expect($authenticate->authenticate($bearer))->not->toBeInstanceOf(GrantRecordData::class);
-    $token->forceFill(['api_key_id' => $grant->id])->save();
+    $token->forceFill(['grant_binding_id' => $grant->id])->save();
 
     foreach ([
         ['clientId' => $grant->clientId, 'userIdentifier' => $grant->userIdentifier, 'revoked' => true, 'resourceScopes' => $grant->resourceScopes],
@@ -637,7 +637,7 @@ it('requires the registered audience, exact approved pair and live bound grant a
             id: $grant->id,
             clientId: $inconsistentGrant['clientId'],
             userIdentifier: $inconsistentGrant['userIdentifier'],
-            revoked: $inconsistentGrant['revoked'],
+            isRevoked: $inconsistentGrant['revoked'],
             scopes: $grant->scopes,
             authorizedAt: $grant->authorizedAt,
             lastUsedAt: null,

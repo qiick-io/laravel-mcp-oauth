@@ -51,7 +51,7 @@ final class FakeGrantStore implements InstallationGrantStoreContract
     {
         $matchingGrants = array_filter(
             $this->grantsById,
-            static fn (GrantRecordData $grant): bool => ! $grant->revoked
+            static fn (GrantRecordData $grant): bool => ! $grant->isRevoked
                 && $grant->clientId === $clientId
                 && $grant->userIdentifier === $userIdentifier,
         );
@@ -71,7 +71,7 @@ final class FakeGrantStore implements InstallationGrantStoreContract
         $earlierGrant = null;
 
         foreach ($this->grantsById as $grant) {
-            if (! $grant->revoked && $grant->clientId === $decision->clientId && $grant->userIdentifier === $decision->userIdentifier
+            if (! $grant->isRevoked && $grant->clientId === $decision->clientId && $grant->userIdentifier === $decision->userIdentifier
                 && ($grant->metadata['organisation_id'] ?? null) === $decision->organisationId) {
                 $earlierGrant = $grant;
             }
@@ -86,7 +86,7 @@ final class FakeGrantStore implements InstallationGrantStoreContract
         $priorGrant = null;
 
         foreach ($this->grantsById as $grant) {
-            if (! $grant->revoked && $grant->clientId === $decision->clientId && $grant->userIdentifier === $decision->userIdentifier
+            if (! $grant->isRevoked && $grant->clientId === $decision->clientId && $grant->userIdentifier === $decision->userIdentifier
                 && $grant->installation?->installId === $installation->installId
                 && $grant->installation->organisationId === $installation->organisationId) {
                 $priorGrant = $grant;
@@ -110,9 +110,9 @@ final class FakeGrantStore implements InstallationGrantStoreContract
             id: (string) Str::uuid7(),
             clientId: $decision->clientId,
             userIdentifier: $decision->userIdentifier,
-            revoked: false,
+            isRevoked: false,
             scopes: $decision->scopes,
-            authorizedAt: Date::now()->toDateTimeImmutable(),
+            authorizedAt: Date::now('UTC')->toDateTimeImmutable(),
             lastUsedAt: null,
             display: ['role' => $decision->role, 'resources' => $decision->resources],
             metadata: $decision->organisationId === null ? [] : ['organisation_id' => $decision->organisationId],
@@ -134,18 +134,18 @@ final class FakeGrantStore implements InstallationGrantStoreContract
 
         $existingGrant = $this->grantsById[$grantId] ?? null;
 
-        if ($existingGrant === null || $existingGrant->revoked) {
+        if ($existingGrant === null || $existingGrant->isRevoked) {
             return;
         }
 
-        $revokedAt = Date::now()->toDateTimeImmutable();
+        $revokedAt = Date::now('UTC')->toDateTimeImmutable();
         $this->revokedAtById[$grantId] = $revokedAt;
 
         $this->grantsById[$grantId] = new GrantRecordData(
             id: $existingGrant->id,
             clientId: $existingGrant->clientId,
             userIdentifier: $existingGrant->userIdentifier,
-            revoked: true,
+            isRevoked: true,
             scopes: $existingGrant->scopes,
             authorizedAt: $existingGrant->authorizedAt,
             lastUsedAt: $existingGrant->lastUsedAt,
@@ -175,7 +175,7 @@ final class FakeGrantStore implements InstallationGrantStoreContract
     public function revokeAllForClient(string $clientId, ?string $actorIdentifier, RevocationReasonEnum $reason): void
     {
         foreach ($this->grantsById as $grant) {
-            if ($grant->clientId === $clientId && ! $grant->revoked) {
+            if ($grant->clientId === $clientId && ! $grant->isRevoked) {
                 $this->revoke($grant->id, $actorIdentifier, $reason);
             }
         }
@@ -203,7 +203,7 @@ final class FakeGrantStore implements InstallationGrantStoreContract
 
         return array_values(array_filter(
             $this->grantsById,
-            static fn (GrantRecordData $grant): bool => ! $grant->revoked
+            static fn (GrantRecordData $grant): bool => ! $grant->isRevoked
                 && $grant->userIdentifier === $userIdentifier,
         ));
     }

@@ -204,7 +204,7 @@ final class RedirectUriGuard
     /**
      * Loopback http (RFC 8252 §7.3): the code reaches whatever listens on
      * that port of the user's machine, so a client registered with only such
-     * redirects gets a warning on the consent page (S3). An unparseable URI
+     * redirects gets a warning on the consent page. An unparseable URI
      * is not loopback.
      */
     public function isLoopbackRedirectUri(string $redirectUri): bool

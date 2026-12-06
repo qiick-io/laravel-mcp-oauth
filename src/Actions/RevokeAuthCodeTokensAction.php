@@ -41,16 +41,16 @@ final class RevokeAuthCodeTokensAction
         $grant = $exchange === null || $exchange->expires_at !== null ? null : $this->grantStore->find($exchange->grant_id);
 
         // Already revoked: its tokens are refused at use, and the first reason stays.
-        if ($grant === null || $grant->revoked) {
+        if ($grant === null || $grant->isRevoked) {
             return;
         }
 
         // Retire the local witness before the product grant. In-flight SQL
         // resource queries and token issuance both recheck that witness.
-        GrantBindingsService::retire(GrantBindingsService::query()->where('grant_id', $grant->id));
+        GrantBindingsService::retire(GrantBindingsService::query()->where('grant_id', $grant->id), RevocationReasonEnum::Reuse);
         $this->grantStore->revoke($grant->id, null, RevocationReasonEnum::Reuse);
 
-        $this->revokeGrantTokens->execute($grant);
+        $this->revokeGrantTokens->execute($grant, RevocationReasonEnum::Reuse);
 
         Log::warning('MCP OAuth authorization code presented again: its tokens and grant are revoked.', [
             'client_id' => $grant->clientId,

@@ -29,9 +29,9 @@ use Qiick\McpOAuth\Services\GrantBindingsService;
  * token endpoint, or the MCP identifier for the MCP-only flow.
  *
  * A token with no user or no active grant (revoked between consent and the
- * exchange, S54, or by a concurrent replay of its code) is revoked at once:
+ * exchange, or by a concurrent replay of its code) is revoked at once:
  * it could never authorize a call, and FamilyRevokingRefreshTokenRepository
- * refuses its refresh token (S59). The grant sits behind the product's
+ * refuses its refresh token. The grant sits behind the product's
  * GrantStoreContract, so no lock can be held on it; the order (bind, then read the
  * grant again) is what closes the race with a replay, because the replay
  * revokes the grant before it selects the grant's tokens.
@@ -61,7 +61,7 @@ final class BindAccessTokenAction
         $grant = $grantId === null ? null : $this->grantStore->find($grantId);
         $accessTokenQuery = Passport::token()->newQuery()->whereKey($accessTokenId);
 
-        if ($grant === null || $grant->revoked || $grant->clientId !== $clientId || $grant->userIdentifier !== $userIdentifier
+        if ($grant === null || $grant->isRevoked || $grant->clientId !== $clientId || $grant->userIdentifier !== $userIdentifier
             || $this->grantBindings->activeFor($grant) === null) {
             $accessTokenQuery->update(['revoked' => true]);
 
@@ -76,7 +76,7 @@ final class BindAccessTokenAction
         // Bound first, then the grant read again: a concurrent replay of the
         // code either selects this token by its binding, or has already
         // revoked the grant, which this read then sees.
-        if ($this->grantStore->find($grant->id)?->revoked !== false || $this->grantBindings->activeFor($grant) === null) {
+        if ($this->grantStore->find($grant->id)?->isRevoked !== false || $this->grantBindings->activeFor($grant) === null) {
             $accessTokenQuery->update(['revoked' => true]);
         }
     }

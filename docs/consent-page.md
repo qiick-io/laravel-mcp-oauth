@@ -32,18 +32,18 @@ interface ConsentOptionData {
     value: string;
     label: string;
     /** false: show it, disabled, so the user sees what they cannot give */
-    grantable: boolean;
+    isGrantable: boolean;
     description: string | null;
 }
 
 interface OAuthAuthorizePageProps {
     client: {
         id: string; // Passport client UUID
-        /** Show the name as a claim whenever nameIsSelfAsserted is true */
+        /** Show the name as a claim whenever isNameSelfAsserted is true */
         name: string;
         /** The host the grant returns to (or the scheme of a private-use URI) */
         redirectHost: string;
-        nameIsSelfAsserted: boolean;
+        isNameSelfAsserted: boolean;
         /** Present for first-party Companion clients enrolled by the server */
         operatorName?: string;
         /**
@@ -64,7 +64,7 @@ interface OAuthAuthorizePageProps {
      * contacts, software), each row only when it has a value. The registered
      * fields are the client's own claim.
      */
-    advanced: { label: string; value: string }[];
+    advanced: { key: string; label: string; value: string }[];
     /** Present when consent covers an additional RFC 8707 resource. */
     resourceScopes?: Record<string, string>;
     /** Present for a consent that authorizes pairing with this installation. */
@@ -75,10 +75,10 @@ interface OAuthAuthorizePageProps {
         roles: ConsentOptionData[];
         /** Collections, areas, …; may be empty */
         resources: ConsentOptionData[];
-        /** More than one: the user must pick one (instituta); one: preselected; none: hidden */
+        /** More than one: the user must pick one by UUID; one: preselected; none: hidden */
         organisations: ConsentOptionData[];
         /** true: at least one resource, or an explicit "all resources" */
-        resourcesRequired: boolean;
+        isResourceSelectionRequired: boolean;
         /** false: explain why and offer only "Deny" */
         canGrant: boolean;
         notices: string[];
@@ -86,10 +86,17 @@ interface OAuthAuthorizePageProps {
 }
 ```
 
+Translate the Advanced rows by their stable `key` and use `label` as the
+English fallback. The keys are `client_id`, `registered_through`, `resource`,
+`returns_to`, `callbacks`, `website`, `terms`, `privacy_policy`,
+`contacts` and `software`. Render localized pairing and operator notices
+from `isInstallationPairing` and `client.operatorName`. Product-supplied
+`options.notices` are passed through as supplied.
+
 What the page must show:
 
 - the client name and `redirectHost` prominently alongside it. When
-  `nameIsSelfAsserted` is true, label the name as the client's own claim.
+  `isNameSelfAsserted` is true, label the name as the client's own claim.
   For a first-party client, display its `operatorName`;
 - the scopes, roles, resources and organisations, with non-grantable options
   visible but disabled;
@@ -109,7 +116,8 @@ map in `oauth_consent_records.resource_scopes` for either decision.
 
 Both actions post to the same URL, `/oauth/authorize` (route names
 `passport.authorizations.approve` and `passport.authorizations.deny`), behind
-`web`, `auth` and `verified`. With Inertia, the XSRF cookie covers CSRF; a
+`web`, the `passport.guard` session guard and `verified`. When Passport
+uses the default guard, both steps use that guard. With Inertia, the XSRF cookie covers CSRF; a
 plain HTML form must include `_token`.
 
 What the package does not decide, and the product must:

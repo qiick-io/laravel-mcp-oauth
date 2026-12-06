@@ -144,7 +144,7 @@ final class McpOAuthEraser
             'revoked_retention_days',
             BoundedPositiveInt::REVOKED_RETENTION_DAYS_MAX,
         );
-        (clone $consent)->whereNull('retention_until')->update(['retention_until' => Date::now()->addDays($retentionDays)]);
+        (clone $consent)->whereNull('retention_until')->update(['retention_until' => Date::now('UTC')->addDays($retentionDays)]);
 
         return $consent->update([
             'user_identifier' => null,

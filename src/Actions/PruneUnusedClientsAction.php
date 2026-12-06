@@ -21,7 +21,7 @@ use Throwable;
 
 /**
  * Deletes dynamically registered DCR and CIMD clients older than `unused_client_retention_hours`
- * (24) ago that no user ever authorised, in chunks (S31). A
+ * (24) ago that no user ever authorised, in chunks. A
  * client counts as authorised when its metadata row has
  * `first_authorized_at`, which the retention purge never clears, or when the
  * product still lists a grant for it (GrantStoreContract::everAuthorized(), a revoked
@@ -58,7 +58,7 @@ final class PruneUnusedClientsAction
             'unused_client_retention_hours',
             BoundedPositiveInt::UNUSED_CLIENT_RETENTION_HOURS_MAX,
         );
-        $cutoff = CarbonImmutable::instance(Date::now())->subHours($retentionHours);
+        $cutoff = CarbonImmutable::instance(Date::now('UTC'))->subHours($retentionHours);
         $unusedClientIds = [];
 
         // A page of rows at a time, so a large backlog never holds every client in memory.
@@ -74,7 +74,7 @@ final class PruneUnusedClientsAction
                 /** @var list<string> $oldClientIds */
                 $oldClientIds = Passport::client()->newQuery()
                     ->whereKey($clientIds)
-                    ->where('created_at', '<', $cutoff)
+                    ->where('created_at', '<', $cutoff->setTimezone(date_default_timezone_get()))
                     ->pluck('id')
                     ->all();
 
@@ -230,7 +230,7 @@ final class PruneUnusedClientsAction
 
     /**
      * The selection above may be minutes old: a user may have approved the
-     * client since (#31 review M1), or an admin blocked it. Re-read under a
+     * client since, or an admin blocked it. Re-read under a
      * row lock, in the transaction that deletes, so an approval committed
      * first keeps the client, and one that comes later waits for the delete.
      */

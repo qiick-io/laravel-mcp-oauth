@@ -12,6 +12,7 @@ use Qiick\McpOAuth\Laravel\McpOAuthServiceProvider;
  * ever sees the value, so the file must hand over the raw env string.
  */
 dataset('integer_config_keys_and_env_names', [
+    'daily registrations' => ['registrations_per_day', 'MCP_OAUTH_REGISTRATIONS_PER_DAY'],
     'global cap' => ['registrations_global_cap', 'MCP_OAUTH_REGISTRATIONS_GLOBAL_CAP'],
     'unused client retention' => ['unused_client_retention_hours', 'MCP_OAUTH_UNUSED_CLIENT_RETENTION_HOURS'],
     'revoked retention' => ['revoked_retention_days', 'MCP_OAUTH_REVOKED_RETENTION_DAYS'],
@@ -39,6 +40,7 @@ it('hands the raw env string to boot validation instead of casting it', function
 
 it('rejects a scientific, non-numeric, zero or oversized integer at boot', function (string $configKey): void {
     $maximumsByConfigKey = [
+        'registrations_per_day' => BoundedPositiveInt::REGISTRATIONS_PER_DAY_MAX,
         'registrations_global_cap' => BoundedPositiveInt::REGISTRATIONS_GLOBAL_CAP_MAX,
         'unused_client_retention_hours' => BoundedPositiveInt::UNUSED_CLIENT_RETENTION_HOURS_MAX,
         'revoked_retention_days' => BoundedPositiveInt::REVOKED_RETENTION_DAYS_MAX,
@@ -59,6 +61,7 @@ it('rejects a scientific, non-numeric, zero or oversized integer at boot', funct
 
 it('boots with the documented maximum of every integer key', function (): void {
     config([
+        'mcp-oauth.registrations_per_day' => (string) BoundedPositiveInt::REGISTRATIONS_PER_DAY_MAX,
         'mcp-oauth.registrations_global_cap' => (string) BoundedPositiveInt::REGISTRATIONS_GLOBAL_CAP_MAX,
         'mcp-oauth.unused_client_retention_hours' => (string) BoundedPositiveInt::UNUSED_CLIENT_RETENTION_HOURS_MAX,
         'mcp-oauth.revoked_retention_days' => (string) BoundedPositiveInt::REVOKED_RETENTION_DAYS_MAX,
@@ -87,6 +90,7 @@ it('enforces the published upper limit for every integer policy', function (stri
     'host block batch size' => ['host_block_chunk_size', 1_000],
     'installation grant age' => ['companion.grant_max_age_days', 3_650],
     'registrations per minute' => ['registrations_per_minute', 10_000],
+    'registrations per day' => ['registrations_per_day', 100_000],
     'registered client limit' => ['registrations_global_cap', 100_000],
     'revoked client retention' => ['revoked_retention_days', 3_650],
     'unused client retention' => ['unused_client_retention_hours', 8_760],

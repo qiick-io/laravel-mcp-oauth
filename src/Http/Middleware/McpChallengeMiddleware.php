@@ -15,7 +15,7 @@ use Symfony\Component\HttpFoundation\Response;
  * which overwrites the error code and builds its pointer from the request host.
  *
  * - **OAuth off:** a 401 carries `Bearer realm="mcp", error="invalid_token"`,
- *   exactly as before the package (S5).
+ *   exactly as before the package.
  * - **OAuth on:** every 401 and 403 points at the protected resource metadata,
  *   built from APP_URL. A request without credentials gets no error code and
  *   the scope to ask for (`mcp:use`); a refused credential keeps

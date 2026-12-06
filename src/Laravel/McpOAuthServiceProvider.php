@@ -21,6 +21,7 @@ use Illuminate\Routing\Events\Routing;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 use Inertia\Inertia;
+use Laravel\Passport\Bridge\AccessTokenRepository as PassportAccessTokenRepository;
 use Laravel\Passport\Bridge\AuthCodeRepository as PassportAuthCodeRepository;
 use Laravel\Passport\Bridge\RefreshTokenRepository as PassportRefreshTokenRepository;
 use Laravel\Passport\Client;
@@ -89,7 +90,7 @@ use Symfony\Component\HttpFoundation\Response;
  * Retry-After), and the family-revoking refresh-token repository binding
  * land in `register()` / `boot()`, with the AccessTokenCreated binding. With
  * `mcp-oauth.enabled` on, boot fails closed when ConsentViewContract, ConsentProviderContract
- * or GrantStoreContract is not bound (S81); while it is false (the default), missing
+ * or GrantStoreContract is not bound; while it is false (the default), missing
  * product adapters are allowed so products can install before writing them.
  *
  * @api
@@ -171,6 +172,9 @@ final class McpOAuthServiceProvider extends ServiceProvider
         // Passport resolves these concretes; with OAuth on, products must bind
         // GrantStoreContract before the AuthorizationServer is first resolved.
         // Off, Passport stays the product's: its own repositories, and no GrantStoreContract needed.
+        $this->app->extend(PassportAccessTokenRepository::class, function (PassportAccessTokenRepository $repository, Application $app): PassportAccessTokenRepository {
+            return $this->isMcpOAuthEnabled() ? $app->make(ResourceAccessTokenRepository::class) : $repository;
+        });
         $this->app->bind(PassportRefreshTokenRepository::class, function (Application $app): PassportRefreshTokenRepository {
             if (! $this->isMcpOAuthEnabled()) {
                 return new PassportRefreshTokenRepository($app->make(Dispatcher::class));
@@ -443,7 +447,7 @@ final class McpOAuthServiceProvider extends ServiceProvider
     private function bindAccessTokensOnCreation(): void
     {
         $this->app->make(Dispatcher::class)->listen(AccessTokenCreated::class, function (AccessTokenCreated $event): void {
-            // Off, no MCP token is minted and the adapters may not be bound yet (S81).
+            // Off, no MCP token is minted and the adapters may not be bound yet.
             if (! $this->isMcpOAuthEnabled()) {
                 return;
             }
@@ -453,7 +457,7 @@ final class McpOAuthServiceProvider extends ServiceProvider
     }
 
     /**
-     * S81: with `mcp-oauth.enabled` on, the OAuth endpoints
+     * with `mcp-oauth.enabled` on, the OAuth endpoints
      * cannot work without these adapters, so boot fails with a clear message
      * instead of a 500 on the first request. Off, a product may install the
      * package before writing its adapters.
@@ -611,7 +615,7 @@ final class McpOAuthServiceProvider extends ServiceProvider
     /**
      * Fails closed, like a missing adapter, while OAuth is on and laravel/mcp's
      * own OAuth routes are mounted: they would serve Host-derived documents
-     * beside the package's (S13).
+     * beside the package's.
      *
      * @throws InvalidMcpOAuthConfigException
      */
@@ -628,7 +632,7 @@ final class McpOAuthServiceProvider extends ServiceProvider
      * laravel/mcp builds its own discovery documents (`Mcp::oauthRoutes()`)
      * from `mcp.authorization_server`, else from url('/'), the request Host.
      * The package never mounts them, but a product that also calls it gets
-     * the issuer (APP_URL), never a Host-derived one (S13). A
+     * the issuer (APP_URL), never a Host-derived one. A
      * value the product set is kept.
      */
     private function pinAuthorizationServer(): void
@@ -655,7 +659,7 @@ final class McpOAuthServiceProvider extends ServiceProvider
     /**
      * Named limiters for DCR, authorize, token and revoke.
      * Routes attach `throttle:mcp-oauth-*` when those endpoints land.
-     * Per-IP keys use ClientThrottleKey (S29 / S30); per-client keys use
+     * Per-IP keys use ClientThrottleKey; per-client keys use
      * `client_id` or HTTP Basic username when present. Exceeded limits
      * answer 429 with Retry-After.
      */
@@ -665,6 +669,11 @@ final class McpOAuthServiceProvider extends ServiceProvider
         $config = $this->app->make(ConfigRepository::class);
 
         $registrationsPerMinute = $this->rateLimitPerMinute($config, 'registrations_per_minute');
+        $registrationsPerDay = BoundedPositiveInt::require(
+            $config->get('mcp-oauth.registrations_per_day'),
+            'registrations_per_day',
+            BoundedPositiveInt::REGISTRATIONS_PER_DAY_MAX,
+        );
         $authorizePerMinute = $this->rateLimitPerMinute($config, 'authorize_requests_per_minute');
         $authorizePerClient = $this->rateLimitPerMinute($config, 'authorize_requests_per_client_per_minute');
         $tokenPerMinute = $this->rateLimitPerMinute($config, 'token_requests_per_minute');
@@ -672,9 +681,8 @@ final class McpOAuthServiceProvider extends ServiceProvider
         $revokePerMinute = $this->rateLimitPerMinute($config, 'revoke_requests_per_minute');
         $revokePerClient = $this->rateLimitPerMinute($config, 'revoke_requests_per_client_per_minute');
 
-        RateLimiter::for('mcp-oauth-register', function (Request $request) use ($registrationsPerMinute): array {
-            // DCR has no client_id yet — IP only.
-            return $this->rateLimitsFor($request, 'register', $registrationsPerMinute, null);
+        RateLimiter::for('mcp-oauth-register', function (Request $request) use ($registrationsPerMinute, $registrationsPerDay): array {
+            return $this->rateLimitsFor($request, 'register', $registrationsPerMinute, null, $registrationsPerDay);
         });
 
         RateLimiter::for('mcp-oauth-authorize', function (Request $request) use ($authorizePerMinute, $authorizePerClient): array {
@@ -739,7 +747,7 @@ final class McpOAuthServiceProvider extends ServiceProvider
     /**
      * @return list<Limit>
      */
-    private function rateLimitsFor(Request $request, string $bucket, int $perIp, ?int $perClient): array
+    private function rateLimitsFor(Request $request, string $bucket, int $perIp, ?int $perClient, ?int $perDay = null): array
     {
         $tooManyRequests = static function (Request $rateLimitedRequest, array $headers) {
             return response()->json([
@@ -748,11 +756,18 @@ final class McpOAuthServiceProvider extends ServiceProvider
             ], 429, $headers);
         };
 
+        $addressKey = ClientThrottleKey::fromRequest($request);
         $limits = [
             Limit::perMinute($perIp)
-                ->by($bucket.':ip:'.ClientThrottleKey::fromRequest($request))
+                ->by($bucket.':ip:'.$addressKey)
                 ->response($tooManyRequests),
         ];
+
+        if ($perDay !== null) {
+            $limits[] = Limit::perDay($perDay)
+                ->by($bucket.':day:'.$addressKey)
+                ->response($tooManyRequests);
+        }
 
         if ($perClient === null) {
             return $limits;
@@ -765,7 +780,7 @@ final class McpOAuthServiceProvider extends ServiceProvider
         }
 
         $limits[] = Limit::perMinute($perClient)
-            ->by($bucket.':client:'.$clientId)
+            ->by($bucket.':client:'.$addressKey.':'.$clientId)
             ->response($tooManyRequests);
 
         return $limits;

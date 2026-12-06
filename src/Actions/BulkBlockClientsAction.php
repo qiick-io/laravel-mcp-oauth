@@ -9,7 +9,7 @@ use Laravel\Passport\Client;
 use Qiick\McpOAuth\Services\ClientAdminService;
 
 /**
- * Blocks several clients at once (S40). Each is blocked in full
+ * Blocks several clients at once. Each is blocked in full
  * by {@see BlockClientAction}, one transaction per client; an id that names
  * no package client (the product's own Passport clients included), or a
  * client already revoked, is skipped. The request caps the

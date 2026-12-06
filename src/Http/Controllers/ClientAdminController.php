@@ -50,7 +50,7 @@ final class ClientAdminController
     }
 
     /**
-     * S40: 1 to 100 distinct client UUIDs.
+     * 1 to 100 distinct client UUIDs.
      */
     public function bulkBlock(Request $request, BulkBlockClientsAction $bulkBlockClientsAction): Response
     {

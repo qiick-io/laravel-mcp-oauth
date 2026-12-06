@@ -88,7 +88,7 @@ final class TestGrantCeiling implements GrantCeilingContract
     public function issue(ConsentDecisionData $decision, string $principalId): string
     {
         return self::ceiling($this->ceilingOwnerOverride ?? $principalId, $decision->organisationId,
-            self::choices($decision, $decision->allResources || $this->isIssuingAllResources));
+            self::choices($decision, $decision->hasAllResources || $this->isIssuingAllResources));
     }
 
     public function isCeilingForDecision(ConsentDecisionData $decision, string $ceilingPrincipalId): bool
@@ -96,7 +96,7 @@ final class TestGrantCeiling implements GrantCeilingContract
         $storedChoices = Passport::token()->getConnection()->table('resource_grants')
             ->where('principal_id', $ceilingPrincipalId)->sole()->approved_choices;
 
-        return $storedChoices === self::choices($decision, $decision->allResources);
+        return $storedChoices === self::choices($decision, $decision->hasAllResources);
     }
 
     private static function choices(ConsentDecisionData $decision, bool $isAllResources): string

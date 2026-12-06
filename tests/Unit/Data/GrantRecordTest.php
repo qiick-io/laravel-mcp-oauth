@@ -9,7 +9,7 @@ it('carries public UUID strings and never a bigint id property', function (): vo
         id: '550e8400-e29b-41d4-a716-446655440000',
         clientId: '11111111-1111-1111-1111-111111111111',
         userIdentifier: '22222222-2222-2222-2222-222222222222',
-        revoked: false,
+        isRevoked: false,
         scopes: ['mcp:read'],
         authorizedAt: null,
         lastUsedAt: null,

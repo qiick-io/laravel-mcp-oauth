@@ -100,9 +100,9 @@ final class McpOAuthServer
             return false;
         }
 
-        // S11: a throwing admin switch counts as OFF, never 500.
+        // a throwing admin switch counts as OFF, never 500.
         try {
-            if (! $this->adminSwitch->enabled()) {
+            if (! $this->adminSwitch->isEnabled()) {
                 return false;
             }
         } catch (Throwable) {
@@ -315,7 +315,7 @@ final class McpOAuthServer
         return $this->issuer().'/oauth/revoke';
     }
 
-    /** Whether this issuer actually has a handler for a CIMD URL client ID (S2). */
+    /** Whether this issuer actually has a handler for a CIMD URL client ID. */
     public function supportsClientIdMetadataDocuments(): bool
     {
         return filter_var($this->config->get('mcp-oauth.cimd.enabled', false), FILTER_VALIDATE_BOOLEAN)

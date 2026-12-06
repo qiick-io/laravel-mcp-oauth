@@ -62,9 +62,9 @@ it('uses shipped public metadata with CIMD fetching disabled and supplies the ex
         'companion_jkt' => '0vx7agoebGcQSuuPiLJXZptN9nndrQmbXEps2ai4EcM',
     ]), ['X-Inertia' => 'true'])->assertOk()
         ->assertJsonPath('props.client.name', 'qiick Companion')
-        ->assertJsonPath('props.client.nameIsSelfAsserted', false)
+        ->assertJsonPath('props.client.isNameSelfAsserted', false)
         ->assertJsonPath('props.client.operatorName', 'qiick')
-        ->assertJsonFragment(['notices' => ['Pair this phone.', 'Operated by qiick.']])
+        ->assertJsonPath('props.options.notices', [])
         ->assertJsonPath('props.isInstallationPairing', true);
 
     $approval = $this->post('/oauth/authorize', [

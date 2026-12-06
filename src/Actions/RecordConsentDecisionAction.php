@@ -21,7 +21,7 @@ use Qiick\McpOAuth\Services\GrantBindingsService;
 
 /**
  * Writes one append-only `oauth_consent_records` row per consent decision,
- * approved or denied (S4): a denial leaves evidence too, so a refused
+ * approved or denied: a denial leaves evidence too, so a refused
  * phishing attempt can be traced. An approval keeps `retention_until` null while its grant is
  * active; a denial is kept `revoked_retention_days` (90) from now.
  * The IP address and user agent are personal data, purged with the row.
@@ -80,7 +80,7 @@ final class RecordConsentDecisionAction
             'granted_scopes' => $decision?->scopes,
             'role' => $decision?->role,
             'resources' => $decision?->resources,
-            'all_resources' => $decision !== null && $decision->allResources,
+            'all_resources' => $decision !== null && $decision->hasAllResources,
             'attributes' => $decision?->attributes,
             // What the rendered page showed, for an approval and a denial alike.
             'consent_version' => $pendingAuthorizationRequest->renderedConsentVersion,
@@ -89,7 +89,7 @@ final class RecordConsentDecisionAction
             'user_agent' => $userAgent === null ? null : mb_strcut($userAgent, 0, $userAgentMaxBytes),
             'correlation_id' => self::requestId(),
             'retention_until' => $isDenied
-                ? now()->addDays(BoundedPositiveInt::require(
+                ? now('UTC')->addDays(BoundedPositiveInt::require(
                     $this->config->get('mcp-oauth.revoked_retention_days'),
                     'revoked_retention_days',
                     BoundedPositiveInt::REVOKED_RETENTION_DAYS_MAX,

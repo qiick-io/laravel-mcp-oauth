@@ -28,7 +28,7 @@ use Symfony\Component\HttpFoundation\Response;
  * with league, sends a guest to login (the full URL survives as intended)
  * and renders the consent page through ConsentPageService.
  *
- * Two changes (S43):
+ * Two changes:
  * - consent is asked every time: a grant narrows scopes, role and resources,
  *   and only the consent screen can ask for that again, so neither earlier
  *   tokens nor a client model's `skipsAuthorization()` approve on their own;
@@ -78,7 +78,7 @@ final class AuthorizeClientController extends AuthorizationController
      * `hasGrantedScopes()` (always false here) or the client model's
      * `skipsAuthorization()` is true. A product client model that skips
      * authorization would hand out a code with no grant, no consent record
-     * and no `iss`, so it is refused: consent is never skipped for MCP (S43).
+     * and no `iss`, so it is refused: consent is never skipped for MCP.
      *
      * @throws LogicException always
      */

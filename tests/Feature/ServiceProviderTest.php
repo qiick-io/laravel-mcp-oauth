@@ -2,7 +2,10 @@
 
 declare(strict_types=1);
 
+use Illuminate\Support\Facades\File;
 use Illuminate\Support\ServiceProvider;
+use Illuminate\Support\Str;
+use Laravel\Passport\Bridge\AccessTokenRepository;
 use Qiick\McpOAuth\Contracts\ClientMetadataDocumentFetcherContract;
 use Qiick\McpOAuth\Exceptions\InvalidMcpOAuthConfigException;
 use Qiick\McpOAuth\Internal\OutboundClientMetadataDocumentFetcher;
@@ -30,7 +33,7 @@ it('merges the package defaults into the mcp-oauth config', function (): void {
     expect(config('mcp-oauth.cimd.max_document_bytes'))->toBe('65536');
     expect(config('mcp-oauth.mcp_auth_failures_per_minute'))->toBe('20');
     expect(config('mcp-oauth.host_block_chunk_size'))->toBe(100);
-    expect(config('mcp-oauth.grant_binding_column'))->toBe('api_key_id');
+    expect(config('mcp-oauth.grant_binding_column'))->toBe('grant_binding_id');
     expect(config('mcp-oauth.user_model'))->toBeNull();
     expect(config('mcp-oauth.migrations.load'))->toBeTrue();
 });
@@ -60,18 +63,28 @@ it('lets an app publish the config file', function (): void {
         ->and((string) array_key_first($publishedFiles))->toBeFile();
 });
 
-it('lets an app publish migrations under mcp-oauth-migrations', function (): void {
-    $this->artisan('vendor:publish', ['--tag' => 'mcp-oauth-migrations', '--force' => true])
-        ->assertSuccessful();
+it('lets an app publish five create migrations under mcp-oauth-migrations', function (): void {
+    $previousDatabasePath = database_path();
+    $databasePath = sys_get_temp_dir().'/mcp-oauth-publish-'.Str::random(12);
+    $this->app->useDatabasePath($databasePath);
 
-    $published = database_path('migrations');
-    $migrationFiles = glob($published.'/*_create_oauth_*_table.php') ?: [];
-    $upgradeFiles = glob($published.'/*_upgrade_oauth_grant_bindings_from_beta.php') ?: [];
+    try {
+        (new McpOAuthServiceProvider($this->app))->boot();
+        $this->artisan('vendor:publish', ['--tag' => 'mcp-oauth-migrations'])->assertSuccessful();
 
-    expect($migrationFiles)->toHaveCount(5)->and($upgradeFiles)->toHaveCount(1);
+        $published = File::files(database_path('migrations'));
+        $migrationNames = array_map(static fn (SplFileInfo $migration): string => substr($migration->getFilename(), 18), $published);
 
-    foreach ([...$migrationFiles, ...$upgradeFiles] as $migrationFile) {
-        unlink($migrationFile);
+        expect($migrationNames)->toEqualCanonicalizing([
+            'create_oauth_auth_code_exchanges_table.php',
+            'create_oauth_blocked_redirect_hosts_table.php',
+            'create_oauth_client_metadata_table.php',
+            'create_oauth_consent_records_table.php',
+            'create_oauth_grant_bindings_table.php',
+        ]);
+    } finally {
+        $this->app->useDatabasePath($previousDatabasePath);
+        File::deleteDirectory($databasePath);
     }
 });
 
@@ -117,4 +130,11 @@ it('reads the migration switch from MCP_OAUTH_MIGRATIONS_LOAD and refuses the pr
         putenv('MCP_OAUTH_MIGRATIONS_LOAD');
         putenv('MCP_OAUTH_LOAD_MIGRATIONS');
     }
+});
+
+it('keeps the host access token repository when the OAuth deployment gate is off', function (): void {
+    $hostRepository = Mockery::mock(AccessTokenRepository::class);
+    app()->bind(AccessTokenRepository::class, static fn (): AccessTokenRepository => $hostRepository);
+
+    expect(app(AccessTokenRepository::class))->toBe($hostRepository);
 });

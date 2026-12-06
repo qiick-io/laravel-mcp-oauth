@@ -85,6 +85,7 @@ only consumed. See the deprecation policy for how they may change.
 ### `Qiick\McpOAuth\Events`
 
 - `McpClientBlockedEvent` (class)
+- `McpClientOrganisationReassignedEvent` (class)
 - `McpClientRegisteredEvent` (class)
 - `McpConsentApprovedEvent` (class)
 - `McpConsentDeniedEvent` (class)
@@ -164,6 +165,19 @@ whether live CIMD discovery is enabled and has a fetcher.
 
 ## Access ceilings
 
+OAuth requires integer user identifiers and the default database connection
+for the package, Passport and Laravel Access. The package reads this Access
+1.x schema on the primary:
+
+- `principals` uses `id`, `type`, `user_id`, `organisation_id`,
+  `owner_principal_id`, `deactivated_at` and `expires_at`.
+- `resource_grants` uses `principal_id`, `subject_kind`, `organisation_id`,
+  `effect`, `revoked_at`, `starts_at` and `expires_at`.
+
+Organisations are selected and compared by their immutable UUID. Run
+`mcp-oauth:check` to verify the Access columns, the Passport connection and
+the Eloquent session user key type before deploying.
+
 Bind `GrantCeilingContract` to a product adapter that creates a dedicated
 ceiling principal and grants through Laravel Access when consent is approved.
 Implement `isCeilingForDecision()` by reading the persisted Access grants on
@@ -238,7 +252,8 @@ requests for the identity. The shipped definition remains reserved.
 
 An enrolled per-install client sends its random `install_id` as a UUIDv4 and
 `companion_jkt` as the 43-character base64url SHA-256 JWK thumbprint. The
-package normalizes the UUID to lowercase. After consent,
+package normalizes the UUID to lowercase and prefixes the stored thumbprint
+with `sha256:`. After consent,
 `ConsentDecisionData::installation` includes the organisation chosen by the user.
 
 Products opt in by binding an `InstallationGrantStoreContract` as their
@@ -253,6 +268,11 @@ revokes the installation grant and its credentials with `RevocationReasonEnum::E
 Return that stored reason on reads of revoked installation grants.
 
 ## Config keys and environment variables
+
+Client-specific limiters on authorize, token and revoke are scoped to one
+caller address. DCR has separate per-minute and daily address quotas. Fresh
+CIMD registrations use the same configured daily maximum in a separate
+address quota. The default is 120 attempts per day for each registration path.
 
 Every key of `config/mcp-oauth.php` (published with the `mcp-oauth-config` tag),
 with the variable that sets it where there is one:
@@ -271,6 +291,7 @@ A present invalid value stops boot with an error naming the key.
 | `companion.enabled` | `MCP_OAUTH_COMPANION_ENABLED` (false by default) |
 | `companion.grant_max_age_days` | `MCP_OAUTH_COMPANION_GRANT_MAX_AGE_DAYS` (180 by default, 1–3650) |
 | `registrations_per_minute` | `MCP_OAUTH_REGISTRATIONS_PER_MINUTE` |
+| `registrations_per_day` | `MCP_OAUTH_REGISTRATIONS_PER_DAY` (120 by default, 1–100000) |
 | `authorize_requests_per_minute` | `MCP_OAUTH_AUTHORIZE_REQUESTS_PER_MINUTE` |
 | `authorize_requests_per_client_per_minute` | `MCP_OAUTH_AUTHORIZE_REQUESTS_PER_CLIENT_PER_MINUTE` |
 | `token_requests_per_minute` | `MCP_OAUTH_TOKEN_REQUESTS_PER_MINUTE` |
@@ -373,6 +394,9 @@ The token and revocation error descriptions are league's fixed strings. On
 `GrantAuthorizerContract` returns.
 
 ## Deprecation policy
+
+A minor release may add backed enum cases. Use a default arm when matching a
+public enum such as `RevocationReasonEnum`.
 
 This package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html):
 

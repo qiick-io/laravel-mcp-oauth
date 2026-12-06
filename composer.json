@@ -47,9 +47,12 @@
         "pestphp/pest-plugin-mutate": "^4.0",
         "phpstan/phpstan": "^2.1"
     },
+    "conflict": {
+        "qiick/laravel-access": "<1.0 || >=2.0"
+    },
     "suggest": {
         "inertiajs/inertia-laravel": "Default ConsentViewContract (^3.0)",
-        "qiick/laravel-access": "Required product schema for Access principals and resource grants (includes laravel-access PR #112)"
+        "qiick/laravel-access": "Required with OAuth enabled for the Laravel Access 1.x principal and resource grant schema"
     },
     "extra": {
         "laravel": {

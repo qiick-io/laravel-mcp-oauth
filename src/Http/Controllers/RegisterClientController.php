@@ -239,7 +239,7 @@ final class RegisterClientController extends OAuthRegisterController
         /** @var list<string> $redirectUris laravel/mcp validated each one as a string */
         $redirectUris = $validated['redirect_uris'];
         $registeredFields['application_type'] ??= $this->inferredApplicationType($redirectUris);
-        $issuedAt = now();
+        $issuedAt = now('UTC');
 
         OAuthClientMetadata::query()->create([
             'client_id' => $client->getKey(),

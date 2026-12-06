@@ -15,5 +15,5 @@ interface AdminSwitchContract
     /**
      * Must return false (not throw) when its store cannot be read.
      */
-    public function enabled(): bool;
+    public function isEnabled(): bool;
 }

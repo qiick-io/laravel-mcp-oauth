@@ -9,6 +9,8 @@ use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Qiick\McpOAuth\Internal\ExactTextColumnExpression;
 use Qiick\McpOAuth\Models\OAuthAuthCodeExchange;
+use Qiick\McpOAuth\Models\OAuthBlockedRedirectHost;
+use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Qiick\McpOAuth\Models\OAuthConsentRecord;
 
 /*
@@ -52,11 +54,12 @@ it('stores every package date as DATETIME, never TIMESTAMP, on this engine', fun
         }
     }
 
-    expect($dateTimeColumnCount)->toBe(19);
+    expect($dateTimeColumnCount)->toBe(20);
 });
 
 it('writes created_at in UTC from PHP whatever the PHP time zone is', function (): void {
     $timeZone = date_default_timezone_get();
+    config()->set('app.timezone', 'Pacific/Auckland');
     date_default_timezone_set('Pacific/Auckland');
 
     try {
@@ -66,7 +69,21 @@ it('writes created_at in UTC from PHP whatever the PHP time zone is', function (
             'decision' => 'denied',
             'requested_scopes' => ['mcp:use'],
         ]);
-        OAuthAuthCodeExchange::query()->create(['auth_code_id' => 'utc-code', 'grant_id' => (string) Str::uuid()]);
+        OAuthAuthCodeExchange::query()->create([
+            'auth_code_id' => 'utc-code', 'grant_id' => (string) Str::uuid(),
+            'expires_at' => new DateTimeImmutable('2026-11-30T22:17:42+13:00'),
+        ]);
+        $host = OAuthBlockedRedirectHost::query()->create(['host' => 'utc.example', 'expires_at' => '2026-11-30T22:17:42+13:00']);
+        $metadata = OAuthClientMetadata::query()->create(['client_id' => (string) Str::uuid(), 'registration_source' => 'dcr']);
+        $metadata->update(['revoked_at' => now()]);
+
+        expect($metadata->freshTimestamp()->getTimezone()->getName())->toBe('UTC')
+            ->and($metadata->fresh()?->getAttribute('revoked_at')->toIso8601String())->toBe('2026-11-30T09:15:42+00:00')
+            ->and(DB::table('oauth_client_metadata')->value('created_at'))->toStartWith('2026-11-30 09:15:42')
+            ->and(DB::table('oauth_client_metadata')->value('updated_at'))->toStartWith('2026-11-30 09:15:42')
+            ->and(DB::table('oauth_blocked_redirect_hosts')->value('created_at'))->toStartWith('2026-11-30 09:15:42')
+            ->and($host->fresh()?->getAttribute('expires_at')->toIso8601String())->toBe('2026-11-30T09:17:42+00:00')
+            ->and(DB::table('oauth_auth_code_exchanges')->value('expires_at'))->toStartWith('2026-11-30 09:17:42');
 
         expect(DB::table('oauth_consent_records')->where('id', $consent->id)->value('created_at'))->toStartWith('2026-11-30 09:15:42')
             ->and(DB::connection((new OAuthAuthCodeExchange)->getConnectionName())->table('oauth_auth_code_exchanges')->where('auth_code_id', 'utc-code')->value('created_at'))->toStartWith('2026-11-30 09:15:42');
@@ -185,3 +202,9 @@ it('uses an exact textual Passport binding comparison for each dialect', functio
     ['pgsql', ' as text) collate "C"'],
     ['other', ' as text)'],
 ]);
+
+it('normalizes numeric timestamps and rejects unsupported values in package dates', function (): void {
+    $metadata = new OAuthClientMetadata;
+    expect($metadata->fromDateTime(1_800_000_000))->toBe('2027-01-15 08:00:00')
+        ->and(fn () => $metadata->fromDateTime(['unexpected']))->toThrow(InvalidArgumentException::class, 'An OAuth date must be');
+});

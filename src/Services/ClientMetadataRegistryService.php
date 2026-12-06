@@ -5,11 +5,13 @@ declare(strict_types=1);
 namespace Qiick\McpOAuth\Services;
 
 use DateTimeInterface;
+use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Contracts\Cache\Repository as CacheRepository;
 use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Contracts\Container\Container;
 use Illuminate\Database\QueryException;
 use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
 use Laravel\Passport\Client;
 use Laravel\Passport\ClientRepository;
@@ -18,6 +20,7 @@ use Qiick\McpOAuth\Contracts\ClientMetadataDocumentFetcherContract;
 use Qiick\McpOAuth\Data\ClientMetadataDocumentData;
 use Qiick\McpOAuth\Data\CompanionClientDefinitionData;
 use Qiick\McpOAuth\Enums\ClientMetadataFetchStatusEnum;
+use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Exceptions\ClientMetadataUnavailableException;
 use Qiick\McpOAuth\Internal\BoundedPositiveInt;
 use Qiick\McpOAuth\McpOAuthServer;
@@ -53,7 +56,7 @@ final class ClientMetadataRegistryService
     /**
      * @throws ClientMetadataUnavailableException when discovery temporarily fails
      */
-    public function resolve(string $url, bool $canRegister = false): ?Client
+    public function resolve(string $url, bool $canRegister = false, ?string $registrationAddress = null): ?Client
     {
         $companion = $this->server->companionClientFor($url);
 
@@ -94,6 +97,13 @@ final class ClientMetadataRegistryService
             if ($this->cache->get($retryKey) === ClientMetadataFetchStatusEnum::Invalid->value) {
                 return null;
             }
+
+            throw new ClientMetadataUnavailableException;
+        }
+
+        // A refresh of existing metadata uses the normal authorize or token limits.
+        if ($metadata === null && $registrationAddress !== null && ! $this->reserveRegistration($registrationAddress)) {
+            $this->cache->forget($retryKey);
 
             throw new ClientMetadataUnavailableException;
         }
@@ -260,7 +270,7 @@ final class ClientMetadataRegistryService
 
         $metadata ??= new OAuthClientMetadata([
             'client_id' => $client->getKey(),
-            'client_id_issued_at' => now(),
+            'client_id_issued_at' => now('UTC'),
             'metadata_document_url' => $definition->identifier,
             'metadata_document_url_digest' => self::urlDigest($definition->identifier),
         ]);
@@ -332,7 +342,20 @@ final class ClientMetadataRegistryService
         return $metadata !== null
             && $metadata->getAttribute('metadata_document_status') === 'valid'
             && $expiresAt instanceof DateTimeInterface
-            && $expiresAt > now();
+            && $expiresAt > now('UTC');
+    }
+
+    private function reserveRegistration(string $address): bool
+    {
+        $limit = BoundedPositiveInt::require(
+            $this->config->get('mcp-oauth.registrations_per_day'),
+            'registrations_per_day',
+            BoundedPositiveInt::REGISTRATIONS_PER_DAY_MAX,
+        );
+
+        $quota = Limit::perDay($limit);
+
+        return RateLimiter::increment('mcp-oauth:v1:cimd-registration:'.$address, decaySeconds: $quota->decaySeconds) <= $quota->maxAttempts;
     }
 
     private function hasReachedRegistrationCapacity(): bool
@@ -450,7 +473,7 @@ final class ClientMetadataRegistryService
             'registration_source' => 'cimd',
             'spec_revision' => $this->server->specRevision(),
             'token_endpoint_auth_method' => 'none',
-            'client_id_issued_at' => now(),
+            'client_id_issued_at' => now('UTC'),
             'metadata_document_url' => $url,
             'metadata_document_url_digest' => self::urlDigest($url),
         ]);
@@ -462,7 +485,7 @@ final class ClientMetadataRegistryService
     /** A terminal refusal or changed callback/grant policy retires credentials issued under the previous policy. */
     private function revokeIssuedCredentials(Client $client): void
     {
-        GrantBindingsService::retire(GrantBindingsService::query()->where('client_id', $client->getKey()));
+        GrantBindingsService::retire(GrantBindingsService::query()->where('client_id', $client->getKey()), RevocationReasonEnum::Security);
         Passport::refreshToken()->newQuery()->whereIn('access_token_id', $client->tokens()->select('id'))->update(['revoked' => true]);
         $client->tokens()->update(['revoked' => true]);
         $client->authCodes()->update(['revoked' => true]);
@@ -496,7 +519,7 @@ final class ClientMetadataRegistryService
         // Keep operational registration fields for the minimum interval. A
         // no-store response leaves neither a document body nor a validator.
         $freshnessSeconds = $response->shouldCache ? min($maximumSeconds, max($minimumSeconds, $freshnessSeconds ?? 0)) : $minimumSeconds;
-        $fetchedAt = now();
+        $fetchedAt = now('UTC');
 
         $metadata->fill([
             'metadata_document' => $response->shouldCache ? ($document ?? $metadata->getAttribute('metadata_document')) : null,

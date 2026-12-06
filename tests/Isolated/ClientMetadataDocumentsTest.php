@@ -7,6 +7,7 @@ use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\RateLimiter;
 use Laravel\Passport\Client;
 use Laravel\Passport\ClientRepository;
 use Laravel\Passport\Passport;
@@ -753,4 +754,27 @@ it('refuses a code exchange against a callback absent from the current document 
     $this->post('/oauth/token', $this->codeExchange($client, $code, ['client_id' => CIMD_CLIENT_IDENTIFIER]))
         ->assertBadRequest()->assertJsonPath('error', 'invalid_grant');
     expect(Passport::token()->newQuery()->exists())->toBeFalse();
+});
+
+it('limits new metadata registrations per address without charging existing clients', function (): void {
+    $this->freezeTime();
+    config(['mcp-oauth.cimd.enabled' => true, 'mcp-oauth.registrations_per_day' => 1]);
+    $secondIdentifier = 'https://other.example/oauth-client.json';
+    $fetcher = $this->mock(ClientMetadataDocumentFetcherContract::class);
+    $fetcher->shouldReceive('fetch')->once()->with(CIMD_CLIENT_IDENTIFIER, null)->andReturn(fetchedMetadata());
+    $fetcher->shouldReceive('fetch')->once()->with($secondIdentifier, null)->andReturn(fetchedMetadata(['client_id' => $secondIdentifier]));
+    $this->actingAs($this->createUser());
+
+    $this->withServerVariables(['REMOTE_ADDR' => '198.51.100.10'])
+        ->get(metadataAuthorizeUrl(), ['X-Inertia' => 'true'])->assertOk();
+    $this->get(metadataAuthorizeUrl(), ['X-Inertia' => 'true'])->assertOk();
+
+    $quotaKey = 'mcp-oauth:v1:cimd-registration:198.51.100.10';
+    expect(RateLimiter::attempts($quotaKey))->toBe(1)
+        ->and(RateLimiter::availableIn($quotaKey))->toBe(86_400);
+
+    $this->get(metadataAuthorizeUrl($secondIdentifier), ['X-Inertia' => 'true'])->assertServiceUnavailable();
+
+    $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.10'])
+        ->get(metadataAuthorizeUrl($secondIdentifier), ['X-Inertia' => 'true'])->assertOk();
 });
