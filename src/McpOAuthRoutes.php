@@ -101,7 +101,7 @@ final class McpOAuthRoutes
         });
 
         Route::post('oauth/revoke', RevokeTokenController::class)
-            ->middleware('throttle:mcp-oauth-revoke')
+            ->middleware(['throttle:mcp-oauth-revoke', UsePrimaryPassportConnectionMiddleware::class])
             ->name('mcp-oauth.revoke');
     }
 
