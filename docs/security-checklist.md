@@ -1,6 +1,6 @@
-# Security checklist: design scenarios S1–S81 and the tests that cover them
+# OAuth security checklist
 
-The table below is the public index of the package security scenarios and their tests. Some test titles also cite the schema review IDs.
+The table below is the public index of the package security scenarios and their tests. Scenario IDs in test names refer to this table.
 
 Status:
 
@@ -107,7 +107,7 @@ on SQLite, PostgreSQL 17, MySQL 8.4, and MariaDB 10.11 and 11.4.
 | S80 | No bigint in contracts, events, route keys, props | `Unit/Data/GrantRecordTest`; `Unit/Events/McpEventsCarryUuidsOnlyTest`; admin and settings routes use UUIDs and `public_id` | Covered |
 | S81 | Without Inertia boots; enabled without a `ConsentViewContract` fails clearly | `Feature/AdapterBootTest` | Covered |
 
-## CIMD (standards review S2)
+## Client ID Metadata Documents
 
 `Isolated/ClientMetadataDocumentsTest` covers truthful discovery, exact URL
 identity, the public client lifecycle, configured callback domains, and
@@ -164,4 +164,4 @@ OAuth is enabled. No `Gap` rows remain in the package checklist.
 
 ## Closed since the first pass
 
-- **First approval against the unused-client prune (from the review of #45): closed.** The approval now holds the client's metadata row lock, the one the prune takes before deleting: a prune that commits first leaves the approval refused, and an approval that commits first keeps the client. `Isolated/FirstApprovalPruneRaceTest` covers both orders with two database sessions on PostgreSQL, MySQL and MariaDB.
+- **First approval against the unused-client prune.** The approval now holds the client's metadata row lock, the one the prune takes before deleting: a prune that commits first leaves the approval refused, and an approval that commits first keeps the client. `Isolated/FirstApprovalPruneRaceTest` covers both orders with two database sessions on PostgreSQL, MySQL and MariaDB.

@@ -35,9 +35,9 @@ moving from a beta to the release candidate.
   `^12.41.1 \|\| ^13.0` (never `laravel/framework`)
 - `laravel/passport ^13.12`, `laravel/mcp ^1.2`, `league/uri ^7.8`
 - `qiick/laravel-outbound ^0.2.0-beta.5 || ^1.0` on `develop`
-- Laravel Access 1.x with its principal and resource grant migrations applied
-  before the OAuth binding migration. For pre-release integration use an
-  Access development revision containing [the ceiling schema](https://github.com/qiick-io/laravel-access/pull/112).
+- Laravel Access 1.x or a beta with the [principal and resource grant schema](https://github.com/qiick-io/laravel-access/pull/112).
+  Apply those migrations before the OAuth binding migration.
+  `mcp-oauth:check` verifies the required live schema.
 - An integer user key and one default database connection shared by Passport,
   MCP OAuth and Laravel Access. Use PostgreSQL 14+, MySQL 8.4+, MariaDB
   10.11+ or SQLite for evaluation and tests.

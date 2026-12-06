@@ -11,8 +11,7 @@ use Qiick\McpOAuth\Tests\Support\AuthorizeFlowTestCase;
 uses(AuthorizeFlowTestCase::class);
 
 /**
- * RFC 8414 and RFC 9728 documents (design §5.2 items 2–4, S13–S15; standards
- * review M1, M2, S1, S6): built from APP_URL only, honest about what is on,
+ * RFC 8414 and RFC 9728 documents: built from APP_URL only, honest about what is on,
  * and gone with OAuth off.
  */
 const AUTHORIZATION_SERVER_METADATA = [

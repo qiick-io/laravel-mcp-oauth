@@ -31,7 +31,7 @@ uses(AuthorizeFlowTestCase::class);
 const UNKNOWN_CLIENT_ID = '0195f0a0-0000-7000-8000-00000000dead';
 
 /**
- * Admin block actions (design §5.2, §8.2; S39, S40): blocking a client
+ * Admin block actions: blocking a client
  * revokes it and every credential it holds in one transaction; blocking a
  * host writes the row, then blocks each matching client in chunks.
  */
@@ -227,7 +227,7 @@ function adminUser(AuthorizeFlowTestCase $testCase): TestUser
     return $admin;
 }
 
-it('refuses an admin write without the CSRF token once the web group\'s CSRF check is active (Codex review of #62)', function (): void {
+it('refuses an admin write without the CSRF token once the web group\'s CSRF check is active', function (): void {
     registerAdminRoutes();
     $unusedClient = $this->createClient();
     $unusedClient->forceFill(['created_at' => now()->subHours(25)])->save();
@@ -243,7 +243,7 @@ it('refuses an admin write without the CSRF token once the web group\'s CSRF che
     expect(Client::query()->whereKey($unusedClient->getKey())->exists())->toBeTrue();
 });
 
-it('prunes unused clients from the admin route, for an admin only (design §5.2)', function (): void {
+it('prunes unused clients from the admin route, for an admin only', function (): void {
     registerAdminRoutes();
     $unusedClient = $this->createClient();
     $unusedClient->forceFill(['created_at' => now()->subHours(25)])->save();

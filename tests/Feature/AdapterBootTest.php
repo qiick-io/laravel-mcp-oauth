@@ -25,7 +25,7 @@ use Qiick\McpOAuth\Tests\Support\AuthorizeFlowTestCase;
 use Qiick\McpOAuth\Views\InertiaConsentView;
 
 /**
- * S81 / design §5.6: with `mcp-oauth.enabled` on, boot fails closed when an
+ * With `mcp-oauth.enabled` on, boot fails closed when an
  * adapter the OAuth endpoints need is not bound; with it off, a product may
  * install the package before writing its adapters.
  */

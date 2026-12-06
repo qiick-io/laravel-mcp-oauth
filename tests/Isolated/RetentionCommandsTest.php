@@ -39,7 +39,7 @@ use Qiick\McpOAuth\Tests\Support\TestUser;
 uses(AuthorizeFlowTestCase::class);
 
 /**
- * Retention (standards review M5, decisions of 2026-11-22): revoked clients,
+ * Retention for revoked clients,
  * revoked grants and consent evidence go 90 days after revocation, never
  * earlier; never-authorised DCR clients go after 24 hours; `mcp-oauth:check`
  * reports readiness.
@@ -54,7 +54,7 @@ beforeEach(function (): void {
 function clientRevokedDaysAgo(AuthorizeFlowTestCase $testCase, int $days): Client
 {
     $client = $testCase->createClient(isRevoked: true);
-    OAuthClientMetadata::query()->where('client_id', $client->getKey())->update(['revoked_at' => now()->subDays($days)]);
+    OAuthClientMetadata::query()->where('client_id', $client->getKey())->update(['revoked_at' => now('UTC')->subDays($days)]);
     DB::table('oauth_access_tokens')->insert([
         'id' => 'token-'.$client->getKey(), 'user_id' => 1, 'client_id' => $client->getKey(), 'name' => null,
         'scopes' => '[]', 'revoked' => true, 'created_at' => now(), 'updated_at' => now(), 'expires_at' => now()->addDay(),
@@ -82,9 +82,10 @@ function grantRevokedDaysAgo(AuthorizeFlowTestCase $testCase, int $days): GrantR
         lastUsedAt: null,
     );
     $testCase->grantStore()->seed($grant);
-    $testCase->travel(-$days)->days();
+    $currentTime = now('UTC');
+    $testCase->travelTo($currentTime->copy()->subDays($days));
     $testCase->grantStore()->revoke($grant->id, null, RevocationReasonEnum::User);
-    $testCase->travel($days)->days();
+    $testCase->travelTo($currentTime);
 
     return $grant;
 }
@@ -106,7 +107,7 @@ function consentRecord(array $attributes): OAuthConsentRecord
 
 it('purges expired consent records and revoked clients in chunks of 100 (F9)', function (): void {
     foreach (range(1, 120) as $recordNumber) {
-        consentRecord(['decision' => 'denied', 'retention_until' => now()->subDay()]);
+        consentRecord(['decision' => 'denied', 'retention_until' => now('UTC')->subDay()]);
     }
 
     foreach (range(1, 101) as $clientNumber) {
@@ -131,15 +132,15 @@ it('purges expired consent records and revoked clients in chunks of 100 (F9)', f
         ->and(count($clientMetadataPages))->toBeGreaterThanOrEqual(2);
 });
 
-it('keeps a consent record whose retention was extended after the purge selected it (Codex review of #65)', function (): void {
-    $extendedRecord = consentRecord(['decision' => 'denied', 'retention_until' => now()->subDay()]);
-    consentRecord(['decision' => 'denied', 'retention_until' => now()->subDay()]);
+it('keeps a consent record whose retention was extended after the purge selected it', function (): void {
+    $extendedRecord = consentRecord(['decision' => 'denied', 'retention_until' => now('UTC')->subDay()]);
+    consentRecord(['decision' => 'denied', 'retention_until' => now('UTC')->subDay()]);
     $hasExtended = false;
     // Between the page read and its delete, another process extends one deadline.
     DB::listen(static function (QueryExecuted $query) use ($extendedRecord, &$hasExtended): void {
         if (! $hasExtended && preg_match('/^select .* from .?oauth_consent_records.? where .*retention_until.* limit 100$/', $query->sql) === 1) {
             $hasExtended = true;
-            DB::table('oauth_consent_records')->where('id', $extendedRecord->getKey())->update(['retention_until' => now()->addDays(30)]);
+            DB::table('oauth_consent_records')->where('id', $extendedRecord->getKey())->update(['retention_until' => now('UTC')->addDays(30)]);
         }
     });
 
@@ -150,7 +151,7 @@ it('keeps a consent record whose retention was extended after the purge selected
     expect(OAuthConsentRecord::query()->pluck('id')->all())->toBe([$extendedRecord->getKey()]);
 });
 
-it('reports the clients it deleted, not a count taken before (Codex review of #65)', function (): void {
+it('reports the clients it deleted, not a count taken before', function (): void {
     // A full first page, so the purge reads a second one.
     foreach (range(1, 100) as $clientNumber) {
         clientRevokedDaysAgo($this, 91);
@@ -211,8 +212,8 @@ it('purges consent evidence past its retention and starts the clock for a grant 
         id: (string) Str::uuid7(), clientId: (string) Str::uuid7(), userIdentifier: '1',
         isRevoked: false, scopes: ['mcp:read'], authorizedAt: null, lastUsedAt: null,
     ));
-    $expiredDenial = consentRecord(['decision' => 'denied', 'retention_until' => now()->subDay()]);
-    $keptDenial = consentRecord(['decision' => 'denied', 'retention_until' => now()->addDay()]);
+    $expiredDenial = consentRecord(['decision' => 'denied', 'retention_until' => now('UTC')->subDay()]);
+    $keptDenial = consentRecord(['decision' => 'denied', 'retention_until' => now('UTC')->addDay()]);
     $liveApproval = consentRecord(['grant_id' => $liveGrant->id]);
     $revokedApproval = consentRecord(['grant_id' => $activeGrant->id]);
     $orphanApproval = consentRecord(['grant_id' => (string) Str::uuid7()]);
@@ -222,8 +223,8 @@ it('purges consent evidence past its retention and starts the clock for a grant 
     expect(OAuthConsentRecord::query()->whereKey($expiredDenial->getKey())->exists())->toBeFalse()
         ->and(OAuthConsentRecord::query()->whereKey($keptDenial->getKey())->exists())->toBeTrue()
         ->and(OAuthConsentRecord::query()->find($liveApproval->getKey())?->retention_until)->toBeNull()
-        ->and(OAuthConsentRecord::query()->find($revokedApproval->getKey())?->retention_until?->toIso8601String())->toBe(now()->addDays(90)->toIso8601String())
-        ->and(OAuthConsentRecord::query()->find($orphanApproval->getKey())?->retention_until?->toIso8601String())->toBe(now()->addDays(90)->toIso8601String());
+        ->and(OAuthConsentRecord::query()->find($revokedApproval->getKey())?->retention_until?->toIso8601String())->toBe(now('UTC')->addDays(90)->toIso8601String())
+        ->and(OAuthConsentRecord::query()->find($orphanApproval->getKey())?->retention_until?->toIso8601String())->toBe(now('UTC')->addDays(90)->toIso8601String());
 });
 
 it('never purges a Passport client the package did not register', function (): void {
@@ -241,16 +242,16 @@ it('reports the purge and dispatches McpRevokedRecordsPurgedEvent', function ():
     $this->enableOAuth();
     clientRevokedDaysAgo($this, 91);
     grantRevokedDaysAgo($this, 91);
-    consentRecord(['decision' => 'denied', 'retention_until' => now()->subDay()]);
+    consentRecord(['decision' => 'denied', 'retention_until' => now('UTC')->subDay()]);
 
     $this->artisan('mcp-oauth:prune-revoked')
-        ->expectsOutput('Purged 1 clients, 1 grants and 1 consent records revoked before '.now()->subDays(90)->toIso8601String().'.')
+        ->expectsOutput('Purged 1 clients, 1 grants and 1 consent records revoked before '.now('UTC')->subDays(90)->toIso8601String().'.')
         ->assertSuccessful();
 
     Event::assertDispatched(McpRevokedRecordsPurgedEvent::class, static fn (McpRevokedRecordsPurgedEvent $event): bool => $event->clientCount === 1
         && $event->grantCount === 1
         && $event->consentRecordCount === 1
-        && $event->cutoff == now()->subDays(90)->toDateTimeImmutable());
+        && $event->cutoff == now('UTC')->subDays(90)->toDateTimeImmutable());
 });
 
 it('only counts with --dry-run, and leaves the product grants alone', function (): void {
@@ -258,10 +259,10 @@ it('only counts with --dry-run, and leaves the product grants alone', function (
     $this->enableOAuth();
     $client = clientRevokedDaysAgo($this, 91);
     $grant = grantRevokedDaysAgo($this, 91);
-    $denial = consentRecord(['decision' => 'denied', 'retention_until' => now()->subDay()]);
+    $denial = consentRecord(['decision' => 'denied', 'retention_until' => now('UTC')->subDay()]);
 
     $this->artisan('mcp-oauth:prune-revoked', ['--dry-run' => true])
-        ->expectsOutput('Would purge 1 clients and 1 consent records revoked before '.now()->subDays(90)->toIso8601String().'; product grants are purged only for real.')
+        ->expectsOutput('Would purge 1 clients and 1 consent records revoked before '.now('UTC')->subDays(90)->toIso8601String().'; product grants are purged only for real.')
         ->assertSuccessful();
 
     expect(Client::query()->whereKey($client->getKey())->exists())->toBeTrue()
@@ -288,7 +289,7 @@ it('follows revoked_retention_days', function (): void {
 function clientRegisteredHoursAgo(AuthorizeFlowTestCase $testCase, int $hours): Client
 {
     $client = $testCase->createClient();
-    $client->forceFill(['created_at' => now()->subHours($hours)])->save();
+    $client->forceFill(['created_at' => now('UTC')->subHours($hours)->setTimezone(date_default_timezone_get())])->save();
 
     return $client;
 }
@@ -305,19 +306,19 @@ it('prunes dynamically registered clients never authorised after 24 hours, and n
         isRevoked: true, scopes: ['mcp:read'], authorizedAt: null, lastUsedAt: null,
     ));
     $inRetention = clientRegisteredHoursAgo($this, 25);
-    OAuthClientMetadata::query()->where('client_id', $inRetention->getKey())->update(['revoked_at' => now()->subDay()]);
+    OAuthClientMetadata::query()->where('client_id', $inRetention->getKey())->update(['revoked_at' => now('UTC')->subDay()]);
     $productClient = clientRegisteredHoursAgo($this, 25);
     OAuthClientMetadata::query()->where('client_id', $productClient->getKey())->delete();
 
     $this->artisan('mcp-oauth:prune-unused-clients')
-        ->expectsOutput('Pruned 1 unused clients registered before '.now()->subHours(24)->toIso8601String().'.')
+        ->expectsOutput('Pruned 1 unused clients registered before '.now('UTC')->subHours(24)->toIso8601String().'.')
         ->assertSuccessful();
 
     expect(Client::query()->whereKey($unused->getKey())->exists())->toBeFalse()
         ->and(OAuthClientMetadata::query()->where('client_id', $unused->getKey())->exists())->toBeFalse()
         ->and(Client::query()->whereKey([$fresh->getKey(), $authorised->getKey(), $inRetention->getKey(), $productClient->getKey()])->count())->toBe(4);
     Event::assertDispatched(McpUnusedClientsPrunedEvent::class, static fn (McpUnusedClientsPrunedEvent $event): bool => $event->count === 1
-        && $event->cutoff == now()->subHours(24)->toDateTimeImmutable());
+        && $event->cutoff == now('UTC')->subHours(24)->toDateTimeImmutable());
 })->with(['dcr', 'cimd']);
 
 it('keeps a client the boundary has not passed: 23 and 24 hours kept, 25 pruned', function (int $hours, bool $isPruned): void {
@@ -374,7 +375,7 @@ it('only counts unused clients with --dry-run', function (): void {
     $unused = clientRegisteredHoursAgo($this, 25);
 
     $this->artisan('mcp-oauth:prune-unused-clients', ['--dry-run' => true])
-        ->expectsOutput('Would prune 1 unused clients registered before '.now()->subHours(24)->toIso8601String().'.')
+        ->expectsOutput('Would prune 1 unused clients registered before '.now('UTC')->subHours(24)->toIso8601String().'.')
         ->assertSuccessful();
 
     expect(Client::query()->whereKey($unused->getKey())->exists())->toBeTrue();
@@ -778,10 +779,10 @@ it('keeps a client authorised or put in retention after the prune selected it (#
     // A user approves the client (or an admin blocks it) once the prune has read it as unused.
     $hookedGrantStore->afterNextEverAuthorized = static fn () => OAuthClientMetadata::query()
         ->where('client_id', $client->getKey())
-        ->update([$change => now()]);
+        ->update([$change => now('UTC')]);
 
     $this->artisan('mcp-oauth:prune-unused-clients')
-        ->expectsOutput('Pruned 1 unused clients registered before '.now()->subHours(24)->toIso8601String().'.')
+        ->expectsOutput('Pruned 1 unused clients registered before '.now('UTC')->subHours(24)->toIso8601String().'.')
         ->assertSuccessful();
 
     expect(Client::query()->whereKey($client->getKey())->exists())->toBeTrue()
@@ -798,7 +799,7 @@ it('prunes unused clients across more than one chunk of 100', function (): void 
     }
 
     $this->artisan('mcp-oauth:prune-unused-clients')
-        ->expectsOutput('Pruned 120 unused clients registered before '.now()->subHours(24)->toIso8601String().'.')
+        ->expectsOutput('Pruned 120 unused clients registered before '.now('UTC')->subHours(24)->toIso8601String().'.')
         ->assertSuccessful();
 
     // One everAuthorized() question per chunk, never the whole table at once.
@@ -901,7 +902,7 @@ it('uses the shared readiness probe to report the Passport key status', function
         ->assertFailed();
 });
 
-it('fails when OAuth is on but the package routes are not served at the origin (Codex review of #62)', function (): void {
+it('fails when OAuth is on but the package routes are not served at the origin', function (): void {
     $this->enableOAuth();
     Route::prefix('api')->group(static fn () => McpOAuthRoutes::register());
     Route::getRoutes()->refreshNameLookups();
@@ -924,7 +925,7 @@ it('fails when OAuth is on but the Passport keys are missing', function (): void
         ->assertFailed();
 });
 
-it('fails beside a foreign Passport route (design §3.3)', function (): void {
+it('fails beside a foreign Passport route', function (): void {
     $this->enableOAuth();
     McpOAuthRoutes::register();
     Route::get('oauth/device', static fn (): string => 'device')->name('passport.device');
@@ -1048,4 +1049,33 @@ it('checks each Access column and retains package schema errors when both schema
     }
 
     $check->assertFailed();
+});
+
+it('reports a missing configured Passport binding column and accepts the legacy column when selected', function (): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    Schema::table('oauth_access_tokens', static fn (Blueprint $table) => $table->renameColumn('grant_binding_id', 'api_key_id'));
+
+    $this->artisan('mcp-oauth:check')
+        ->expectsOutput('Passport token binding column [oauth_access_tokens.grant_binding_id] is missing. Set mcp-oauth.grant_binding_column to the installed column or add the configured column.')
+        ->assertFailed();
+
+    config()->set('mcp-oauth.grant_binding_column', 'api_key_id');
+    $this->artisan('mcp-oauth:check')->assertSuccessful();
+});
+
+it('reports when the Passport token columns cannot be inspected', function (): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    $connection = Passport::token()->getConnection();
+    $tokenColumns = $connection->getSchemaGrammar()->compileColumns(null, 'oauth_access_tokens');
+    $connection->beforeExecuting(static function (string $sql) use ($tokenColumns): void {
+        if ($sql === $tokenColumns) {
+            throw new QueryException('testing', $sql, [], new PDOException('Permission denied', 42501));
+        }
+    });
+
+    $this->artisan('mcp-oauth:check')
+        ->expectsOutput('Unable to inspect Passport token table [oauth_access_tokens] (SQLSTATE 42501).')
+        ->assertFailed();
 });

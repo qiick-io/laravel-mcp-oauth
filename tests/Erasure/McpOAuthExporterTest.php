@@ -244,9 +244,15 @@ it('formats a consent row with exact columns, booleans and RFC 3339 UTC instants
 it('formats every credential row with its booleans and RFC 3339 UTC instants', function (): void {
     [, $subject] = seededSubjectAndBystander();
     $grantId = $subject->publicIds[1];
-    DB::table('oauth_refresh_tokens')->update(['revoked' => true, 'expires_at' => '2027-01-02 03:04:05']);
-    DB::table('oauth_auth_codes')->update(['expires_at' => '2027-01-02 03:04:06']);
-    DB::table('oauth_access_tokens')->update(['created_at' => '2026-11-01 01:02:03', 'updated_at' => '2026-11-02 01:02:03', 'expires_at' => '2026-11-03 01:02:03']);
+    $passportTime = static fn (string $utc): string => Carbon::parse($utc, 'UTC')
+        ->setTimezone(date_default_timezone_get())->toDateTimeString();
+    DB::table('oauth_refresh_tokens')->update(['revoked' => true, 'expires_at' => $passportTime('2027-01-02 03:04:05')]);
+    DB::table('oauth_auth_codes')->update(['expires_at' => $passportTime('2027-01-02 03:04:06')]);
+    DB::table('oauth_access_tokens')->update([
+        'created_at' => $passportTime('2026-11-01 01:02:03'),
+        'updated_at' => $passportTime('2026-11-02 01:02:03'),
+        'expires_at' => $passportTime('2026-11-03 01:02:03'),
+    ]);
     DB::table('oauth_auth_code_exchanges')->update(['expires_at' => '2026-12-01 05:06:07', 'created_at' => '2026-11-30 05:06:07']);
     DB::table('oauth_grant_bindings')->where('grant_id', $grantId)->update([
         'created_at' => '2026-11-30 05:00:00', 'revoked_at' => '2026-12-01 07:00:00', 'expires_at' => '2027-01-02 07:00:00',

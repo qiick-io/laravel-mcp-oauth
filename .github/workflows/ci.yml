@@ -66,7 +66,7 @@ jobs:
           TESTBENCH_MAJOR: ${{ matrix.testbench }}
           DEPENDENCY_VERSION: ${{ matrix.dependency-version }}
         run: |
-          # illuminate floor 12.41.1 matches laravel/mcp 1.2.1 (design §2 / §10).
+          # The Illuminate floor 12.41.1 matches laravel/mcp 1.2.1.
           if [ "${LARAVEL_MAJOR}" = "12" ]; then
             ILLUMINATE='^12.41.1'
           else
@@ -107,6 +107,14 @@ jobs:
 
       - name: Pest
         if: ${{ !matrix.skip }}
+        run: vendor/bin/pest
+
+      - name: Pest with Asia/Tokyo application time zone
+        if: ${{ !matrix.skip && matrix.php == '8.5' && matrix.laravel == '13' && matrix.dependency-version == 'stable' }}
+        env:
+          DB_CONNECTION: sqlite
+          DB_DATABASE: ':memory:'
+          MCP_OAUTH_TEST_TIMEZONE: Asia/Tokyo
         run: vendor/bin/pest
 
   # Score each executable source path at 95 or higher across twenty shards.
@@ -295,7 +303,7 @@ jobs:
         run: vendor/bin/pest --group=http --fail-on-empty-test-suite
 
   # The whole suite and the erasure conformance runner on each server engine
-  # of the shared matrix (design §11.3): token, refresh, revocation and consent
+  # of the shared matrix: token, refresh, revocation and consent
   # queries differ by dialect (MySQL refuses an UPDATE whose subquery reads the
   # same table, error 1093). SQLite runs in the test matrix and the erasure job.
   # On every pull request that is not docs only, not on the matrix's

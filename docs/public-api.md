@@ -167,7 +167,7 @@ whether live CIMD discovery is enabled and has a fetcher.
 
 OAuth requires integer user identifiers and the default database connection
 for the package, Passport and Laravel Access. The package reads this Access
-1.x schema on the primary:
+schema from Access 1.x or a compatible Access beta on the primary:
 
 - `principals` uses `id`, `type`, `user_id`, `organisation_id`,
   `owner_principal_id`, `deactivated_at` and `expires_at`.
@@ -220,8 +220,9 @@ references and retires the grant binding. Fresh consent gets a new grant UUID
 and ceiling profile. [Laravel Access credential contract](https://github.com/qiick-io/laravel-access/blob/develop/docs/resource-grants.md#live-subjects-tenant-boundary-and-credentials)
 
 Products authorize and then call
-`ReassignClientOrganisationAction::execute($clientId, $organisationId)` to
-change a client's owner. Pass null for a global client. The action retires
+`ReassignClientOrganisationAction::execute($clientId, $organisationId, actor: $actor)` to
+change a client's owner. Pass null for a global client. The ownership audit
+record identifies the actor when supplied. The action retires
 all prior grant bindings and revokes their product grants, authorization codes,
 access tokens and refresh tokens in the ownership transaction. The grant store
 and Passport models must use the same primary connection. A retry for the same
@@ -273,6 +274,7 @@ Client-specific limiters on authorize, token and revoke are scoped to one
 caller address. DCR has separate per-minute and daily address quotas. Fresh
 CIMD registrations use the same configured daily maximum in a separate
 address quota. The default is 120 attempts per day for each registration path.
+A caller that exhausts this quota receives HTTP 429 with `Retry-After`.
 
 Every key of `config/mcp-oauth.php` (published with the `mcp-oauth-config` tag),
 with the variable that sets it where there is one:
@@ -326,7 +328,9 @@ A present invalid value stops boot with an error naming the key.
   blocked by a host rule or its host policy cannot be read. It also prints
   how many client metadata rows have no Passport client left. It checks the
   live package tables, columns, nullability, indexes, grant foreign keys, and
-  client ownership trigger when configured. Schema problems cause exit 1.
+  client ownership trigger when configured. When OAuth is on, it checks that
+  the Passport token table has the configured `mcp-oauth.grant_binding_column`.
+  Schema problems cause exit 1.
   `mcp-oauth:prune-unused-clients` deletes orphaned rows.
 - `mcp-oauth:prune-auth-code-exchanges {--dry-run}`
 - `mcp-oauth:prune-unused-clients {--dry-run}`

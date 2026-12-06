@@ -38,7 +38,7 @@ before the change's event:
 ## Entries
 
 Properties hold ids, hosts and choices only: never a token, code, verifier,
-callback URL, authorization header or request body (S79). The causer is the
+callback URL, authorization header or request body. The causer is the
 `Authenticatable` who acted, or null for a client or the system.
 
 | Event | Causer | `grantId` | Properties |
@@ -47,7 +47,7 @@ callback URL, authorization header or request body (S79). The causer is the
 | `oauth_consent_denied` | the user | null | `client_id`, `redirect_host` |
 | `oauth_grant_revoked` | the user (Connected apps) or null (RFC 7009 or expiry) | the grant | `client_id`, `redirect_host` (from the approval's consent record; null once purged), `reason` (`user`, `client` or `expired`) |
 | `oauth_client_blocked` | the admin | null | `client_id` |
-| `oauth_client_organisation_reassigned` | null | null | `client_id`, `previous_organisation_id`, `organisation_id` (null denotes global ownership) |
+| `oauth_client_organisation_reassigned` | the actor when supplied, otherwise null | null | `client_id`, `previous_organisation_id`, `organisation_id` (null denotes global ownership) |
 | `oauth_redirect_host_blocked` | the admin | null | `host`, `match_mode` |
 | `oauth_redirect_host_unblocked` | the admin | null | `host` |
 | `mcp_oauth_enabled`, `mcp_oauth_disabled` | the admin, or null | null | none |

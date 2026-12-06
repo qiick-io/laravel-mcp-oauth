@@ -105,7 +105,7 @@ for profiles with their own validation and trust policy.
 | `created_by` | foreignId → user model table | yes | null | FK via `mcp-oauth.user_model`, null on delete |
 | `created_at` / `updated_at` | dateTime | no | none (model writes UTC) | — |
 
-## `oauth_consent_records` (package, SHOULD for 1.0 / S4)
+## `oauth_consent_records` (package)
 
 Append-only for normal application writes. Fleet erasure scrubs identifying
 columns in place, and the retention job removes expired evidence. There is

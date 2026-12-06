@@ -21,7 +21,7 @@ use Qiick\McpOAuth\Tests\Support\AuthorizeFlowTestCase;
 uses(AuthorizeFlowTestCase::class);
 
 /**
- * `POST oauth/revoke` (RFC 7009; standards review Resolved #5 and S1, with
+ * `POST oauth/revoke` (RFC 7009, with
  * the 2026-11-23 decision on access tokens):
  *
  * - a refresh token revokes its family and the grant (RevocationReasonEnum::Client);
@@ -77,7 +77,7 @@ function refreshWith(AuthorizeFlowTestCase $testCase, Client $client, string $re
     ]);
 }
 
-// --- Route (design §4.2) -------------------------------------------------------
+// --- Route -------------------------------------------------------
 
 it('with OAuth off matches an unregistered /oauth/revoke on every method', function (string $method): void {
     config()->set('app.debug', false);
@@ -113,7 +113,7 @@ it('is named mcp-oauth.revoke, stateless and throttled with mcp-oauth-revoke', f
         ->and($route->gatherMiddleware())->not->toContain('web');
 });
 
-// --- Refresh tokens: family and grant (Resolved #5) --------------------------
+// --- Refresh tokens: family and grant --------------------------
 
 it('revokes a refresh token with its family and grant', function (): void {
     Event::fake([McpTokenRevokedEvent::class, McpRefreshTokenReusedEvent::class]);

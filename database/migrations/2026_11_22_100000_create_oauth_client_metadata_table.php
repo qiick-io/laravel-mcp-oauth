@@ -41,7 +41,7 @@ return new class extends Migration
             $table->string('software_id')->nullable();
             $table->string('software_version')->nullable();
             $table->text('software_statement')->nullable();
-            // Nullable, no DB default: registration always writes the effective value (Resolved #2).
+            // Nullable, no DB default: registration always writes the effective value.
             $table->string('token_endpoint_auth_method', 128)->nullable();
             $table->string('jwks_uri', 2048)->nullable();
             $table->json('jwks')->nullable();

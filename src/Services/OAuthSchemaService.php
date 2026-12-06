@@ -9,6 +9,7 @@ use Illuminate\Database\QueryException;
 use Illuminate\Database\Schema\Builder;
 use Illuminate\Support\Facades\Schema;
 use Laravel\Passport\Passport;
+use Qiick\McpOAuth\Internal\GrantBindingColumn;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
 
 /**
@@ -98,6 +99,17 @@ final class OAuthSchemaService
         }
 
         $problems = [];
+        $tokenTable = Passport::token()->getTable();
+        $bindingColumn = GrantBindingColumn::from(config());
+
+        try {
+            if (! in_array($bindingColumn, $passportSchema->getColumnListing($tokenTable), true)) {
+                $problems[] = "Passport token binding column [{$tokenTable}.{$bindingColumn}] is missing. Set mcp-oauth.grant_binding_column to the installed column or add the configured column.";
+            }
+        } catch (QueryException $exception) {
+            $problems[] = "Unable to inspect Passport token table [{$tokenTable}] (SQLSTATE {$exception->getCode()}).";
+        }
+
         $guard = config('passport.guard') ?: config('auth.defaults.guard');
         $provider = is_string($guard) ? config("auth.guards.{$guard}.provider") : null;
         $modelClass = is_string($provider) ? config("auth.providers.{$provider}.model") : null;

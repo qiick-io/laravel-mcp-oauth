@@ -40,8 +40,8 @@ use Qiick\McpOAuth\Tests\Support\TestUser;
 uses(AuthorizeFlowTestCase::class);
 
 /**
- * The package writes audit entries through the product's AuditLoggerContract
- * (design §3.1, §4.3, §8.2, S78): ids and hosts only, never token material.
+ * The package writes audit entries through the product's AuditLoggerContract.
+ * The entries contain ids and hosts and omit token material.
  */
 beforeEach(function (): void {
     $this->enableOAuth();
@@ -120,7 +120,7 @@ it('writes to a no-op logger when the product binds none', function (): void {
     expect(app(AuditLoggerContract::class))->toBeInstanceOf(NullAuditLogger::class);
 });
 
-// --- Failure semantics (Codex review of #60) --------------------------------------
+// --- Failure semantics --------------------------------------
 
 /**
  * A product sink that fails while it is down, as a full disk or a lost
@@ -241,7 +241,7 @@ it('blocks nothing when the audit of a client or host block fails', function ():
     Event::assertNotDispatched(McpRedirectHostBlockedEvent::class);
 });
 
-it('leaves an RFC 7009 grant revoke unwritten when it cannot be audited, even with a store that commits on its own (Codex review of #60)', function (): void {
+it('leaves an RFC 7009 grant revoke unwritten when it cannot be audited, even with a store that commits on its own', function (): void {
     Event::fake([McpGrantRevokedEvent::class, McpTokenRevokedEvent::class]);
     $client = $this->createClient();
     ['refresh_token' => $refreshToken, 'user_id' => $userIdentifier] = auditedTokensFor($this, $client);
@@ -293,7 +293,7 @@ it('keeps Connected apps tokens revoked while the audit sink recovers and record
     Event::assertDispatchedTimes(McpGrantRevokedEvent::class, 1);
 });
 
-it('records a grant revoke once when two Connected apps requests revoke the same grant (Codex review of #60)', function (): void {
+it('records a grant revoke once when two Connected apps requests revoke the same grant', function (): void {
     Event::fake([McpGrantRevokedEvent::class]);
     $client = $this->createClient();
     ['user' => $user] = $this->obtainAuthorizationCode($client);
@@ -307,7 +307,7 @@ it('records a grant revoke once when two Connected apps requests revoke the same
     Event::assertDispatchedTimes(McpGrantRevokedEvent::class, 1);
 });
 
-it('takes the client row lock inside the revoke transaction, before any write (Codex review of #60)', function (string $path): void {
+it('takes the client row lock inside the revoke transaction, before any write', function (string $path): void {
     $client = $this->createClient();
     ['refresh_token' => $refreshToken, 'user_id' => $userIdentifier] = auditedTokensFor($this, $client);
     $grant = $this->grantStore()->activeFor((string) $client->getKey(), $userIdentifier);
@@ -348,7 +348,7 @@ function transactionalAuditLogger(FakeAuditLogger $recorded): AuditLoggerContrac
     };
 }
 
-it('completes a revoke forward when the grant committed on its own connection and the Passport transaction then failed (Codex review of #60)', function (string $path): void {
+it('completes a revoke forward when the grant committed on its own connection and the Passport transaction then failed', function (string $path): void {
     Event::fake([McpGrantRevokedEvent::class, McpTokenRevokedEvent::class]);
     $client = $this->createClient();
     ['refresh_token' => $refreshToken, 'user_id' => $userIdentifier] = auditedTokensFor($this, $client);
@@ -408,7 +408,7 @@ it('never completes forward a revoke that failed before its grant write, even on
     expect(Passport::token()->newQuery()->where('revoked', true)->count())->toBe(0);
 });
 
-it('rethrows, with the grant still active, when the store fails before writing (Codex review of #60)', function (string $path): void {
+it('rethrows, with the grant still active, when the store fails before writing', function (string $path): void {
     $client = $this->createClient();
     ['refresh_token' => $refreshToken, 'user_id' => $userIdentifier] = auditedTokensFor($this, $client);
     $grant = $this->grantStore()->activeFor((string) $client->getKey(), $userIdentifier);
@@ -432,7 +432,7 @@ it('rethrows, with the grant still active, when the store fails before writing (
         ->and(Passport::refreshToken()->newQuery()->count())->toBe(1);
 })->with(['Connected apps', 'RFC 7009']);
 
-// --- Mapping to the 1.5 activity log (standards review §5, S78) ----------------
+// --- Mapping to the activity log ----------------
 
 it('names the redirect host the grant was approved for on every grant revoke (S78)', function (): void {
     $client = $this->createClient();

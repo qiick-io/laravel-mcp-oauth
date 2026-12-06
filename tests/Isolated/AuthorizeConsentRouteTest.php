@@ -102,7 +102,7 @@ function queryOfLocation(string $location): array
     return $parameters;
 }
 
-// --- Off gate (design §4.2) --------------------------------------------------
+// --- Off gate --------------------------------------------------
 
 it('with OAuth off matches an unregistered /oauth/authorize on every method', function (string $method, string $accept): void {
     config()->set('app.debug', false);
@@ -1036,7 +1036,7 @@ it('denies: access_denied with state and iss, a denied record kept 90 days, noth
         ->and($consentRecord->granted_scopes)->toBeNull()
         ->and($consentRecord->requested_scopes)->toBe(['mcp:use'])
         ->and($consentRecord->redirect_host)->toBe('app.example')
-        ->and($consentRecord->retention_until?->toDateTimeString())->toBe(now()->addDays(90)->toDateTimeString());
+        ->and($consentRecord->retention_until?->toDateTimeString())->toBe(now('UTC')->addDays(90)->toDateTimeString());
 
     Event::assertDispatched(McpConsentDeniedEvent::class, static fn (McpConsentDeniedEvent $event): bool => $event->clientId === (string) $client->getKey()
         && $event->userIdentifier === (string) $user->getKey());

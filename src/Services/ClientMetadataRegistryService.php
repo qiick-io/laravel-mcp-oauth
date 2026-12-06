@@ -26,6 +26,7 @@ use Qiick\McpOAuth\Internal\BoundedPositiveInt;
 use Qiick\McpOAuth\McpOAuthServer;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Qiick\McpOAuth\RedirectUriGuard;
+use Symfony\Component\HttpKernel\Exception\TooManyRequestsHttpException;
 
 /**
  * Resolves a public CIMD identifier to its internal Passport UUID. The client
@@ -55,6 +56,7 @@ final class ClientMetadataRegistryService
 
     /**
      * @throws ClientMetadataUnavailableException when discovery temporarily fails
+     * @throws TooManyRequestsHttpException when the address has reached its daily registration quota
      */
     public function resolve(string $url, bool $canRegister = false, ?string $registrationAddress = null): ?Client
     {
@@ -102,10 +104,8 @@ final class ClientMetadataRegistryService
         }
 
         // A refresh of existing metadata uses the normal authorize or token limits.
-        if ($metadata === null && $registrationAddress !== null && ! $this->reserveRegistration($registrationAddress)) {
-            $this->cache->forget($retryKey);
-
-            throw new ClientMetadataUnavailableException;
+        if ($metadata === null && $registrationAddress !== null) {
+            $this->reserveRegistration($registrationAddress, $retryKey);
         }
 
         $etag = $metadata?->getAttribute('metadata_document_etag');
@@ -345,7 +345,7 @@ final class ClientMetadataRegistryService
             && $expiresAt > now('UTC');
     }
 
-    private function reserveRegistration(string $address): bool
+    private function reserveRegistration(string $address, string $retryKey): void
     {
         $limit = BoundedPositiveInt::require(
             $this->config->get('mcp-oauth.registrations_per_day'),
@@ -355,7 +355,13 @@ final class ClientMetadataRegistryService
 
         $quota = Limit::perDay($limit);
 
-        return RateLimiter::increment('mcp-oauth:v1:cimd-registration:'.$address, decaySeconds: $quota->decaySeconds) <= $quota->maxAttempts;
+        $quotaKey = 'mcp-oauth:v1:cimd-registration:'.$address;
+
+        if (RateLimiter::increment($quotaKey, decaySeconds: $quota->decaySeconds) > $quota->maxAttempts) {
+            $this->cache->forget($retryKey);
+
+            throw new TooManyRequestsHttpException(RateLimiter::availableIn($quotaKey));
+        }
     }
 
     private function hasReachedRegistrationCapacity(): bool
