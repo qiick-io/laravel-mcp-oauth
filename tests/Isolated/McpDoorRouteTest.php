@@ -39,8 +39,8 @@ use Qiick\McpOAuth\Tests\Support\AuthorizeFlowTestCase;
 uses(AuthorizeFlowTestCase::class);
 
 /**
- * The `/mcp` Bearer door (design §5.3) and the use-time checks on an OAuth
- * token (design §8.5), behind the package's RFC 6750 challenge.
+ * The `/mcp` Bearer door and the use-time checks on an OAuth
+ * token, behind the package's RFC 6750 challenge.
  */
 const RESOURCE_METADATA_URL = 'https://mcp-oauth.test/.well-known/oauth-protected-resource/mcp';
 
@@ -230,7 +230,7 @@ it('answers 503 for an OAuth token while the keys are missing, and still takes A
     callMcp($this, 'ak_valid')->assertOk();
 });
 
-// --- The use-time checks (design §8.5) --------------------------------------------
+// --- The use-time checks --------------------------------------------
 
 it('refuses a token with a description that says why (S60)', function (Closure $tokenOf, string $description): void {
     $this->enableOAuth();

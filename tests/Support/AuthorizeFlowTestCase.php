@@ -32,7 +32,7 @@ use Qiick\McpOAuth\Testing\FakeMcpCredentialBinder;
 /**
  * Boots Passport with its real tables, a signed-in-capable user model, a
  * login route and the package fakes, so the authorize → consent → approve /
- * deny flow runs end to end through the router (design §8.3).
+ * deny flow runs end to end through the router.
  */
 class AuthorizeFlowTestCase extends PassportBootedTestCase
 {

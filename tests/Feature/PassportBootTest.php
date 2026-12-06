@@ -9,8 +9,8 @@ use Qiick\McpOAuth\Internal\BoundedPositiveInt;
 use Qiick\McpOAuth\Laravel\McpOAuthServiceProvider;
 
 /**
- * S4 / design §5.6: Passport routes stay off, device grant stays off, TTLs
- * follow mcp-oauth config and fail closed on invalid values (design §6).
+ * Passport routes stay off, device grant stays off, TTLs
+ * follow mcp-oauth config and fail closed on invalid values.
  */
 it('S4: always ignores Passport routes so Passport never registers /oauth/*', function (): void {
     expect(Passport::$registersRoutes)->toBeFalse();

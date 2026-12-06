@@ -12,7 +12,7 @@ use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Qiick\McpOAuth\Models\OAuthConsentRecord;
 
 /**
- * Red-first schema gates for standards review MUST/SHOULD table items.
+ * Schema checks for the installed package tables.
  * Each test name cites the checklist id it proves.
  */
 

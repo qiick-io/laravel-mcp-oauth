@@ -16,7 +16,7 @@ use Qiick\McpOAuth\Tests\Support\AuthorizeFlowTestCase;
 uses(AuthorizeFlowTestCase::class);
 
 /**
- * The admin switch rules (design §4.3): switching on is refused, with a
+ * The admin switch rules: switching on is refused, with a
  * reason, while OAuth could not serve; switching on or off writes the
  * product's store and emits an event. Switching off is always allowed.
  */
@@ -46,7 +46,7 @@ beforeEach(function (): void {
     McpOAuthRoutes::register();
 });
 
-it('refuses to switch on unless the package itself serves its routes at the origin (Codex review of #62)', function (Closure $mountRoutes, string $problem): void {
+it('refuses to switch on unless the package itself serves its routes at the origin', function (Closure $mountRoutes, string $problem): void {
     Route::setRoutes(new RouteCollection);
     $mountRoutes();
     Route::getRoutes()->refreshNameLookups();
@@ -74,7 +74,7 @@ it('refuses to switch on unless the package itself serves its routes at the orig
     }, 'laravel/mcp OAuth route mcp.oauth.protected-resource.nested'],
 ]);
 
-it('refuses to switch on while a foreign handler answers any advertised URL (Codex review of #62)', function (string $method, string $uri): void {
+it('refuses to switch on while a foreign handler answers any advertised URL', function (string $method, string $uri): void {
     Route::setRoutes(new RouteCollection);
     McpOAuthRoutes::register();
     Route::match([$method], $uri, static fn (): string => 'foreign');

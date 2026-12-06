@@ -773,7 +773,10 @@ it('limits new metadata registrations per address without charging existing clie
     expect(RateLimiter::attempts($quotaKey))->toBe(1)
         ->and(RateLimiter::availableIn($quotaKey))->toBe(86_400);
 
-    $this->get(metadataAuthorizeUrl($secondIdentifier), ['X-Inertia' => 'true'])->assertServiceUnavailable();
+    $this->get(metadataAuthorizeUrl($secondIdentifier), ['X-Inertia' => 'true'])
+        ->assertTooManyRequests()
+        ->assertHeader('Retry-After', '86400')
+        ->assertJsonPath('error', 'temporarily_unavailable');
 
     $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.10'])
         ->get(metadataAuthorizeUrl($secondIdentifier), ['X-Inertia' => 'true'])->assertOk();

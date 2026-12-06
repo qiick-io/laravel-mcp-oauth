@@ -28,7 +28,7 @@ use Qiick\McpOAuth\Tests\Support\TestUser;
 uses(AuthorizeFlowTestCase::class);
 
 /**
- * Connected apps (design §4.2, §5.2): a signed-in user lists the MCP clients
+ * Connected apps: a signed-in user lists the MCP clients
  * they authorised and revokes one. The routes stay up while OAuth is off, so
  * leftover grants can still be revoked.
  */
@@ -43,7 +43,7 @@ function connectedApp(AuthorizeFlowTestCase $testCase, TestUser $user, string $c
 {
     $client = $testCase->createClient(['https://app.example/callback', 'https://app.example/second']);
     $client->forceFill(['name' => $clientName])->save();
-    $grant = new GrantRecordData((string) Str::uuid7(), (string) $client->getKey(), (string) $user->getKey(), false, ['mcp:read'], new DateTimeImmutable('2026-11-20 10:00:00'), null, ['role' => 'editor']);
+    $grant = new GrantRecordData((string) Str::uuid7(), (string) $client->getKey(), (string) $user->getKey(), false, ['mcp:read'], new DateTimeImmutable('2026-11-20T10:00:00Z'), null, ['role' => 'editor']);
     $testCase->grantStore()->seed($grant);
     $accessTokenId = Str::random(80);
 
@@ -222,7 +222,7 @@ it('leaves a code issued while the revoke runs alone (#49 review)', function ():
         ->and(DB::table('oauth_auth_codes')->where('id', $codeIssuedDuringTheRevoke)->value('revoked'))->toBeFalsy();
 });
 
-it('keeps the tokens revoked without announcing a failed grant write (Devin review of #49)', function (): void {
+it('keeps the tokens revoked without announcing a failed grant write', function (): void {
     Event::fake([McpGrantRevokedEvent::class]);
     $user = $this->createUser();
     ['grant' => $grant, 'accessTokenId' => $accessTokenId] = connectedApp($this, $user);

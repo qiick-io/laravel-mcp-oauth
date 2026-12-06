@@ -22,8 +22,7 @@ use Qiick\McpOAuth\Tests\Support\AuthorizeFlowTestCase;
 uses(AuthorizeFlowTestCase::class);
 
 /**
- * The @api contract additions of the standards review (§3, M9), landed before
- * 1.0 because adding a field or a case later breaks adopters.
+ * The consent contract is shared by the product, the audit record and events.
  */
 beforeEach(function (): void {
     McpOAuthRoutes::register();
@@ -148,7 +147,7 @@ function consentOptionsWithVersion(?string $consentVersion): ConsentOptionsData
     );
 }
 
-it('records the version and locale of the page the user saw, not those of the submission (Codex review of #59)', function (): void {
+it('records the version and locale of the page the user saw, not those of the submission', function (): void {
     $this->enableOAuth(consentOptionsWithVersion('2026-11'));
     app()->setLocale('it');
     $client = $this->createClient();
@@ -166,7 +165,7 @@ it('records the version and locale of the page the user saw, not those of the su
         ->and($consentRecord->getAttribute('consent_version'))->toBe('2026-11');
 });
 
-it('refuses an approval once the consent text changed after the page was shown (Codex review of #59)', function (): void {
+it('refuses an approval once the consent text changed after the page was shown', function (): void {
     $this->enableOAuth(consentOptionsWithVersion('2026-11'));
     $client = $this->createClient();
     $page = $this->actingAs($this->createUser())->get($this->authorizeUrl($client), ['X-Inertia' => 'true'])->assertOk();
@@ -180,7 +179,7 @@ it('refuses an approval once the consent text changed after the page was shown (
         ->and(session()->has('authRequest'))->toBeFalse();
 });
 
-it('records the version and locale of the page the user saw on a denial (Codex review of #59)', function (): void {
+it('records the version and locale of the page the user saw on a denial', function (): void {
     $this->enableOAuth(consentOptionsWithVersion('2026-11'));
     app()->setLocale('it');
     $client = $this->createClient();
@@ -197,7 +196,7 @@ it('records the version and locale of the page the user saw on a denial (Codex r
         ->and($consentRecord->getAttribute('locale'))->toBe('it');
 });
 
-it('refuses a consent version or a locale longer than its column (Codex review of #59)', function (string $consentVersion, string $locale, string $message): void {
+it('refuses a consent version or a locale longer than its column', function (string $consentVersion, string $locale, string $message): void {
     $this->enableOAuth(consentOptionsWithVersion($consentVersion));
     app()->setLocale($locale);
     $client = $this->createClient();
@@ -220,7 +219,7 @@ it('records a consent version and a locale that fill their columns exactly', fun
         ->toBe(['consent_version' => str_repeat('v', 32), 'locale' => str_repeat('l', 16)]);
 });
 
-it('refuses a decision without the record of the rendered page, or with one for another page (Codex review of #59)', function (Closure $tamper): void {
+it('refuses a decision without the record of the rendered page, or with one for another page', function (Closure $tamper): void {
     $this->enableOAuth();
     $client = $this->createClient();
     $page = $this->actingAs($this->createUser())->get($this->authorizeUrl($client), ['X-Inertia' => 'true'])->assertOk();

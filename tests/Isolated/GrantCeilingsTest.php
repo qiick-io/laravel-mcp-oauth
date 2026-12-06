@@ -235,7 +235,7 @@ it('retires issued credentials for transfers to global ownership and a tenant ro
     $reassignment->execute((string) $client->getKey(), null);
     $retiredBinding = GrantBindingsService::query()->where('grant_id', $grant->id)->sole();
     expect($metadata->refresh()->organisation_id)->toBeNull()
-        ->and($metadata->updated_at?->toDateTimeString())->toBe(now()->toDateTimeString())
+        ->and($metadata->updated_at?->toDateTimeString())->toBe(now('UTC')->toDateTimeString())
         ->and($retiredBinding->revoked_at)->not->toBeNull()
         ->and($retiredBinding->updated_at)->toBe($retiredBinding->revoked_at)
         ->and($retiredBinding->revocation_reason)->toBe('security')
@@ -407,12 +407,12 @@ it('refuses usable bearer and refresh credentials after the owner or the ceiling
     $binding = GrantBindingsService::query()->first();
 
     match ($retirement) {
-        'owner' => DB::table('principals')->where('id', $binding->principal_id)->update(['deactivated_at' => now()]),
-        'profile' => DB::table('principals')->where('id', $binding->ceiling_principal_id)->update(['deactivated_at' => now()]),
-        'profile grant' => DB::table('resource_grants')->where('principal_id', $binding->ceiling_principal_id)->update(['revoked_at' => now()]),
-        'future profile grant' => DB::table('resource_grants')->where('principal_id', $binding->ceiling_principal_id)->update(['starts_at' => now()->addSecond()]),
-        'expired profile grant' => DB::table('resource_grants')->where('principal_id', $binding->ceiling_principal_id)->update(['expires_at' => now()]),
-        'expired profile' => DB::table('principals')->where('id', $binding->ceiling_principal_id)->update(['expires_at' => now()]),
+        'owner' => DB::table('principals')->where('id', $binding->principal_id)->update(['deactivated_at' => now('UTC')]),
+        'profile' => DB::table('principals')->where('id', $binding->ceiling_principal_id)->update(['deactivated_at' => now('UTC')]),
+        'profile grant' => DB::table('resource_grants')->where('principal_id', $binding->ceiling_principal_id)->update(['revoked_at' => now('UTC')]),
+        'future profile grant' => DB::table('resource_grants')->where('principal_id', $binding->ceiling_principal_id)->update(['starts_at' => now('UTC')->addSecond()]),
+        'expired profile grant' => DB::table('resource_grants')->where('principal_id', $binding->ceiling_principal_id)->update(['expires_at' => now('UTC')]),
+        'expired profile' => DB::table('principals')->where('id', $binding->ceiling_principal_id)->update(['expires_at' => now('UTC')]),
         'changed ceiling' => DB::transaction(function () use ($binding): void {
             app(RetireGrantBindingAction::class)->execute($binding->grant_id);
             DB::table('resource_grants')->where('principal_id', $binding->ceiling_principal_id)->update(['approved_choices' => '[]']);
@@ -695,28 +695,29 @@ it('matches only the original client, Passport owner and lowercase live ceiling 
     }
 });
 
-it('records a client ownership transfer once and dispatches its IDs after the transaction commits', function (): void {
+it('records a client ownership transfer once and dispatches its IDs after the transaction commits', function (bool $hasActor): void {
     $this->enableOAuth();
     Event::fake([McpClientOrganisationReassignedEvent::class]);
     $audit = new FakeAuditLogger;
     app()->instance(AuditLoggerContract::class, $audit);
     $clientId = (string) $this->createClient()->getKey();
     $organisationId = (string) Str::uuid();
+    $actor = $hasActor ? $this->createUser() : null;
     $reassignment = app(ReassignClientOrganisationAction::class);
 
-    DB::transaction(function () use ($reassignment, $clientId, $organisationId): void {
-        $reassignment->execute($clientId, $organisationId);
-        $reassignment->execute($clientId, $organisationId);
+    DB::transaction(function () use ($reassignment, $clientId, $organisationId, $actor): void {
+        $reassignment->execute($clientId, $organisationId, actor: $actor);
+        $reassignment->execute($clientId, $organisationId, actor: $actor);
         Event::assertNotDispatched(McpClientOrganisationReassignedEvent::class);
     });
 
     expect($audit->entries)->toBe([[
         'event' => 'oauth_client_organisation_reassigned',
-        'causer' => null,
+        'causer' => $actor === null ? null : (string) $actor->getAuthIdentifier(),
         'grantId' => null,
         'properties' => ['client_id' => $clientId, 'previous_organisation_id' => null, 'organisation_id' => $organisationId],
     ]]);
     Event::assertDispatchedTimes(McpClientOrganisationReassignedEvent::class, 1);
     Event::assertDispatched(McpClientOrganisationReassignedEvent::class, static fn (McpClientOrganisationReassignedEvent $event): bool => $event->clientId === $clientId
         && $event->previousOrganisationId === null && $event->organisationId === $organisationId);
-});
+})->with(['attributed transfer' => true, 'system transfer' => false]);

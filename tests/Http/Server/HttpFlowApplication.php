@@ -11,7 +11,7 @@ use Orchestra\Testbench\Foundation\Application as TestbenchApplication;
 use Qiick\McpOAuth\Laravel\McpOAuthServiceProvider;
 
 /**
- * The Laravel app the `http` group serves with `php -S` (design §11.1):
+ * The Laravel app the `http` group serves with `php -S`:
  * Testbench's skeleton with Passport, laravel/mcp, this package and the test
  * product's adapters, nothing auto-discovered. Built once per request, as a
  * real server does, so no state survives between requests except the

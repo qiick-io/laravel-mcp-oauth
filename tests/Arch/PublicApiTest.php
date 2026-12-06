@@ -71,7 +71,7 @@ it('lists every @api class in docs/public-api.md, and nothing else', function ()
     expect($listedClasses)->toBe($apiClasses);
 });
 
-it('finds a declaration that has no docblock, so the marks check fails on it (Codex review of #64)', function (): void {
+it('finds a declaration that has no docblock, so the marks check fails on it', function (): void {
     expect(declarationDocblock("<?php\n\nfinal class Undocumented\n{\n}\n"))->toBe(['Undocumented', ''])
         ->and(declarationDocblock("<?php\n\n/**\n * Kept.\n *\n * @api\n */\n#[Attribute]\nfinal class Documented\n{\n}\n"))
         ->toBe(['Documented', "/**\n * Kept.\n *\n * @api\n */"]);

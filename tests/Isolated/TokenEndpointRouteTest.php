@@ -109,7 +109,7 @@ function refreshRequest(Client $client, string $refreshToken, array $overrides =
     ], $overrides), static fn (mixed $value): bool => $value !== null);
 }
 
-// --- Off gate (design §4.2) --------------------------------------------------
+// --- Off gate --------------------------------------------------
 
 it('with OAuth off matches an unregistered /oauth/token on every method', function (string $method, string $accept): void {
     config()->set('app.debug', false);
@@ -179,7 +179,7 @@ it('throttles the token endpoint with mcp-oauth-token', function (): void {
     postToken($this, $this->codeExchange($client, 'garbage'))->assertStatus(429);
 });
 
-// --- Authorization code with PKCE (design §5.2 item 6, S16, S18, S21) ------
+// --- Authorization code with PKCE ------
 
 it('exchanges a code for a bound token pair that names the wire scope', function (): void {
     $this->enableOAuth();
@@ -431,7 +431,7 @@ it('refuses the password grant even when Passport has it enabled', function (): 
     }
 });
 
-// --- Refresh tokens (design §8.4, S56, S59) --------------------------------
+// --- Refresh tokens --------------------------------
 
 it('rotates a refresh token into a new bound pair', function (): void {
     $this->enableOAuth();
@@ -809,7 +809,7 @@ it('challenges with the scheme the client used, as league does', function (): vo
         ->assertHeader('WWW-Authenticate', 'Bearer realm="OAuth"');
 });
 
-// --- Re-review of #16: the race winner, MCP clients only ---------------------
+// --- The refresh race winner for registered clients ---------------------
 
 it('revokes the race winner\'s token whichever side of its binding the replay lands', function (string $replayMoment): void {
     $this->enableOAuth();
@@ -913,7 +913,7 @@ it('revokes an already bound token when the grant or witness retires during mint
         ->and($token->getAttribute('revoked'))->toBeTrue();
 })->with(['grant disappeared' => true, 'binding retired' => false]);
 
-// --- Second re-review of #16: only registered clients reach the endpoints -----
+// --- Only registered clients reach the endpoints -----
 
 it('refuses a code exchange for a client the package did not register (probes A, B)', function (bool $isGrantRevokedFirst): void {
     $this->enableOAuth();

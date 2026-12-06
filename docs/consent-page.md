@@ -49,7 +49,7 @@ interface OAuthAuthorizePageProps {
         /**
          * The callback this request returns to is loopback http (127.0.0.1,
          * localhost, [::1]): warn that the code goes to a program on this
-         * computer, whichever program listens on that port (S3). A caution,
+         * computer, whichever program listens on that port. A caution,
          * not evidence of the app's identity: keep showing the return host
          * and the self-asserted name.
          */

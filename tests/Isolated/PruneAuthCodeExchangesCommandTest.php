@@ -12,7 +12,7 @@ uses(AuthorizeFlowTestCase::class);
 /**
  * `mcp-oauth:prune-auth-code-exchanges`: a row is kept only while its grant is
  * active. Once the grant is revoked or gone, every token bound to it is
- * refused at use (design §8.5), so a replayed code has nothing left to
+ * refused at use, so a replayed code has nothing left to
  * revoke. Age alone is no rule: refresh rotation keeps a grant's tokens alive
  * past any fixed window.
  */

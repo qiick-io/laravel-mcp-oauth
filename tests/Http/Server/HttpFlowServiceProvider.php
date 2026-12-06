@@ -56,9 +56,8 @@ use RuntimeException;
  * - `MCP_HTTP_STORAGE`: a directory for the Passport keys, the cache files
  *   and, on SQLite, the database file.
  *
- * Each request also reads three flag files in that directory, so a test can
- * switch the running servers into the states of design §11.1 steps 6 and 7
- * (and must remove the file afterwards).
+ * Each request reads the flag files in that directory. Tests use them to
+ * disable OAuth or simulate missing signing keys and remove them afterwards.
  */
 final class HttpFlowServiceProvider extends ServiceProvider
 {
@@ -91,7 +90,9 @@ final class HttpFlowServiceProvider extends ServiceProvider
         // Fixed, not random: every worker must read the others' cookies.
         $config->set('app.key', 'base64:'.base64_encode(str_repeat('k', 32)));
         $config->set('app.url', (string) getenv('MCP_HTTP_APP_URL'));
-        $config->set('app.timezone', 'UTC');
+        $timeZone = getenv('MCP_OAUTH_TEST_TIMEZONE') ?: 'UTC';
+        $config->set('app.timezone', $timeZone);
+        date_default_timezone_set($timeZone);
         TestDatabaseConnection::configure($config, $storagePath.'/database.sqlite');
         // Errors reach the test through the server's stderr.
         $config->set('logging.default', 'stderr');

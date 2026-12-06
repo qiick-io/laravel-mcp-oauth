@@ -48,11 +48,11 @@
         "phpstan/phpstan": "^2.1"
     },
     "conflict": {
-        "qiick/laravel-access": "<1.0 || >=2.0"
+        "qiick/laravel-access": "<0.1.0-beta.1 || >=2.0"
     },
     "suggest": {
         "inertiajs/inertia-laravel": "Default ConsentViewContract (^3.0)",
-        "qiick/laravel-access": "Required with OAuth enabled for the Laravel Access 1.x principal and resource grant schema"
+        "qiick/laravel-access": "Required with OAuth enabled for the principal and resource grant schema from Laravel Access 1.x or a compatible Access beta"
     },
     "extra": {
         "laravel": {

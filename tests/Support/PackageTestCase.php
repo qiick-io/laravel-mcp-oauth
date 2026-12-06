@@ -66,7 +66,9 @@ abstract class PackageTestCase extends TestCase
     {
         $app['config']->set('app.key', 'base64:'.base64_encode(random_bytes(32)));
         $app['config']->set('app.url', 'https://mcp-oauth.test');
-        $app['config']->set('app.timezone', 'UTC');
+        $timeZone = getenv('MCP_OAUTH_TEST_TIMEZONE') ?: 'UTC';
+        $app['config']->set('app.timezone', $timeZone);
+        date_default_timezone_set($timeZone);
         // The Testbench schema only contains the package's tables.
         $app['config']->set('cache.default', 'array');
         $app['config']->set('session.driver', 'array');

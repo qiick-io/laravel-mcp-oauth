@@ -19,6 +19,7 @@ use Qiick\McpOAuth\RedirectUriGuard;
 use Qiick\McpOAuth\Services\ClientMetadataRegistryService;
 use Qiick\McpOAuth\Services\ResourceIndicatorsService;
 use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpKernel\Exception\TooManyRequestsHttpException;
 
 /**
  * What `GET oauth/authorize` requires before Passport and league see the
@@ -146,6 +147,9 @@ final class ValidateAuthorizationRequestMiddleware
 
         try {
             $client = $isUuid ? $this->activeClient($clientId) : $this->metadataClients->resolve($clientId, canRegister: true, registrationAddress: ClientThrottleKey::fromRequest($request));
+        } catch (TooManyRequestsHttpException $rateLimit) {
+            return self::oauthError('temporarily_unavailable', 'Too many requests. Try again later.', Response::HTTP_TOO_MANY_REQUESTS)
+                ->withHeaders($rateLimit->getHeaders());
         } catch (ClientMetadataUnavailableException) {
             return self::oauthError('temporarily_unavailable', 'Client metadata is temporarily unavailable.', 503);
         }

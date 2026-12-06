@@ -69,7 +69,7 @@ it('schedules nothing while OAuth is off in config (F3) or the product schedules
     'schedule switched off' => [true, false],
 ]);
 
-it('hands the raw switch to boot validation instead of casting it (F1, Codex review of #65)', function (): void {
+it('hands the raw switch to boot validation instead of casting it (F1)', function (): void {
     putenv('MCP_OAUTH_RETENTION_SCHEDULE=flase');
     $_ENV['MCP_OAUTH_RETENTION_SCHEDULE'] = 'flase';
     $_SERVER['MCP_OAUTH_RETENTION_SCHEDULE'] = 'flase';
@@ -84,7 +84,7 @@ it('hands the raw switch to boot validation instead of casting it (F1, Codex rev
     }
 });
 
-it('refuses to boot with a retention switch that is not a boolean (F1, Codex review of #65)', function (mixed $invalidValue): void {
+it('refuses to boot with a retention switch that is not a boolean (F1)', function (mixed $invalidValue): void {
     config(['mcp-oauth.retention.schedule' => $invalidValue]);
 
     expect(fn () => (new McpOAuthServiceProvider($this->app))->boot())

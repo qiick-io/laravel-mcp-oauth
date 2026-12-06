@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Qiick\McpOAuth\Actions;
 
+use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Query\Expression;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
@@ -28,7 +29,7 @@ final class ReassignClientOrganisationAction
     ) {}
 
     /** The product authorizes the transfer. Null assigns global ownership. Retrying the same assignment preserves current approvals. */
-    public function execute(string $clientId, ?string $organisationId): void
+    public function execute(string $clientId, ?string $organisationId, ?Authenticatable $actor = null): void
     {
         if (! Str::isUuid($clientId) || ($organisationId !== null && ! Str::isUuid($organisationId))) {
             throw new InvalidArgumentException('OAuth client and organisation identifiers must be UUIDs.');
@@ -45,7 +46,7 @@ final class ReassignClientOrganisationAction
             }
         }
 
-        $connection->transaction(function () use ($client, $clientId, $organisationId, $connection): void {
+        $connection->transaction(function () use ($client, $clientId, $organisationId, $connection, $actor): void {
             // Write the same value to acquire the approval lock before reading, even on SQLite.
             (clone $client)->toBase()->update(['organisation_id' => new Expression('organisation_id')]);
             $metadata = $client->firstOrFail();
@@ -58,7 +59,7 @@ final class ReassignClientOrganisationAction
             }
 
             $this->revokeGrantTokens->revokeForClient($clientId, RevocationReasonEnum::Security);
-            $this->auditLogger->record('oauth_client_organisation_reassigned', null, null, [
+            $this->auditLogger->record('oauth_client_organisation_reassigned', $actor, null, [
                 'client_id' => $clientId,
                 'previous_organisation_id' => $previousOrganisationId,
                 'organisation_id' => $organisationId,

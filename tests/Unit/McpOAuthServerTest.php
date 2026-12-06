@@ -358,7 +358,7 @@ it('accepts an issuer with a host, a port and a path', function (string $appUrl)
     expect($server->hasAbsoluteIssuer())->toBeTrue();
 })->with(['https://app.example', 'http://127.0.0.1:8000', 'https://app.example:65535', 'https://app.example:1', 'https://app.example/', 'HTTPS://APP.EXAMPLE']);
 
-// --- A key pair Passport's signer can use (Codex review of #44) -----------------
+// --- A key pair Passport's signer can use -----------------
 
 /**
  * @param  array<string, int|string>  $keyOptions
