@@ -35,7 +35,7 @@
         "laravel/mcp": "^1.2",
         "laravel/passport": "^13.12",
         "league/uri": "^7.8",
-        "qiick/laravel-outbound": "^1.0"
+        "qiick/laravel-outbound": "^0.2.0-beta.5 || ^1.0"
     },
     "require-dev": {
         "inertiajs/inertia-laravel": "^3.0",

@@ -42,8 +42,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- The release candidate requires Laravel Outbound 1.x.
-
 - **Beta reset required.** Recreate the package tables from the five create
   migrations and have clients consent again. The create migration owns the
   optional organisation guard and there is no forward beta migration. See
