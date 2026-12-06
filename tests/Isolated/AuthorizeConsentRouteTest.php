@@ -29,6 +29,7 @@ use Qiick\McpOAuth\McpOAuthRoutes;
 use Qiick\McpOAuth\Models\OAuthBlockedRedirectHost;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Qiick\McpOAuth\Models\OAuthConsentRecord;
+use Qiick\McpOAuth\Services\PendingAuthorizationRequestService;
 use Qiick\McpOAuth\Testing\FakeConsentProvider;
 use Qiick\McpOAuth\Tests\Support\AuthorizeFlowTestCase;
 use Qiick\McpOAuth\Tests\Support\ForeignAuthorizationRequest;
@@ -1224,3 +1225,25 @@ it('uses the Passport session guard for consent submission', function (string $m
     $this->call($method, '/oauth/authorize', validApproval($page->json('props.authToken')))
         ->assertRedirectContains(AuthorizeFlowTestCase::REGISTERED_REDIRECT_URI);
 })->with(['approve' => ['POST'], 'deny' => ['DELETE']]);
+
+it('resolves the pending consent user through the configured Passport guard', function (?string $configuredGuard, ?string $expectedGuard): void {
+    config([
+        'auth.guards.oauth_session' => ['driver' => 'session', 'provider' => 'users'],
+        'passport.guard' => $configuredGuard,
+    ]);
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    $client = $this->createClient();
+    $user = $this->createUser();
+    $page = $this->actingAs($user, $expectedGuard ?? 'web')->get($this->authorizeUrl($client), INERTIA_HEADERS)->assertOk();
+
+    $approval = Request::create('/oauth/authorize', 'POST', ['auth_token' => $page->json('props.authToken')]);
+    $approval->setLaravelSession(session()->driver());
+    $approval->setUserResolver(static fn (?string $guard): ?TestUser => $guard === $expectedGuard ? $user : null);
+
+    expect(app(PendingAuthorizationRequestService::class)->peek($approval)->client->getKey())->toBe($client->getKey());
+})->with([
+    'named guard' => ['oauth_session', 'oauth_session'],
+    'default guard' => [null, null],
+    'empty guard' => ['', null],
+]);
