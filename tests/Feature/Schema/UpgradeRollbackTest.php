@@ -116,6 +116,7 @@ it('keeps the binding migration usable when the optional trigger creation is den
         ->assertFailed();
 
     config()->set('mcp-oauth.migrations.client_organisation_trigger', false);
+    Schema::create('oauth_access_tokens', static fn (Blueprint $table) => $table->uuid('grant_binding_id'));
     $this->artisan('mcp-oauth:check')
         ->expectsOutput('Client organisation trigger: not installed or not visible')
         ->assertSuccessful();
@@ -140,6 +141,23 @@ it('rejects installed OAuth schema drift even when OAuth is switched off', funct
         ->expectsOutput($problem)
         ->assertFailed();
 })->with([
+    'incorrect column type' => [
+        static fn () => Schema::table('oauth_client_metadata', static fn (Blueprint $table) => $table->text('application_type')->nullable()->change()),
+        'Column [oauth_client_metadata.application_type] must have type [varchar(16)], found [text].',
+    ],
+    'narrow column' => [
+        static function (): void {
+            if (DB::connection()->getDriverName() === 'sqlite') {
+                Schema::table('oauth_client_metadata', static fn (Blueprint $table) => $table->dropColumn('token_endpoint_auth_method'));
+                DB::statement('ALTER TABLE oauth_client_metadata ADD token_endpoint_auth_method character varying(64)');
+
+                return;
+            }
+
+            Schema::table('oauth_client_metadata', static fn (Blueprint $table) => $table->string('token_endpoint_auth_method', 64)->nullable()->change());
+        },
+        'Column [oauth_client_metadata.token_endpoint_auth_method] must have type [varchar(128)], found [varchar(64)].',
+    ],
     'missing column' => [
         static fn () => Schema::table('oauth_consent_records', static fn (Blueprint $table) => $table->dropColumn('locale')),
         'Column [oauth_consent_records.locale] is missing.',
@@ -206,7 +224,8 @@ it('allows an off installation before any package table has been migrated', func
 });
 
 it('keeps the readiness schema contract in step with every column and index in a fresh install', function (): void {
-    $expectedTables = require __DIR__.'/../../../database/schema/mcp-oauth.php';
+    $contract = require __DIR__.'/../../../database/schema/mcp-oauth.php';
+    $expectedTables = $contract['tables'];
     $installedTables = array_filter(
         Schema::getTableListing(Schema::getCurrentSchemaName(), false),
         static fn (string $table): bool => str_starts_with($table, 'oauth_'),
@@ -215,7 +234,7 @@ it('keeps the readiness schema contract in step with every column and index in a
 
     foreach ($expectedTables as $table => $expected) {
         $columns = array_column(Schema::getColumns($table), 'nullable', 'name');
-        expect($columns)->toEqual([...array_fill_keys($expected['required'], false), ...array_fill_keys($expected['nullable'], true)]);
+        expect($columns)->toEqual([...array_fill_keys(array_keys($expected['required']), false), ...array_fill_keys(array_keys($expected['nullable']), true)]);
 
         $indexes = ['primary' => [], 'unique' => [], 'indexes' => []];
 

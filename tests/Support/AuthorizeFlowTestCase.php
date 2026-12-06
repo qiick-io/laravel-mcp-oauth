@@ -4,13 +4,16 @@ declare(strict_types=1);
 
 namespace Qiick\McpOAuth\Tests\Support;
 
+use Closure;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Application;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Laravel\Passport\Client;
+use Laravel\Passport\Passport;
 use League\OAuth2\Server\AuthorizationServer;
+use PDO;
 use Qiick\McpOAuth\Contracts\AdminSwitchContract;
 use Qiick\McpOAuth\Contracts\ApiKeyAuthenticatorContract;
 use Qiick\McpOAuth\Contracts\ConsentProviderContract;
@@ -182,6 +185,39 @@ class AuthorizeFlowTestCase extends PassportBootedTestCase
         $user->save();
 
         return $user;
+    }
+
+    /**
+     * SQLite keeps the last replicated state while the primary advances.
+     * Other database jobs use an empty replica to catch any read from it.
+     *
+     * @template TState
+     *
+     * @param  Closure(): TState  $advancePrimary
+     * @param  Closure(TState): void  $exercise
+     */
+    protected function withLaggingReadReplica(Closure $advancePrimary, Closure $exercise): void
+    {
+        $connection = Passport::client()->getConnection();
+        $previousReplica = $connection->getRawReadPdo();
+        $snapshot = tempnam(sys_get_temp_dir(), 'oauth-read-');
+        assert(is_string($snapshot));
+
+        try {
+            if ($connection->getDriverName() === 'sqlite') {
+                $connection->statement('VACUUM INTO ?', [$snapshot]);
+            }
+
+            $replica = new PDO('sqlite:'.$snapshot);
+            $state = $advancePrimary();
+            $connection->setReadPdo($replica);
+
+            $exercise($state);
+            self::assertSame($replica, $connection->getRawReadPdo());
+        } finally {
+            $connection->setReadPdo($previousReplica);
+            unlink($snapshot);
+        }
     }
 
     /**

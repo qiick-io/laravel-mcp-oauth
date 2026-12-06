@@ -52,7 +52,7 @@ final class ResourceScopeRepository extends ScopeRepository
         }
 
         if ($grantType === 'authorization_code' && $authCodeId !== null) {
-            $exchange = OAuthAuthCodeExchange::query()->find($authCodeId);
+            $exchange = OAuthAuthCodeExchange::query()->useWritePdo()->find($authCodeId);
             $grant = $exchange === null ? null : app(GrantStoreContract::class)->find($exchange->grant_id);
 
             if ($grant === null || $grant->isRevoked || $grant->clientId !== $clientEntity->getIdentifier()

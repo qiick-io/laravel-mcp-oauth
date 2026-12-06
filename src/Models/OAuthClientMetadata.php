@@ -111,13 +111,13 @@ final class OAuthClientMetadata extends Model
     {
         $clientId = $client instanceof Client ? $client->getKey() : $client;
 
-        return self::query()->where('client_id', $clientId)->exists();
+        return self::query()->useWritePdo()->where('client_id', $clientId)->exists();
     }
 
     /** The flag belongs to trusted enrollment and is unavailable to DCR or fetched CIMD. */
     public static function isPerInstallClient(string $clientId): bool
     {
-        return self::query()
+        return self::query()->useWritePdo()
             ->where('client_id', $clientId)
             ->where('registration_source', 'companion')
             ->where('has_per_install_grants', true)

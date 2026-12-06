@@ -125,7 +125,7 @@ final class FamilyRevokingRefreshTokenRepository extends RefreshTokenRepository
     public function isRefreshTokenRevoked(string $tokenId): bool
     {
         /** @var RefreshToken|null $refreshToken */
-        $refreshToken = Passport::refreshToken()->newQuery()->whereKey($tokenId)->first();
+        $refreshToken = Passport::refreshToken()->newQuery()->useWritePdo()->whereKey($tokenId)->first();
 
         if ($refreshToken === null) {
             return true;
@@ -159,7 +159,7 @@ final class FamilyRevokingRefreshTokenRepository extends RefreshTokenRepository
     public function revokeFamilyForRefreshToken(string $refreshTokenId): void
     {
         /** @var RefreshToken|null $refreshToken */
-        $refreshToken = Passport::refreshToken()->newQuery()->whereKey($refreshTokenId)->first();
+        $refreshToken = Passport::refreshToken()->newQuery()->useWritePdo()->whereKey($refreshTokenId)->first();
 
         if ($refreshToken === null) {
             return;
@@ -175,7 +175,7 @@ final class FamilyRevokingRefreshTokenRepository extends RefreshTokenRepository
         }
 
         /** @var Token|null $accessToken */
-        $accessToken = Passport::token()->newQuery()->whereKey($accessTokenId)->first();
+        $accessToken = Passport::token()->newQuery()->useWritePdo()->whereKey($accessTokenId)->first();
 
         if ($accessToken === null) {
             Passport::refreshToken()->newQuery()
@@ -192,7 +192,7 @@ final class FamilyRevokingRefreshTokenRepository extends RefreshTokenRepository
         /** @var int|string|null $userIdentifier */
         $userIdentifier = $accessToken->getAttribute('user_id');
 
-        $familyQuery = Passport::token()->newQuery()
+        $familyQuery = Passport::token()->newQuery()->useWritePdo()
             ->where('client_id', $clientId)
             ->where('user_id', $userIdentifier);
 
@@ -289,7 +289,7 @@ final class FamilyRevokingRefreshTokenRepository extends RefreshTokenRepository
     private function activeBoundGrant(mixed $accessTokenId): ?GrantRecordData
     {
         /** @var Token|null $accessToken */
-        $accessToken = Passport::token()->newQuery()->whereKey($accessTokenId)->first();
+        $accessToken = Passport::token()->newQuery()->useWritePdo()->whereKey($accessTokenId)->first();
 
         if ($accessToken === null || $accessToken->getAttribute('revoked') === true) {
             return null;
@@ -313,10 +313,10 @@ final class FamilyRevokingRefreshTokenRepository extends RefreshTokenRepository
      */
     private function accessTokenForRefreshToken(string $refreshTokenId): ?Token
     {
-        $accessTokenId = Passport::refreshToken()->newQuery()->whereKey($refreshTokenId)->value('access_token_id');
+        $accessTokenId = Passport::refreshToken()->newQuery()->useWritePdo()->whereKey($refreshTokenId)->value('access_token_id');
 
         /** @var Token|null $accessToken */
-        $accessToken = Passport::token()->newQuery()->whereKey($accessTokenId)->first();
+        $accessToken = Passport::token()->newQuery()->useWritePdo()->whereKey($accessTokenId)->first();
 
         return $accessToken;
     }

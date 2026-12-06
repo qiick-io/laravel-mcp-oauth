@@ -37,7 +37,7 @@ final class RevokeAuthCodeTokensAction
 
     public function execute(string $authCodeId): void
     {
-        $exchange = OAuthAuthCodeExchange::query()->find($authCodeId);
+        $exchange = OAuthAuthCodeExchange::query()->useWritePdo()->find($authCodeId);
         $grant = $exchange === null || $exchange->expires_at !== null ? null : $this->grantStore->find($exchange->grant_id);
 
         // Already revoked: its tokens are refused at use, and the first reason stays.

@@ -13,6 +13,7 @@ use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
+use Laravel\Passport\Bridge\RefreshTokenRepository;
 use Laravel\Passport\Client;
 use Laravel\Passport\Events\AccessTokenCreated;
 use Laravel\Passport\Passport;
@@ -108,6 +109,28 @@ function refreshRequest(Client $client, string $refreshToken, array $overrides =
         'resource' => AuthorizeFlowTestCase::RESOURCE,
     ], $overrides), static fn (mixed $value): bool => $value !== null);
 }
+
+it('rotates a just-issued refresh token while the replica is behind', function (): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+
+    $this->withLaggingReadReplica(
+        function (): array {
+            $client = $this->createClient();
+            $issued = issueTokens($this, $client);
+
+            return [$client, $issued, Passport::refreshToken()->newQuery()->sole()];
+        },
+        function (array $state): void {
+            [$client, $issued, $original] = $state;
+            expect(app(RefreshTokenRepository::class)->isRefreshTokenRevoked((string) $original->getKey()))->toBeFalse();
+            postToken($this, refreshRequest($client, $issued['refresh_token']))
+                ->assertOk()
+                ->assertJsonStructure(['access_token', 'refresh_token']);
+            expect(Passport::refreshToken()->newQuery()->useWritePdo()->findOrFail($original->getKey())->revoked)->toBeTrue();
+        },
+    );
+});
 
 // --- Off gate --------------------------------------------------
 

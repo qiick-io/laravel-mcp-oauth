@@ -327,10 +327,13 @@ A present invalid value stops boot with an error naming the key.
   enabled, it exits 1 and warns when a shipped definition is missing,
   blocked by a host rule or its host policy cannot be read. It also prints
   how many client metadata rows have no Passport client left. It checks the
-  live package tables, columns, nullability, indexes, grant foreign keys, and
-  client ownership trigger when configured. When OAuth is on, it checks that
-  the Passport token table has the configured `mcp-oauth.grant_binding_column`.
-  Schema problems cause exit 1.
+  live package tables, column types, declared lengths, nullability, indexes,
+  grant foreign keys and client ownership trigger when configured. With the
+  package tables installed, it also checks the configured Passport binding
+  column and required Access column types and minimum declared string
+  widths, including while OAuth is off.
+  Schema problems cause exit 1. An off installation before any package
+  migration can still report healthy.
   `mcp-oauth:prune-unused-clients` deletes orphaned rows.
 - `mcp-oauth:prune-auth-code-exchanges {--dry-run}`
 - `mcp-oauth:prune-unused-clients {--dry-run}`

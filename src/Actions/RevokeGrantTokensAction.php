@@ -43,7 +43,7 @@ final class RevokeGrantTokensAction
     public function revokePassportTokens(GrantRecordData $grant): void
     {
         // Ids read first: MySQL refuses an UPDATE whose subquery reads the same table (error 1093).
-        $grantAccessTokenIds = Passport::token()->newQuery()
+        $grantAccessTokenIds = Passport::token()->newQuery()->useWritePdo()
             ->where('client_id', $grant->clientId)
             ->where(GrantBindingColumn::from($this->config), $this->grantStore->bindingKey($grant))
             ->pluck('id')
