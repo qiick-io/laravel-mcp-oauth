@@ -115,6 +115,27 @@ it('is named mcp-oauth.revoke, stateless and throttled with mcp-oauth-revoke', f
 
 // --- Refresh tokens: family and grant --------------------------
 
+it('revokes a refresh token while the replica is missing its newly registered client', function (): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+
+    $this->withLaggingReadReplica(
+        function (): array {
+            $client = $this->createClient();
+
+            return [(string) $client->getKey(), tokensFor($this, $client)['refresh_token']];
+        },
+        function (array $credentials): void {
+            [$clientId, $refreshToken] = $credentials;
+
+            postRevoke($this, ['client_id' => $clientId, 'token' => $refreshToken])->assertOk();
+        },
+    );
+
+    expect(DB::table('oauth_access_tokens')->where('revoked', false)->exists())->toBeFalse()
+        ->and(DB::table('oauth_refresh_tokens')->exists())->toBeFalse();
+});
+
 it('revokes a refresh token with its family and grant', function (): void {
     Event::fake([McpTokenRevokedEvent::class, McpRefreshTokenReusedEvent::class]);
     $this->enableOAuth();
