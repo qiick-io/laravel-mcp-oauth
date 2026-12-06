@@ -75,7 +75,7 @@ class AuthorizeFlowTestCase extends PassportBootedTestCase
 
         // The product-owned binding columns, as the mcp-oauth-binding-stub-uuid stub adds them.
         Schema::table('oauth_access_tokens', function (Blueprint $table): void {
-            $table->uuid('api_key_id')->nullable()->index();
+            $table->uuid('grant_binding_id')->nullable()->index();
             $table->string('audience', 512)->nullable();
         });
     }
@@ -133,20 +133,20 @@ class AuthorizeFlowTestCase extends PassportBootedTestCase
     {
         return new ConsentOptionsData(
             scopes: [
-                new ConsentOptionData('mcp:read', 'Read through MCP', grantable: true),
-                new ConsentOptionData('mcp:write', 'Write through MCP', grantable: true),
-                new ConsentOptionData('admin', 'Administer', grantable: false),
+                new ConsentOptionData('mcp:read', 'Read through MCP', isGrantable: true),
+                new ConsentOptionData('mcp:write', 'Write through MCP', isGrantable: true),
+                new ConsentOptionData('admin', 'Administer', isGrantable: false),
             ],
             roles: [
-                new ConsentOptionData('editor', 'Editor', grantable: true),
-                new ConsentOptionData('owner', 'Owner', grantable: false),
+                new ConsentOptionData('editor', 'Editor', isGrantable: true),
+                new ConsentOptionData('owner', 'Owner', isGrantable: false),
             ],
             resources: [
-                new ConsentOptionData('news', 'News', grantable: true),
-                new ConsentOptionData('events', 'Events', grantable: true),
-                new ConsentOptionData('secret', 'Secret', grantable: false),
+                new ConsentOptionData('news', 'News', isGrantable: true),
+                new ConsentOptionData('events', 'Events', isGrantable: true),
+                new ConsentOptionData('secret', 'Secret', isGrantable: false),
             ],
-            resourcesRequired: true,
+            isResourceSelectionRequired: true,
             canGrant: true,
         );
     }

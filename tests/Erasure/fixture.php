@@ -40,7 +40,7 @@ return new class implements ErasureFixture
             'principals' => array_fill_keys(['id', 'type', 'user_id', 'organisation_id', 'owner_principal_id', 'deactivated_at', 'expires_at'], 'other'),
             'resource_grants' => array_fill_keys(['id', 'principal_id', 'subject_kind', 'organisation_id', 'effect', 'approved_choices', 'starts_at', 'expires_at', 'revoked_at'], 'other'),
             'oauth_grant_bindings' => [
-                ...array_fill_keys(['client_id', 'organisation_id', 'ceiling_version', 'created_at', 'revoked_at', 'expires_at', 'principal_id', 'ceiling_principal_id'], 'other'),
+                ...array_fill_keys(['client_id', 'organisation_id', 'ceiling_version', 'created_at', 'updated_at', 'schema_version', 'revocation_reason', 'revoked_at', 'expires_at', 'principal_id', 'ceiling_principal_id', 'metadata'], 'other'),
                 ...array_fill_keys(['grant_id', 'user_identifier', 'passport_binding_key'], 'personal'),
             ],
             'oauth_client_metadata' => array_fill_keys([
@@ -80,7 +80,7 @@ return new class implements ErasureFixture
             ],
             'oauth_access_tokens' => [
                 ...array_fill_keys(['client_id', 'revoked', 'created_at', 'updated_at', 'expires_at'], 'other'),
-                ...array_fill_keys(['id', 'user_id', 'name', 'scopes', 'api_key_id', 'audience'], 'personal'),
+                ...array_fill_keys(['id', 'user_id', 'name', 'scopes', 'grant_binding_id', 'audience'], 'personal'),
             ],
             'oauth_refresh_tokens' => [
                 ...array_fill_keys(['revoked', 'expires_at'], 'other'),
@@ -183,7 +183,7 @@ return new class implements ErasureFixture
             'name' => $displayName,
             'scopes' => $personalScopes,
             'revoked' => false,
-            'api_key_id' => $grantId,
+            'grant_binding_id' => $grantId,
             'audience' => "https://example.test/{$username}",
         ]);
         DB::table('oauth_grant_bindings')->insert([

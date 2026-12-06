@@ -345,14 +345,14 @@ it('renders the consent page with the client as self-asserted, the return host a
         ->assertJsonPath('props.client.id', (string) $client->getKey())
         ->assertJsonPath('props.client.name', 'Cursor')
         ->assertJsonPath('props.client.redirectHost', 'app.example')
-        ->assertJsonPath('props.client.nameIsSelfAsserted', true)
+        ->assertJsonPath('props.client.isNameSelfAsserted', true)
         ->assertJsonPath('props.authToken', session('authToken'))
-        ->assertJsonPath('props.options.scopes.0', ['value' => 'mcp:read', 'label' => 'Read through MCP', 'grantable' => true, 'description' => null])
-        ->assertJsonPath('props.options.scopes.2.grantable', false)
+        ->assertJsonPath('props.options.scopes.0', ['value' => 'mcp:read', 'label' => 'Read through MCP', 'isGrantable' => true, 'description' => null])
+        ->assertJsonPath('props.options.scopes.2.isGrantable', false)
         ->assertJsonPath('props.options.roles.0.value', 'editor')
         ->assertJsonPath('props.options.resources.1.value', 'events')
         ->assertJsonPath('props.options.organisations', [])
-        ->assertJsonPath('props.options.resourcesRequired', true)
+        ->assertJsonPath('props.options.isResourceSelectionRequired', true)
         ->assertJsonPath('props.options.canGrant', true)
         ->assertJsonPath('props.options.notices', []);
 
@@ -446,7 +446,7 @@ it('approves: narrowed grant, consent record, event, then the code with state an
         scopes: ['mcp:read', 'mcp:write'],
         role: 'editor',
         resources: ['news', 'events'],
-        allResources: false,
+        hasAllResources: false,
         resource: AuthorizeFlowTestCase::RESOURCE,
         locale: app()->getLocale(),
     ))->and($grant)->not->toBeNull();
@@ -499,7 +499,7 @@ it('approves with every resource only when the user says so explicitly', functio
 
     $decision = $this->grantStore()->replacedDecisions[0];
 
-    expect($decision->allResources)->toBeTrue()
+    expect($decision->hasAllResources)->toBeTrue()
         ->and($decision->resources)->toBe([])
         ->and(OAuthConsentRecord::query()->sole()->all_resources)->toBeTrue();
 });
@@ -593,9 +593,9 @@ it('accepts explicit nulls for an optional resources list and the only organisat
         scopes: $defaultOptions->scopes,
         roles: $defaultOptions->roles,
         resources: $defaultOptions->resources,
-        resourcesRequired: true,
+        isResourceSelectionRequired: true,
         canGrant: true,
-        organisations: [new ConsentOptionData($organisation, 'Acme', grantable: true)],
+        organisations: [new ConsentOptionData($organisation, 'Acme', isGrantable: true)],
     ));
     McpOAuthRoutes::register();
     $client = $this->createClient();
@@ -615,7 +615,7 @@ it('accepts explicit nulls for an optional resources list and the only organisat
 
     $decision = $this->grantStore()->replacedDecisions[0];
 
-    expect($decision->allResources)->toBeTrue()
+    expect($decision->hasAllResources)->toBeTrue()
         ->and($decision->attributes)->toBe(['organisation' => $organisation]);
 });
 
@@ -625,9 +625,9 @@ it('requires a UUID organisation and records it in lowercase', function (string 
         scopes: $defaultOptions->scopes,
         roles: $defaultOptions->roles,
         resources: $defaultOptions->resources,
-        resourcesRequired: false,
+        isResourceSelectionRequired: false,
         canGrant: true,
-        organisations: [new ConsentOptionData($organisation, 'Acme', grantable: true)],
+        organisations: [new ConsentOptionData($organisation, 'Acme', isGrantable: true)],
     ));
     McpOAuthRoutes::register();
     $user = $this->createUser();
@@ -741,10 +741,10 @@ it('consumes the pending request so an approval cannot be replayed', function ()
 
 it('refuses an approval when the user may not grant anything', function (): void {
     $this->enableOAuth(new ConsentOptionsData(
-        scopes: [new ConsentOptionData('mcp:read', 'Read', grantable: true)],
+        scopes: [new ConsentOptionData('mcp:read', 'Read', isGrantable: true)],
         roles: [],
         resources: [],
-        resourcesRequired: false,
+        isResourceSelectionRequired: false,
         canGrant: false,
     ));
     McpOAuthRoutes::register();
@@ -797,10 +797,10 @@ it('judges the posted choices against the offered options, never the form', func
 
 it('refuses a role when the product offers no role choice', function (): void {
     $this->enableOAuth(new ConsentOptionsData(
-        scopes: [new ConsentOptionData('mcp:read', 'Read', grantable: true)],
+        scopes: [new ConsentOptionData('mcp:read', 'Read', isGrantable: true)],
         roles: [],
         resources: [],
-        resourcesRequired: false,
+        isResourceSelectionRequired: false,
         canGrant: true,
     ));
     McpOAuthRoutes::register();
@@ -818,7 +818,7 @@ it('refuses a role when the product offers no role choice', function (): void {
 
     expect($decision->role)->toBeNull()
         ->and($decision->resources)->toBe([])
-        ->and($decision->allResources)->toBeFalse();
+        ->and($decision->hasAllResources)->toBeFalse();
 });
 
 it('asks for the organisation when the user belongs to more than one', function (array $posted, ?string $errorField, ?string $organisation): void {
@@ -827,12 +827,12 @@ it('asks for the organisation when the user belongs to more than one', function 
         scopes: $defaultOptions->scopes,
         roles: $defaultOptions->roles,
         resources: $defaultOptions->resources,
-        resourcesRequired: true,
+        isResourceSelectionRequired: true,
         canGrant: true,
         organisations: [
-            new ConsentOptionData('0193b6a4-0000-7000-8000-00000000000a', 'Acme', grantable: true),
-            new ConsentOptionData('0193b6a4-0000-7000-8000-00000000000b', 'Globex', grantable: true),
-            new ConsentOptionData('0193b6a4-0000-7000-8000-00000000000c', 'Initech', grantable: false),
+            new ConsentOptionData('0193b6a4-0000-7000-8000-00000000000a', 'Acme', isGrantable: true),
+            new ConsentOptionData('0193b6a4-0000-7000-8000-00000000000b', 'Globex', isGrantable: true),
+            new ConsentOptionData('0193b6a4-0000-7000-8000-00000000000c', 'Initech', isGrantable: false),
         ],
     ));
     McpOAuthRoutes::register();
@@ -871,9 +871,9 @@ it('uses the only organisation without asking, and refuses one it was not offere
         scopes: $defaultOptions->scopes,
         roles: $defaultOptions->roles,
         resources: $defaultOptions->resources,
-        resourcesRequired: true,
+        isResourceSelectionRequired: true,
         canGrant: true,
-        organisations: [new ConsentOptionData($organisation, 'Acme', grantable: true)],
+        organisations: [new ConsentOptionData($organisation, 'Acme', isGrantable: true)],
     ));
     McpOAuthRoutes::register();
     $client = $this->createClient();
@@ -896,9 +896,9 @@ it('refuses the only organisation when it is not grantable', function (): void {
         scopes: $defaultOptions->scopes,
         roles: $defaultOptions->roles,
         resources: $defaultOptions->resources,
-        resourcesRequired: true,
+        isResourceSelectionRequired: true,
         canGrant: true,
-        organisations: [new ConsentOptionData('acme', 'Acme', grantable: false)],
+        organisations: [new ConsentOptionData('acme', 'Acme', isGrantable: false)],
     ));
     McpOAuthRoutes::register();
     $client = $this->createClient();
@@ -943,7 +943,7 @@ it('revokes the earlier codes and tokens of the same client and user on a new co
         $this->grantStore()->seed($grant);
         DB::table('oauth_auth_codes')->insert(['id' => 'code-'.$suffix, 'user_id' => $userId, 'client_id' => $credentialClientId, 'scopes' => '["mcp:use"]', 'revoked' => false, 'expires_at' => now()->addMinutes(5)]);
         DB::table('oauth_auth_code_exchanges')->insert(['auth_code_id' => 'code-'.$suffix, 'grant_id' => $grant->id, 'user_identifier' => $userId, 'created_at' => now()]);
-        DB::table('oauth_access_tokens')->insert(['id' => 'token-'.$suffix, 'user_id' => $userId, 'client_id' => $credentialClientId, 'api_key_id' => $grant->id, 'scopes' => '["mcp:use"]', 'revoked' => false, 'created_at' => now(), 'updated_at' => now(), 'expires_at' => now()->addHour()]);
+        DB::table('oauth_access_tokens')->insert(['id' => 'token-'.$suffix, 'user_id' => $userId, 'client_id' => $credentialClientId, 'grant_binding_id' => $grant->id, 'scopes' => '["mcp:use"]', 'revoked' => false, 'created_at' => now(), 'updated_at' => now(), 'expires_at' => now()->addHour()]);
         DB::table('oauth_refresh_tokens')->insert(['id' => 'refresh-'.$suffix, 'access_token_id' => 'token-'.$suffix, 'revoked' => false, 'expires_at' => now()->addDays(30)]);
     };
 
@@ -1208,3 +1208,19 @@ it('fails closed with a config error when passport.guard is not a session guard'
     expect(fn () => app(AuthorizeClientController::class))
         ->toThrow(InvalidMcpOAuthConfigException::class, 'passport.guard');
 });
+
+it('uses the Passport session guard for consent submission', function (string $method): void {
+    config([
+        'auth.guards.oauth_session' => ['driver' => 'session', 'provider' => 'users'],
+        'passport.guard' => 'oauth_session',
+    ]);
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    $client = $this->createClient();
+    $this->actingAs($this->createUser(), 'oauth_session');
+    app('auth')->shouldUse('web');
+
+    $page = $this->get($this->authorizeUrl($client), INERTIA_HEADERS)->assertOk();
+    $this->call($method, '/oauth/authorize', validApproval($page->json('props.authToken')))
+        ->assertRedirectContains(AuthorizeFlowTestCase::REGISTERED_REDIRECT_URI);
+})->with(['approve' => ['POST'], 'deny' => ['DELETE']]);

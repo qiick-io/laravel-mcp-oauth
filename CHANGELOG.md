@@ -12,8 +12,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Connected apps disconnects revoke Passport access and refresh tokens even
   when the grant or binding bookkeeping fails and must be retried.
-- A forward migration upgrades populated beta grant bindings. `mcp-oauth:check`
-  rejects incompatible installed schemas before the product upgrade proceeds.
+- `mcp-oauth:check` rejects incompatible package tables and checks the Access
+  schema, Passport connection and integer session user keys when OAuth is on.
+- Redirect host blocks affect only package-registered clients. Authorization,
+  token and revocation limits are scoped by caller address and client.
+- Consent writes use the Passport session guard. Grant binding checks use
+  the primary database.
 
 ### Added
 
@@ -29,6 +33,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Beta reset required.** Recreate the package tables from the five create
+  migrations and have clients consent again. The create migration owns the
+  optional organisation guard and there is no forward beta migration. See
+  [the upgrade instructions](UPGRADING.md).
+- Package timestamps are stored in UTC. Grant bindings now carry a row
+  version, optional metadata, a retirement reason and an update timestamp.
+  Companion adapters receive an algorithm-tagged key thumbprint.
+- Consent rows carry translation keys. The page receives pairing and operator
+  information as structured props. Public booleans and the default Passport
+  binding column were renamed as documented in the upgrade instructions.
+- Client ownership transfers record an audit entry and emit a UUID-only
+  event after commit. DCR and CIMD registration apply daily address quotas.
 - **Breaking (schema, pre-release):** every date column is `dateTime`, past
   events and `created_at` / `updated_at` included (MySQL `TIMESTAMP` ends in
   2038). `oauth_consent_records.created_at` and

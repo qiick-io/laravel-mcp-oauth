@@ -24,8 +24,8 @@ return [
         'indexes' => [['organisation_id'], ['registration_source'], ['metadata_document_expires_at'], ['revoked_at'], ['retention_until']],
     ],
     'oauth_grant_bindings' => [
-        'required' => ['grant_id', 'client_id', 'user_identifier', 'passport_binding_key', 'ceiling_version', 'created_at'],
-        'nullable' => ['organisation_id', 'principal_id', 'ceiling_principal_id', 'revoked_at', 'expires_at'],
+        'required' => ['grant_id', 'client_id', 'user_identifier', 'passport_binding_key', 'ceiling_version', 'created_at', 'schema_version'],
+        'nullable' => ['organisation_id', 'principal_id', 'ceiling_principal_id', 'revoked_at', 'expires_at', 'updated_at', 'metadata', 'revocation_reason'],
         'primary' => ['grant_id'],
         'unique' => [['passport_binding_key'], ['ceiling_principal_id']],
         'indexes' => [

@@ -8,7 +8,7 @@ use Illuminate\Http\JsonResponse;
 use Qiick\McpOAuth\McpOAuthServer;
 
 /**
- * RFC 8414 authorization server metadata (S13, S15). The document is built by
+ * RFC 8414 authorization server metadata. The document is built by
  * {@see McpOAuthServer::authorizationServerMetadata()}, so adopters read the
  * same members the endpoint serves.
  *

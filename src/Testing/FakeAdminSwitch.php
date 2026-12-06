@@ -10,7 +10,7 @@ use RuntimeException;
 /**
  * Test double for {@see AdminSwitchContract}. Set `$storeIsUnreadable` to simulate a
  * store that cannot be read: {@see enabled()} returns false and does not throw.
- * Set `$throwsOnRead` for S11 (a throwing switch must count as OFF).
+ * Set `$throwsOnRead` to simulate an unreadable switch that leaves OAuth off.
  *
  * @api
  */
@@ -22,7 +22,7 @@ final class FakeAdminSwitch implements AdminSwitchContract
         private readonly bool $throwsOnRead = false,
     ) {}
 
-    public function enabled(): bool
+    public function isEnabled(): bool
     {
         if ($this->throwsOnRead) {
             throw new RuntimeException('Admin switch store failed.');

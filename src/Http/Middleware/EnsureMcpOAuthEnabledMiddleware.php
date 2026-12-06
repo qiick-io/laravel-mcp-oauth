@@ -12,7 +12,7 @@ use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 /**
- * Per-request gate for package OAuth routes (S1–S3, S7).
+ * Per-request gate for package OAuth routes.
  * Off → the same 404 the router would emit for an unknown path (status, body
  * and Allow). On without usable Passport keys → 503 temporarily_unavailable
  * (an HTML page for a browser on the consent flow) and

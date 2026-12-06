@@ -36,7 +36,7 @@ it('carries the resource, the consent text version and the locale on the decisio
         scopes: $defaults->scopes,
         roles: $defaults->roles,
         resources: $defaults->resources,
-        resourcesRequired: $defaults->resourcesRequired,
+        isResourceSelectionRequired: $defaults->isResourceSelectionRequired,
         canGrant: true,
         consentVersion: '2026-11',
     ));
@@ -80,18 +80,18 @@ it('gives the product every registered client field, and the page an advanced se
         ->and($clientInfo->softwareId)->toBe('cursor')
         ->and($clientInfo->softwareVersion)->toBe('2.1.0')
         ->and($clientInfo->metadataDocumentUrl)->toBeNull()
-        ->and($clientInfo->nameIsSelfAsserted)->toBeTrue()
+        ->and($clientInfo->isNameSelfAsserted)->toBeTrue()
         ->and($page->json('props.advanced'))->toBe([
-            ['label' => 'Client ID', 'value' => (string) $client->getKey()],
-            ['label' => 'Registered through', 'value' => 'dcr'],
-            ['label' => 'Resource', 'value' => AuthorizeFlowTestCase::RESOURCE],
-            ['label' => 'Returns to', 'value' => 'https://app.example/callback'],
-            ['label' => 'Callbacks', 'value' => 'https://app.example/callback, https://app.example/second'],
-            ['label' => 'Website', 'value' => 'https://app.example'],
-            ['label' => 'Terms', 'value' => 'https://app.example/terms'],
-            ['label' => 'Privacy policy', 'value' => 'https://app.example/privacy'],
-            ['label' => 'Contacts', 'value' => 'security@app.example'],
-            ['label' => 'Software', 'value' => 'cursor 2.1.0'],
+            ['key' => 'client_id', 'label' => 'Client ID', 'value' => (string) $client->getKey()],
+            ['key' => 'registered_through', 'label' => 'Registered through', 'value' => 'dcr'],
+            ['key' => 'resource', 'label' => 'Resource', 'value' => AuthorizeFlowTestCase::RESOURCE],
+            ['key' => 'returns_to', 'label' => 'Returns to', 'value' => 'https://app.example/callback'],
+            ['key' => 'callbacks', 'label' => 'Callbacks', 'value' => 'https://app.example/callback, https://app.example/second'],
+            ['key' => 'website', 'label' => 'Website', 'value' => 'https://app.example'],
+            ['key' => 'terms', 'label' => 'Terms', 'value' => 'https://app.example/terms'],
+            ['key' => 'privacy_policy', 'label' => 'Privacy policy', 'value' => 'https://app.example/privacy'],
+            ['key' => 'contacts', 'label' => 'Contacts', 'value' => 'security@app.example'],
+            ['key' => 'software', 'label' => 'Software', 'value' => 'cursor 2.1.0'],
         ]);
 });
 
@@ -142,7 +142,7 @@ function consentOptionsWithVersion(?string $consentVersion): ConsentOptionsData
         scopes: $defaults->scopes,
         roles: $defaults->roles,
         resources: $defaults->resources,
-        resourcesRequired: $defaults->resourcesRequired,
+        isResourceSelectionRequired: $defaults->isResourceSelectionRequired,
         canGrant: true,
         consentVersion: $consentVersion,
     );

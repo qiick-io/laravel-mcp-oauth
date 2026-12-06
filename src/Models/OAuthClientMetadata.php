@@ -11,6 +11,7 @@ use Illuminate\Database\Query\Builder as QueryBuilder;
 use Laravel\Passport\Client;
 use Laravel\Passport\Passport;
 use Qiick\McpOAuth\Builders\ClientMetadataBuilder;
+use Qiick\McpOAuth\Models\Concerns\StoresUtcDatesTrait;
 use Qiick\McpOAuth\Models\Concerns\UsesPassportConnectionTrait;
 
 /**
@@ -22,6 +23,7 @@ use Qiick\McpOAuth\Models\Concerns\UsesPassportConnectionTrait;
 final class OAuthClientMetadata extends Model
 {
     use HasUuids;
+    use StoresUtcDatesTrait;
     use UsesPassportConnectionTrait;
 
     public const string ORGANISATION_GUARD_TRIGGER = 'oauth_client_organisation_guard';

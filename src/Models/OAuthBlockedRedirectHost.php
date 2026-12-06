@@ -6,6 +6,7 @@ namespace Qiick\McpOAuth\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Str;
+use Qiick\McpOAuth\Models\Concerns\StoresUtcDatesTrait;
 
 /**
  * Eloquent row for oauth_blocked_redirect_hosts. Internal bigint id; public_id
@@ -19,6 +20,8 @@ use Illuminate\Support\Str;
  */
 final class OAuthBlockedRedirectHost extends Model
 {
+    use StoresUtcDatesTrait;
+
     protected $table = 'oauth_blocked_redirect_hosts';
 
     /** Blocks the host only; the default `host_and_subdomains` also blocks every subdomain. */

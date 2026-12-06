@@ -10,7 +10,7 @@ use League\OAuth2\Server\ResponseTypes\BearerTokenResponse;
 
 /**
  * Token endpoint JSON body for MCP OAuth. League’s stock Bearer response omits
- * `scope`; S21 requires the issued wire scopes in the body.
+ * `scope`. Include the issued wire scopes in the body.
  *
  * @internal
  */

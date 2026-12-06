@@ -24,6 +24,7 @@ use Qiick\McpOAuth\Data\ClientInfoData;
 use Qiick\McpOAuth\Data\ConsentDecisionData;
 use Qiick\McpOAuth\Data\GrantRecordData;
 use Qiick\McpOAuth\Data\PendingAuthorizationRequestData;
+use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Events\McpConsentApprovedEvent;
 use Qiick\McpOAuth\Internal\PassportUserIdentifier;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
@@ -187,7 +188,7 @@ final class ApproveConsentAction
 
         $grant = $decision->installation === null ? $this->grantStore->replace($decision) : $this->replaceInstallation($decision);
 
-        if (! Str::isUuid($grant->id) || strtolower($grant->id) !== $grant->id || $grant->revoked
+        if (! Str::isUuid($grant->id) || strtolower($grant->id) !== $grant->id || $grant->isRevoked
             || $grant->clientId !== $decision->clientId || $grant->userIdentifier !== $decision->userIdentifier) {
             throw new LogicException('The GrantStoreContract must return the new grant for the approved client and user.');
         }
@@ -210,7 +211,7 @@ final class ApproveConsentAction
         OAuthClientMetadata::query()
             ->where('client_id', $clientInfo->id)
             ->whereNull('first_authorized_at')
-            ->update(['first_authorized_at' => now()]);
+            ->update(['first_authorized_at' => now('UTC')]);
         $this->auditLogger->record('oauth_consent_approved', $pendingAuthorizationRequest->user, $grant->id, [
             'client_id' => $clientInfo->id,
             'redirect_host' => $clientInfo->redirectHost,
@@ -237,7 +238,7 @@ final class ApproveConsentAction
         $replacement = $this->grantStore->replaceForInstallation($decision);
         $grant = $replacement->grant;
 
-        if ($grant->revoked || $grant->clientId !== $decision->clientId || $grant->userIdentifier !== $decision->userIdentifier
+        if ($grant->isRevoked || $grant->clientId !== $decision->clientId || $grant->userIdentifier !== $decision->userIdentifier
             || $grant->authorizedAt === null || $grant->installation === null
             || ! $grant->installation->hasSameAccountAs($installation)
             || $grant->installation->keyThumbprint !== $installation->keyThumbprint) {
@@ -252,7 +253,7 @@ final class ApproveConsentAction
                 throw new LogicException('The GrantStoreContract must return the distinct previous grant for this account.');
             }
 
-            $this->revokeGrantTokens->execute($priorGrant);
+            $this->revokeGrantTokens->execute($priorGrant, RevocationReasonEnum::Reconsent);
         }
 
         return $grant;
@@ -273,13 +274,14 @@ final class ApproveConsentAction
                 $previousGrant = $this->grantStore->find($previousGrantId);
 
                 if ($previousGrant !== null) {
-                    $this->revokeGrantTokens->execute($previousGrant);
+                    $this->revokeGrantTokens->execute($previousGrant, RevocationReasonEnum::Reconsent);
                 }
             }
 
-            GrantBindingsService::retire((clone $bindings)->whereIn('grant_id', $previousGrantIds));
+            GrantBindingsService::retire((clone $bindings)->whereIn('grant_id', $previousGrantIds), RevocationReasonEnum::Reconsent);
         }
 
+        $approvedAt = Date::now('UTC');
         $bindings->insert([
             'grant_id' => $grant->id,
             'client_id' => $grant->clientId,
@@ -290,7 +292,8 @@ final class ApproveConsentAction
             'ceiling_principal_id' => $ceilingPrincipalId,
             'expires_at' => $grant->installation === null ? null : $grant->authorizedAt?->setTimezone(new DateTimeZone('UTC'))
                 ->add(new DateInterval('P'.InstallationGrantLifetimeService::maximumAgeDays($this->config).'D')),
-            'created_at' => Date::now('UTC'),
+            'created_at' => $approvedAt,
+            'updated_at' => $approvedAt,
         ]);
     }
 }

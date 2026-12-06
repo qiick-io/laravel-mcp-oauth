@@ -18,14 +18,14 @@ final readonly class ConsentOptionsData
      * @param  list<string>  $notices
      * @param  list<ConsentOptionData>  $organisations  tenants the grant may belong
      *                                                  to; with more than one the
-     *                                                  user must pick one (instituta)
+     *                                                  user must pick one by UUID
      * @param  string|null  $consentVersion  the version of the consent text, recorded with the decision
      */
     public function __construct(
         public array $scopes,
         public array $roles,
         public array $resources,
-        public bool $resourcesRequired,
+        public bool $isResourceSelectionRequired,
         public bool $canGrant,
         public array $notices = [],
         public array $organisations = [],

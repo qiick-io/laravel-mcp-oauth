@@ -29,8 +29,7 @@ use Qiick\McpOAuth\Services\GrantBindingsService;
  * - **Grants**, through GrantStoreContract::purgeRevokedBefore(): the product deletes
  *   its own rows and may keep those it holds for its own reasons.
  * - **Consent records** past their `retention_until`. An approval whose grant
- *   is revoked or gone gets its clock started now (revocation + 90 days once
- *   GrantRecordData carries the revocation time).
+ *   is revoked or gone gets its clock started when the purge first observes it.
  *
  * A dry run counts the package's rows and leaves the product's grants alone.
  *
@@ -52,7 +51,7 @@ final class PurgeRevokedRecordsAction
             'revoked_retention_days',
             BoundedPositiveInt::REVOKED_RETENTION_DAYS_MAX,
         );
-        $now = CarbonImmutable::instance(Date::now());
+        $now = CarbonImmutable::instance(Date::now('UTC'));
         $cutoff = $now->subDays($retentionDays);
 
         $clientCount = $this->purgeClients($cutoff, $isDryRun);
@@ -153,8 +152,10 @@ final class PurgeRevokedRecordsAction
             /** @var string $grantId the query keeps approvals with a grant */
             $grantId = $approval->getAttribute('grant_id');
 
-            if ($this->grantStore->find($grantId)?->revoked !== false) {
-                GrantBindingsService::retire(GrantBindingsService::query()->where('grant_id', $grantId));
+            $grant = $this->grantStore->find($grantId);
+
+            if ($grant?->isRevoked !== false) {
+                GrantBindingsService::retire(GrantBindingsService::query()->where('grant_id', $grantId), $grant?->revocationReason);
                 OAuthConsentRecord::query()->whereKey($approval->getKey())->update(['retention_until' => $now->addDays($retentionDays)]);
             }
         }

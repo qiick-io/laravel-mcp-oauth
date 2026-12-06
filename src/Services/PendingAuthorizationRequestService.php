@@ -24,7 +24,7 @@ use Symfony\Component\HttpKernel\Exception\ServiceUnavailableHttpException;
 /**
  * The authorization request the consent page was rendered for, as Passport
  * left it in the session (`authToken`, `authRequest`)
- * (S45).
+ *.
  *
  * The consent page also stores what it showed under
  * {@see self::RENDERED_CONSENT_SESSION_KEY}, tied to the same `authToken`.
@@ -82,7 +82,8 @@ final class PendingAuthorizationRequestService
             $this->refuse($request);
         }
 
-        $signedInUser = $request->user();
+        $guard = config('passport.guard');
+        $signedInUser = $request->user(is_string($guard) && $guard !== '' ? $guard : null);
         $pendingUser = $authorizationRequest->getUser();
 
         if ($signedInUser === null || $pendingUser === null || $pendingUser->getIdentifier() !== PassportUserIdentifier::of($signedInUser)) {

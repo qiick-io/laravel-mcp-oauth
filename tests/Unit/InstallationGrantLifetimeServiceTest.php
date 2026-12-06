@@ -38,7 +38,7 @@ it('expires installations at the original consent deadline', function (?string $
             id: 'grant',
             clientId: 'client',
             userIdentifier: 'user',
-            revoked: false,
+            isRevoked: false,
             scopes: [],
             authorizedAt: $consentTime === null ? null : new DateTimeImmutable($consentTime),
             lastUsedAt: null,

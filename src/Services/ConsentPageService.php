@@ -22,7 +22,7 @@ use Symfony\Component\HttpFoundation\Response;
 
 /**
  * Builds the consent page from Passport's authorization view parameters and
- * hands it to the product's {@see ConsentViewContract} (S44).
+ * hands it to the product's {@see ConsentViewContract}.
  *
  * The client name is the client's own claim, so the page always carries the
  * host the grant returns to: the request's `redirect_uri` (already checked by
@@ -93,7 +93,7 @@ final class ConsentPageService
                 'id' => $clientInfo->id,
                 'name' => $clientInfo->name,
                 'redirectHost' => $clientInfo->redirectHost,
-                'nameIsSelfAsserted' => $clientInfo->nameIsSelfAsserted,
+                'isNameSelfAsserted' => $clientInfo->isNameSelfAsserted,
                 'isRedirectLoopback' => $clientInfo->isRedirectLoopback,
                 ...($clientInfo->operatorName === null ? [] : ['operatorName' => $clientInfo->operatorName]),
             ],
@@ -149,9 +149,9 @@ final class ConsentPageService
             softwareVersion: $registered['software_version'],
             metadataDocumentUrl: $registered['metadata_document_url'],
             // The callback this approval returns to, not the whole registration:
-            // a client with an https and a loopback callback still warns (S3).
+            // a client with an https and a loopback callback still warns.
             isRedirectLoopback: $this->redirectUriGuard->isLoopbackRedirectUri($redirectUri ?? $registeredRedirectUris[0]),
-            nameIsSelfAsserted: $operator === null,
+            isNameSelfAsserted: $operator === null,
             operatorName: $operator,
         );
     }
@@ -161,29 +161,29 @@ final class ConsentPageService
      * the resource and the callback this approval returns to, then what the
      * client registered, each row only when it has a value.
      *
-     * @return list<array{label: string, value: string}>
+     * @return list<array{key: string, label: string, value: string}>
      */
     private static function advancedRows(ClientInfoData $clientInfo, string $resource, string $returnUri): array
     {
         $software = trim(($clientInfo->softwareId ?? '').' '.($clientInfo->softwareVersion ?? ''));
         $rows = [
-            'Client ID' => $clientInfo->metadataDocumentUrl ?? $clientInfo->id,
-            'Registered through' => $clientInfo->registrationSource,
-            'Resource' => $resource,
-            'Returns to' => $returnUri,
-            'Callbacks' => implode(', ', $clientInfo->redirectUris),
-            'Website' => $clientInfo->clientUri,
-            'Terms' => $clientInfo->tosUri,
-            'Privacy policy' => $clientInfo->policyUri,
-            'Contacts' => implode(', ', $clientInfo->contacts),
-            'Software' => $software,
+            'client_id' => ['Client ID', $clientInfo->metadataDocumentUrl ?? $clientInfo->id],
+            'registered_through' => ['Registered through', $clientInfo->registrationSource],
+            'resource' => ['Resource', $resource],
+            'returns_to' => ['Returns to', $returnUri],
+            'callbacks' => ['Callbacks', implode(', ', $clientInfo->redirectUris)],
+            'website' => ['Website', $clientInfo->clientUri],
+            'terms' => ['Terms', $clientInfo->tosUri],
+            'privacy_policy' => ['Privacy policy', $clientInfo->policyUri],
+            'contacts' => ['Contacts', implode(', ', $clientInfo->contacts)],
+            'software' => ['Software', $software],
         ];
 
         $advancedRows = [];
 
-        foreach ($rows as $label => $value) {
+        foreach ($rows as $key => [$label, $value]) {
             if ($value !== null && $value !== '') {
-                $advancedRows[] = ['label' => $label, 'value' => $value];
+                $advancedRows[] = ['key' => $key, 'label' => $label, 'value' => $value];
             }
         }
 

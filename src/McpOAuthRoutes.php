@@ -29,7 +29,7 @@ use Symfony\Component\HttpKernel\Exception\MethodNotAllowedHttpException;
  * DCR, the token, revocation and authorization endpoints with
  * consent, and the RFC 8414 / RFC 9728 discovery documents. It replaces
  * `Mcp::oauthRoutes()`; the product does not call that. Throws when a foreign `passport.*` route is
- * already present (Signaculum guard).
+ * already present.
  *
  * Every route, every HTTP method of `oauth/*` included, sits behind
  * {@see EnsureMcpOAuthEnabledMiddleware} so that, with OAuth off, the path is
@@ -165,7 +165,10 @@ final class McpOAuthRoutes
                     ->middleware(ValidateAuthorizationRequestMiddleware::class)
                     ->name('passport.authorizations.authorize');
 
-                Route::middleware(['auth', 'verified'])->group(static function (): void {
+                $guard = config('passport.guard');
+                $authentication = is_string($guard) && $guard !== '' ? 'auth:'.$guard : 'auth';
+
+                Route::middleware([$authentication, 'verified'])->group(static function (): void {
                     Route::post('oauth/authorize', ApproveClientController::class)
                         ->name('passport.authorizations.approve');
 
@@ -254,7 +257,7 @@ final class McpOAuthRoutes
      * laravel/mcp's own OAuth routes (`Mcp::oauthRoutes()`): its nested
      * discovery documents build every endpoint and the resource from the
      * request Host, and its registration has none of the package's guards.
-     * The package's routes replace them (S13), so beside OAuth
+     * The package's routes replace them, so beside OAuth
      * they must not be mounted. laravel/mcp skips its root documents once the
      * package registered those paths.
      *
@@ -310,7 +313,7 @@ final class McpOAuthRoutes
     /**
      * Until this package registers its own `passport.*` names (token /
      * authorize / revoke), any existing `passport.*` route means a foreign
-     * Passport IdP is already wired (Signaculum guard).
+     * Passport IdP is already wired.
      *
      * @throws LogicException
      */
@@ -325,7 +328,7 @@ final class McpOAuthRoutes
 
             throw new LogicException(
                 "McpOAuthRoutes::register() refuses to run beside foreign Passport route [{$routeName}]. ".
-                'This package is not an adopter for Signaculum-style Passport IdPs.',
+                'This package requires exclusive ownership of the Passport OAuth routes.',
             );
         }
     }

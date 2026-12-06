@@ -34,7 +34,7 @@ final class PruneAuthCodeExchangesAction
         foreach (OAuthAuthCodeExchange::query()->lazyById(column: 'auth_code_id') as $exchange) {
             $shouldKeep = $exchange->expires_at !== null
                 ? $exchange->expires_at->isFuture()
-                : $this->grantStore->find($exchange->grant_id)?->revoked === false;
+                : $this->grantStore->find($exchange->grant_id)?->isRevoked === false;
 
             if ($shouldKeep) {
                 continue;

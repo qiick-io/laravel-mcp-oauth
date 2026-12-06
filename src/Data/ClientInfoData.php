@@ -16,7 +16,7 @@ final readonly class ClientInfoData
 {
     /**
      * @param  list<string>  $redirectUris
-     * @param  bool  $isRedirectLoopback  the callback this request returns to is loopback http (S3)
+     * @param  bool  $isRedirectLoopback  the callback this request returns to is loopback http
      * @param  string  $registrationSource  how the client came to exist (`dcr`, later `cimd`)
      * @param  list<string>  $contacts
      */
@@ -35,7 +35,7 @@ final readonly class ClientInfoData
         public ?string $softwareId = null,
         public ?string $softwareVersion = null,
         public ?string $metadataDocumentUrl = null,
-        public bool $nameIsSelfAsserted = true,
+        public bool $isNameSelfAsserted = true,
         public ?string $operatorName = null,
     ) {}
 }

@@ -25,6 +25,7 @@ use Laravel\Passport\Token;
 use Qiick\McpOAuth\Erasure\McpOAuthEraser;
 use Qiick\McpOAuth\Exceptions\AmbiguousSubjectAttributionException;
 use Qiick\McpOAuth\Export\McpOAuthExporter;
+use Qiick\McpOAuth\Models\OAuthBlockedRedirectHost;
 use Qiick\McpOAuth\Models\OAuthConsentRecord;
 use Qiick\McpOAuth\Tests\Support\TestUser;
 use Qiick\Standards\Erasure\Support\ErasureFixture;
@@ -138,7 +139,7 @@ it('X4 leaves out credential ids, internal user keys and the grant binding', fun
 
     foreach ($export as $table => $store) {
         foreach ($store['rows'] as $row) {
-            expect(array_keys($row))->not->toContain('user_id', 'user_identifier', 'created_by', 'auth_code_id', 'access_token_id', 'api_key_id', 'schema_version');
+            expect(array_keys($row))->not->toContain('user_id', 'user_identifier', 'created_by', 'auth_code_id', 'access_token_id', 'grant_binding_id', 'schema_version');
 
             if ($table !== 'oauth_consent_records') {
                 // Consent rows carry their own public UUID; every other id is a credential or internal key.
@@ -743,3 +744,27 @@ it('compares the client provider byte for byte on PostgreSQL, even on a case-ins
         ->and($report->stores['oauth_access_tokens']['deleted'])->toBe(1)
         ->and(DB::table('oauth_access_tokens')->pluck('id')->map(static fn (string $id): string => rtrim($id))->all())->toBe(['impostor-token']);
 })->skip(fn (): bool => DB::connection()->getDriverName() !== 'pgsql', 'nondeterministic ICU collations are a PostgreSQL feature');
+
+it('exports the same UTC instant for package and Passport rows written in a non-UTC app', function (): void {
+    $previousTimezone = date_default_timezone_get();
+    config()->set('app.timezone', 'Asia/Tokyo');
+    date_default_timezone_set('Asia/Tokyo');
+
+    try {
+        $this->travelTo(Carbon::parse('2026-11-30 09:15:42', 'UTC'));
+        $fixture = exporterFixture();
+        $subject = $fixture->makePerson();
+        $fixture->seed($subject, null);
+        $blockedHost = OAuthBlockedRedirectHost::query()->create(['host' => 'utc.example', 'created_by' => $subject->userId]);
+        $passportToken = Passport::token()->newQuery()->where('user_id', $subject->userId)->sole();
+        $passportToken->forceFill(['created_at' => now()])->save();
+
+        $export = app(McpOAuthExporter::class)->export($subject->userId, $subject->userPublicId, $subject->publicIds);
+
+        $blockedHostExport = collect($export['oauth_blocked_redirect_hosts']['rows'])->firstWhere('public_id', $blockedHost->public_id);
+        expect($blockedHostExport['created_at'])->toBe('2026-11-30T09:15:42Z')
+            ->and($export['oauth_access_tokens']['rows'][0]['created_at'])->toBe('2026-11-30T09:15:42Z');
+    } finally {
+        date_default_timezone_set($previousTimezone);
+    }
+});

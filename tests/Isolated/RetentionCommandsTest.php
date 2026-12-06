@@ -6,6 +6,7 @@ use Illuminate\Config\Repository;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Database\QueryException;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Foundation\Auth\User;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
@@ -75,7 +76,7 @@ function grantRevokedDaysAgo(AuthorizeFlowTestCase $testCase, int $days): GrantR
         id: (string) Str::uuid7(),
         clientId: (string) Str::uuid7(),
         userIdentifier: '1',
-        revoked: false,
+        isRevoked: false,
         scopes: ['mcp:read'],
         authorizedAt: null,
         lastUsedAt: null,
@@ -208,7 +209,7 @@ it('purges consent evidence past its retention and starts the clock for a grant 
     $activeGrant = grantRevokedDaysAgo($this, 0);
     $this->grantStore()->seed($liveGrant = new GrantRecordData(
         id: (string) Str::uuid7(), clientId: (string) Str::uuid7(), userIdentifier: '1',
-        revoked: false, scopes: ['mcp:read'], authorizedAt: null, lastUsedAt: null,
+        isRevoked: false, scopes: ['mcp:read'], authorizedAt: null, lastUsedAt: null,
     ));
     $expiredDenial = consentRecord(['decision' => 'denied', 'retention_until' => now()->subDay()]);
     $keptDenial = consentRecord(['decision' => 'denied', 'retention_until' => now()->addDay()]);
@@ -301,7 +302,7 @@ it('prunes dynamically registered clients never authorised after 24 hours, and n
     $authorised = clientRegisteredHoursAgo($this, 25);
     $this->grantStore()->seed(new GrantRecordData(
         id: (string) Str::uuid7(), clientId: (string) $authorised->getKey(), userIdentifier: '1',
-        revoked: true, scopes: ['mcp:read'], authorizedAt: null, lastUsedAt: null,
+        isRevoked: true, scopes: ['mcp:read'], authorizedAt: null, lastUsedAt: null,
     ));
     $inRetention = clientRegisteredHoursAgo($this, 25);
     OAuthClientMetadata::query()->where('client_id', $inRetention->getKey())->update(['revoked_at' => now()->subDay()]);
@@ -498,6 +499,7 @@ it('rolls back an orphan\'s metadata delete when its client reappears after it',
 
 it('refuses to prune when a Passport model uses another connection, before deleting anything', function (string $model): void {
     $this->enableOAuth();
+    McpOAuthRoutes::register();
     $orphanId = (string) clientRegisteredHoursAgo($this, 1)->getKey();
     DB::table('oauth_clients')->where('id', $orphanId)->delete();
     config(['database.connections.prune_split' => ['driver' => 'sqlite', 'database' => ':memory:']]);
@@ -525,6 +527,9 @@ it('refuses to prune when a Passport model uses another connection, before delet
 
         expect(fn () => Artisan::call('mcp-oauth:prune-unused-clients'))
             ->toThrow(LogicException::class, 'MCP OAuth client pruning requires Passport and its client metadata to share a database connection.');
+        $this->artisan('mcp-oauth:check')
+            ->expectsOutput('Passport, MCP OAuth and Laravel Access must use the default database connection.')
+            ->assertFailed();
     } finally {
         [$clientModel, $tokenModel, $refreshTokenModel, $authCodeModel] = $models;
         Passport::useClientModel($clientModel);
@@ -843,7 +848,7 @@ it('reads the ownership trigger from the prefixed Passport primary instead of it
             $table->uuid('id')->primary();
         });
 
-        foreach (['2026_11_22_100000_create_oauth_client_metadata_table.php', '2026_11_23_100300_create_oauth_auth_code_exchanges_table.php', '2026_12_02_100000_create_oauth_grant_bindings_table.php', '2026_12_04_100000_upgrade_oauth_grant_bindings_from_beta.php'] as $migrationFile) {
+        foreach (['2026_11_22_100000_create_oauth_client_metadata_table.php', '2026_11_23_100300_create_oauth_auth_code_exchanges_table.php', '2026_12_02_100000_create_oauth_grant_bindings_table.php'] as $migrationFile) {
             (require __DIR__.'/../../database/migrations/'.$migrationFile)->up();
         }
         DB::connection()->setReadPdo(new PDO('sqlite::memory:'));
@@ -969,3 +974,78 @@ it('tells a missing or hidden table apart from another failing inventory query',
     'a MySQL or MariaDB missing table' => ['42S02', 'an OAuth table is missing or not visible to this database user: SQLSTATE 42S02'],
     'a PostgreSQL missing relation' => ['42P01', 'an OAuth table is missing or not visible to this database user: SQLSTATE 42P01'],
 ]);
+
+it('checks the key type of the configured Passport session provider', function (string $keyType, bool $isSupported): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+
+    $userModel = new class extends User
+    {
+        public function getKeyType()
+        {
+            return config('auth.providers.oauth_users.test_key_type');
+        }
+    };
+    config([
+        'passport.guard' => 'oauth_session',
+        'auth.guards.oauth_session' => ['driver' => 'session', 'provider' => 'oauth_users'],
+        'auth.providers.oauth_users' => ['driver' => 'eloquent', 'model' => $userModel::class, 'test_key_type' => $keyType],
+    ]);
+
+    $check = $this->artisan('mcp-oauth:check');
+
+    if ($isSupported) {
+        $check->assertSuccessful();
+    } else {
+        $check->expectsOutput('The Passport session user model must use integer user identifiers.')->assertFailed();
+    }
+})->with([
+    'UUID keys are unsupported' => ['string', false],
+    'integer aliases are supported' => ['integer', true],
+]);
+
+it('reports a Passport connection separate from the OAuth and Access database', function (): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    config([
+        'database.connections.separate_passport' => ['driver' => 'sqlite', 'database' => ':memory:'],
+        'passport.connection' => 'separate_passport',
+    ]);
+
+    $this->artisan('mcp-oauth:check')
+        ->expectsOutput('Passport, MCP OAuth and Laravel Access must use the default database connection.')
+        ->assertFailed();
+});
+
+it('reports missing Laravel Access columns before serving OAuth', function (): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    Schema::table('resource_grants', static fn (Blueprint $table) => $table->dropColumn('subject_kind'));
+
+    $this->artisan('mcp-oauth:check')
+        ->expectsOutput('Laravel Access column [resource_grants.subject_kind] is missing.')
+        ->assertFailed();
+});
+
+it('checks each Access column and retains package schema errors when both schemas are incomplete', function (): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    (require __DIR__.'/../../database/migrations/2026_12_02_100000_create_oauth_grant_bindings_table.php')->down();
+    Schema::drop('resource_grants');
+    Schema::drop('principals');
+    Schema::table('oauth_consent_records', static fn (Blueprint $table) => $table->dropColumn('locale'));
+
+    $check = $this->artisan('mcp-oauth:check')
+        ->expectsOutput('Column [oauth_consent_records.locale] is missing.');
+
+    foreach ([
+        'principals' => ['id', 'type', 'user_id', 'organisation_id', 'owner_principal_id', 'deactivated_at', 'expires_at'],
+        'resource_grants' => ['principal_id', 'subject_kind', 'organisation_id', 'effect', 'revoked_at', 'starts_at', 'expires_at'],
+    ] as $table => $columns) {
+        foreach ($columns as $column) {
+            $check->expectsOutput("Laravel Access column [{$table}.{$column}] is missing.");
+        }
+    }
+
+    $check->assertFailed();
+});

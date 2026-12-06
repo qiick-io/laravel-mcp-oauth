@@ -40,7 +40,7 @@ final class HttpFlowSchema
         }
 
         Schema::table('oauth_access_tokens', static function (Blueprint $table): void {
-            $table->uuid('api_key_id')->nullable()->index();
+            $table->uuid('grant_binding_id')->nullable()->index();
             $table->string('audience', 512)->nullable();
         });
 

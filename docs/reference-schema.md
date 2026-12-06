@@ -4,8 +4,6 @@ Column types, indexes and FK actions for the package-owned tables the provider
 loads via `loadMigrationsFrom` (publish tag `mcp-oauth-migrations` remains for
 apps that customise them), and for the product-owned grant binding columns on
 `oauth_access_tokens`. Verified on SQLite, PostgreSQL, MySQL and MariaDB.
-Binding source: standards completeness review §2 (2026-11-22) and
-[[2026-11-22 Standard names in base packages]].
 
 Core migrations are auto-loaded when `mcp-oauth.migrations.load` is true
 (default). **If you publish the migrations while `load` is still true,
@@ -14,7 +12,7 @@ Core migrations are auto-loaded when `mcp-oauth.migrations.load` is true
 `mcp-oauth.migrations.load` to `false` (or `MCP_OAUTH_MIGRATIONS_LOAD=false`)
 so only the app-owned copies run. Optional/future tables (PAR, DPoP) stay
 publish-only. Edited in place until `1.0.0`. Each table has its own `create_`
-file so a product that already has `oauth_blocked_redirect_hosts` (externa) can
+file so a product that already has `oauth_blocked_redirect_hosts` can
 publish and customise only what it needs. Passport’s tables are never altered;
 a schema test scrapes Passport 13 migration `Schema::create` names (plus the
 reserved `oauth_personal_access_clients`) and asserts no package
@@ -60,7 +58,7 @@ is nullable with **no** database default (registration writes the value).
 | `contacts` | json | yes | null | — |
 | `software_id`, `software_version` | string | yes | null | — |
 | `software_statement` | text | yes | null | — |
-| `token_endpoint_auth_method` | string(64) | yes | **none** | — |
+| `token_endpoint_auth_method` | string(128) | yes | **none** | — |
 | `jwks_uri` | string(2048) | yes | null | — |
 | `jwks` | json | yes | null | — |
 | `client_id_issued_at` | dateTime | yes | null | — |
@@ -184,7 +182,13 @@ default. Set `mcp-oauth.migrations.client_organisation_trigger` to false
 (`MCP_OAUTH_MIGRATIONS_CLIENT_ORGANISATION_TRIGGER=false`) before migrating to
 skip installation. A recognised trigger privilege denial also skips installation
 and logs a warning. MySQL binary logging can impose additional privileges.
-[MySQL trigger privileges](https://dev.mysql.com/doc/refman/8.4/en/create-trigger.html)
+The MySQL trigger clause requires 8.0.29 or later. PostgreSQL's trigger
+replacement syntax requires 14 or later. The package supports MySQL 8.4+ and
+MariaDB 10.11+.
+[MySQL 8.0.29 release notes](https://dev.mysql.com/doc/relnotes/mysql/8.0/en/news-8-0-29.html),
+[MySQL trigger privileges](https://dev.mysql.com/doc/refman/8.4/en/create-trigger.html),
+[PostgreSQL 14 release notes](https://www.postgresql.org/docs/14/release-14.html),
+[MariaDB trigger syntax](https://mariadb.com/docs/server/server-usage/triggers-events/triggers/create-trigger).
 `mcp-oauth:check` inspects the database catalog and reports status independently
 of configuration. A database role without catalog visibility can only report
 that the trigger is absent or not visible.
@@ -201,7 +205,11 @@ that the trigger is absent or not visible.
 | `ceiling_version` | unsignedSmallInteger | no | 1 | increments when the binding is retired |
 | `revoked_at` | dateTime | yes | null | index |
 | `expires_at` | dateTime | yes | null | index |
-| `created_at` | dateTime | no | — | — |
+| `created_at` | dateTime | no | — | UTC creation time |
+| `updated_at` | dateTime | yes | null | UTC creation or retirement time for new writes |
+| `schema_version` | unsignedSmallInteger | no | 1 | Row format |
+| `metadata` | json | yes | null | Reserved for structured binding metadata |
+| `revocation_reason` | string(32) | yes | null | Reason when known |
 
 ## Passport token binding
 
@@ -213,11 +221,12 @@ On `develop`, run `php artisan vendor:publish --tag=mcp-oauth-binding-stub`
 to copy the bigint and UUID examples to `database/stubs/mcp-oauth`. Copy the
 matching blueprint statements into the host migration, and adjust the column
 and target table to match the host's `grant_binding_column` setting and grant
-storage. The first two beta tags use the same schema with manual setup.
+storage. Adopters keeping an older product-specific column set
+`grant_binding_column` to its name.
 
 | Column | Type | Notes |
 | --- | --- | --- |
-| `{grant_binding_column}` (default `api_key_id`) | `foreignId` or `foreignUuid` | Nullable, indexed, cascade on grant delete |
+| `{grant_binding_column}` (default `grant_binding_id`) | `foreignId` or `foreignUuid` | Nullable and indexed. The product supplies its FK target and delete behaviour. |
 | `audience` | string(512), nullable | Exact resource identifier at mint time |
 
 Products that register additional protected resources also store
@@ -227,8 +236,9 @@ canonical resource identifiers and their wire scopes. Return it in
 lifetime of the grant. A grant for the default MCP resource may omit the map.
 
 Per-install stores persist the selected `organisation_id` (nullable UUID),
-the `install_id` (UUIDv4), the `companion_jkt` (43 base64url characters) and
-the UTC consent time. They keep one active grant per
+the `install_id` (UUIDv4), the UTC consent time, and the algorithm-tagged
+thumbprint in a `string(128)` column such as `companion_jkt`. The grant
+adapter receives the value as `sha256:<base64url>`. They keep one active grant per
 `(client_id, user_identifier, organisation_id, install_id)`, including the
 single-tenant case where the organisation is null.
 

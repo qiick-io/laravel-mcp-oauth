@@ -52,7 +52,7 @@ function clientWithCredentials(AuthorizeFlowTestCase $testCase): array
     $accessTokenId = Str::random(80);
     $owner = ['user_id' => $user->getKey(), 'client_id' => $client->getKey(), 'scopes' => '["mcp:use"]', 'revoked' => false, 'expires_at' => now()->addHour()];
 
-    DB::table('oauth_access_tokens')->insert([...$owner, 'id' => $accessTokenId, 'api_key_id' => $grant->id, 'audience' => AuthorizeFlowTestCase::RESOURCE, 'created_at' => now(), 'updated_at' => now()]);
+    DB::table('oauth_access_tokens')->insert([...$owner, 'id' => $accessTokenId, 'grant_binding_id' => $grant->id, 'audience' => AuthorizeFlowTestCase::RESOURCE, 'created_at' => now(), 'updated_at' => now()]);
     DB::table('oauth_refresh_tokens')->insert(['id' => Str::random(80), 'access_token_id' => $accessTokenId, 'revoked' => false, 'expires_at' => now()->addDays(30)]);
     DB::table('oauth_auth_codes')->insert([...$owner, 'id' => Str::random(80)]);
 
@@ -128,6 +128,9 @@ it('blocks a host and its subdomains, normalised to ASCII, and blocks the client
     $hostClient = $this->createClient(['https://xn--bcher-kva.example/callback']);
     $subdomainClient = $this->createClient(['https://app.xn--bcher-kva.example/callback']);
     $otherClient = $this->createClient(['https://other.example/callback']);
+    ['client' => $productClient] = clientWithCredentials($this);
+    $productClient->forceFill(['redirect_uris' => ['https://xn--bcher-kva.example/callback']])->save();
+    OAuthClientMetadata::query()->where('client_id', $productClient->getKey())->delete();
     $admin = $this->createUser();
 
     $blockedHost = app(BlockRedirectHostAction::class)->execute('Bücher.example', $admin, isSubdomainMatched: true, reason: 'Phishing');
@@ -139,7 +142,9 @@ it('blocks a host and its subdomains, normalised to ASCII, and blocks the client
         ->and($blockedHost->getAttribute('created_by'))->toBe($admin->getKey())
         ->and(isClientRevoked($hostClient))->toBeTrue()
         ->and(isClientRevoked($subdomainClient))->toBeTrue()
-        ->and(isClientRevoked($otherClient))->toBeFalse();
+        ->and(isClientRevoked($otherClient))->toBeFalse()
+        ->and(isClientRevoked($productClient))->toBeFalse()
+        ->and(DB::table('oauth_access_tokens')->where('client_id', $productClient->getKey())->value('revoked'))->toBeIn([false, 0]);
 
     Event::assertDispatched(McpRedirectHostBlockedEvent::class, static fn (McpRedirectHostBlockedEvent $event): bool => $event->host === 'xn--bcher-kva.example'
         && $event->actorIdentifier === (string) $admin->getKey());

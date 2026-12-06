@@ -25,7 +25,7 @@ function seedExchangesForEveryGrantState(AuthorizeFlowTestCase $testCase): void
             id: $grantId,
             clientId: '0195f0a0-0000-7000-8000-00000000c11e',
             userIdentifier: '1',
-            revoked: false,
+            isRevoked: false,
             scopes: ['mcp:read'],
             authorizedAt: null,
             lastUsedAt: null,

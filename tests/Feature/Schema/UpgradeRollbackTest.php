@@ -83,9 +83,7 @@ it('rolls back only the package migrations when the rollback names them with --p
 
 it('keeps the binding migration usable when the optional trigger creation is denied', function (int $driverCode, string $sqlState, bool $isPermissionError): void {
     $bindings = require __DIR__.'/../../../database/migrations/2026_12_02_100000_create_oauth_grant_bindings_table.php';
-    $upgrade = require __DIR__.'/../../../database/migrations/2026_12_04_100000_upgrade_oauth_grant_bindings_from_beta.php';
     $bindings->down();
-    $bindings->up();
     Log::spy();
 
     DB::connection()->beforeExecuting(static function (string $sql) use ($driverCode, $sqlState): void {
@@ -99,13 +97,13 @@ it('keeps the binding migration usable when the optional trigger creation is den
     });
 
     if (! $isPermissionError) {
-        expect(fn () => $upgrade->up())->toThrow(QueryException::class, 'example driver information');
+        expect(fn () => $bindings->up())->toThrow(QueryException::class, 'example driver information');
         Log::shouldNotHaveReceived('warning');
 
         return;
     }
 
-    $upgrade->up();
+    $bindings->up();
 
     expect(Schema::hasTable('oauth_grant_bindings'))->toBeTrue();
     Log::shouldHaveReceived('warning')->once()->withArgs(static fn (string $warning): bool => str_contains($warning, 'skipped the optional client organisation trigger')
@@ -150,6 +148,10 @@ it('rejects installed OAuth schema drift even when OAuth is switched off', funct
         static fn () => Schema::table('oauth_auth_code_exchanges', static fn (Blueprint $table) => $table->unsignedSmallInteger('schema_version')->nullable()->change()),
         'Column [oauth_auth_code_exchanges.schema_version] must be NOT NULL.',
     ],
+    'missing binding version' => [
+        static fn () => Schema::table('oauth_grant_bindings', static fn (Blueprint $table) => $table->dropColumn('schema_version')),
+        'Column [oauth_grant_bindings.schema_version] is missing.',
+    ],
     'missing composite index' => [
         static fn () => Schema::table('oauth_grant_bindings', static fn (Blueprint $table) => $table->dropIndex('oauth_binding_organisation_user_index')),
         'Missing index on [oauth_grant_bindings.organisation_id, user_identifier].',
@@ -174,6 +176,7 @@ it('rejects installed OAuth schema drift even when OAuth is switched off', funct
         static function (): void {
             $bindings = require __DIR__.'/../../../database/migrations/2026_12_02_100000_create_oauth_grant_bindings_table.php';
             $bindings->down();
+            config()->set('mcp-oauth.migrations.client_organisation_trigger', false);
             $bindings->up();
             Schema::table('oauth_grant_bindings', static fn (Blueprint $table) => $table->dropForeign(['principal_id']));
         },
@@ -183,6 +186,7 @@ it('rejects installed OAuth schema drift even when OAuth is switched off', funct
         static function (): void {
             $bindings = require __DIR__.'/../../../database/migrations/2026_12_02_100000_create_oauth_grant_bindings_table.php';
             $bindings->down();
+            config()->set('mcp-oauth.migrations.client_organisation_trigger', false);
             $bindings->up();
             Schema::table('oauth_grant_bindings', static function (Blueprint $table): void {
                 $table->dropForeign(['ceiling_principal_id']);

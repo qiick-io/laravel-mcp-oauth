@@ -140,7 +140,7 @@ final class DatabaseGrantStore implements InstallationGrantStoreContract
 
     private static function recordFrom(object $row): GrantRecordData
     {
-        /** @var object{id: string, client_id: string, user_identifier: string, revoked: bool|int|string, scopes: string, resource_scopes: string, authorized_at: string, organisation_id: ?string, install_id: ?string, companion_jkt: string, revocation_reason: ?string} $row */
+        /** @var object{id: string, client_id: string, user_identifier: string, isRevoked: bool|int|string, scopes: string, resource_scopes: string, authorized_at: string, organisation_id: ?string, install_id: ?string, companion_jkt: string, revocation_reason: ?string} $row */
         /** @var list<string> $scopes */
         $scopes = json_decode($row->scopes, true);
         /** @var array<string, string> $resourceScopes */
@@ -152,7 +152,7 @@ final class DatabaseGrantStore implements InstallationGrantStoreContract
             id: $row->id,
             clientId: $row->client_id,
             userIdentifier: $row->user_identifier,
-            revoked: (bool) $row->revoked,
+            isRevoked: (bool) $row->revoked,
             scopes: $scopes,
             authorizedAt: new DateTimeImmutable($row->authorized_at),
             lastUsedAt: null,

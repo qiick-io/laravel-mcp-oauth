@@ -125,7 +125,7 @@ final class OneShotAuthCodeRepository extends AuthCodeRepository
 
         $grant = $this->grantStore->find($exchange->grant_id);
 
-        if ($exchange->expires_at === null || $grant === null || $grant->revoked
+        if ($exchange->expires_at === null || $grant === null || $grant->isRevoked
             || $grant->clientId !== $codeOwner['client_id'] || $grant->userIdentifier !== $userIdentifier
             || ($binding = $this->grantBindings->activeFor($grant)) === null || $binding->organisationId !== $exchange->organisation_id) {
             return false;

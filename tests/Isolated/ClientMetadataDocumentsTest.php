@@ -754,3 +754,20 @@ it('refuses a code exchange against a callback absent from the current document 
         ->assertBadRequest()->assertJsonPath('error', 'invalid_grant');
     expect(Passport::token()->newQuery()->exists())->toBeFalse();
 });
+
+it('limits new metadata registrations per address without charging existing clients', function (): void {
+    config(['mcp-oauth.cimd.enabled' => true, 'mcp-oauth.registrations_per_day' => 1]);
+    $secondIdentifier = 'https://other.example/oauth-client.json';
+    $fetcher = $this->mock(ClientMetadataDocumentFetcherContract::class);
+    $fetcher->shouldReceive('fetch')->once()->with(CIMD_CLIENT_IDENTIFIER, null)->andReturn(fetchedMetadata());
+    $fetcher->shouldReceive('fetch')->once()->with($secondIdentifier, null)->andReturn(fetchedMetadata(['client_id' => $secondIdentifier]));
+    $this->actingAs($this->createUser());
+
+    $this->withServerVariables(['REMOTE_ADDR' => '198.51.100.10'])
+        ->get(metadataAuthorizeUrl(), ['X-Inertia' => 'true'])->assertOk();
+    $this->get(metadataAuthorizeUrl(), ['X-Inertia' => 'true'])->assertOk();
+    $this->get(metadataAuthorizeUrl($secondIdentifier), ['X-Inertia' => 'true'])->assertServiceUnavailable();
+
+    $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.10'])
+        ->get(metadataAuthorizeUrl($secondIdentifier), ['X-Inertia' => 'true'])->assertOk();
+});

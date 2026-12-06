@@ -14,7 +14,7 @@ use Qiick\McpOAuth\Models\OAuthConsentRecord;
 use Qiick\McpOAuth\Services\ConsentPageService;
 
 /**
- * The signed-in user denied the client (S50): no grant
+ * The signed-in user denied the client: no grant
  * and no credential change, one `denied` consent record kept 90 days so a
  * refused phishing attempt leaves evidence,
  * McpConsentDeniedEvent, and the request marked denied so league answers

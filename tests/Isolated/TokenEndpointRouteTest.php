@@ -201,7 +201,7 @@ it('exchanges a code for a bound token pair that names the wire scope', function
     $tokenRow = DB::table('oauth_access_tokens')->where('client_id', $client->getKey())->sole();
 
     expect($grant)->not->toBeNull()
-        ->and($tokenRow->api_key_id)->toBe($grant->id)
+        ->and($tokenRow->grant_binding_id)->toBe($grant->id)
         ->and($tokenRow->audience)->toBe(AuthorizeFlowTestCase::RESOURCE)
         ->and((bool) $tokenRow->revoked)->toBeFalse();
 });
@@ -220,7 +220,7 @@ it('binds through the configured grant binding column', function (): void {
     $tokenRow = DB::table('oauth_access_tokens')->where('client_id', $client->getKey())->sole();
 
     expect($tokenRow->grant_uuid)->toBeString()
-        ->and($tokenRow->api_key_id)->toBeNull();
+        ->and($tokenRow->grant_binding_id)->toBeNull();
 });
 
 it('refuses a grant binding column that is not a non-empty string', function (mixed $bindingColumn): void {
@@ -231,7 +231,7 @@ it('refuses a grant binding column that is not a non-empty string', function (mi
         id: '0195f0a0-0000-7000-8000-00000000beef',
         clientId: (string) $client->getKey(),
         userIdentifier: (string) $user->getKey(),
-        revoked: false,
+        isRevoked: false,
         scopes: ['mcp:read'],
         authorizedAt: null,
         lastUsedAt: null,
@@ -240,7 +240,7 @@ it('refuses a grant binding column that is not a non-empty string', function (mi
 
     expect(fn () => app(BindAccessTokenAction::class)->execute('any-token', (string) $user->getKey(), (string) $client->getKey()))
         ->toThrow(InvalidMcpOAuthConfigException::class, 'grant_binding_column');
-})->with(['empty' => [''], 'not a string' => [['api_key_id']], 'missing' => [null]]);
+})->with(['empty' => [''], 'not a string' => [['grant_binding_id']], 'missing' => [null]]);
 
 it('refuses to mint a token when its grant was revoked before the exchange', function (): void {
     $this->enableOAuth();
@@ -449,7 +449,7 @@ it('rotates a refresh token into a new bound pair', function (): void {
     $liveTokens = DB::table('oauth_access_tokens')->where('client_id', $client->getKey())->where('revoked', false)->get();
 
     expect($liveTokens)->toHaveCount(1)
-        ->and($liveTokens->sole()->api_key_id)->toBe($grant->id)
+        ->and($liveTokens->sole()->grant_binding_id)->toBe($grant->id)
         ->and($liveTokens->sole()->audience)->toBe(AuthorizeFlowTestCase::RESOURCE);
 });
 
@@ -468,7 +468,7 @@ it('revokes the family and the grant when a used refresh token comes back', func
 
     expect(DB::table('oauth_access_tokens')->where('revoked', false)->count())->toBe(0)
         ->and(DB::table('oauth_refresh_tokens')->where('revoked', false)->count())->toBe(0)
-        ->and($this->grantStore()->find($grant->id)?->revoked)->toBeTrue();
+        ->and($this->grantStore()->find($grant->id)?->isRevoked)->toBeTrue();
 
     postToken($this, refreshRequest($client, (string) $rotated->json('refresh_token')))
         ->assertStatus(400)
@@ -564,7 +564,7 @@ it('revokes every token issued with a code when the code comes back', function (
     expect(DB::table('oauth_access_tokens')->count())->toBe(2)
         ->and(DB::table('oauth_access_tokens')->where('revoked', false)->count())->toBe(0)
         ->and(DB::table('oauth_refresh_tokens')->where('revoked', false)->count())->toBe(0)
-        ->and($this->grantStore()->find($grant->id)?->revoked)->toBeTrue()
+        ->and($this->grantStore()->find($grant->id)?->isRevoked)->toBeTrue()
         ->and(collect($this->grantStore()->revocations)->last())->toMatchArray([
             'grantId' => $grant->id,
             'reason' => RevocationReasonEnum::Reuse,
@@ -629,7 +629,7 @@ it('does not revoke a newer consent when an older code comes back', function (bo
         ->assertStatus(400)
         ->assertExactJson(INVALID_GRANT_BODY);
 
-    expect($this->grantStore()->find($newerGrant->id)?->revoked)->toBeFalse()
+    expect($this->grantStore()->find($newerGrant->id)?->isRevoked)->toBeFalse()
         ->and(DB::table('oauth_access_tokens')->where('revoked', false)->count())->toBe(1)
         ->and(DB::table('oauth_refresh_tokens')->where('revoked', false)->count())->toBe(1);
 })->with(['older code exchanged' => [true], 'older code never exchanged' => [false]]);
@@ -701,7 +701,7 @@ it('keeps the approved grant when new consent lands during code consumption', fu
             id: '0195f0a0-0000-7000-8000-0000000000b2',
             clientId: $consumedGrant->clientId,
             userIdentifier: $consumedGrant->userIdentifier,
-            revoked: false,
+            isRevoked: false,
             scopes: ['mcp:read'],
             authorizedAt: null,
             lastUsedAt: null,
@@ -712,7 +712,7 @@ it('keeps the approved grant when new consent lands during code consumption', fu
 
     $tokenRow = DB::table('oauth_access_tokens')->where('client_id', $client->getKey())->sole();
 
-    expect($tokenRow->api_key_id)->not->toBe('0195f0a0-0000-7000-8000-0000000000b2')
+    expect($tokenRow->grant_binding_id)->not->toBe('0195f0a0-0000-7000-8000-0000000000b2')
         ->and((bool) $tokenRow->revoked)->toBeTrue();
 });
 
@@ -746,7 +746,7 @@ it('binds only tokens of MCP clients and leaves the product\'s own tokens alone'
     $tokenRow = DB::table('oauth_access_tokens')->where('id', 'personal-token')->sole();
 
     expect((bool) $tokenRow->revoked)->toBeFalse()
-        ->and($tokenRow->api_key_id)->toBeNull()
+        ->and($tokenRow->grant_binding_id)->toBeNull()
         ->and($tokenRow->audience)->toBeNull();
 });
 
@@ -864,7 +864,7 @@ it('leaves alone the tokens of a client the package did not register', function 
     $tokenRow = DB::table('oauth_access_tokens')->where('id', 'product-token')->sole();
 
     expect((bool) $tokenRow->revoked)->toBeFalse()
-        ->and($tokenRow->api_key_id)->toBeNull();
+        ->and($tokenRow->grant_binding_id)->toBeNull();
 })->with(['product app', 'migrated personal access client']);
 
 it('revokes a token whose grant disappears while it is being bound', function (): void {
@@ -909,7 +909,7 @@ it('revokes an already bound token when the grant or witness retires during mint
     postToken($this, $this->codeExchange($client, $code))->assertOk();
 
     $token = Passport::token()->newQuery()->sole();
-    expect($token->getAttribute('api_key_id'))->not->toBeNull()
+    expect($token->getAttribute('grant_binding_id'))->not->toBeNull()
         ->and($token->getAttribute('revoked'))->toBeTrue();
 })->with(['grant disappeared' => true, 'binding retired' => false]);
 
@@ -987,7 +987,7 @@ it('refuses a revoked grant at code exchange even if new consent lands (N3)', fu
             id: '0195f0a0-0000-7000-8000-0000000000c3',
             clientId: $grant->clientId,
             userIdentifier: $grant->userIdentifier,
-            revoked: false,
+            isRevoked: false,
             scopes: ['mcp:read'],
             authorizedAt: null,
             lastUsedAt: null,

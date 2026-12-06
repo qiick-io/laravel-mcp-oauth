@@ -9,7 +9,7 @@ use Illuminate\Support\Facades\Schema;
 
 /**
  * Side table for RFC 7591 / 7592 client metadata, CIMD cache, and per-client
- * PAR/DPoP flags (standards review §2.2 / M3). One row per Passport client;
+ * PAR/DPoP flags. One row per Passport client;
  * Passport's oauth_clients is never altered.
  */
 return new class extends Migration
@@ -42,7 +42,7 @@ return new class extends Migration
             $table->string('software_version')->nullable();
             $table->text('software_statement')->nullable();
             // Nullable, no DB default: registration always writes the effective value (Resolved #2).
-            $table->string('token_endpoint_auth_method', 64)->nullable();
+            $table->string('token_endpoint_auth_method', 128)->nullable();
             $table->string('jwks_uri', 2048)->nullable();
             $table->json('jwks')->nullable();
             $table->dateTime('client_id_issued_at')->nullable();

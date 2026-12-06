@@ -39,7 +39,7 @@ use Symfony\Bridge\PsrHttpMessage\Factory\PsrHttpFactory;
  * 6. the scope is the one approved for that audience;
  * 7. the product's GrantAuthorizerContract allows.
  *
- * A refusal is `invalid_token` with one of three descriptions (S60): expired,
+ * A refusal is `invalid_token` with one of three descriptions: expired,
  * revoked (the token, its client or its grant) or not valid; or the product's
  * own decision from step 7.
  *
@@ -126,7 +126,7 @@ final class AccessTokenAuthenticator
             return AuthorizationDecisionData::invalidToken(self::NOT_VALID);
         }
 
-        if ($grant->revoked) {
+        if ($grant->isRevoked) {
             return AuthorizationDecisionData::invalidToken(self::REVOKED);
         }
 
@@ -203,7 +203,7 @@ final class AccessTokenAuthenticator
      */
     private function isBoundTo(Token $accessToken, GrantRecordData $grant): bool
     {
-        return Passport::token()->newQuery()
+        return Passport::token()->newQuery()->useWritePdo()
             ->whereKey($accessToken->getKey())
             ->where(GrantBindingColumn::from($this->config), $this->grantStore->bindingKey($grant))
             ->exists();

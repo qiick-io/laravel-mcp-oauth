@@ -111,7 +111,7 @@ final class RevokeConnectedAppAction
 
     private function hasActiveGrant(GrantRecordData $grant): bool
     {
-        return $this->grantStore->find($grant->id)?->revoked === false;
+        return $this->grantStore->find($grant->id)?->isRevoked === false;
     }
 
     /**
@@ -120,7 +120,7 @@ final class RevokeConnectedAppAction
      */
     private function revokeCredentialsAndRecord(GrantRecordData $grant, ?Authenticatable $user, RevocationReasonEnum $reason): void
     {
-        $this->revokeGrantTokens->execute($grant);
+        $this->revokeGrantTokens->execute($grant, $reason);
 
         $this->auditLogger->record('oauth_grant_revoked', $user, $grant->id, [
             'client_id' => $grant->clientId,

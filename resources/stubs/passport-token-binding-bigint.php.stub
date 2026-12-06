@@ -6,7 +6,7 @@ use Illuminate\Database\Schema\Blueprint;
 
 // Use this blueprint in the host's oauth_access_tokens migration for bigint grant IDs.
 return static function (Blueprint $table): void {
-    $table->foreignId('api_key_id')->nullable()->constrained('api_keys')->cascadeOnDelete();
-    $table->index('api_key_id');
+    $table->foreignId('grant_binding_id')->nullable();
+    $table->index('grant_binding_id');
     $table->string('audience', 512)->nullable();
 };

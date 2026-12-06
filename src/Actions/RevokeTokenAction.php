@@ -40,7 +40,7 @@ use Throwable;
  * Refresh tokens are removed rather than marked revoked: a revoked refresh
  * token presented later is read as reuse by FamilyRevokingRefreshTokenRepository
  * and would revoke the family again under RevocationReasonEnum::Reuse. A removed
- * one is simply unknown (S58), so the client's own revocation is never
+ * one is simply unknown, so the client's own revocation is never
  * mistaken for theft.
  *
  * A refresh token is judged as the token endpoint would judge it: expired or
@@ -96,7 +96,7 @@ final class RevokeTokenAction
         /** @var RefreshToken|null $refreshToken */
         $refreshToken = Passport::refreshToken()->newQuery()->find($refreshTokenPayload['refresh_token_id']);
 
-        // Unknown, or already revoked through this endpoint (its row is deleted, S58).
+        // Unknown, or already revoked through this endpoint (its row is deleted).
         if ($refreshToken === null) {
             return;
         }
@@ -195,7 +195,7 @@ final class RevokeTokenAction
 
     private function recordGrantRevokedByClient(GrantRecordData $grant): void
     {
-        GrantBindingsService::retire(GrantBindingsService::query()->where('grant_id', $grant->id));
+        GrantBindingsService::retire(GrantBindingsService::query()->where('grant_id', $grant->id), RevocationReasonEnum::Client);
         $this->auditLogger->record('oauth_grant_revoked', null, $grant->id, [
             'client_id' => $grant->clientId,
             'redirect_host' => OAuthConsentRecord::redirectHostOfGrant($grant->id),
@@ -243,8 +243,8 @@ final class RevokeTokenAction
         $grant = is_string($binding) || is_int($binding) ? $this->grantStore->find((string) $binding) : null;
 
         // The database compares the binding, whatever type the product's key has.
-        $isBoundToGrant = $grant !== null && ! $grant->revoked && $grant->clientId === $clientId && $grant->userIdentifier === $userIdentifier
-            && Passport::token()->newQuery()->whereKey($accessToken->getKey())
+        $isBoundToGrant = $grant !== null && ! $grant->isRevoked && $grant->clientId === $clientId && $grant->userIdentifier === $userIdentifier
+            && Passport::token()->newQuery()->useWritePdo()->whereKey($accessToken->getKey())
                 ->where($bindingColumn, $this->grantStore->bindingKey($grant))
                 ->exists();
 
@@ -253,7 +253,7 @@ final class RevokeTokenAction
 
     private function hasActiveGrant(GrantRecordData $grant): bool
     {
-        return $this->grantStore->find($grant->id)?->revoked === false;
+        return $this->grantStore->find($grant->id)?->isRevoked === false;
     }
 
     /**

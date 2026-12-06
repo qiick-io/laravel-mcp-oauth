@@ -283,12 +283,12 @@ it('refuses a token with a description that says why (S60)', function (Closure $
         return $issued['access_token'];
     }, 'The access token was revoked.'],
     'no binding (S63)' => [static function ($testCase, array $issued): string {
-        DB::table('oauth_access_tokens')->update(['api_key_id' => null]);
+        DB::table('oauth_access_tokens')->update(['grant_binding_id' => null]);
 
         return $issued['access_token'];
     }, 'The access token is not valid.'],
     'bound to another grant (S63)' => [static function ($testCase, array $issued): string {
-        DB::table('oauth_access_tokens')->update(['api_key_id' => '0195f0a0-0000-7000-8000-0000000000d4']);
+        DB::table('oauth_access_tokens')->update(['grant_binding_id' => '0195f0a0-0000-7000-8000-0000000000d4']);
 
         return $issued['access_token'];
     }, 'The access token is not valid.'],
@@ -447,3 +447,19 @@ it('refuses a signed-in browser session without a Bearer, even on a route inside
     'outside web' => [false],
     'inside web' => [true],
 ]);
+
+it('uses the primary for all credential checks when the replica has not received a new token', function (): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    registerMcpRoute();
+    $issued = mcpAccessToken($this);
+    $connection = Passport::token()->getConnection();
+    $replica = $connection->getRawReadPdo();
+    $connection->setReadPdo(new PDO('sqlite::memory:'));
+
+    try {
+        callMcp($this, $issued['access_token'])->assertOk();
+    } finally {
+        $connection->setReadPdo($replica);
+    }
+});

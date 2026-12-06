@@ -130,7 +130,7 @@ it('revokes a refresh token with its family and grant', function (): void {
     expect($response->getContent())->toBe('')
         ->and(DB::table('oauth_access_tokens')->where('revoked', false)->count())->toBe(0)
         ->and(DB::table('oauth_refresh_tokens')->count())->toBe(0)
-        ->and($this->grantStore()->find($grant->id)?->revoked)->toBeTrue()
+        ->and($this->grantStore()->find($grant->id)?->isRevoked)->toBeTrue()
         ->and(GrantBindingsService::query()->where('grant_id', $grant->id)->value('revoked_at'))->not->toBeNull()
         ->and(collect($this->grantStore()->revocations)->last())->toMatchArray([
             'grantId' => $grant->id,
@@ -164,7 +164,7 @@ it('revokes an access token and its refresh token, but not the grant', function 
 
     expect(DB::table('oauth_access_tokens')->where('revoked', false)->count())->toBe(0)
         ->and(DB::table('oauth_refresh_tokens')->count())->toBe(0)
-        ->and($this->grantStore()->find($grant->id)?->revoked)->toBeFalse()
+        ->and($this->grantStore()->find($grant->id)?->isRevoked)->toBeFalse()
         ->and(GrantBindingsService::query()->where('grant_id', $grant->id)->value('revoked_at'))->toBeNull();
 
     Event::assertDispatched(McpTokenRevokedEvent::class, static fn (McpTokenRevokedEvent $event): bool => $event->tokenType === 'access_token'
@@ -174,7 +174,7 @@ it('revokes an access token and its refresh token, but not the grant', function 
     // The refresh token issued with it is refused alone: no family, no reuse.
     refreshWith($this, $client, $tokens['refresh_token'])->assertStatus(400)->assertJsonPath('error', 'invalid_grant');
     Event::assertNotDispatched(McpRefreshTokenReusedEvent::class);
-    expect($this->grantStore()->find($grant->id)?->revoked)->toBeFalse()
+    expect($this->grantStore()->find($grant->id)?->isRevoked)->toBeFalse()
         ->and($this->grantStore()->revocations)->toBe([]);
 });
 
@@ -352,7 +352,7 @@ it('never revokes a newer consent when a token of an older one is revoked', func
 
     postRevoke($this, ['token' => (string) $olderTokens->json('refresh_token'), 'client_id' => (string) $client->getKey()])->assertOk();
 
-    expect($this->grantStore()->find($newerGrant->id)?->revoked)->toBeFalse()
+    expect($this->grantStore()->find($newerGrant->id)?->isRevoked)->toBeFalse()
         ->and(DB::table('oauth_access_tokens')->where('revoked', false)->count())->toBe(1);
     // The re-consent revoked that older refresh token, so it comes back as
     // reuse of the older family, as at the token endpoint; the newer consent stays.
@@ -451,7 +451,7 @@ it('treats a rotated refresh token as reuse, as the token endpoint does (B1)', f
 
     // A theft signal, never the client's own revocation.
     expect(collect($this->grantStore()->revocations)->pluck('reason')->all())->toBe([RevocationReasonEnum::Reuse])
-        ->and($this->grantStore()->find($grant->id)?->revoked)->toBeTrue()
+        ->and($this->grantStore()->find($grant->id)?->isRevoked)->toBeTrue()
         ->and(DB::table('oauth_access_tokens')->where('revoked', false)->count())->toBe(0);
     Event::assertDispatched(McpRefreshTokenReusedEvent::class);
     Event::assertNotDispatched(McpTokenRevokedEvent::class);
@@ -508,7 +508,7 @@ it('changes nothing for a refresh token whose access token was purged', function
 
     postRevoke($this, ['token' => $tokens['refresh_token'], 'client_id' => (string) $client->getKey()])->assertOk();
 
-    expect($this->grantStore()->find($grant->id)?->revoked)->toBeFalse()
+    expect($this->grantStore()->find($grant->id)?->isRevoked)->toBeFalse()
         ->and($this->grantStore()->revocations)->toBe([])
         ->and(DB::table('oauth_refresh_tokens')->count())->toBe(1);
     Event::assertNotDispatched(McpTokenRevokedEvent::class);

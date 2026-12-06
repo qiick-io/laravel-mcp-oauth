@@ -14,7 +14,7 @@ final readonly class ConsentOptionData
     public function __construct(
         public string $value,
         public string $label,
-        public bool $grantable,
+        public bool $isGrantable,
         public ?string $description = null,
     ) {}
 }

@@ -19,6 +19,7 @@ use Qiick\McpOAuth\Data\GrantRecordData;
 use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Events\McpRefreshTokenReusedEvent;
 use Qiick\McpOAuth\Internal\ConsumedAuthCodeGrant;
+use Qiick\McpOAuth\Internal\GrantBindingColumn;
 use Qiick\McpOAuth\Services\GrantBindingsService;
 use Qiick\McpOAuth\Services\InstallationGrantLifetimeService;
 
@@ -35,7 +36,7 @@ use Qiick\McpOAuth\Services\InstallationGrantLifetimeService;
  * issuance the same way. Client-facing hints stay opaque (same as League’s
  * “Token has been revoked”); path details go to logs and audit events only.
  * {@see isRefreshTokenRevoked()} also refuses a live refresh whose access
- * token has no active bound grant (S59).
+ * token has no active bound grant.
  *
  * @api
  */
@@ -91,7 +92,7 @@ final class FamilyRevokingRefreshTokenRepository extends RefreshTokenRepository
 
         $grant = $grantId === null ? null : $this->grantStore->find($grantId);
 
-        if ($grantId !== null && $grant?->revoked !== false) {
+        if ($grantId !== null && $grant?->isRevoked !== false) {
             Log::warning('MCP OAuth refresh refused: bound grant already revoked.');
 
             throw OAuthServerException::invalidRefreshToken(self::CLIENT_INVALID_REFRESH_HINT);
@@ -119,7 +120,7 @@ final class FamilyRevokingRefreshTokenRepository extends RefreshTokenRepository
      * {@inheritdoc}
      *
      * Missing → true. Already revoked, or an access token without an active
-     * bound grant (S59) → family revoke, then true.
+     * bound grant → family revoke, then true.
      */
     public function isRefreshTokenRevoked(string $tokenId): bool
     {
@@ -248,7 +249,7 @@ final class FamilyRevokingRefreshTokenRepository extends RefreshTokenRepository
         }
 
         GrantBindingsService::retire(GrantBindingsService::query()->where('passport_binding_key', $bindingKey)
-            ->where('client_id', $clientId)->where('user_identifier', $userIdentifier));
+            ->where('client_id', $clientId)->where('user_identifier', $userIdentifier), RevocationReasonEnum::Reuse);
 
         $grantId = $grant->id ?? $bindingKey;
 
@@ -281,7 +282,7 @@ final class FamilyRevokingRefreshTokenRepository extends RefreshTokenRepository
     }
 
     /**
-     * S59: refresh is usable only while its access token is live and carries
+     * refresh is usable only while its access token is live and carries
      * a binding to a grant that {@see GrantStoreContract::find()} still reports as
      * not revoked.
      */
@@ -299,7 +300,7 @@ final class FamilyRevokingRefreshTokenRepository extends RefreshTokenRepository
         /** @var int|string|null $userIdentifier Passport stores a bigint unless the product overrides it. */
         $userIdentifier = $accessToken->getAttribute('user_id');
 
-        if ($grant?->revoked !== false || $grant->clientId !== $accessToken->getAttribute('client_id')
+        if ($grant?->isRevoked !== false || $grant->clientId !== $accessToken->getAttribute('client_id')
             || $grant->userIdentifier !== (string) $userIdentifier) {
             return null;
         }
@@ -322,9 +323,7 @@ final class FamilyRevokingRefreshTokenRepository extends RefreshTokenRepository
 
     private function bindingColumn(): string
     {
-        $column = $this->config->get('mcp-oauth.grant_binding_column', 'api_key_id');
-
-        return is_string($column) && $column !== '' ? $column : 'api_key_id';
+        return GrantBindingColumn::from($this->config);
     }
 
     /**

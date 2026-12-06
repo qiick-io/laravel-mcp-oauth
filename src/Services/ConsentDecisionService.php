@@ -19,7 +19,7 @@ use Qiick\McpOAuth\Data\PendingAuthorizationRequestData;
 /**
  * Turns the posted consent form into a {@see ConsentDecisionData}, judged against
  * the {@see ConsentOptionsData} the product offered for this user and client,
- * never against what the form claims (S46–S48):
+ * never against what the form claims:
  *
  * - `scopes[]`: at least one, each offered and grantable;
  * - `role`: required and grantable when roles are offered, refused otherwise;
@@ -27,9 +27,8 @@ use Qiick\McpOAuth\Data\PendingAuthorizationRequestData;
  *   product requires a choice, an empty list counts only with an explicit
  *   `all_resources` (silence never means "all");
  * - `organisation`: with more than one organisation the user must pick a
- *   grantable one; with exactly one it is used without asking (instituta,
- *   decision 2026-11-22); with none it is refused. It reaches the grant as
- *   `attributes['organisation']`.
+ *   grantable UUID. With exactly one it is selected automatically. The grant
+ *   records the immutable ID in `organisationId` and the audit attributes.
  *
  * The resource, consent text version and locale are those of the rendered
  * page, never read again on submit.
@@ -69,11 +68,11 @@ final class ConsentDecisionService
         $validator->after(function (Validator $afterValidator) use ($request, $consentOptions, $organisations): void {
             $hasChosenResources = ! empty($request->input('resources'));
 
-            if ($consentOptions->resourcesRequired && ! $request->boolean('all_resources') && ! $hasChosenResources) {
+            if ($consentOptions->isResourceSelectionRequired && ! $request->boolean('all_resources') && ! $hasChosenResources) {
                 $afterValidator->errors()->add('resources', 'Select at least one resource, or explicitly allow every resource.');
             }
 
-            if (count($organisations) === 1 && ! $organisations[0]->grantable) {
+            if (count($organisations) === 1 && ! $organisations[0]->isGrantable) {
                 $afterValidator->errors()->add('organisation', 'You cannot grant access for this organisation.');
             }
         });
@@ -98,8 +97,8 @@ final class ConsentDecisionService
             scopes: $validated['scopes'],
             role: $validated['role'] ?? null,
             resources: $isAllResources ? [] : ($validated['resources'] ?? []),
-            allResources: $isAllResources,
-            attributes: $organisation === null ? [] : ['organisation' => $organisation],
+            hasAllResources: $isAllResources,
+            attributes: $organisationId === null ? [] : ['organisation' => $organisationId],
             // The request's resource was checked against the server's exactly (RFC 8707).
             resource: $pendingAuthorizationRequest->renderedResource,
             consentVersion: $pendingAuthorizationRequest->renderedConsentVersion,
@@ -120,7 +119,7 @@ final class ConsentDecisionService
     {
         $grantableValues = array_map(
             static fn (ConsentOptionData $consentOption): string => $consentOption->value,
-            array_filter($offeredOptions, static fn (ConsentOptionData $consentOption): bool => $consentOption->grantable),
+            array_filter($offeredOptions, static fn (ConsentOptionData $consentOption): bool => $consentOption->isGrantable),
         );
 
         return static function (string $attribute, mixed $value, Closure $fail) use ($grantableValues): void {

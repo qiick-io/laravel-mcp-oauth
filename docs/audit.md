@@ -1,7 +1,7 @@
 # Audit entries
 
 The package writes one audit entry per security change through the product's
-`AuditLoggerContract` (design §3.1, standards review §5, S78). Without a product sink
+`AuditLoggerContract`. Without a product sink
 a no-op logger takes them; `FakeAuditLogger` records them in tests.
 
 ## When an entry is written
@@ -31,6 +31,7 @@ before the change's event:
 | Consent denied | the package's connection | `McpConsentDeniedEvent` |
 | Grant revoked from Connected apps, at the installation deadline, or by the client (RFC 7009 refresh token) | Passport's | `McpGrantRevokedEvent`, `McpTokenRevokedEvent` |
 | Client blocked | Passport's | `McpClientBlockedEvent` |
+| Client organisation reassigned | Passport's | `McpClientOrganisationReassignedEvent` |
 | Redirect host blocked, unblocked | the package's | `McpRedirectHostBlockedEvent`, `McpRedirectHostUnblockedEvent` |
 | OAuth switched on or off | the default connection; the entry is written before the product's store | `McpOAuthEnabledEvent`, `McpOAuthDisabledEvent` |
 
@@ -46,6 +47,7 @@ callback URL, authorization header or request body (S79). The causer is the
 | `oauth_consent_denied` | the user | null | `client_id`, `redirect_host` |
 | `oauth_grant_revoked` | the user (Connected apps) or null (RFC 7009 or expiry) | the grant | `client_id`, `redirect_host` (from the approval's consent record; null once purged), `reason` (`user`, `client` or `expired`) |
 | `oauth_client_blocked` | the admin | null | `client_id` |
+| `oauth_client_organisation_reassigned` | null | null | `client_id`, `previous_organisation_id`, `organisation_id` (null denotes global ownership) |
 | `oauth_redirect_host_blocked` | the admin | null | `host`, `match_mode` |
 | `oauth_redirect_host_unblocked` | the admin | null | `host` |
 | `mcp_oauth_enabled`, `mcp_oauth_disabled` | the admin, or null | null | none |

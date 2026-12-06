@@ -27,6 +27,11 @@ final class ResourceAccessTokenRepository extends AccessTokenRepository
         parent::__construct($events);
     }
 
+    public function isAccessTokenRevoked(string $tokenId): bool
+    {
+        return Passport::token()->newQuery()->useWritePdo()->whereKey($tokenId)->where('revoked', false)->doesntExist();
+    }
+
     public function revokeAccessToken(string $tokenId): void
     {
         $selection = TokenResourceSelectionData::from(request());
@@ -38,7 +43,7 @@ final class ResourceAccessTokenRepository extends AccessTokenRepository
         }
 
         /** @var Token|null $sourceToken League validated it, but the product can remove it concurrently */
-        $sourceToken = Passport::token()->newQuery()->find($tokenId);
+        $sourceToken = Passport::token()->newQuery()->useWritePdo()->find($tokenId);
         $bindingColumn = GrantBindingColumn::from($this->config);
         $binding = $sourceToken?->getAttribute($bindingColumn);
 
@@ -46,7 +51,7 @@ final class ResourceAccessTokenRepository extends AccessTokenRepository
             throw OAuthServerException::invalidRefreshToken('Token has been revoked');
         }
 
-        $tokens = Passport::token()->newQuery()
+        $tokens = Passport::token()->newQuery()->useWritePdo()
             ->where('client_id', $sourceToken->getAttribute('client_id'))
             ->where('user_id', $sourceToken->getAttribute('user_id'))
             ->where($bindingColumn, $binding)
