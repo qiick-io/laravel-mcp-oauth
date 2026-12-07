@@ -65,6 +65,7 @@ DEDICATED_FILES=(
   "src/Laravel/McpOAuthServiceProvider.php|--mutator=${PROVIDER_MUTATORS}"
   "src/Laravel/McpOAuthServiceProvider.php|--except=${PROVIDER_MUTATORS}"
   src/Services/ClientMetadataRegistryService.php
+  src/Services/ConsentPageService.php
 )
 DEDICATED_COUNT="${#DEDICATED_FILES[@]}"
 
