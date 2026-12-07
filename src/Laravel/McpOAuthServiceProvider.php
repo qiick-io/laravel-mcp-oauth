@@ -46,6 +46,7 @@ use Qiick\McpOAuth\Console\Commands\CheckMcpOAuthCommand;
 use Qiick\McpOAuth\Console\Commands\PruneAuthCodeExchangesCommand;
 use Qiick\McpOAuth\Console\Commands\PruneRevokedRecordsCommand;
 use Qiick\McpOAuth\Console\Commands\PruneUnusedClientsCommand;
+use Qiick\McpOAuth\Console\Commands\RotateSigningKeysCommand;
 use Qiick\McpOAuth\Contracts\AdminSwitchContract;
 use Qiick\McpOAuth\Contracts\ApiKeyAuthenticatorContract;
 use Qiick\McpOAuth\Contracts\AuditLoggerContract;
@@ -112,6 +113,9 @@ final class McpOAuthServiceProvider extends ServiceProvider
         $this->registerPassportRepositories();
         $this->registerUriGuards();
         $this->registerServer();
+
+        // Run after Passport registers its factories, before anything resolves them in boot().
+        $this->app->booting(fn () => (new PassportSigningServiceProvider($this->app))->register());
     }
 
     /**
@@ -376,6 +380,7 @@ final class McpOAuthServiceProvider extends ServiceProvider
             PruneRevokedRecordsCommand::class,
             PruneUnusedClientsCommand::class,
             CheckMcpOAuthCommand::class,
+            RotateSigningKeysCommand::class,
         ]);
 
         $this->publishes([

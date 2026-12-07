@@ -164,7 +164,7 @@ it('refuses to switch on, with the reason, while OAuth could not serve', functio
     expect($store->writes)->toBe([]);
     Event::assertNotDispatched(McpOAuthEnabledEvent::class);
 })->with([
-    'keys missing' => ['keys missing', 'OAuth cannot be switched on while the Passport keys are missing: run passport:keys.'],
+    'keys missing' => ['keys missing', 'OAuth cannot be switched on while the Passport keys are missing: run mcp-oauth:check.'],
     'APP_URL not absolute' => ['APP_URL not absolute', 'OAuth cannot be switched on until APP_URL is an absolute http(s) URL.'],
     'keys that are not keys' => ['keys that are not keys', 'OAuth cannot be switched on: the Passport keys are not a usable matching pair.'],
     'keys from two different pairs' => ['keys from two different pairs', 'OAuth cannot be switched on: the Passport keys are not a usable matching pair.'],

@@ -107,6 +107,13 @@ on SQLite, PostgreSQL 17, MySQL 8.4, and MariaDB 10.11 and 11.4.
 | S80 | No bigint in contracts, events, route keys, props | `Unit/Data/GrantRecordTest`; `Unit/Events/McpEventsCarryUuidsOnlyTest`; admin and settings routes use UUIDs and `public_id` | Covered |
 | S81 | Without Inertia boots; enabled without a `ConsentViewContract` fails clearly | `Feature/AdapterBootTest` | Covered |
 
+## Managed signing keys
+
+`Isolated/ManagedSigningKeysTest` covers key provisioning without env or file
+keys, concurrent first use, primary reads during replica lag, app-key rotation
+with `APP_PREVIOUS_KEYS`, previous signatures after signing-key rotation, and
+token blocking while the product switch is off.
+
 ## Client ID Metadata Documents
 
 `Isolated/ClientMetadataDocumentsTest` covers truthful discovery, exact URL

@@ -1,0 +1,324 @@
+<?php
+
+declare(strict_types=1);
+
+use GuzzleHttp\Psr7\ServerRequest;
+use Illuminate\Contracts\Encryption\StringEncrypter;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Str;
+use Laravel\Passport\Bridge\Client as PassportClient;
+use Laravel\Passport\Passport;
+use Lcobucci\JWT\Encoding\JoseEncoder;
+use Lcobucci\JWT\Token\Parser;
+use League\OAuth2\Server\CryptKey;
+use League\OAuth2\Server\Exception\OAuthServerException;
+use League\OAuth2\Server\ResourceServer;
+use Qiick\McpOAuth\AccessTokenAuthenticator;
+use Qiick\McpOAuth\Bridge\ManagedPassportAccessToken;
+use Qiick\McpOAuth\Bridge\ManagedPassportCryptKey;
+use Qiick\McpOAuth\Contracts\AdminSwitchContract;
+use Qiick\McpOAuth\Data\AuthorizationDecisionData;
+use Qiick\McpOAuth\Data\GrantRecordData;
+use Qiick\McpOAuth\Data\ManagedSigningKeysData;
+use Qiick\McpOAuth\Internal\BoundedPositiveInt;
+use Qiick\McpOAuth\McpOAuthRoutes;
+use Qiick\McpOAuth\McpOAuthServer;
+use Qiick\McpOAuth\Services\ManagedSigningKeysService;
+use Qiick\McpOAuth\Tests\Support\AuthorizeFlowTestCase;
+
+uses(AuthorizeFlowTestCase::class);
+
+beforeEach(function (): void {
+    $this->enableOAuth();
+    config()->set(['passport.private_key' => null, 'passport.public_key' => null]);
+    Passport::$keyPath = null;
+    app()->instance(AdminSwitchContract::class, new class implements AdminSwitchContract
+    {
+        public bool $isAllowed = true;
+
+        public function isEnabled(): bool
+        {
+            return $this->isAllowed;
+        }
+    });
+    McpOAuthRoutes::register();
+});
+
+it('issues an MCP access token without Passport key files or environment keys', function (): void {
+    $metadata = $this->getJson('/.well-known/oauth-authorization-server')->assertOk();
+    $metadata->assertJsonPath('jwks_uri', 'https://mcp-oauth.test/oauth/jwks');
+    $publicKeys = $this->getJson('/oauth/jwks')->assertOk();
+    $publicKeys->assertJsonCount(1, 'keys');
+    $publicKeys->assertJsonMissingPath('keys.0.d');
+    $jwk = $publicKeys->json('keys.0');
+    $thumbprintPayload = json_encode(['e' => $jwk['e'], 'kty' => $jwk['kty'], 'n' => $jwk['n']], JSON_THROW_ON_ERROR);
+    expect($jwk['kid'])->toBe(rtrim(strtr(base64_encode(hash('sha256', $thumbprintPayload, true)), '+/', '-_'), '='))
+        ->and($jwk['n'])->toMatch('/^[A-Za-z0-9_-]{342}$/D')
+        ->and($jwk['e'])->toBe('AQAB')
+        ->and($jwk['kty'])->toBe('RSA')
+        ->and($jwk['alg'])->toBe('RS256')
+        ->and($jwk['use'])->toBe('sig');
+
+    $client = $this->createClient();
+    $authorization = $this->obtainAuthorizationCode($client);
+    $token = $this->post('/oauth/token', $this->codeExchange($client, $authorization['code']))->assertOk()->json('access_token');
+    $parsed = (new Parser(new JoseEncoder))->parse($token);
+
+    expect($parsed->headers()->get('kid'))->toBe($publicKeys->json('keys.0.kid'));
+    expect($parsed->claims()->get('sub'))->toBe((string) $authorization['user']->getKey());
+    expect(app(ResourceServer::class)->validateAuthenticatedRequest(
+        new ServerRequest('POST', '/mcp', ['Authorization' => 'Bearer '.$token]),
+    )->getAttribute('oauth_access_token_id'))->toBe($parsed->claims()->get('jti'));
+});
+
+it('rejects unusable, weak and non-RSA signing keys', function (): void {
+    expect(ManagedSigningKeysData::minimumRsaBits())->toBe(2048);
+    expect(fn () => new ManagedSigningKeysData(''))->toThrow(RuntimeException::class, 'empty or invalid');
+    expect(fn () => new ManagedSigningKeysData('invalid'))->toThrow(RuntimeException::class, 'cannot be read');
+    expect(fn () => ManagedSigningKeysData::jwk('invalid'))->toThrow(RuntimeException::class, 'cannot be read');
+
+    $weak = openssl_pkey_new(['private_key_bits' => 1024]);
+    expect($weak)->not->toBeFalse();
+    expect(openssl_pkey_export($weak, $weakPem))->toBeTrue();
+    expect(fn () => new ManagedSigningKeysData($weakPem))->toThrow(RuntimeException::class, 'usable RSA key');
+
+    $elliptic = openssl_pkey_new(['private_key_type' => OPENSSL_KEYTYPE_EC, 'curve_name' => 'prime256v1']);
+    expect($elliptic)->not->toBeFalse();
+    expect(openssl_pkey_export($elliptic, $ellipticPem))->toBeTrue();
+    expect(fn () => new ManagedSigningKeysData($ellipticPem))->toThrow(RuntimeException::class, 'usable RSA key');
+});
+
+it('provides Passport the managed PEMs without materializing either key as a file', function (): void {
+    $keys = app(ManagedSigningKeysService::class);
+    $public = new ManagedPassportCryptKey($keys, 'public');
+    $private = new ManagedPassportCryptKey($keys, 'private');
+    $initial = $keys->keys();
+
+    expect($private->getKeyContents())->toBe($initial->privateKey)
+        ->and($public->getKeyContents())->toBe($initial->publicKey)
+        ->and($private->getKeyPath())->toBe('')
+        ->and($private->getPassPhrase())->toBeNull();
+
+    $keys->rotate();
+    expect($private->getKeyContents())->not->toBe($initial->privateKey)
+        ->and($public->getKeyContents())->not->toBe($initial->publicKey);
+
+    $token = new ManagedPassportAccessToken('user', [], new PassportClient('client', 'client', [], false));
+    expect(fn () => $token->setPrivateKey(new CryptKey($initial->privateKey)))->toThrow(LogicException::class, 'managed access token requires');
+});
+
+it('rejects missing and malformed authorization headers for the managed verifier', function (string $header): void {
+    $request = new ServerRequest('POST', '/mcp', ['Authorization' => $header]);
+
+    expect(fn () => app(ResourceServer::class)->validateAuthenticatedRequest($request))
+        ->toThrow(OAuthServerException::class);
+})->with(['', 'Bearer', 'Basic credentials', 'Bearer invalid']);
+
+it('keeps an existing external pair authoritative and verifies it in the check', function (): void {
+    $keys = app(ManagedSigningKeysService::class);
+    $managed = $keys->keys();
+    $keys->rotate();
+    $current = $keys->keys();
+    $this->travel(BoundedPositiveInt::ACCESS_TOKEN_TTL_MINUTES_MAX)->minutes();
+    config()->set(['passport.private_key' => $managed->privateKey, 'passport.public_key' => $managed->publicKey]);
+
+    expect(app(McpOAuthServer::class)->passportKeySource())->toBe('env');
+    $this->getJson('/.well-known/oauth-authorization-server')->assertOk()->assertJsonMissingPath('jwks_uri');
+    $this->getJson('/oauth/jwks')->assertNotFound();
+    expect(app(ResourceServer::class))->toBeInstanceOf(ResourceServer::class);
+    $this->artisan('mcp-oauth:rotate-keys')
+        ->expectsOutputToContain('Managed signing keys are unavailable')->assertFailed();
+    expect($keys->keys()->publicKey)->toBe($current->publicKey);
+    $this->artisan('mcp-oauth:check')->expectsOutput('Passport keys: env, usable')->assertSuccessful();
+
+    config()->set('passport.public_key', $current->publicKey);
+    $this->artisan('mcp-oauth:check')->expectsOutput('Passport keys: env, missing or unusable')->assertFailed();
+});
+
+it('does not provision or replace a managed key when the deployment switch is off', function (): void {
+    config()->set('mcp-oauth.enabled', false);
+
+    $this->getJson('/oauth/jwks')->assertNotFound();
+    expect(fn () => app(ResourceServer::class))->toThrow(LogicException::class);
+    $this->artisan('mcp-oauth:rotate-keys')
+        ->expectsOutputToContain('Managed signing keys are unavailable')->assertFailed();
+    expect(DB::table('oauth_signing_keys')->exists())->toBeFalse();
+});
+
+it('returns the same public key across workers with read replicas and retains it during rotation', function (): void {
+    $this->freezeSecond();
+    $this->withLaggingReadReplica(
+        fn (): string => $this->getJson('/oauth/jwks')->assertOk()->json('keys.0.kid'),
+        function (string $originalKey): void {
+            app()->forgetScopedInstances();
+            $this->getJson('/oauth/jwks')->assertOk()->assertJsonPath('keys.0.kid', $originalKey);
+
+            $this->artisan('mcp-oauth:rotate-keys')->expectsOutputToContain('MCP OAuth signing key rotated')->assertSuccessful();
+            $this->getJson('/oauth/jwks')->assertOk()
+                ->assertJsonCount(2, 'keys')
+                ->assertJsonPath('keys.1.kid', $originalKey);
+            expect($this->getJson('/oauth/jwks')->json('keys.0.kid'))->not->toBe($originalKey);
+            $this->artisan('mcp-oauth:rotate-keys')->expectsOutputToContain('The signing key could not be rotated')->assertFailed();
+
+            $this->travel(BoundedPositiveInt::ACCESS_TOKEN_TTL_MINUTES_MAX)->minutes();
+            $this->getJson('/oauth/jwks')->assertOk()->assertJsonCount(1, 'keys');
+            $this->artisan('mcp-oauth:rotate-keys')->assertSuccessful();
+
+            $this->travelBack();
+        },
+    );
+});
+
+it('encrypts the shared signing state and requires the previous app key after app key rotation', function (): void {
+    $originalAppKey = config('app.key');
+    $key = $this->getJson('/oauth/jwks')->assertOk()->json('keys.0.kid');
+
+    expect(DB::table('oauth_signing_keys')->sole()->ciphertext)->not->toContain('PRIVATE KEY', $key);
+
+    config()->set('app.key', 'base64:'.base64_encode(random_bytes(32)));
+    app()->forgetInstance('encrypter');
+    $this->getJson('/oauth/jwks')->assertServiceUnavailable();
+
+    config()->set('app.previous_keys', [$originalAppKey]);
+    app()->forgetInstance('encrypter');
+    $this->getJson('/oauth/jwks')->assertOk()->assertJsonPath('keys.0.kid', $key);
+});
+
+it('verifies tokens across signing-key rotation and blocks issued credentials while the admin switch is off', function (): void {
+    $parser = new Parser(new JoseEncoder);
+    $client = $this->createClient();
+    $authorization = $this->obtainAuthorizationCode($client);
+    $issued = $this->post('/oauth/token', $this->codeExchange($client, $authorization['code']))->assertOk();
+    $previousToken = $issued->json('access_token');
+    $previousKey = $parser->parse($previousToken)->headers()->get('kid');
+    // Keep the worker's existing validator across a rotation by another process.
+    $authenticator = app(AccessTokenAuthenticator::class);
+    $bearer = Request::create('/mcp', 'POST', server: ['HTTP_AUTHORIZATION' => 'Bearer '.$previousToken]);
+
+    $this->artisan('mcp-oauth:rotate-keys')->assertSuccessful();
+    expect($authenticator->authenticate($bearer))->toBeInstanceOf(GrantRecordData::class);
+
+    $renewed = $this->post('/oauth/token', [
+        'grant_type' => 'refresh_token',
+        'client_id' => $client->getKey(),
+        'refresh_token' => $issued->json('refresh_token'),
+        'resource' => AuthorizeFlowTestCase::RESOURCE,
+    ])->assertOk()->json('access_token');
+    expect($parser->parse($renewed)->headers()->get('kid'))->not->toBe($previousKey);
+
+    $switch = app(AdminSwitchContract::class);
+    $switch->isAllowed = false;
+    $this->getJson('/oauth/authorize')->assertNotFound();
+    $this->postJson('/oauth/token')->assertNotFound();
+    $this->getJson('/oauth/jwks')->assertNotFound();
+    $renewedBearer = Request::create('/mcp', 'POST', server: ['HTTP_AUTHORIZATION' => 'Bearer '.$renewed]);
+    expect($authenticator->authenticate($renewedBearer))->toBeInstanceOf(AuthorizationDecisionData::class);
+
+    $switch->isAllowed = true;
+    expect($authenticator->authenticate($renewedBearer))->toBeInstanceOf(GrantRecordData::class);
+});
+
+it('initializes the signing key during the deployment check and reports unreadable key state', function (): void {
+    expect(DB::table('oauth_signing_keys')->exists())->toBeFalse();
+    $this->artisan('mcp-oauth:check')->expectsOutput('Passport keys: managed, usable')->assertSuccessful();
+    DB::table('oauth_signing_keys')->update(['ciphertext' => 'unreadable']);
+    $this->artisan('mcp-oauth:check')->expectsOutput('Passport keys: managed, missing or unusable')->assertFailed();
+    $this->getJson('/oauth/jwks')->assertServiceUnavailable();
+    expect(DB::table('oauth_signing_keys')->sole()->ciphertext)->toBe('unreadable');
+});
+
+it('checks the advertised JWKS route and gates unsupported methods when OAuth is disabled', function (): void {
+    $this->postJson('/oauth/jwks')->assertMethodNotAllowed();
+    $switch = app(AdminSwitchContract::class);
+    $switch->isAllowed = false;
+    $this->postJson('/oauth/jwks')->assertNotFound();
+    $switch->isAllowed = true;
+
+    Route::get('/oauth/jwks', static fn (): string => 'foreign');
+    $this->artisan('mcp-oauth:check')
+        ->expectsOutputToContain('GET https://mcp-oauth.test/oauth/jwks is served by another handler')
+        ->assertFailed();
+});
+
+it('keeps the first key ring when a replica provisions during the initial insert', function (): void {
+    $keys = app(ManagedSigningKeysService::class);
+    $winningKey = null;
+    $isCompeting = false;
+
+    DB::connection()->beforeExecuting(function (string $sql) use (&$winningKey, &$isCompeting): void {
+        if (! $isCompeting && str_contains($sql, 'insert into') && str_contains($sql, 'oauth_signing_keys')) {
+            $isCompeting = true;
+            $winningKey = app(ManagedSigningKeysService::class)->keys()->publicKey;
+        }
+    });
+
+    expect($keys->keys()->publicKey)->toBe($winningKey)
+        ->and(DB::table('oauth_signing_keys')->count())->toBe(1);
+});
+
+it('reads an existing key ring without another insert and rotates only the current revision', function (): void {
+    $keys = app(ManagedSigningKeysService::class);
+    $currentKey = $keys->keys()->publicKey;
+    $initialRevision = DB::table('oauth_signing_keys')->sole()->revision;
+    DB::table('oauth_signing_keys')->insert(['id' => 'foreign', 'revision' => $initialRevision, 'ciphertext' => 'foreign']);
+    $hasCompeted = false;
+
+    DB::connection()->beforeExecuting(function (string $sql) use (&$hasCompeted): void {
+        if (str_starts_with($sql, 'insert into') && str_contains($sql, 'oauth_signing_keys')) {
+            throw new LogicException('An existing signing ring must only be read.');
+        }
+
+        if (! $hasCompeted && str_starts_with($sql, 'update') && str_contains($sql, 'oauth_signing_keys')) {
+            $hasCompeted = true;
+            DB::table('oauth_signing_keys')->where('id', 'issuer')->update(['revision' => (string) Str::uuid()]);
+        }
+    });
+
+    expect($keys->keys()->publicKey)->toBe($currentKey);
+    expect(fn () => $keys->rotate())->toThrow(RuntimeException::class, 'Another operator rotated');
+    expect($keys->keys()->publicKey)->toBe($currentKey);
+    $winningRevision = DB::table('oauth_signing_keys')->where('id', 'issuer')->value('revision');
+    $keys->rotate();
+    expect($keys->keys()->publicKey)->not->toBe($currentKey)
+        ->and(DB::table('oauth_signing_keys')->where('id', 'issuer')->value('revision'))->not->toBe($winningRevision)
+        ->and(DB::table('oauth_signing_keys')->where('id', 'foreign')->value('ciphertext'))->toBe('foreign');
+});
+
+it('fails closed on an invalid persisted signing ring', function (mixed $previousKey, mixed $expiry): void {
+    $keys = app(ManagedSigningKeysService::class)->keys();
+    $ciphertext = app(StringEncrypter::class)->encryptString(json_encode([
+        'private_key' => $keys->privateKey,
+        'previous_public_key' => $previousKey,
+        'previous_key_expires_at' => $expiry,
+    ], JSON_THROW_ON_ERROR));
+    DB::table('oauth_signing_keys')->update(['ciphertext' => $ciphertext]);
+
+    $this->getJson('/oauth/jwks')->assertServiceUnavailable();
+    expect(DB::table('oauth_signing_keys')->sole()->ciphertext)->toBe($ciphertext);
+})->with([
+    'previous expiry without a key' => [null, 100],
+    'previous key without an expiry' => ['previous-key', null],
+    'wrong previous key type' => [42, 100],
+    'wrong expiry type' => ['previous-key', '100'],
+]);
+
+it('uses the configured Passport database for signing keys', function (): void {
+    config()->set('database.connections.signing-primary', ['driver' => 'sqlite', 'database' => ':memory:']);
+    config()->set('passport.connection', 'signing-primary');
+    $default = DB::getDefaultConnection();
+    DB::setDefaultConnection('signing-primary');
+
+    try {
+        (require __DIR__.'/../../database/migrations/2026_12_07_100000_create_oauth_signing_keys_table.php')->up();
+        expect(Schema::hasTable('oauth_signing_keys'))->toBeTrue();
+    } finally {
+        DB::setDefaultConnection($default);
+    }
+
+    $this->getJson('/oauth/jwks')->assertOk();
+    expect(DB::table('oauth_signing_keys')->count())->toBe(0)
+        ->and(DB::connection('signing-primary')->table('oauth_signing_keys')->count())->toBe(1);
+});

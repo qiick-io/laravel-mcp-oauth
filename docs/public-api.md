@@ -284,7 +284,7 @@ A present invalid value stops boot with an error naming the key.
 
 | Key | Variable |
 | --- | --- |
-| `enabled` | `MCP_OAUTH_ENABLED` |
+| `enabled` | `MCP_OAUTH_ENABLED` (true by default, operator kill switch) |
 | `mcp_enabled` | none: the product's own MCP flag |
 | `mcp_path` | none |
 | `access_token_ttl_minutes` | `MCP_OAUTH_ACCESS_TOKEN_TTL_MINUTES` |
@@ -322,6 +322,9 @@ A present invalid value stops boot with an error naming the key.
 ## Commands
 
 - `mcp-oauth:check` reports the switch, issuer, resource, keys and routes. It
+  provisions the managed signing key on a migrated database when no external
+  keys are configured and the deployment switch is on. It verifies an
+  external RSA pair is usable, including whether the two keys match. It
   exits 1 beside a foreign Passport or laravel/mcp OAuth route, or when
   enabled OAuth is unready or unavailable at the origin. With Companion
   enabled, it exits 1 and warns when a shipped definition is missing,
@@ -335,6 +338,9 @@ A present invalid value stops boot with an error naming the key.
   Schema problems cause exit 1. An off installation before any package
   migration can still report healthy.
   `mcp-oauth:prune-unused-clients` deletes orphaned rows.
+- `mcp-oauth:rotate-keys` rotates a managed signing key. The previous public
+  key remains valid for 24 hours. An external key or an active overlap blocks
+  the command.
 - `mcp-oauth:prune-auth-code-exchanges {--dry-run}`
 - `mcp-oauth:prune-unused-clients {--dry-run}`
 - `mcp-oauth:prune-revoked {--dry-run}`
@@ -359,6 +365,7 @@ every `GET`; `{mcp_path}` is `mcp-oauth.mcp_path`):
 | `PUT`, `PATCH`, `OPTIONS` | `/oauth/authorize` (answers 405) | `passport.authorizations.unsupported-method` |
 | `POST` | `/oauth/token` | `passport.token` |
 | `POST` | `/oauth/revoke` (when `revocation_enabled`) | `mcp-oauth.revoke` |
+| `GET` | `/oauth/jwks` (managed signing keys only, advertised as `jwks_uri`) | `mcp-oauth.jwks` |
 
 `McpOAuthAdminRoutes::register($permissionMiddleware)` mounts, inside the
 product's group, under `mcp-oauth-clients` with names `mcp-oauth.admin.*`:
@@ -374,7 +381,7 @@ product's group, under `mcp-oauth-clients` with names `mcp-oauth.admin.*`:
 
 The package's migrations create `oauth_client_metadata`,
 `oauth_blocked_redirect_hosts`, `oauth_consent_records`,
-`oauth_auth_code_exchanges` and `oauth_grant_bindings`, with the columns in
+`oauth_auth_code_exchanges`, `oauth_grant_bindings` and `oauth_signing_keys`, with the columns in
 `docs/reference-schema.md`.
 Passport's own tables stay as Passport publishes them, plus the product's grant
 binding column on `oauth_access_tokens` (`grant_binding_column`).

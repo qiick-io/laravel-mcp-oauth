@@ -48,12 +48,11 @@ final class CheckMcpOAuthCommand extends Command
     ): int {
         $checks = $readiness->checks();
         $isEnabled = $checks !== [];
-        // Operators can inspect the key source and status before enabling OAuth.
-        $hasUsableKeys = isset($checks['passport_keys'])
+        $keySource = $mcpOAuthServer->passportKeySource();
+        $hasKeys = isset($checks['passport_keys'])
             ? $checks['passport_keys'] === 'ok'
             : $mcpOAuthServer->hasPassportKeys();
-        // McpOAuthServer::hasPassportKeys() reads the env pair first, then the key files.
-        $hasEnvKeys = self::isFilled($config->get('passport.private_key')) || self::isFilled($config->get('passport.public_key'));
+        $hasUsableKeys = $hasKeys && ($keySource === 'managed' || $mcpOAuthServer->hasUsablePassportKeyPair());
         $foreignRouteNames = McpOAuthRoutes::foreignPassportRouteNames();
         $laravelMcpRouteNames = McpOAuthRoutes::laravelMcpOAuthRouteNames();
         $servingProblems = McpOAuthRoutes::servingProblems();
@@ -61,7 +60,7 @@ final class CheckMcpOAuthCommand extends Command
         $this->line('OAuth: '.($isEnabled ? 'on' : 'off'));
         $this->line('Issuer: '.$mcpOAuthServer->issuer());
         $this->line('Resource: '.$mcpOAuthServer->resourceIdentifier());
-        $this->line('Passport keys: '.($hasEnvKeys ? 'env' : 'file').', '.($hasUsableKeys ? 'usable' : 'missing or unusable'));
+        $this->line('Passport keys: '.$keySource.', '.($hasUsableKeys ? 'usable' : 'missing or unusable'));
         $this->line('Foreign Passport routes: '.($foreignRouteNames === [] ? 'none' : implode(', ', $foreignRouteNames)));
         $this->line('laravel/mcp OAuth routes: '.($laravelMcpRouteNames === [] ? 'none' : implode(', ', $laravelMcpRouteNames)));
         $this->line('Package routes: '.($servingProblems === [] ? 'served at the origin' : implode('; ', $servingProblems)));
@@ -174,10 +173,5 @@ final class CheckMcpOAuthCommand extends Command
         foreach ($problems as $problem) {
             $this->warn($problem);
         }
-    }
-
-    private static function isFilled(mixed $value): bool
-    {
-        return is_string($value) && $value !== '';
     }
 }

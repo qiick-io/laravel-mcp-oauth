@@ -70,7 +70,7 @@ final class SwitchMcpOAuthAction
     private function assertCanServe(): void
     {
         if (! $this->mcpOAuthServer->hasPassportKeys()) {
-            throw new McpOAuthCannotBeEnabledException('OAuth cannot be switched on while the Passport keys are missing: run passport:keys.');
+            throw new McpOAuthCannotBeEnabledException('OAuth cannot be switched on while the Passport keys are missing: run mcp-oauth:check.');
         }
 
         if (! $this->mcpOAuthServer->hasUsablePassportKeyPair()) {

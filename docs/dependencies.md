@@ -29,6 +29,10 @@ on the Passport primary connection. The product manages the version and migratio
 order so it can also register its perimeter policies. This package imports no
 Access PHP classes. Access is maintained by Qiick and is MIT licensed.
 
+Composer's default-branch alias (`9999999-dev`) is not a tagged Access version.
+Products that pin an Access development revision can install it and verify its
+schema with `mcp-oauth:check`. Incompatible tagged versions remain excluded.
+
 OAuth references `principals.id` and checks liveness in `resource_grants`.
 Incompatible Access schema changes could prevent migration or credential use.
 If the schema evolves, adapt the binding checks and migrating foreign keys in

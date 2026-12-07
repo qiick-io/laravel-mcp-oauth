@@ -211,6 +211,18 @@ that the trigger is absent or not visible.
 | `metadata` | json | yes | null | Reserved for structured binding metadata |
 | `revocation_reason` | string(32) | yes | null | Reason when known |
 
+## `oauth_signing_keys` (package)
+
+One issuer-wide row on `passport.connection`. Laravel's encrypter protects the
+RSA signing key and any overlapping public key. The revision allows simultaneous
+rotation commands to compare and swap. No keys are stored in the token tables.
+
+| Column | Type | Purpose |
+| --- | --- | --- |
+| `id` | varchar(16) | Fixed primary key for the issuer's signing ring |
+| `revision` | uuid | Unique version used when rotating |
+| `ciphertext` | text | Authenticated key ring encrypted with Laravel's application key |
+
 ## Passport token binding
 
 The host application adds these columns in its own migration. Run it after

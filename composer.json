@@ -48,7 +48,7 @@
         "phpstan/phpstan": "^2.1"
     },
     "conflict": {
-        "qiick/laravel-access": "<0.1.0-beta.1 || >=2.0"
+        "qiick/laravel-access": "<0.1.0-beta.1 || >=2.0 !=9999999-dev"
     },
     "suggest": {
         "inertiajs/inertia-laravel": "Default ConsentViewContract (^3.0)",

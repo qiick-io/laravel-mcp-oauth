@@ -11,6 +11,21 @@ The release candidate needs stable `qiick/laravel-outbound:^1.0`.
 If the host pins an Outbound beta, update its Composer constraint before
 installing the release candidate.
 
+### Default-on OAuth and signing key storage
+
+`MCP_OAUTH_ENABLED` now defaults to `true`. A published configuration's
+explicit value keeps taking precedence. OAuth also follows the host's MCP
+availability and its instance admin setting. Set the deployment switch to
+`false` before deploying if OAuth must stay off.
+
+Apply the additive `create_oauth_signing_keys_table` migration on the Passport
+connection and run `php artisan mcp-oauth:check` before serving traffic. Products
+that publish their migrations must publish this file too. Existing Passport
+environment and file keys keep signing as before. On deployments with no
+external keys, the check provisions an encrypted key on the shared database.
+Keep the same app keys on every replica. Roll back application code without
+rolling back the signing table if you intend to return to managed keys.
+
 ### Upgrading from a beta
 
 Published betas used disposable databases. Laravel records migration file
@@ -28,7 +43,7 @@ to date with product migrations.
 
 ### Before the release candidate: recreate the package tables
 
-The five `create_…` migrations define the release candidate schema.
+The `create_…` migrations define the release candidate schema.
 Recreate the package tables from a beta, including any existing
 `oauth_grant_bindings` table. Its create migration installs the optional
 ownership trigger. The beta-only upgrade migration has been removed. Run Access's

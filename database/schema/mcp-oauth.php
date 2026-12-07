@@ -5,6 +5,17 @@ declare(strict_types=1);
 // The live contract is independent of historical migrations so deploys can
 // detect drift. Products may add their own columns and indexes.
 $tables = [
+    'oauth_signing_keys' => [
+        'required' => [
+            'id' => 'varchar(16)',
+            'revision' => 'uuid',
+            'ciphertext' => 'text',
+        ],
+        'nullable' => [],
+        'primary' => ['id'],
+        'unique' => [],
+        'indexes' => [],
+    ],
     'oauth_client_metadata' => [
         'required' => [
             'id' => 'uuid',

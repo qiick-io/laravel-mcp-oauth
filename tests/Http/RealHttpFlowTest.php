@@ -78,17 +78,14 @@ function freeLocalPort(): int
 function startHttpFlowServer(int $port, array $environment): Process
 {
     $process = new Process([PHP_BINARY, '-S', "127.0.0.1:{$port}", 'tests/Http/Server/index.php'], dirname(__DIR__, 2), $environment);
-    $process->setTimeout(null);
+    $process->setTimeout(10);
     $process->start();
-    $deadline = microtime(true) + 10;
 
-    while (@fsockopen('127.0.0.1', $port) === false) {
-        if (microtime(true) > $deadline || ! $process->isRunning()) {
-            throw new RuntimeException('php -S did not start: '.$process->getErrorOutput());
-        }
-
-        usleep(50_000);
+    if (! $process->waitUntil(static fn (string $type, string $output): bool => str_contains($output, 'Development Server') && str_contains($output, 'started'))) {
+        throw new RuntimeException('php -S did not start: '.$process->getErrorOutput());
     }
+
+    $process->setTimeout(null);
 
     return $process;
 }
@@ -279,6 +276,31 @@ it('runs consent, code, token and tools/list end to end (step 3)', function () u
 
     expect($unauthenticated->getStatusCode())->toBe(401)
         ->and($unauthenticated->getHeaderLine('WWW-Authenticate'))->toContain("resource_metadata=\"{$baseUrl}/.well-known/oauth-protected-resource/mcp\"");
+});
+
+it('preserves managed signing keys for another replica and a newly started HTTP server', function () use (&$httpFlowServer): void {
+    withHttpFlowFlags($httpFlowServer['storage'], [HttpFlowServiceProvider::MANAGED_KEYS_FLAG], function () use ($httpFlowServer): void {
+        $issuer = $httpFlowServer['baseUrl'];
+        $replica = $httpFlowServer['secondBaseUrl'];
+        ['access_token' => $accessToken] = obtainHttpFlowTokens($issuer);
+        $discovery = httpFlowClient($issuer)->get('/oauth/jwks');
+        expect($discovery->getStatusCode())->toBe(200);
+        $keySet = jsonOf($discovery);
+
+        expect(jsonOf(httpFlowClient($replica)->get('/oauth/jwks')))->toBe($keySet)
+            ->and(listMcpTools($replica, $accessToken)->getStatusCode())->toBe(200);
+
+        $newPort = freeLocalPort();
+        $newServer = startHttpFlowServer($newPort, $httpFlowServer['environment']);
+
+        try {
+            $newReplica = "http://127.0.0.1:{$newPort}";
+            expect(jsonOf(httpFlowClient($newReplica)->get('/oauth/jwks')))->toBe($keySet)
+                ->and(listMcpTools($newReplica, $accessToken)->getStatusCode())->toBe(200);
+        } finally {
+            $newServer->stop();
+        }
+    });
 });
 
 it('rotates a refresh token, then revokes the family on reuse (step 4)', function () use (&$httpFlowServer): void {

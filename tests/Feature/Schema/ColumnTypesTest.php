@@ -20,7 +20,7 @@ use Qiick\McpOAuth\Models\OAuthConsentRecord;
  * compare byte for byte on every engine of the matrix.
  */
 
-const PACKAGE_TABLES = ['oauth_client_metadata', 'oauth_blocked_redirect_hosts', 'oauth_consent_records', 'oauth_auth_code_exchanges', 'oauth_grant_bindings'];
+const PACKAGE_TABLES = ['oauth_client_metadata', 'oauth_blocked_redirect_hosts', 'oauth_consent_records', 'oauth_auth_code_exchanges', 'oauth_grant_bindings', 'oauth_signing_keys'];
 
 it('declares no TIMESTAMP column or database clock default in a package migration', function (): void {
     foreach (glob(dirname(__DIR__, 3).'/database/migrations/*.php') as $migration) {

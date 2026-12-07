@@ -17,6 +17,7 @@ use Qiick\McpOAuth\Data\CompanionClientDefinitionData;
 use Qiick\McpOAuth\Data\ProtectedResourceDefinitionData;
 use Qiick\McpOAuth\Exceptions\InvalidMcpOAuthConfigException;
 use Qiick\McpOAuth\Internal\BoundedPositiveInt;
+use Qiick\McpOAuth\Services\ManagedSigningKeysService;
 use Throwable;
 
 /**
@@ -114,19 +115,62 @@ final class McpOAuthServer
 
     public function hasPassportKeys(): bool
     {
-        $privateKey = $this->config->get('passport.private_key');
-        $publicKey = $this->config->get('passport.public_key');
-        $hasPrivateEnv = is_string($privateKey) && $privateKey !== '';
-        $hasPublicEnv = is_string($publicKey) && $publicKey !== '';
+        return match ($this->passportKeySource()) {
+            'managed' => $this->hasManagedPassportKeys(),
+            'env' => $this->hasConfiguredKey('private') && $this->hasConfiguredKey('public'),
+            'file' => $this->keyFileIsUsable(Passport::keyPath('oauth-private.key'))
+                && $this->keyFileIsUsable(Passport::keyPath('oauth-public.key')),
+        };
+    }
 
-        if ($hasPrivateEnv || $hasPublicEnv) {
-            return $hasPrivateEnv && $hasPublicEnv;
+    /**
+     * A partial external configuration is authoritative and fails closed.
+     *
+     * @return 'env'|'file'|'managed'
+     *
+     * @internal
+     */
+    public function passportKeySource(): string
+    {
+        if ($this->hasConfiguredKey('private') || $this->hasConfiguredKey('public')) {
+            return 'env';
         }
 
-        $privatePath = Passport::keyPath('oauth-private.key');
-        $publicPath = Passport::keyPath('oauth-public.key');
+        if ($this->container === null || Passport::$keyPath !== null
+            || self::hasKeyFile('oauth-private.key') || self::hasKeyFile('oauth-public.key')) {
+            return 'file';
+        }
 
-        return $this->keyFileIsUsable($privatePath) && $this->keyFileIsUsable($publicPath);
+        return 'managed';
+    }
+
+    /** @param 'private'|'public' $type */
+    private function hasConfiguredKey(string $type): bool
+    {
+        $configuredKey = $this->config->get("passport.{$type}_key");
+
+        return is_string($configuredKey) && $configuredKey !== '';
+    }
+
+    private static function hasKeyFile(string $name): bool
+    {
+        $path = Passport::keyPath($name);
+
+        // A broken secret mount must fail closed instead of creating another issuer key.
+        return file_exists($path) || is_link($path);
+    }
+
+    private function hasManagedPassportKeys(): bool
+    {
+        if (! $this->config->get('mcp-oauth.enabled', false)) {
+            return false;
+        }
+
+        try {
+            return $this->container?->make(ManagedSigningKeysService::class)->keys() !== null;
+        } catch (Throwable) {
+            return false;
+        }
     }
 
     public function isReady(): bool
@@ -185,6 +229,10 @@ final class McpOAuthServer
      */
     public function hasUsablePassportKeyPair(): bool
     {
+        if ($this->passportKeySource() === 'managed') {
+            return $this->hasManagedPassportKeys();
+        }
+
         // Missing keys read as empty material or an absent file: both fail to parse.
         $privateKey = openssl_pkey_get_private($this->passportKeyMaterial('private'));
         $publicKey = openssl_pkey_get_public($this->passportKeyMaterial('public'));
@@ -357,6 +405,10 @@ final class McpOAuthServer
 
         if ($this->supportsClientIdMetadataDocuments()) {
             $metadata['client_id_metadata_document_supported'] = true;
+        }
+
+        if ($this->passportKeySource() === 'managed') {
+            $metadata['jwks_uri'] = $issuer.'/oauth/jwks';
         }
 
         return $metadata;

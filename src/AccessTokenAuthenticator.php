@@ -72,6 +72,10 @@ final class AccessTokenAuthenticator
      */
     public function authenticate(Request $request, ?string $resource = null, ?string $operation = null): GrantRecordData|AuthorizationDecisionData
     {
+        if (! $this->mcpOAuthServer->isEnabled()) {
+            return AuthorizationDecisionData::invalidToken(self::NOT_VALID);
+        }
+
         $mcpResource = $this->mcpOAuthServer->resourceIdentifier();
         $resource ??= $mcpResource;
         $definition = $this->mcpOAuthServer->registeredResources()[$resource] ?? null;
