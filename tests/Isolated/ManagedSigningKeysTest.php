@@ -19,6 +19,7 @@ use League\OAuth2\Server\ResourceServer;
 use Qiick\McpOAuth\AccessTokenAuthenticator;
 use Qiick\McpOAuth\Bridge\ManagedPassportAccessToken;
 use Qiick\McpOAuth\Bridge\ManagedPassportCryptKey;
+use Qiick\McpOAuth\Bridge\ResourceAccessTokenRepository;
 use Qiick\McpOAuth\Contracts\AdminSwitchContract;
 use Qiick\McpOAuth\Data\AuthorizationDecisionData;
 use Qiick\McpOAuth\Data\GrantRecordData;
@@ -72,6 +73,14 @@ it('issues an MCP access token without Passport key files or environment keys', 
     expect(app(ResourceServer::class)->validateAuthenticatedRequest(
         new ServerRequest('POST', '/mcp', ['Authorization' => 'Bearer '.$token]),
     )->getAttribute('oauth_access_token_id'))->toBe($parsed->claims()->get('jti'));
+});
+
+it('preserves how Passport represents an empty access token subject', function (): void {
+    $tokens = app(ResourceAccessTokenRepository::class);
+    $client = new PassportClient('client-1');
+
+    expect($tokens->getNewToken($client, [], '')->getUserIdentifier())->toBeNull()
+        ->and($tokens->getNewToken($client, [], '42')->getUserIdentifier())->toBe('42');
 });
 
 it('rejects unusable, weak and non-RSA signing keys', function (): void {
@@ -138,6 +147,28 @@ it('keeps an existing external pair authoritative and verifies it in the check',
     $this->artisan('mcp-oauth:check')->expectsOutput('Passport keys: env, missing or unusable')->assertFailed();
 });
 
+it('keeps an incomplete or broken mounted key pair authoritative', function (): void {
+    $server = app(McpOAuthServer::class);
+    $privatePath = Passport::keyPath('oauth-private.key');
+    $publicPath = Passport::keyPath('oauth-public.key');
+    file_put_contents($privatePath, 'incomplete mount');
+    chmod($privatePath, 0600);
+
+    try {
+        expect($server->passportKeySource())->toBe('file')
+            ->and($server->hasPassportKeys())->toBeFalse();
+
+        unlink($privatePath);
+        symlink($publicPath, $privatePath);
+
+        expect($server->passportKeySource())->toBe('file')
+            ->and($server->hasPassportKeys())->toBeFalse()
+            ->and(DB::table('oauth_signing_keys')->exists())->toBeFalse();
+    } finally {
+        unlink($privatePath);
+    }
+});
+
 it('does not provision or replace a managed key when the deployment switch is off', function (): void {
     config()->set('mcp-oauth.enabled', false);
 
@@ -146,6 +177,10 @@ it('does not provision or replace a managed key when the deployment switch is of
     $this->artisan('mcp-oauth:rotate-keys')
         ->expectsOutputToContain('Managed signing keys are unavailable')->assertFailed();
     expect(DB::table('oauth_signing_keys')->exists())->toBeFalse();
+
+    config()->set('mcp-oauth', array_diff_key(config()->array('mcp-oauth'), ['enabled' => false]));
+    expect(app(McpOAuthServer::class)->hasPassportKeys())->toBeFalse()
+        ->and(DB::table('oauth_signing_keys')->exists())->toBeFalse();
 });
 
 it('returns the same public key across workers with read replicas and retains it during rotation', function (): void {
