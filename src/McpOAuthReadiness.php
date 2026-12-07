@@ -21,7 +21,7 @@ final class McpOAuthReadiness
      */
     public function checks(): array
     {
-        if (! $this->server->isEnabled()) {
+        if (! $this->server->isConfiguredEnabled()) {
             return [];
         }
 

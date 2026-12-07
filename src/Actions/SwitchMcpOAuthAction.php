@@ -69,16 +69,16 @@ final class SwitchMcpOAuthAction
      */
     private function assertCanServe(): void
     {
+        if (! $this->mcpOAuthServer->hasAbsoluteIssuer()) {
+            throw new McpOAuthCannotBeEnabledException('APP_URL must be an HTTPS origin. HTTP is allowed only on localhost, 127.0.0.1 or [::1].');
+        }
+
         if (! $this->mcpOAuthServer->hasPassportKeys()) {
             throw new McpOAuthCannotBeEnabledException('OAuth cannot be switched on while the Passport keys are missing: run mcp-oauth:check.');
         }
 
         if (! $this->mcpOAuthServer->hasUsablePassportKeyPair()) {
             throw new McpOAuthCannotBeEnabledException('OAuth cannot be switched on: the Passport keys are not a usable matching pair.');
-        }
-
-        if (! $this->mcpOAuthServer->hasAbsoluteIssuer()) {
-            throw new McpOAuthCannotBeEnabledException('OAuth cannot be switched on until APP_URL is an absolute http(s) URL.');
         }
 
         // The same route checks mcp-oauth:check reports.

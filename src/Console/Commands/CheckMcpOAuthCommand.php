@@ -48,6 +48,7 @@ final class CheckMcpOAuthCommand extends Command
     ): int {
         $checks = $readiness->checks();
         $isEnabled = $checks !== [];
+        $hasValidIssuer = $mcpOAuthServer->hasAbsoluteIssuer();
         $keySource = $mcpOAuthServer->passportKeySource();
         $hasKeys = isset($checks['passport_keys'])
             ? $checks['passport_keys'] === 'ok'
@@ -59,6 +60,10 @@ final class CheckMcpOAuthCommand extends Command
 
         $this->line('OAuth: '.($isEnabled ? 'on' : 'off'));
         $this->line('Issuer: '.$mcpOAuthServer->issuer());
+
+        if ($isEnabled && ! $hasValidIssuer) {
+            $this->error('APP_URL must be an HTTPS origin. HTTP is allowed only on localhost, 127.0.0.1 or [::1].');
+        }
         $this->line('Resource: '.$mcpOAuthServer->resourceIdentifier());
         $this->line('Passport keys: '.$keySource.', '.($hasUsableKeys ? 'usable' : 'missing or unusable'));
         $this->line('Foreign Passport routes: '.($foreignRouteNames === [] ? 'none' : implode(', ', $foreignRouteNames)));
@@ -89,7 +94,7 @@ final class CheckMcpOAuthCommand extends Command
         }
 
         $isHealthy = $foreignRouteNames === [] && $laravelMcpRouteNames === [] && $companionProblems === [] && $schemaProblems === []
-            && (! $isEnabled || ($hasUsableKeys && $mcpOAuthServer->hasAbsoluteIssuer() && $servingProblems === []));
+            && (! $isEnabled || ($hasUsableKeys && $hasValidIssuer && $servingProblems === []));
 
         return $isHealthy ? self::SUCCESS : self::FAILURE;
     }

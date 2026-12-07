@@ -48,6 +48,18 @@ beforeEach(function (): void {
     McpOAuthRoutes::register();
 });
 
+it('keeps OAuth unavailable until the configured issuer uses HTTPS', function (): void {
+    config()->set('app.url', 'http://mcp-oauth.example.com');
+
+    expect(app(McpOAuthServer::class)->isReady())->toBeFalse();
+    $this->getJson('/.well-known/oauth-authorization-server')->assertNotFound();
+    $this->getJson('/.well-known/oauth-protected-resource/mcp')->assertNotFound();
+    $this->getJson('/oauth/jwks')->assertNotFound();
+    $this->artisan('mcp-oauth:check')
+        ->expectsOutputToContain('APP_URL must be an HTTPS origin')
+        ->assertFailed();
+});
+
 it('issues an MCP access token without Passport key files or environment keys', function (): void {
     $metadata = $this->getJson('/.well-known/oauth-authorization-server')->assertOk();
     $metadata->assertJsonPath('jwks_uri', 'https://mcp-oauth.test/oauth/jwks');

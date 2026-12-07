@@ -97,6 +97,12 @@ final class McpOAuthServer
 
     public function isEnabled(): bool
     {
+        return $this->hasAbsoluteIssuer() && $this->isConfiguredEnabled();
+    }
+
+    /** Whether the operator and administrator have allowed OAuth, independent of issuer readiness. */
+    public function isConfiguredEnabled(): bool
+    {
         if (! $this->config->get('mcp-oauth.enabled', false)) {
             return false;
         }
@@ -175,18 +181,13 @@ final class McpOAuthServer
 
     public function isReady(): bool
     {
-        if (! $this->isEnabled() || ! $this->hasPassportKeys()) {
-            return false;
-        }
-
-        return $this->hasAbsoluteIssuer();
+        return $this->isEnabled() && $this->hasPassportKeys();
     }
 
     /**
-     * APP_URL is an issuer RFC 8414 §2 accepts: an http(s) URL with a host,
-     * a usable port if any (1 to 65535), no path, and no userinfo, query or
-     * fragment. Every document and challenge is built from it, so OAuth
-     * cannot serve without one.
+     * The issuer is an HTTPS origin. Allow HTTP only for local development on
+     * localhost, 127.0.0.1 and [::1]. RFC 8414 metadata uses the configured
+     * origin, with a usable port if specified, and no path, userinfo, query or fragment.
      */
     public function hasAbsoluteIssuer(): bool
     {
@@ -196,8 +197,11 @@ final class McpOAuthServer
             return false;
         }
 
-        return in_array(strtolower((string) $issuerParts['scheme']), ['http', 'https'], true)
-            && (string) $issuerParts['host'] !== ''
+        $scheme = strtolower((string) $issuerParts['scheme']);
+        $host = strtolower((string) $issuerParts['host']);
+
+        return ($scheme === 'https' || ($scheme === 'http' && in_array($host, ['localhost', '127.0.0.1', '[::1]'], true)))
+            && $host !== ''
             && ($issuerParts['port'] === null || $this->hasPlainPort($issuerParts['port']))
             && $issuerParts['user'] === null
             // Origin only: every endpoint is the issuer plus /oauth/…, and the

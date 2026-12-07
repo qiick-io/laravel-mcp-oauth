@@ -351,12 +351,12 @@ it('serves the revocation endpoint when revocation_enabled reads as true, or is 
     'unset' => ['unset'],
 ]);
 
-it('accepts an issuer with a host, a port and a path', function (string $appUrl): void {
+it('accepts an HTTPS origin or an HTTP loopback origin', function (string $appUrl): void {
     $server = makeServer(true, true);
     config()->set('app.url', $appUrl);
 
     expect($server->hasAbsoluteIssuer())->toBeTrue();
-})->with(['https://app.example', 'http://127.0.0.1:8000', 'https://app.example:65535', 'https://app.example:1', 'https://app.example/', 'HTTPS://APP.EXAMPLE']);
+})->with(['https://app.example', 'http://localhost', 'HTTP://LOCALHOST:8000', 'http://127.0.0.1:8000', 'http://[::1]:8000', 'https://app.example:65535', 'https://app.example:1', 'https://app.example/', 'HTTPS://APP.EXAMPLE']);
 
 // --- A key pair Passport's signer can use -----------------
 
@@ -430,6 +430,8 @@ it('refuses an issuer without an authority or with an unusable port', function (
     expect($server->hasAbsoluteIssuer())->toBeFalse();
 })->with([
     'no authority' => ['http:/path'],
+    'public HTTP' => ['http://app.example'],
+    'private LAN HTTP' => ['http://192.168.0.100'],
     'port 0' => ['https://app.example:0'],
     'port above 65535' => ['https://app.example:65536'],
     'a non-numeric port' => ['https://app.example:https'],

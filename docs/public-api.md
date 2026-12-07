@@ -155,7 +155,8 @@ and the server-selected operation to `AccessTokenAuthenticator::authenticate()`.
 `McpOAuthServer::authorizationServerMetadata()` and
 `McpOAuthServer::protectedResourceMetadata()` build the discovery documents
 served by the package controllers. Their issuer comes from the configured
-`APP_URL`. The protected-resource builder accepts a registered identifier and
+`APP_URL`. OAuth requires an HTTPS origin. HTTP is allowed only for `localhost`,
+`127.0.0.1` and `[::1]`. The protected-resource builder accepts a registered identifier and
 defaults to the MCP resource.
 
 `specRevision()` returns the configured MCP revision stamped on new client
