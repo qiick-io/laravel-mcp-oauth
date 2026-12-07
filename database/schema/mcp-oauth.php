@@ -5,6 +5,17 @@ declare(strict_types=1);
 // The live contract is independent of historical migrations so deploys can
 // detect drift. Products may add their own columns and indexes.
 $tables = [
+    'oauth_signing_keys' => [
+        'required' => [
+            'id' => 'varchar(16)',
+            'revision' => 'uuid',
+            'ciphertext' => 'text',
+        ],
+        'nullable' => [],
+        'primary' => ['id'],
+        'unique' => [],
+        'indexes' => [],
+    ],
     'oauth_client_metadata' => [
         'required' => [
             'id' => 'uuid',
@@ -199,11 +210,14 @@ return [
         'mysql' => [
             'uuid' => ['char(36)'],
             'boolean' => ['tinyint(1)'],
+            // Laravel Access uses an enum for resource_grants.effect.
+            'varchar(96)' => ["enum('allow','deny')"],
         ],
         'mariadb' => [
             'uuid' => ['char(36)'],
             'json' => ['longtext'],
             'boolean' => ['tinyint(1)'],
+            'varchar(96)' => ["enum('allow','deny')"],
         ],
     ],
 ];

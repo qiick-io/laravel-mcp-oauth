@@ -351,12 +351,12 @@ it('serves the revocation endpoint when revocation_enabled reads as true, or is 
     'unset' => ['unset'],
 ]);
 
-it('accepts an issuer with a host, a port and a path', function (string $appUrl): void {
+it('accepts an HTTPS origin or an HTTP loopback origin', function (string $appUrl): void {
     $server = makeServer(true, true);
     config()->set('app.url', $appUrl);
 
     expect($server->hasAbsoluteIssuer())->toBeTrue();
-})->with(['https://app.example', 'http://127.0.0.1:8000', 'https://app.example:65535', 'https://app.example:1', 'https://app.example/', 'HTTPS://APP.EXAMPLE']);
+})->with(['https://app.example', 'http://localhost', 'HTTP://LOCALHOST:8000', 'http://127.0.0.1:8000', 'http://[::1]:8000', 'https://app.example:65535', 'https://app.example:1', 'https://app.example/', 'HTTPS://APP.EXAMPLE']);
 
 // --- A key pair Passport's signer can use -----------------
 
@@ -414,13 +414,14 @@ it('refuses keys the signer cannot use', function (string $case): void {
         'two different pairs' => ['private' => $keyPair['private'], 'public' => generatedKeyPair()['public']],
         'an EC pair' => generatedKeyPair(['private_key_type' => OPENSSL_KEYTYPE_EC, 'curve_name' => 'prime256v1']),
         'RSA under 2048 bits' => generatedKeyPair(['private_key_bits' => 1024, 'private_key_type' => OPENSSL_KEYTYPE_RSA]),
+        'RSA just under 2048 bits' => generatedKeyPair(['private_key_bits' => 2047, 'private_key_type' => OPENSSL_KEYTYPE_RSA]),
     ];
     config()->set('passport.private_key', $keyPairs[$case]['private']);
     config()->set('passport.public_key', $keyPairs[$case]['public']);
     Passport::loadKeysFrom(sys_get_temp_dir().'/mcp-oauth-no-keys-'.uniqid());
 
     expect($server->hasUsablePassportKeyPair())->toBeFalse();
-})->with(['missing', 'the private key corrupt', 'the public key corrupt', 'two different pairs', 'an EC pair', 'RSA under 2048 bits']);
+})->with(['missing', 'the private key corrupt', 'the public key corrupt', 'two different pairs', 'an EC pair', 'RSA under 2048 bits', 'RSA just under 2048 bits']);
 
 it('refuses an issuer without an authority or with an unusable port', function (string $appUrl): void {
     $server = makeServer(true, true);
@@ -429,6 +430,8 @@ it('refuses an issuer without an authority or with an unusable port', function (
     expect($server->hasAbsoluteIssuer())->toBeFalse();
 })->with([
     'no authority' => ['http:/path'],
+    'public HTTP' => ['http://app.example'],
+    'private LAN HTTP' => ['http://192.168.0.100'],
     'port 0' => ['https://app.example:0'],
     'port above 65535' => ['https://app.example:65536'],
     'a non-numeric port' => ['https://app.example:https'],

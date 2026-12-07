@@ -70,6 +70,9 @@ final class HttpFlowServiceProvider extends ServiceProvider
     /** Passport finds no key files. */
     public const string KEYS_MISSING_FLAG = 'keys-missing';
 
+    /** The fixture uses shared database-backed keys. */
+    public const string MANAGED_KEYS_FLAG = 'managed-keys';
+
     public const string CIMD_ENABLED_FLAG = 'cimd-enabled';
 
     public const string CIMD_CLIENT_IDENTIFIER = 'https://client.example/oauth-client.json';
@@ -137,8 +140,12 @@ final class HttpFlowServiceProvider extends ServiceProvider
         $this->app->instance(ApiKeyAuthenticatorContract::class, new FakeApiKeyAuthenticator(['ak_valid']));
         $this->app->instance(McpCredentialBinderContract::class, new FakeMcpCredentialBinder);
 
-        // A directory without keys stands for keys deleted or never generated.
-        Passport::loadKeysFrom(is_file($storagePath.'/'.self::KEYS_MISSING_FLAG) ? $storagePath.'/cache' : $storagePath);
+        if (is_file($storagePath.'/'.self::MANAGED_KEYS_FLAG)) {
+            Passport::$keyPath = null;
+        } else {
+            // A directory without keys stands for configured keys lost from their mount.
+            Passport::loadKeysFrom(is_file($storagePath.'/'.self::KEYS_MISSING_FLAG) ? $storagePath.'/cache' : $storagePath);
+        }
     }
 
     public function boot(): void

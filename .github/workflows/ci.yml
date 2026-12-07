@@ -165,15 +165,15 @@ jobs:
           echo "Mutation scope: ${scope}"
 
   mutation-shards:
-    name: Mutation (shard ${{ matrix.shard }}/20)
+    name: Mutation (shard ${{ matrix.shard }}/21)
     needs: [package-matrix, mutation-plan]
     runs-on: ubuntu-latest
-    # Each class reruns the suite. The consent and export shard can exceed 45 minutes.
+    # Each class reruns the suite. Shards with several classes can exceed 45 minutes.
     timeout-minutes: 55
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]
     steps:
       - name: Checkout
         if: needs.mutation-plan.outputs.scope == 'all' || needs.mutation-plan.outputs.classes != '[]'
@@ -201,7 +201,7 @@ jobs:
           MUTATE_SCOPE: ${{ needs.mutation-plan.outputs.scope }}
           MUTATE_CLASSES: ${{ needs.mutation-plan.outputs.classes }}
           MUTATE_SHARD: ${{ matrix.shard }}
-          MUTATE_SHARDS: 20
+          MUTATE_SHARDS: 21
         run: bash scripts/mutate-per-class.sh
 
   mutation-declarations:

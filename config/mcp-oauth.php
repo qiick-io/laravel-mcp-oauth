@@ -13,10 +13,10 @@ use Illuminate\Support\Env;
 return [
 
     /*
-     * Deployment safety gate (MCP_OAUTH_ENABLED). Default off: OAuth routes
-     * answer 404 until this flag, the AdminSwitchContract and mcp_enabled are all true.
+     * Deployment kill switch (MCP_OAUTH_ENABLED), on by default. OAuth routes
+     * answer 404 unless this flag, the AdminSwitchContract and mcp_enabled are all true.
      */
-    'enabled' => env('MCP_OAUTH_ENABLED', false),
+    'enabled' => env('MCP_OAUTH_ENABLED', true),
 
     /*
      * Product MCP flag (gate 3). Config key string or closure bound by the

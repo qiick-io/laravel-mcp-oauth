@@ -26,6 +26,8 @@ Run Access's principal and resource grant migrations before the OAuth grant
 binding migration. `principals`, `resource_grants`, Passport and the package's
 stores share the primary database. The product owns ceiling issuance and the
 lifecycle of its grant and principal rows.
+The schema check accepts Laravel Access's native `enum('allow','deny')` for
+`resource_grants.effect` on MySQL and MariaDB, alongside its string representation.
 
 Every date column is `dateTime`, holding UTC, past events (`created_at`,
 `revoked_at`, `first_authorized_at`) included: MySQL `TIMESTAMP` ends on
@@ -210,6 +212,18 @@ that the trigger is absent or not visible.
 | `schema_version` | unsignedSmallInteger | no | 1 | Row format |
 | `metadata` | json | yes | null | Reserved for structured binding metadata |
 | `revocation_reason` | string(32) | yes | null | Reason when known |
+
+## `oauth_signing_keys` (package)
+
+One issuer-wide row on `passport.connection`. Laravel's encrypter protects the
+RSA signing key and any overlapping public key. The revision allows simultaneous
+rotation commands to compare and swap. No keys are stored in the token tables.
+
+| Column | Type | Purpose |
+| --- | --- | --- |
+| `id` | varchar(16) | Fixed primary key for the issuer's signing ring |
+| `revision` | uuid | Unique version used when rotating |
+| `ciphertext` | text | Authenticated key ring encrypted with Laravel's application key |
 
 ## Passport token binding
 

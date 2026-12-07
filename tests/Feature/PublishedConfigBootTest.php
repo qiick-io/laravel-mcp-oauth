@@ -10,6 +10,7 @@ use Qiick\McpOAuth\Tests\Support\TestUser;
 it('fills missing keys in older published sections and keeps their overrides', function (): void {
     $shipped = require __DIR__.'/../../config/mcp-oauth.php';
     $published = $shipped;
+    $published['enabled'] = false;
     $published['cimd'] = ['enabled' => false, 'max_document_bytes' => '2048'];
     $published['companion'] = ['grant_max_age_days' => '21'];
     $published['retention'] = [];
@@ -20,7 +21,8 @@ it('fills missing keys in older published sections and keeps their overrides', f
     $provider->register();
     $provider->boot();
 
-    expect(config('mcp-oauth.cimd.max_document_bytes'))->toBe('2048')
+    expect(config('mcp-oauth.enabled'))->toBeFalse()
+        ->and(config('mcp-oauth.cimd.max_document_bytes'))->toBe('2048')
         ->and(config('mcp-oauth.cimd.timeout_seconds'))->toBe($shipped['cimd']['timeout_seconds'])
         ->and(config('mcp-oauth.cimd.cache_min_seconds'))->toBe($shipped['cimd']['cache_min_seconds'])
         ->and(config('mcp-oauth.cimd.cache_max_seconds'))->toBe($shipped['cimd']['cache_max_seconds'])

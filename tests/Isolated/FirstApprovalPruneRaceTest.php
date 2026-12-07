@@ -55,7 +55,12 @@ function approveAfter(AuthorizeFlowTestCase $testCase, Client $client, TestUser 
  */
 function pruneInAnotherSession(string $signalFile = '', int $holdSeconds = 0, string $selectionFile = '', string $signalSql = ''): Process
 {
-    $process = new Process([PHP_BINARY, 'tests/Support/prune-unused-clients.php', $signalFile, (string) $holdSeconds, $selectionFile, $signalSql], dirname(__DIR__, 2));
+    // The standalone worker calls the prune action without booting any HTTP adapters.
+    $process = new Process(
+        [PHP_BINARY, 'tests/Support/prune-unused-clients.php', $signalFile, (string) $holdSeconds, $selectionFile, $signalSql],
+        dirname(__DIR__, 2),
+        ['MCP_OAUTH_ENABLED' => 'false'],
+    );
     $process->start();
 
     return $process;
@@ -70,7 +75,7 @@ function waitForSignal(Process $process, string $file): void
 
     while (! is_file($file)) {
         if (microtime(true) > $deadline || ! $process->isRunning()) {
-            throw new RuntimeException('The prune never got there: '.$process->getErrorOutput());
+            throw new RuntimeException('The prune never got there: '.$process->getErrorOutput().$process->getOutput());
         }
 
         usleep(50_000);
@@ -173,7 +178,7 @@ it('keeps an orphan\'s metadata when its client is restored while the metadata d
         if (microtime(true) > $deadline || ! $prune->isRunning()) {
             DB::rollBack();
 
-            throw new RuntimeException('The metadata delete never waited for the lock: '.$prune->getErrorOutput());
+            throw new RuntimeException('The metadata delete never waited for the lock: '.$prune->getErrorOutput().$prune->getOutput());
         }
 
         usleep(50_000);

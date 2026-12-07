@@ -40,7 +40,7 @@ final class TestGrantCeiling implements GrantCeilingContract
             $table->uuid('principal_id');
             $table->string('subject_kind');
             $table->uuid('organisation_id')->nullable();
-            $table->string('effect');
+            $table->enum('effect', ['allow', 'deny']);
             $table->text('approved_choices')->nullable();
             $table->dateTime('starts_at')->nullable();
             $table->dateTime('expires_at')->nullable();

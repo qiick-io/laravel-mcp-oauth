@@ -59,28 +59,38 @@ test('every source path belongs to exactly one shard', (context) => {
     mkdirSync(join(fixture, 'src', 'Services'), { recursive: true });
     mkdirSync(join(fixture, 'src', 'Laravel'), { recursive: true });
     cpSync('scripts/mutate-per-class.sh', join(fixture, 'scripts/mutate-per-class.sh'));
-    for (const name of ['McpOAuthServer', 'RedirectUriGuard', 'McpOAuthRoutes', 'Laravel/McpOAuthServiceProvider', 'SampleAction', 'AnotherAction']) {
+    const sources = [
+        'McpOAuthServer',
+        'RedirectUriGuard',
+        'McpOAuthRoutes',
+        'Laravel/McpOAuthServiceProvider',
+        'Services/ClientMetadataRegistryService',
+        'Services/ConsentPageService',
+        'SampleAction',
+        'AnotherAction',
+    ];
+    for (const name of sources) {
         writeFileSync(join(fixture, 'src', name + '.php'), '<?php\nfinal class ' + name.split('/').pop() + ' {}\n');
     }
-    writeFileSync(join(fixture, 'src', 'Services', 'ClientMetadataRegistryService.php'), '<?php\nfinal class ClientMetadataRegistryService {}\n');
 
     // A probe stub also keeps this test quick if list mode is accidentally removed.
     mkdirSync(join(fixture, 'vendor', 'bin'), { recursive: true });
     writeFileSync(join(fixture, 'vendor', 'bin', 'pest'), '#!/usr/bin/env bash\nexit 2\n', { mode: 0o700 });
     const full = inventory({ MUTATE_SCOPE: 'all' }, fixture);
     assert.equal(full.status, 0, full.stderr);
-    const registryShard = inventory({ MUTATE_SCOPE: 'all', MUTATE_SHARD: '6', MUTATE_SHARDS: '7' }, fixture);
-    assert.equal(registryShard.status, 0, registryShard.stderr);
-    assert.equal(registryShard.stdout.trim(), 'src/Services/ClientMetadataRegistryService.php');
-    const shards = [1, 2, 3, 4, 5, 6, 7].flatMap((shard) => {
-        const result = inventory({ MUTATE_SCOPE: 'all', MUTATE_SHARD: String(shard), MUTATE_SHARDS: '7' }, fixture);
+    const shards = [1, 2, 3, 4, 5, 6, 7, 8].map((shard) => {
+        const result = inventory({ MUTATE_SCOPE: 'all', MUTATE_SHARD: String(shard), MUTATE_SHARDS: '8' }, fixture);
         assert.equal(result.status, 0, result.stderr);
         return result.stdout.trim().split('\n');
     });
+    assert.deepEqual(shards[5], ['src/Services/ClientMetadataRegistryService.php']);
+    assert.deepEqual(shards[6], ['src/Services/ConsentPageService.php']);
+    const entries = shards.flat();
     // The provider runs in two jobs that split the default mutators between them.
-    assert.deepEqual(shards.filter((entry) => entry.startsWith('src/Laravel/McpOAuthServiceProvider.php')), [
+    assert.deepEqual(entries.filter((entry) => entry.startsWith('src/Laravel/McpOAuthServiceProvider.php')), [
         'src/Laravel/McpOAuthServiceProvider.php|--mutator=SetRemoval,SetReturn,SetArray',
         'src/Laravel/McpOAuthServiceProvider.php|--except=SetRemoval,SetReturn,SetArray',
     ]);
-    assert.deepEqual([...new Set(shards.map((entry) => entry.split('|')[0]))].sort(), full.stdout.trim().split('\n').sort());
+    assert.equal(entries.length, sources.length + 1);
+    assert.deepEqual([...new Set(entries.map((entry) => entry.split('|')[0]))].sort(), full.stdout.trim().split('\n').sort());
 });

@@ -55,7 +55,6 @@ composer require qiick/laravel-mcp-oauth:1.0.0-rc.1
 php artisan vendor:publish --tag=mcp-oauth-config
 php artisan vendor:publish --tag=passport-migrations
 php artisan vendor:publish --tag=mcp-oauth-migrations
-php artisan passport:keys
 ```
 
 If your app explicitly pins Outbound to a beta, update its Composer
@@ -71,8 +70,9 @@ both key types into `database/stubs/mcp-oauth`. Run
 
 The service provider is auto-discovered. Products implement the contracts
 (`AdminSwitchContract`, `GrantStoreContract`, `ConsentProviderContract`, …), call
-`McpOAuthRoutes::register()` from their MCP routes file, and keep OAuth off
-until keys exist and the admin switch is flipped.
+`McpOAuthRoutes::register()` from their MCP routes file, and default the admin
+setting to on. The package's deployment switch defaults to on. Operators can
+set `MCP_OAUTH_ENABLED=false` to turn it off for the deployment.
 
 `McpOAuthRoutes::register()` serves DCR, authorize, token, revocation (RFC 7009)
 and the RFC 8414 / RFC 9728 discovery documents. Do not also call
@@ -88,7 +88,7 @@ product's `config/cors.php`, where Laravel's `HandleCors` answers the preflight
 before routing:
 
 ```php
-'paths' => ['api/*', '.well-known/*', 'oauth/register', 'oauth/token', 'oauth/revoke', 'mcp'],
+'paths' => ['api/*', '.well-known/*', 'oauth/register', 'oauth/token', 'oauth/revoke', 'oauth/jwks', 'mcp'],
 ```
 
 `mcp` is the MCP endpoint itself (`mcp-oauth.mcp_path`): a browser client
@@ -119,7 +119,10 @@ The product's settings page switches OAuth on and off through
 while OAuth could not serve, and dispatches `McpOAuthEnabledEvent` or
 `McpOAuthDisabledEvent`. The product keeps its own store behind `AdminSwitchContract`, and
 every write to that store must go through the action (behind the product's
-admin permission and CSRF), or the rule can be bypassed:
+admin permission and CSRF). Disabling blocks new authorizations, token exchanges
+and existing OAuth credentials on their next use. Unexpired credentials can
+work again when the setting is re-enabled. Revoke a grant to terminate its
+credentials permanently.
 
 ```php
 try {
@@ -323,9 +326,20 @@ export and erasure accept an optional `organisationId` to scope the request.
   hashed by Laravel's hasher (bcrypt or Argon2, with the algorithm in the
   stored string); `mcp-oauth`'s revocation endpoint verifies it with the same
   hasher. Changing the hashing driver needs a rehash plan or new secrets.
-- **Passport signing keys.** Replace the RSA pair together. Issued access
-  tokens stop verifying immediately and clients refresh once. Passport
-  keeps a single active verification key.
+- **Managed Passport signing keys.** With no configured Passport key files or
+  environment values, OAuth provisions a shared RSA key at first use or during
+  `php artisan mcp-oauth:check`. The package stores the signing key encrypted
+  with Laravel's `APP_KEY` on `passport.connection`. All replicas must share
+  the database and app encryption keys. After an app-key change, retain the
+  old value in `APP_PREVIOUS_KEYS` until the signing ring has been re-encrypted.
+  Run `php artisan mcp-oauth:rotate-keys` to sign with a new key and encrypt the
+  ring with the current app key. `jwks_uri` publishes the current key plus the
+  previous public key for 24 hours, the maximum supported token lifetime.
+  The command waits for that overlap to finish before rotating again.
+- **External Passport keys.** Existing environment keys and files take
+  precedence, in that order. Replace an external RSA pair together and restart
+  workers that hold Passport servers. Issued access tokens stop verifying and
+  clients refresh once. A partial external configuration fails closed.
 - **Companion key thumbprints.** The wire parameter carries an RFC 7638
   SHA-256 thumbprint. The grant adapter receives it as `sha256:<base64url>`
   for algorithm-tagged storage.
@@ -334,7 +348,7 @@ export and erasure accept an optional `organisationId` to scope the request.
 
 | Threat | Mitigation |
 | --- | --- |
-| Public DCR flood / phishing | Off by default (three gates), address-based limits, a daily registration quota, global cap, retention and admin block |
+| Public DCR flood / phishing | Address-based limits, a daily registration quota, global cap, retention, admin block and an operator kill switch |
 | Shared proxy addresses | Trust only your reverse proxies so address-based limits and consent evidence use the caller address |
 | Hostile redirect hosts | League URI only; ASCII hosts; UTS #46; exact/subdomain block |
 | Host-header discovery poisoning | Issuer and resource from `APP_URL` only |

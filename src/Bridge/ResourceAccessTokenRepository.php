@@ -9,9 +9,12 @@ use Illuminate\Contracts\Events\Dispatcher;
 use Laravel\Passport\Bridge\AccessTokenRepository;
 use Laravel\Passport\Passport;
 use Laravel\Passport\Token;
+use League\OAuth2\Server\Entities\AccessTokenEntityInterface;
+use League\OAuth2\Server\Entities\ClientEntityInterface;
 use League\OAuth2\Server\Exception\OAuthServerException;
 use Qiick\McpOAuth\Data\TokenResourceSelectionData;
 use Qiick\McpOAuth\Internal\GrantBindingColumn;
+use Qiick\McpOAuth\McpOAuthServer;
 
 /**
  * League asks to retire the refresh's source access token. Retire this
@@ -25,6 +28,15 @@ final class ResourceAccessTokenRepository extends AccessTokenRepository
     public function __construct(Dispatcher $events, private readonly ConfigRepository $config)
     {
         parent::__construct($events);
+    }
+
+    public function getNewToken(ClientEntityInterface $clientEntity, array $scopes, ?string $userIdentifier = null): AccessTokenEntityInterface
+    {
+        if (app(McpOAuthServer::class)->passportKeySource() === 'managed') {
+            return new ManagedPassportAccessToken($userIdentifier === '' ? null : $userIdentifier, $scopes, $clientEntity);
+        }
+
+        return parent::getNewToken($clientEntity, $scopes, $userIdentifier);
     }
 
     public function isAccessTokenRevoked(string $tokenId): bool

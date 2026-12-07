@@ -11,6 +11,7 @@ use Laravel\Mcp\Server\Http\Controllers\OAuthRegisterController;
 use Laravel\Mcp\Server\Middleware\AddAuthorizationFramingHeaders;
 use LogicException;
 use Qiick\McpOAuth\Http\Controllers\ApproveClientController;
+use Qiick\McpOAuth\Http\Controllers\AuthorizationServerJwksController;
 use Qiick\McpOAuth\Http\Controllers\AuthorizationServerMetadataController;
 use Qiick\McpOAuth\Http\Controllers\AuthorizeClientController;
 use Qiick\McpOAuth\Http\Controllers\DenyClientController;
@@ -68,6 +69,11 @@ final class McpOAuthRoutes
 
             self::registerAuthorizationRoutes();
             self::registerDiscoveryRoutes();
+
+            Route::get('oauth/jwks', AuthorizationServerJwksController::class)->name('mcp-oauth.jwks');
+            Route::match(['POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'], 'oauth/jwks', static function (): never {
+                throw new MethodNotAllowedHttpException(['GET', 'HEAD']);
+            });
         });
 
         // ->name() is applied after addRoute; rebuild so Route::has() sees it.
@@ -217,6 +223,10 @@ final class McpOAuthRoutes
             ['GET', $mcpOAuthServer->protectedResourceMetadataUrl(), ProtectedResourceMetadataController::class],
         ];
         $revocationEndpoint = $mcpOAuthServer->revocationEndpointUrl();
+
+        if (isset($metadata['jwks_uri'])) {
+            $advertisedEndpoints[] = ['GET', $issuer.'/oauth/jwks', AuthorizationServerJwksController::class];
+        }
 
         foreach ($mcpOAuthServer->registeredResources() as $resource) {
             $resourcePath = Str::after($resource->identifier, $issuer.'/');

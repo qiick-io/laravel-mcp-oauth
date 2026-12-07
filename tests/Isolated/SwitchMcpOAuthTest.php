@@ -164,8 +164,8 @@ it('refuses to switch on, with the reason, while OAuth could not serve', functio
     expect($store->writes)->toBe([]);
     Event::assertNotDispatched(McpOAuthEnabledEvent::class);
 })->with([
-    'keys missing' => ['keys missing', 'OAuth cannot be switched on while the Passport keys are missing: run passport:keys.'],
-    'APP_URL not absolute' => ['APP_URL not absolute', 'OAuth cannot be switched on until APP_URL is an absolute http(s) URL.'],
+    'keys missing' => ['keys missing', 'OAuth cannot be switched on while the Passport keys are missing: run mcp-oauth:check.'],
+    'APP_URL not absolute' => ['APP_URL not absolute', 'APP_URL must be an HTTPS origin. HTTP is allowed only on localhost, 127.0.0.1 or [::1].'],
     'keys that are not keys' => ['keys that are not keys', 'OAuth cannot be switched on: the Passport keys are not a usable matching pair.'],
     'keys from two different pairs' => ['keys from two different pairs', 'OAuth cannot be switched on: the Passport keys are not a usable matching pair.'],
     'a foreign Passport route' => ['a foreign Passport route', 'OAuth cannot be switched on until McpOAuthRoutes::register() alone serves the OAuth routes at the origin: foreign Passport route passport.device.'],
@@ -176,12 +176,13 @@ it('refuses to switch on while APP_URL is not a usable issuer', function (string
     $store = switchStore();
 
     expect(fn () => app(SwitchMcpOAuthAction::class)->execute(true, null, $store->persist))
-        ->toThrow(static fn (McpOAuthCannotBeEnabledException $exception) => expect($exception->getMessage())->toBe('OAuth cannot be switched on until APP_URL is an absolute http(s) URL.'));
+        ->toThrow(static fn (McpOAuthCannotBeEnabledException $exception) => expect($exception->getMessage())->toBe('APP_URL must be an HTTPS origin. HTTP is allowed only on localhost, 127.0.0.1 or [::1].'));
 
     expect($store->writes)->toBe([]);
 })->with([
     'no authority, a query' => ['http://?x=1'],
     'no host' => ['http:///path'],
+    'public HTTP' => ['http://app.example'],
     'whitespace for a host' => ['https:// app.example'],
     'a query' => ['https://app.example?x=1'],
     'a fragment' => ['https://app.example#top'],

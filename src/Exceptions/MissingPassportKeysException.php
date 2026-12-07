@@ -17,7 +17,7 @@ final class MissingPassportKeysException extends RuntimeException
     public static function make(): self
     {
         return new self(
-            'OAuth for MCP is enabled but Passport signing keys are missing. Run `php artisan passport:keys`, or set PASSPORT_PRIVATE_KEY and PASSPORT_PUBLIC_KEY.',
+            'OAuth for MCP is enabled but Passport signing keys are missing. Run `php artisan mcp-oauth:check` to verify the configured key source.',
         );
     }
 }

@@ -172,7 +172,18 @@ it('requires the registered resource to use a canonical child path under the iss
     'other issuer' => ['https://other.example/companion'],
     'dot segment' => ['https://mcp-oauth.test/other/../companion'],
     'overlong path' => ['https://mcp-oauth.test/'.str_repeat('a', 512)],
+    'just over the storage limit' => ['https://mcp-oauth.test/'.str_repeat('a', 513 - strlen('https://mcp-oauth.test/'))],
 ]);
+
+it('registers a canonical audience at the storage limit', function (): void {
+    $server = app(McpOAuthServer::class);
+    $prefix = $server->issuer().'/';
+    $identifier = $prefix.str_repeat('a', 512 - strlen($prefix));
+
+    $server->registerResource(new ProtectedResourceDefinitionData($identifier, 'companion:device', ['companion']));
+
+    expect($server->registeredResources())->toHaveKey($identifier);
+});
 
 it('refuses an untrusted client restricted resources or their wire scopes', function (string $registrationSource): void {
     $this->enableOAuth();
