@@ -210,11 +210,14 @@ return [
         'mysql' => [
             'uuid' => ['char(36)'],
             'boolean' => ['tinyint(1)'],
+            // Laravel Access uses an enum for resource_grants.effect.
+            'varchar(96)' => ["enum('allow','deny')"],
         ],
         'mariadb' => [
             'uuid' => ['char(36)'],
             'json' => ['longtext'],
             'boolean' => ['tinyint(1)'],
+            'varchar(96)' => ["enum('allow','deny')"],
         ],
     ],
 ];

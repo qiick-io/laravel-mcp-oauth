@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Illuminate\Config\Repository;
 use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Database\MySqlConnection;
 use Illuminate\Database\QueryException;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Auth\User;
@@ -1109,6 +1110,25 @@ it('accepts a bigint Passport binding and wider Access string columns', function
     }
 
     $this->artisan('mcp-oauth:check')->assertSuccessful();
+});
+
+it('accepts the Access grant-effect enum and rejects incompatible storage', function (): void {
+    $this->artisan('mcp-oauth:check')->assertSuccessful();
+
+    $hasNativeEnum = DB::connection() instanceof MySqlConnection;
+    Schema::table('resource_grants', static function (Blueprint $table) use ($hasNativeEnum): void {
+        if ($hasNativeEnum) {
+            $table->enum('effect', ['allow', 'deny', 'preview'])->change();
+
+            return;
+        }
+
+        $table->text('effect')->change();
+    });
+
+    $this->artisan('mcp-oauth:check')
+        ->expectsOutputToContain('Laravel Access column [resource_grants.effect] must have type [varchar(96)]')
+        ->assertFailed();
 });
 
 it('reports when the Passport token columns cannot be inspected', function (): void {

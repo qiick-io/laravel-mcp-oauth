@@ -26,6 +26,8 @@ Run Access's principal and resource grant migrations before the OAuth grant
 binding migration. `principals`, `resource_grants`, Passport and the package's
 stores share the primary database. The product owns ceiling issuance and the
 lifecycle of its grant and principal rows.
+The schema check accepts Laravel Access's native `enum('allow','deny')` for
+`resource_grants.effect` on MySQL and MariaDB, alongside its string representation.
 
 Every date column is `dateTime`, holding UTC, past events (`created_at`,
 `revoked_at`, `first_authorized_at`) included: MySQL `TIMESTAMP` ends on
