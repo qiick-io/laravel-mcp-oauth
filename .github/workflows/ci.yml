@@ -117,7 +117,7 @@ jobs:
           MCP_OAUTH_TEST_TIMEZONE: Asia/Tokyo
         run: vendor/bin/pest
 
-  # Score each executable source path at 95 or higher across twenty shards.
+  # Score each executable source path at 95 or higher.
   # Long-running classes keep dedicated jobs. A pull request normally selects
   # its changed source paths.
   # The matrix's mutation plan widens to the whole source when a pull
@@ -165,15 +165,15 @@ jobs:
           echo "Mutation scope: ${scope}"
 
   mutation-shards:
-    name: Mutation (shard ${{ matrix.shard }}/21)
+    name: Mutation (shard ${{ matrix.shard }}/${{ strategy.job-total }})
     needs: [package-matrix, mutation-plan]
     runs-on: ubuntu-latest
-    # Each class reruns the suite. Shards with several classes can exceed 45 minutes.
     timeout-minutes: 55
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]
+        # Ten dedicated jobs and sixteen round-robin jobs.
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26]
     steps:
       - name: Checkout
         if: needs.mutation-plan.outputs.scope == 'all' || needs.mutation-plan.outputs.classes != '[]'
@@ -201,7 +201,7 @@ jobs:
           MUTATE_SCOPE: ${{ needs.mutation-plan.outputs.scope }}
           MUTATE_CLASSES: ${{ needs.mutation-plan.outputs.classes }}
           MUTATE_SHARD: ${{ matrix.shard }}
-          MUTATE_SHARDS: 21
+          MUTATE_SHARDS: ${{ strategy.job-total }}
         run: bash scripts/mutate-per-class.sh
 
   mutation-declarations:

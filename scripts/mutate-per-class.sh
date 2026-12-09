@@ -55,8 +55,8 @@ esac
 
 # Long-running classes keep their dedicated jobs. Other full-run paths are
 # distributed in stable order over the remaining shards. An entry may name a
-# mutator subset after "|": the provider alone came near the 45-minute job
-# cap, so its two jobs split the default mutators between them.
+# mutator subset after "|": the provider alone came near the job timeout,
+# so its two jobs split the default mutators between them.
 PROVIDER_MUTATORS=SetRemoval,SetReturn,SetArray
 DEDICATED_FILES=(
   src/RedirectUriGuard.php
@@ -66,6 +66,11 @@ DEDICATED_FILES=(
   "src/Laravel/McpOAuthServiceProvider.php|--except=${PROVIDER_MUTATORS}"
   src/Services/ClientMetadataRegistryService.php
   src/Services/ConsentPageService.php
+  # Request validation and resource indicators each took 8–12 minutes
+  # per class in recent full mutation runs.
+  src/Http/Middleware/ValidateAuthorizationRequestMiddleware.php
+  src/Http/Middleware/ValidateTokenRequestMiddleware.php
+  src/Services/ResourceIndicatorsService.php
 )
 DEDICATED_COUNT="${#DEDICATED_FILES[@]}"
 
