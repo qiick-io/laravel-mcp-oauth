@@ -52,12 +52,13 @@ test('rejects partial shard settings', () => {
     }
 });
 
-test('every source path belongs to exactly one shard', (context) => {
+test('isolates slow paths and preserves the full mutation inventory', (context) => {
     const fixture = mkdtempSync(join(tmpdir(), 'mcp-oauth-mutation-inventory-'));
     context.after(() => rmSync(fixture, { recursive: true, force: true }));
     mkdirSync(join(fixture, 'scripts'));
     mkdirSync(join(fixture, 'src', 'Services'), { recursive: true });
     mkdirSync(join(fixture, 'src', 'Laravel'), { recursive: true });
+    mkdirSync(join(fixture, 'src', 'Http', 'Middleware'), { recursive: true });
     cpSync('scripts/mutate-per-class.sh', join(fixture, 'scripts/mutate-per-class.sh'));
     const sources = [
         'McpOAuthServer',
@@ -66,6 +67,9 @@ test('every source path belongs to exactly one shard', (context) => {
         'Laravel/McpOAuthServiceProvider',
         'Services/ClientMetadataRegistryService',
         'Services/ConsentPageService',
+        'Http/Middleware/ValidateAuthorizationRequestMiddleware',
+        'Http/Middleware/ValidateTokenRequestMiddleware',
+        'Services/ResourceIndicatorsService',
         'SampleAction',
         'AnotherAction',
     ];
@@ -78,13 +82,16 @@ test('every source path belongs to exactly one shard', (context) => {
     writeFileSync(join(fixture, 'vendor', 'bin', 'pest'), '#!/usr/bin/env bash\nexit 2\n', { mode: 0o700 });
     const full = inventory({ MUTATE_SCOPE: 'all' }, fixture);
     assert.equal(full.status, 0, full.stderr);
-    const shards = [1, 2, 3, 4, 5, 6, 7, 8].map((shard) => {
-        const result = inventory({ MUTATE_SCOPE: 'all', MUTATE_SHARD: String(shard), MUTATE_SHARDS: '8' }, fixture);
+    const shards = Array.from({ length: 12 }, (_, index) => {
+        const result = inventory({ MUTATE_SCOPE: 'all', MUTATE_SHARD: String(index + 1), MUTATE_SHARDS: '12' }, fixture);
         assert.equal(result.status, 0, result.stderr);
         return result.stdout.trim().split('\n');
     });
     assert.deepEqual(shards[5], ['src/Services/ClientMetadataRegistryService.php']);
     assert.deepEqual(shards[6], ['src/Services/ConsentPageService.php']);
+    assert.deepEqual(shards[7], ['src/Http/Middleware/ValidateAuthorizationRequestMiddleware.php']);
+    assert.deepEqual(shards[8], ['src/Http/Middleware/ValidateTokenRequestMiddleware.php']);
+    assert.deepEqual(shards[9], ['src/Services/ResourceIndicatorsService.php']);
     const entries = shards.flat();
     // The provider runs in two jobs that split the default mutators between them.
     assert.deepEqual(entries.filter((entry) => entry.startsWith('src/Laravel/McpOAuthServiceProvider.php')), [
