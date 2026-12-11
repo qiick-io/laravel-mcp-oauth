@@ -11,6 +11,19 @@ The release candidate needs stable `qiick/laravel-outbound:^1.0`.
 If the host pins an Outbound beta, update its Composer constraint before
 installing the release candidate.
 
+### RFC 9068 access tokens
+
+Products change nothing. MCP access tokens now carry `typ: at+jwt`, `iss`,
+`aud` = the resource, a pseudonymous `sub`, `client_id` and `scope`, and
+`AccessTokenAuthenticator` refuses a token without them. Access tokens issued
+before the upgrade are refused once with `invalid_token`; MCP clients refresh
+or authorize again. Code that read an MCP token's `sub` as the user key, or its
+`aud` as the client id, must read the token row instead (`user_id`,
+`client_id`). An MCP token, old or new, no longer authenticates on Passport's
+`api` guard or Passport's middleware, even with `MCP_OAUTH_ENABLED=false`; the
+product's own Passport tokens still do. A client can still revoke a token
+issued before the upgrade, and its refresh token with it.
+
 ### Default-on OAuth and signing key storage
 
 `MCP_OAUTH_ENABLED` now defaults to `true`. A published configuration's

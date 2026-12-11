@@ -106,13 +106,35 @@ Mcp::web('/mcp', ProductServer::class)
 ```
 
 The Bearer authentication takes an API key through the product's `ApiKeyAuthenticatorContract` and an OAuth
-access token through `AccessTokenAuthenticator` (audience, client, blocked
+access token through `AccessTokenAuthenticator` (the RFC 9068 `typ`, `iss`
+and `aud`, then audience, client, blocked
 hosts, bound grant, `mcp:use`, then the product's `GrantAuthorizerContract`, on every
 call), binds either through `McpCredentialBinderContract`, and answers 429 to an address
 that failed `mcp_auth_failures_per_minute` times. With OAuth off it behaves as
 before the package: every Bearer is an API key, and a 401 says
 `Bearer realm="mcp", error="invalid_token"`. With OAuth on, every 401 and 403
 points at the protected resource metadata built from `APP_URL`.
+
+Access tokens issued to the clients the package registers follow RFC 9068:
+header `typ` `at+jwt`, and the claims `iss` (`APP_URL`), `aud` (the MCP
+resource, or the registered resource the token was issued for), `sub`,
+`client_id` (the identifier the client uses: its metadata document URL for
+CIMD and Companion clients, else its UUID), `iat`, `exp`, `jti` and `scope`
+(space-separated). `/mcp` refuses a token missing any of them or carrying
+them with another JSON type (`exp` and `iat` must be numbers). League's
+`scopes` list stays because its validator reads it. `sub` is a pseudonym, an
+HMAC-SHA256 of the Passport user identifier under `APP_KEY`, so the token
+never shows the product's internal user key; nothing reads it back, and it
+changes when `APP_KEY` changes. Tokens of the product's own Passport clients
+keep Passport's claims. Passport's own resource server (the `api` guard and
+Passport's middleware) refuses every token of a client the package
+registered, including tokens issued before this format, with MCP OAuth on or
+off, and every token whose `jti` is not a string or whose `aud` is not a
+string or a list of strings, or that is not sent as `Bearer <token>`. It looks
+up the token's client on every request, as the database resolves the table
+(PostgreSQL `search_path` included). Only a missing package table counts as
+"no MCP tokens"; any other database error fails the request. MCP tokens
+work only on `/mcp`, through `AccessTokenAuthenticator`.
 
 The product's settings page switches OAuth on and off through
 `SwitchMcpOAuthAction`, which refuses to switch on (with a reason to show)

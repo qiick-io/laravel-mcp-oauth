@@ -10,6 +10,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Revoking an access token with managed signing keys revokes it; the
+  verifier refused the token without its `Bearer` scheme and the endpoint
+  answered 200 without revoking.
+- A non-UUID Passport client id no longer reaches PostgreSQL's uuid
+  `oauth_client_metadata.client_id` column when a token is issued or bound.
 - Connected apps disconnects revoke Passport access and refresh tokens even
   when the grant or binding bookkeeping fails and must be retried.
 - `mcp-oauth:check` rejects incompatible package tables and checks the Access
@@ -45,6 +50,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- MCP access tokens follow RFC 9068: header `typ` `at+jwt`, `iss`, `aud` set to
+  the selected resource, a pseudonymous `sub`, `client_id` and `scope`, in
+  every signing key mode. `AccessTokenAuthenticator` refuses a token whose
+  `typ`, `iss` or `aud` does not match, so tokens issued before the upgrade
+  must be refreshed. `client_id` is a CIMD or Companion client's URL. Passport's
+  `api` guard refuses MCP tokens, old and new, with MCP OAuth on or off.
+  Revocation matches the client on the token row and still accepts a
+  pre-upgrade token. Every reader of `mcp-oauth.enabled` parses it the same way
+  (`1`, `"1"` and `"true"` enable it).
 - The deployment switch defaults to on. The host can still disable MCP OAuth
   from its admin setting or with `MCP_OAUTH_ENABLED=false`.
 - **Beta reset required.** Recreate the package tables from the create

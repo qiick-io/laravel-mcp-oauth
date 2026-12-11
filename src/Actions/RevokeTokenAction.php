@@ -13,9 +13,9 @@ use Laravel\Passport\RefreshToken;
 use Laravel\Passport\Token;
 use League\OAuth2\Server\CryptTrait;
 use League\OAuth2\Server\Exception\OAuthServerException;
-use League\OAuth2\Server\ResourceServer;
 use Psr\Http\Message\ServerRequestInterface;
 use Qiick\McpOAuth\Bridge\FamilyRevokingRefreshTokenRepository;
+use Qiick\McpOAuth\Bridge\McpResourceServer;
 use Qiick\McpOAuth\Contracts\AuditLoggerContract;
 use Qiick\McpOAuth\Contracts\GrantStoreContract;
 use Qiick\McpOAuth\Data\GrantRecordData;
@@ -61,7 +61,7 @@ final class RevokeTokenAction
     public function __construct(
         private readonly GrantStoreContract $grantStore,
         private readonly FamilyRevokingRefreshTokenRepository $familyRevokingRefreshTokens,
-        private readonly ResourceServer $resourceServer,
+        private readonly McpResourceServer $resourceServer,
         private readonly ConfigRepository $config,
         private readonly Dispatcher $events,
         private readonly AuditLoggerContract $auditLogger,
@@ -207,18 +207,21 @@ final class RevokeTokenAction
     private function revokeAccessToken(Client $client, string $token, ServerRequestInterface $psrRequest): void
     {
         try {
-            // Signature, expiry and revocation, exactly as /mcp checks them. League
-            // strips an optional `Bearer ` prefix, so the bare token is enough.
+            // Signature, expiry and revocation, exactly as /mcp checks them, with
+            // a proper Bearer header: the managed verifier accepts nothing else.
             $validatedRequest = $this->resourceServer->validateAuthenticatedRequest(
-                $psrRequest->withHeader('Authorization', $token),
+                $psrRequest->withHeader('Authorization', 'Bearer '.$token),
             );
         } catch (OAuthServerException) {
             return;
         }
 
-        $accessToken = $validatedRequest->getAttribute('oauth_client_id') === $client->getKey()
-            ? Passport::token()->newQuery()->useWritePdo()->find($validatedRequest->getAttribute('oauth_access_token_id'))
-            : null;
+        // The row names the client: an RFC 9068 token's `aud`, which League
+        // reports as the client id, is the resource.
+        $accessToken = Passport::token()->newQuery()->useWritePdo()
+            ->whereKey($validatedRequest->getAttribute('oauth_access_token_id'))
+            ->where('client_id', $client->getKey())
+            ->first();
 
         if (! $accessToken instanceof Token) {
             return;

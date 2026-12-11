@@ -15,6 +15,8 @@ use Illuminate\Support\Str;
 use Laravel\Passport\Bridge\ClientRepository as PassportClientRepository;
 use Laravel\Passport\Bridge\Scope;
 use Laravel\Passport\Passport;
+use Lcobucci\JWT\Encoding\JoseEncoder;
+use Lcobucci\JWT\Token\Parser;
 use League\OAuth2\Server\AuthorizationServer;
 use League\OAuth2\Server\Exception\OAuthServerException;
 use Qiick\McpOAuth\AccessTokenAuthenticator;
@@ -352,6 +354,9 @@ it('exchanges a one-shot code for exactly one audience and refreshes the other w
     ];
     $companionToken = $this->post('/oauth/token', $refreshRequest)->assertOk();
     expect(Passport::token()->newQuery()->where('audience', COMPANION_RESOURCE)->sole()->grant_binding_id)->toBe($boundGrant->id);
+    // RFC 9068 §3: the JWT names the same audience as the row.
+    expect((new Parser(new JoseEncoder))->parse($companionToken->json('access_token'))->claims()->get('aud'))->toBe([COMPANION_RESOURCE])
+        ->and((new Parser(new JoseEncoder))->parse($mcpToken->json('access_token'))->claims()->get('aud'))->toBe([AuthorizeFlowTestCase::RESOURCE]);
 
     $authenticate = app(AccessTokenAuthenticator::class);
     $mcpRequest = Request::create('/mcp', server: ['HTTP_AUTHORIZATION' => 'Bearer '.$mcpToken->json('access_token')]);

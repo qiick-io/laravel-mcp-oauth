@@ -9,8 +9,9 @@ use Laravel\Passport\Bridge\AccessTokenRepository;
 use Laravel\Passport\PassportServiceProvider;
 use League\OAuth2\Server\CryptKey;
 use League\OAuth2\Server\ResourceServer;
-use Qiick\McpOAuth\Bridge\ManagedPassportBearerValidator;
 use Qiick\McpOAuth\Bridge\ManagedPassportCryptKey;
+use Qiick\McpOAuth\Bridge\McpResourceServer;
+use Qiick\McpOAuth\Bridge\PassportBearerValidator;
 use Qiick\McpOAuth\McpOAuthServer;
 use Qiick\McpOAuth\Services\ManagedSigningKeysService;
 
@@ -37,21 +38,38 @@ final class PassportSigningServiceProvider extends PassportServiceProvider
         return new ManagedPassportCryptKey($this->app->make(ManagedSigningKeysService::class), $type);
     }
 
+    /**
+     * Passport's ResourceServer serves `auth:api` and refuses MCP tokens; the
+     * package's McpResourceServer verifies those for `/mcp` and revocation.
+     */
     protected function registerResourceServer(): void
     {
         $this->app->singleton(ResourceServer::class, function (Application $app): ResourceServer {
-            $repository = $app->make(AccessTokenRepository::class);
+            $publicKey = $this->makeCryptKey('public');
 
-            return new ResourceServer(
-                $repository,
-                $this->makeCryptKey('public'),
-                $this->useManagedKeys() ? $app->make(ManagedPassportBearerValidator::class) : null,
-            );
+            return new ResourceServer($app->make(AccessTokenRepository::class), $publicKey, $this->makeValidator($app, $publicKey, null));
         });
+        $this->app->singleton(McpResourceServer::class, function (Application $app): McpResourceServer {
+            $publicKey = $this->makeCryptKey('public');
+            $issuer = $app->make(McpOAuthServer::class)->issuer();
+
+            return new McpResourceServer($app->make(AccessTokenRepository::class), $publicKey, $this->makeValidator($app, $publicKey, $issuer));
+        });
+    }
+
+    /** Always, with MCP OAuth off too: tokens issued while it was on must stay off `auth:api`. */
+    private function makeValidator(Application $app, CryptKey $publicKey, ?string $issuer): PassportBearerValidator
+    {
+        return new PassportBearerValidator(
+            $app->make(AccessTokenRepository::class),
+            $app->make(ManagedSigningKeysService::class),
+            $this->useManagedKeys() ? null : $publicKey,
+            $issuer,
+        );
     }
 
     private function useManagedKeys(): bool
     {
-        return config('mcp-oauth.enabled') === true && $this->app->make(McpOAuthServer::class)->passportKeySource() === 'managed';
+        return McpOAuthServer::isDeploymentEnabled(config('mcp-oauth.enabled')) && $this->app->make(McpOAuthServer::class)->passportKeySource() === 'managed';
     }
 }

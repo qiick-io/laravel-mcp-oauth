@@ -11,8 +11,9 @@ use Laravel\Passport\Passport;
 use Laravel\Passport\Token;
 use Lcobucci\JWT\Validation\RequiredConstraintsViolated;
 use League\OAuth2\Server\Exception\OAuthServerException;
-use League\OAuth2\Server\ResourceServer;
 use Qiick\McpOAuth\Actions\RevokeConnectedAppAction;
+use Qiick\McpOAuth\Bridge\McpResourceServer;
+use Qiick\McpOAuth\Bridge\PassportBearerValidator;
 use Qiick\McpOAuth\Contracts\GrantAuthorizerContract;
 use Qiick\McpOAuth\Contracts\GrantStoreContract;
 use Qiick\McpOAuth\Data\AuthorizationDecisionData;
@@ -29,19 +30,22 @@ use Symfony\Bridge\PsrHttpMessage\Factory\PsrHttpFactory;
  * The use-time checks on an OAuth access token at a protected resource, in
  * order, with nothing cached, so a revocation takes effect on the next call:
  *
- * 1. signature, expiry and token row (Passport's ResourceServer);
- * 2. the row exists and its audience is the requested resource (RFC 8707);
- * 3. the client exists, is not revoked (a fresh query) and was registered by
+ * 1. signature, expiry and token row, and the RFC 9068 profile (`typ`
+ *    `at+jwt`, `iss`, `exp`, `iat`, `sub`, `client_id`, a list `aud`), by
+ *    the package's McpResourceServer;
+ * 2. the token's `aud` contains the requested resource (RFC 9068 §4);
+ * 3. the row exists and its audience is the requested resource (RFC 8707);
+ * 4. the client exists, is not revoked (a fresh query) and was registered by
  *    the package. A CIMD client also needs its feature on and its last
  *    validation must not have failed on trust or document policy;
- * 4. none of the client's redirect hosts is blocked;
- * 5. the client and user have an active grant, and the token is bound to it;
- * 6. the scope is the one approved for that audience;
- * 7. the product's GrantAuthorizerContract allows.
+ * 5. none of the client's redirect hosts is blocked;
+ * 6. the client and user have an active grant, and the token is bound to it;
+ * 7. the scope is the one approved for that audience;
+ * 8. the product's GrantAuthorizerContract allows.
  *
  * A refusal is `invalid_token` with one of three descriptions: expired,
  * revoked (the token, its client or its grant) or not valid; or the product's
- * own decision from step 7.
+ * own decision from step 8.
  *
  * @api
  */
@@ -54,7 +58,7 @@ final class AccessTokenAuthenticator
     private const string NOT_VALID = 'The access token is not valid.';
 
     public function __construct(
-        private readonly ResourceServer $resourceServer,
+        private readonly McpResourceServer $resourceServer,
         private readonly McpOAuthServer $mcpOAuthServer,
         private readonly RedirectUriGuard $redirectUriGuard,
         private readonly GrantStoreContract $grantStore,
@@ -90,6 +94,14 @@ final class AccessTokenAuthenticator
             );
         } catch (OAuthServerException $exception) {
             return AuthorizationDecisionData::invalidToken(self::descriptionOf($exception));
+        }
+
+        $audience = $validatedRequest->getAttribute(PassportBearerValidator::AUDIENCE_ATTRIBUTE);
+
+        // RFC 9068 §4: the validator read the profile; the token must name this resource.
+        if ($validatedRequest->getAttribute(PassportBearerValidator::PROFILE_ATTRIBUTE) !== true
+            || ! is_array($audience) || ! in_array($resource, $audience, true)) {
+            return AuthorizationDecisionData::invalidToken(self::NOT_VALID);
         }
 
         // The row for this resource only (RFC 8707). Missing also when the row
