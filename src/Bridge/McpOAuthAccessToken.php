@@ -58,20 +58,20 @@ final class McpOAuthAccessToken extends AccessToken
         if ($this->signingKey instanceof ManagedPassportCryptKey) {
             // Take the PEM and its kid from a single read even if another replica rotates now.
             $keys = $this->signingKey->signingKeys();
-            $privateKey = $keys->privateKey;
-            $passPhrase = '';
+            $privateKey = InMemory::plainText($keys->privateKey);
             $keyId = ManagedSigningKeysData::jwk($keys->publicKey)['kid'];
         } else {
-            $privateKey = $this->signingKey->getKeyContents();
-            $passPhrase = $this->signingKey->getPassPhrase() ?? '';
-        }
+            $contents = $this->signingKey->getKeyContents();
 
-        if ($privateKey === '') {
-            throw new RuntimeException('Private key is empty');
+            if ($contents === '') {
+                throw new RuntimeException('Private key is empty');
+            }
+
+            $privateKey = InMemory::plainText($contents, (string) $this->signingKey->getPassPhrase());
         }
 
         // The builder only signs; the verification key is never read here.
-        $configuration = Configuration::forAsymmetricSigner(new Sha256, InMemory::plainText($privateKey, $passPhrase), InMemory::plainText('empty', 'empty'));
+        $configuration = Configuration::forAsymmetricSigner(new Sha256, $privateKey, InMemory::plainText('empty', 'empty'));
         $clientIdentifier = $this->getClient()->getIdentifier();
         $now = new DateTimeImmutable;
         $builder = $configuration->builder()

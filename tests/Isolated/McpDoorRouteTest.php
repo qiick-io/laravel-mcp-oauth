@@ -15,6 +15,8 @@ use Laravel\Passport\Client;
 use Laravel\Passport\Passport;
 use Lcobucci\JWT\Encoding\JoseEncoder;
 use Lcobucci\JWT\Token\Parser;
+use League\OAuth2\Server\CryptKey;
+use League\OAuth2\Server\CryptKeyInterface;
 use Qiick\McpOAuth\AccessTokenAuthenticator;
 use Qiick\McpOAuth\Bridge\McpOAuthAccessToken;
 use Qiick\McpOAuth\Bridge\ResourceAccessTokenRepository;
@@ -351,9 +353,45 @@ it('accepts the RFC 9068 typ spellings and an aud list holding the resource (S82
 
 it('keeps Passport tokens for the product\'s own clients (S82)', function (): void {
     $this->enableOAuth();
-    $token = app(ResourceAccessTokenRepository::class)->getNewToken(new BridgeClient('product-client'), [], '42');
+    $tokens = app(ResourceAccessTokenRepository::class);
 
-    expect($token)->not->toBeInstanceOf(McpOAuthAccessToken::class);
+    expect($tokens->getNewToken(new BridgeClient('product-client'), [], '42'))->not->toBeInstanceOf(McpOAuthAccessToken::class)
+        ->and($tokens->getNewToken(new BridgeClient((string) Str::uuid()), [], '42'))->not->toBeInstanceOf(McpOAuthAccessToken::class);
+});
+
+it('signs with a pass-phrase protected Passport key and refuses an empty one', function (): void {
+    $rsa = openssl_pkey_new(['private_key_bits' => 2048]);
+    expect(openssl_pkey_export($rsa, $encryptedPem, 'secret'))->toBeTrue();
+    $tokenFor = static function (CryptKeyInterface $key): McpOAuthAccessToken {
+        $token = new McpOAuthAccessToken('42', [], new BridgeClient('client'), new AccessTokenClaimsData('https://issuer.example', 'https://issuer.example/mcp', 'subject'), false);
+        $token->setIdentifier('token-1');
+        $token->setExpiryDateTime(new DateTimeImmutable('+1 hour'));
+        $token->setPrivateKey($key);
+
+        return $token;
+    };
+
+    [$header, $payload, $signature] = explode('.', $tokenFor(new CryptKey($encryptedPem, 'secret', false))->toString());
+    expect(openssl_verify($header.'.'.$payload, base64_decode(strtr($signature, '-_', '+/')), openssl_pkey_get_details($rsa)['key'], OPENSSL_ALGO_SHA256))->toBe(1);
+
+    $emptyKey = new class implements CryptKeyInterface
+    {
+        public function getKeyPath(): string
+        {
+            return '';
+        }
+
+        public function getPassPhrase(): ?string
+        {
+            return null;
+        }
+
+        public function getKeyContents(): string
+        {
+            return '';
+        }
+    };
+    expect(fn () => $tokenFor($emptyKey)->toString())->toThrow(RuntimeException::class, 'Private key is empty');
 });
 
 it('refuses to sign an RFC 9068 token without an application key, issuer, audience or subject', function (): void {
