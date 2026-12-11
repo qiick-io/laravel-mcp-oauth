@@ -40,8 +40,7 @@ final class PassportSigningServiceProvider extends PassportServiceProvider
 
     /**
      * Passport's ResourceServer serves `auth:api` and refuses MCP tokens; the
-     * package's McpResourceServer accepts only those, as RFC 9068 tokens.
-     * With MCP OAuth off, both are Passport's default.
+     * package's McpResourceServer verifies those for `/mcp` and revocation.
      */
     protected function registerResourceServer(): void
     {
@@ -58,12 +57,9 @@ final class PassportSigningServiceProvider extends PassportServiceProvider
         });
     }
 
-    private function makeValidator(Application $app, CryptKey $publicKey, ?string $issuer): ?PassportBearerValidator
+    /** Always, with MCP OAuth off too: tokens issued while it was on must stay off `auth:api`. */
+    private function makeValidator(Application $app, CryptKey $publicKey, ?string $issuer): PassportBearerValidator
     {
-        if (config('mcp-oauth.enabled') !== true) {
-            return null;
-        }
-
         return new PassportBearerValidator(
             $app->make(AccessTokenRepository::class),
             $app->make(ManagedSigningKeysService::class),
@@ -74,6 +70,6 @@ final class PassportSigningServiceProvider extends PassportServiceProvider
 
     private function useManagedKeys(): bool
     {
-        return config('mcp-oauth.enabled') === true && $this->app->make(McpOAuthServer::class)->passportKeySource() === 'managed';
+        return McpOAuthServer::isDeploymentEnabled(config('mcp-oauth.enabled')) && $this->app->make(McpOAuthServer::class)->passportKeySource() === 'managed';
     }
 }

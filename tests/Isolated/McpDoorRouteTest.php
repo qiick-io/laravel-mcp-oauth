@@ -9,6 +9,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use Laravel\Passport\Bridge\AccessToken;
@@ -36,6 +37,7 @@ use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Http\Middleware\McpBearerAuthenticationMiddleware;
 use Qiick\McpOAuth\Http\Middleware\McpChallengeMiddleware;
 use Qiick\McpOAuth\McpOAuthRoutes;
+use Qiick\McpOAuth\McpOAuthServer;
 use Qiick\McpOAuth\Models\OAuthBlockedRedirectHost;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Qiick\McpOAuth\Testing\FakeApiKeyAuthenticator;
@@ -323,6 +325,12 @@ it('refuses a token with a description that says why (S60)', function (Closure $
     'no iat (S82)' => [static fn ($testCase, array $issued): string => resignedAccessToken($issued['access_token'], without: ['iat']), 'The access token is not valid.'],
     'no sub (S82)' => [static fn ($testCase, array $issued): string => resignedAccessToken($issued['access_token'], without: ['sub']), 'The access token is not valid.'],
     'an empty sub (S82)' => [static fn ($testCase, array $issued): string => resignedAccessToken($issued['access_token'], ['sub' => '']), 'The access token is not valid.'],
+    'no scope (S82)' => [static fn ($testCase, array $issued): string => resignedAccessToken($issued['access_token'], without: ['scope']), 'The access token is not valid.'],
+    'no jti (S82)' => [static fn ($testCase, array $issued): string => resignedAccessToken($issued['access_token'], without: ['jti']), 'The access token is not valid.'],
+    'a numeric jti (S82)' => [static fn ($testCase, array $issued): string => resignedAccessToken($issued['access_token'], ['jti' => 5]), 'The access token is not valid.'],
+    'exp as a string (S82)' => [static fn ($testCase, array $issued): string => resignedAccessToken($issued['access_token'], ['exp' => (string) CarbonImmutable::now()->addHour()->getTimestamp()]), 'The access token is not valid.'],
+    'iat as a string (S82)' => [static fn ($testCase, array $issued): string => resignedAccessToken($issued['access_token'], ['iat' => (string) CarbonImmutable::now()->getTimestamp()]), 'The access token is not valid.'],
+    'aud an object with list keys (S82)' => [static fn ($testCase, array $issued): string => resignedAccessToken($issued['access_token'], ['aud' => (object) [AuthorizeFlowTestCase::RESOURCE]]), 'The access token is not valid.'],
     'no client_id (S82)' => [static fn ($testCase, array $issued): string => resignedAccessToken($issued['access_token'], without: ['client_id']), 'The access token is not valid.'],
     'a numeric client_id (S82)' => [static fn ($testCase, array $issued): string => resignedAccessToken($issued['access_token'], ['client_id' => 5]), 'The access token is not valid.'],
     'no aud (S82)' => [static fn ($testCase, array $issued): string => resignedAccessToken($issued['access_token'], without: ['aud']), 'The access token is not valid.'],
@@ -390,7 +398,7 @@ function passportFormatToken(string $tokenId, string $clientId, string $userId):
     return $token->toString();
 }
 
-it('keeps MCP tokens, pre-upgrade ones included, off Passport\'s api guard, and lets the product\'s own tokens in (S83)', function (): void {
+it('keeps MCP tokens, pre-upgrade ones included, off Passport\'s api guard, and lets the product\'s own tokens in (S83)', function (mixed $deploymentSwitch): void {
     $this->enableOAuth();
     McpOAuthRoutes::register();
     registerMcpRoute();
@@ -402,6 +410,10 @@ it('keeps MCP tokens, pre-upgrade ones included, off Passport\'s api guard, and 
     OAuthClientMetadata::query()->where('client_id', $productClient->getKey())->delete();
     DB::table('oauth_access_tokens')->insert([...$row, 'id' => 'product-token', 'client_id' => $productClient->getKey()]);
     $native = passportFormatToken('product-token', (string) $productClient->getKey(), (string) $row['user_id']);
+    // The switch as env() can leave it, or turned off after tokens were issued.
+    config()->set('mcp-oauth.enabled', $deploymentSwitch);
+    app()->forgetInstance(ResourceServer::class);
+    app()->forgetInstance(McpResourceServer::class);
     // A fresh guard for each call: it remembers the user it resolved.
     $bearer = function (string $token): array {
         $this->app['auth']->forgetGuards();
@@ -414,8 +426,47 @@ it('keeps MCP tokens, pre-upgrade ones included, off Passport\'s api guard, and 
     $this->getJson('/api-user', $bearer($legacy))->assertUnauthorized();
     // A signed token without `aud` is refused, not a 500 from League's `aud[0]`.
     $this->getJson('/api-user', $bearer(resignedAccessToken($native, without: ['aud'])))->assertUnauthorized();
-    // And a pre-upgrade token no longer opens /mcp either.
+    // A pre-upgrade token no longer opens /mcp either; a new one does while on.
     callMcp($this, $legacy)->assertUnauthorized();
+    callMcp($this, $accessToken)->assertStatus(McpOAuthServer::isDeploymentEnabled($deploymentSwitch) ? 200 : 401);
+})->with([
+    'on' => [true],
+    'on as env() leaves "1"' => ['1'],
+    'on as "true"' => ['true'],
+    'off after issuing' => [false],
+]);
+
+it('keeps the product\'s own tokens working on a host without the package tables', function (): void {
+    $this->enableOAuth();
+    Route::get('api-user', static fn (Request $request): array => ['id' => $request->user()?->getAuthIdentifier()])->middleware('auth:api');
+    $productClient = $this->createClient();
+    $user = $this->createUser();
+    DB::table('oauth_access_tokens')->insert([
+        'id' => 'product-token', 'user_id' => $user->getKey(), 'client_id' => $productClient->getKey(),
+        'scopes' => '[]', 'revoked' => false, 'created_at' => now(), 'updated_at' => now(), 'expires_at' => now()->addHour(),
+    ]);
+    config()->set('mcp-oauth.enabled', false);
+    Schema::disableForeignKeyConstraints();
+    Schema::drop('oauth_client_metadata');
+
+    $this->getJson('/api-user', ['Authorization' => 'Bearer '.passportFormatToken('product-token', (string) $productClient->getKey(), (string) $user->getKey())])
+        ->assertOk()
+        ->assertJsonPath('id', $user->getKey());
+});
+
+it('revokes a pre-upgrade access token and its refresh token for its owner (RFC 7009 §2.1)', function (): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    ['client' => $client] = mcpAccessToken($this);
+    $row = (array) DB::table('oauth_access_tokens')->sole();
+    $legacy = passportFormatToken((string) $row['id'], (string) $client->getKey(), (string) $row['user_id']);
+
+    $this->post('/oauth/revoke', ['token' => $legacy, 'client_id' => (string) $this->createClient()->getKey()])->assertOk();
+    expect(DB::table('oauth_access_tokens')->where('revoked', false)->count())->toBe(1);
+
+    $this->post('/oauth/revoke', ['token' => $legacy, 'client_id' => (string) $client->getKey()])->assertOk();
+    expect(DB::table('oauth_access_tokens')->where('revoked', false)->count())->toBe(0)
+        ->and(DB::table('oauth_refresh_tokens')->count())->toBe(0);
 });
 
 it('never queries the uuid metadata column with a non-UUID client id', function (): void {
@@ -436,15 +487,6 @@ it('never queries the uuid metadata column with a non-UUID client id', function 
 
     // PostgreSQL would refuse each of these queries (SQLSTATE 22P02).
     expect($metadataQueries)->toBe([]);
-});
-
-it('leaves Passport\'s resource servers as Passport made them while MCP OAuth is off', function (): void {
-    $this->enableOAuth();
-    config()->set('mcp-oauth.enabled', false);
-    $validatorOf = static fn (ResourceServer $server): mixed => Closure::bind(fn (): mixed => $this->authorizationValidator, $server, ResourceServer::class)();
-
-    expect($validatorOf(app(ResourceServer::class)))->toBeNull()
-        ->and($validatorOf(app(McpResourceServer::class)))->toBeNull();
 });
 
 it('keeps Passport tokens for the product\'s own clients (S82)', function (): void {

@@ -55,8 +55,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   every signing key mode. `AccessTokenAuthenticator` refuses a token whose
   `typ`, `iss` or `aud` does not match, so tokens issued before the upgrade
   must be refreshed. `client_id` is a CIMD or Companion client's URL. Passport's
-  `api` guard refuses MCP tokens, old and new. Revocation matches the client on
-  the token row.
+  `api` guard refuses MCP tokens, old and new, with MCP OAuth on or off.
+  Revocation matches the client on the token row and still accepts a
+  pre-upgrade token. Every reader of `mcp-oauth.enabled` parses it the same way
+  (`1`, `"1"` and `"true"` enable it).
 - The deployment switch defaults to on. The host can still disable MCP OAuth
   from its admin setting or with `MCP_OAUTH_ENABLED=false`.
 - **Beta reset required.** Recreate the package tables from the create

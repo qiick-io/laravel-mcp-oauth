@@ -95,6 +95,17 @@ final class McpOAuthServer
         private readonly ?Container $container = null,
     ) {}
 
+    /**
+     * The deployment switch as every caller reads it: config from `env()`
+     * can still hold "1" or "true" when read before boot normalizes it.
+     *
+     * @internal
+     */
+    public static function isDeploymentEnabled(mixed $value): bool
+    {
+        return filter_var($value, FILTER_VALIDATE_BOOLEAN);
+    }
+
     public function isEnabled(): bool
     {
         return $this->hasAbsoluteIssuer() && $this->isConfiguredEnabled();
@@ -103,7 +114,7 @@ final class McpOAuthServer
     /** Whether the operator and administrator have allowed OAuth, independent of issuer readiness. */
     public function isConfiguredEnabled(): bool
     {
-        if (! $this->config->get('mcp-oauth.enabled', false)) {
+        if (! self::isDeploymentEnabled($this->config->get('mcp-oauth.enabled', false))) {
             return false;
         }
 
@@ -168,7 +179,7 @@ final class McpOAuthServer
 
     private function hasManagedPassportKeys(): bool
     {
-        if (! $this->config->get('mcp-oauth.enabled', false)) {
+        if (! self::isDeploymentEnabled($this->config->get('mcp-oauth.enabled', false))) {
             return false;
         }
 

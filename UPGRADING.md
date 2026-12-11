@@ -20,7 +20,9 @@ before the upgrade are refused once with `invalid_token`; MCP clients refresh
 or authorize again. Code that read an MCP token's `sub` as the user key, or its
 `aud` as the client id, must read the token row instead (`user_id`,
 `client_id`). An MCP token, old or new, no longer authenticates on Passport's
-`api` guard or Passport's middleware; the product's own Passport tokens still do.
+`api` guard or Passport's middleware, even with `MCP_OAUTH_ENABLED=false`; the
+product's own Passport tokens still do. A client can still revoke a token
+issued before the upgrade, and its refresh token with it.
 
 ### Default-on OAuth and signing key storage
 

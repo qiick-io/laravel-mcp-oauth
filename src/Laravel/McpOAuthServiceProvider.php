@@ -267,7 +267,7 @@ final class McpOAuthServiceProvider extends ServiceProvider
         $this->shouldScheduleRetention();
 
         $this->callAfterResolving(Schedule::class, function (Schedule $schedule): void {
-            $isEnabled = filter_var($this->app->make('config')->get('mcp-oauth.enabled'), FILTER_VALIDATE_BOOLEAN);
+            $isEnabled = McpOAuthServer::isDeploymentEnabled($this->app->make('config')->get('mcp-oauth.enabled'));
 
             if (! $isEnabled || ! $this->shouldScheduleRetention()) {
                 return;
@@ -498,7 +498,7 @@ final class McpOAuthServiceProvider extends ServiceProvider
      */
     private function isMcpOAuthEnabled(): bool
     {
-        return (bool) $this->app->make(ConfigRepository::class)->get('mcp-oauth.enabled');
+        return McpOAuthServer::isDeploymentEnabled($this->app->make(ConfigRepository::class)->get('mcp-oauth.enabled'));
     }
 
     /**

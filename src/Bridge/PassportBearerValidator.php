@@ -4,14 +4,11 @@ declare(strict_types=1);
 
 namespace Qiick\McpOAuth\Bridge;
 
-use DateTimeImmutable;
 use Laravel\Passport\Bridge\AccessTokenRepository;
 use Laravel\Passport\Passport;
 use Lcobucci\JWT\Encoding\JoseEncoder;
 use Lcobucci\JWT\Exception;
-use Lcobucci\JWT\Token\DataSet;
 use Lcobucci\JWT\Token\Parser;
-use Lcobucci\JWT\UnencryptedToken;
 use League\OAuth2\Server\AuthorizationValidators\AuthorizationValidatorInterface;
 use League\OAuth2\Server\AuthorizationValidators\BearerTokenValidator;
 use League\OAuth2\Server\CryptKey;
@@ -20,27 +17,36 @@ use Psr\Http\Message\ServerRequestInterface;
 use Qiick\McpOAuth\Data\ManagedSigningKeysData;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Qiick\McpOAuth\Services\ManagedSigningKeysService;
+use stdClass;
 
 /**
- * Passport's Bearer verification while MCP OAuth is on, in two roles:
+ * Passport's Bearer verification, in two roles:
  *
  * - Passport's own resource server (`auth:api`, its middleware) refuses every
- *   token of a client the package registered, pre-upgrade ones included: an
- *   MCP token is good for `/mcp` only.
- * - The MCP resource server accepts only RFC 9068 tokens (§2: `typ`
- *   `at+jwt`, `iss`, `exp`, `iat`, `sub`, `client_id`) and hands their
- *   audience list to AccessTokenAuthenticator, which checks the resource.
+ *   token of a client the package registered, pre-RFC 9068 ones included,
+ *   whether MCP OAuth is on or off: an MCP token is good for `/mcp` only.
+ * - The MCP resource server (`/mcp`, revocation) reports whether the token
+ *   has the RFC 9068 profile (§2: `typ` `at+jwt`, `iss`, `exp`, `iat`, `sub`,
+ *   `client_id`, `scope`) and its audience list. AccessTokenAuthenticator
+ *   requires both; revocation accepts a pre-upgrade token too.
  *
- * Both refuse an `aud` that is not a list of strings before League reads
- * `aud[0]`. Signature, expiry and revocation stay League's, with the managed
- * key the `kid` names or with the configured public key.
+ * Both read the claims as JSON typed them and refuse, before League reads
+ * them, a `jti` that is not a string or an `aud` that is not a string or a
+ * list of strings. Signature, expiry and revocation stay League's, with the
+ * managed key the `kid` names or with the configured public key.
  *
  * @internal
  */
 final class PassportBearerValidator implements AuthorizationValidatorInterface
 {
-    /** The verified token's audience list, for AccessTokenAuthenticator. */
+    /** The verified token's audience list. */
     public const string AUDIENCE_ATTRIBUTE = 'mcp_oauth_audience';
+
+    /** Whether the verified token has the RFC 9068 profile. */
+    public const string PROFILE_ATTRIBUTE = 'mcp_oauth_profile';
+
+    /** Read once: a host that never migrated the package has no MCP tokens to refuse. */
+    private ?bool $hasMetadataTable = null;
 
     /**
      * @param  CryptKey|null  $publicKey  the configured key; null for the managed keyring
@@ -65,41 +71,46 @@ final class PassportBearerValidator implements AuthorizationValidatorInterface
             throw OAuthServerException::accessDenied('Access token could not be verified', null, $exception);
         }
 
-        // The parser makes only plain tokens; anything else has no audience.
-        $claims = $token instanceof UnencryptedToken ? $token->claims() : new DataSet([], '');
-        $audience = $claims->get('aud');
+        // The parser decodes JSON objects to arrays and numeric strings to
+        // dates; the profile needs the types the issuer wrote.
+        $claims = get_object_vars(self::payloadOf($metadata[1]));
+        $audience = self::audienceOf($claims['aud'] ?? null);
 
-        // League indexes `aud[0]` after verifying, and fails on anything else.
-        if (! is_array($audience) || $audience === [] || ! array_is_list($audience)
-            || $audience !== array_filter($audience, static fn (mixed $value): bool => is_string($value) && $value !== '')) {
-            throw OAuthServerException::accessDenied('Access token could not be verified');
-        }
-
-        if ($this->issuer !== null && ! $this->hasAccessTokenProfile($token->headers()->get('typ'), $claims)) {
+        // League passes `jti` to a string parameter and reads `aud[0]`.
+        if ($audience === null || ! self::isNonEmptyString($claims['jti'] ?? null)) {
             throw OAuthServerException::accessDenied('Access token could not be verified');
         }
 
         $validated = $this->validatorFor($token->headers()->get('kid'))->validateAuthorization($request);
 
-        if ($this->issuer === null && $this->isMcpClientToken($validated->getAttribute('oauth_access_token_id'))) {
-            throw OAuthServerException::accessDenied('Access token could not be verified');
+        if ($this->issuer === null) {
+            if ($this->isMcpClientToken($validated->getAttribute('oauth_access_token_id'))) {
+                throw OAuthServerException::accessDenied('Access token could not be verified');
+            }
+
+            return $validated;
         }
 
-        return $validated->withAttribute(self::AUDIENCE_ATTRIBUTE, $audience);
+        return $validated
+            ->withAttribute(self::AUDIENCE_ATTRIBUTE, $audience)
+            ->withAttribute(self::PROFILE_ATTRIBUTE, $this->hasAccessTokenProfile($token->headers()->get('typ'), $claims));
     }
 
     /**
      * RFC 9068 §2.1 and §2.2; `typ` compares as a media type, so
      * case-insensitively (RFC 7515 §4.1.9). `aud` is checked per resource.
+     *
+     * @param  array<mixed>  $claims
      */
-    private function hasAccessTokenProfile(mixed $type, DataSet $claims): bool
+    private function hasAccessTokenProfile(mixed $type, array $claims): bool
     {
         return is_string($type) && in_array(strtolower($type), ['at+jwt', 'application/at+jwt'], true)
-            && $claims->get('iss') === $this->issuer
-            && $claims->get('exp') instanceof DateTimeImmutable
-            && $claims->get('iat') instanceof DateTimeImmutable
-            && self::isNonEmptyString($claims->get('sub'))
-            && self::isNonEmptyString($claims->get('client_id'));
+            && ($claims['iss'] ?? null) === $this->issuer
+            && self::isNumericDate($claims['exp'] ?? null)
+            && self::isNumericDate($claims['iat'] ?? null)
+            && self::isNonEmptyString($claims['sub'] ?? null)
+            && self::isNonEmptyString($claims['client_id'] ?? null)
+            && self::isNonEmptyString($claims['scope'] ?? null);
     }
 
     private function validatorFor(mixed $keyId): BearerTokenValidator
@@ -126,9 +137,53 @@ final class PassportBearerValidator implements AuthorizationValidatorInterface
     /** The token row names the client, whatever the JWT says. */
     private function isMcpClientToken(mixed $tokenId): bool
     {
+        $metadata = new OAuthClientMetadata;
+        $this->hasMetadataTable ??= $metadata->getConnection()->getSchemaBuilder()->hasTable($metadata->getTable());
+
+        if (! $this->hasMetadataTable) {
+            return false;
+        }
+
         $clientId = Passport::token()->newQuery()->useWritePdo()->whereKey($tokenId)->value('client_id');
 
         return is_string($clientId) && OAuthClientMetadata::isRegisteredClient($clientId);
+    }
+
+    /** The claims the parser accepted; a JSON array instead of an object has none. */
+    private static function payloadOf(string $jwt): stdClass
+    {
+        $payload = json_decode((new JoseEncoder)->base64UrlDecode(explode('.', $jwt)[1]), flags: JSON_THROW_ON_ERROR);
+
+        return $payload instanceof stdClass ? $payload : new stdClass;
+    }
+
+    /**
+     * A string or a non-empty JSON array of strings (RFC 7519 §4.1.3), as a list.
+     *
+     * @return non-empty-list<non-empty-string>|null
+     */
+    private static function audienceOf(mixed $audience): ?array
+    {
+        $audience = is_string($audience) ? [$audience] : $audience;
+
+        if (! is_array($audience) || $audience === []) {
+            return null;
+        }
+
+        foreach ($audience as $value) {
+            if (! self::isNonEmptyString($value)) {
+                return null;
+            }
+        }
+
+        /** @var non-empty-list<non-empty-string> $audience a JSON array decodes to a list */
+        return $audience;
+    }
+
+    /** A JSON number (RFC 7519 §2 NumericDate), never a numeric string. */
+    private static function isNumericDate(mixed $value): bool
+    {
+        return is_int($value) || is_float($value);
     }
 
     private static function isNonEmptyString(mixed $value): bool

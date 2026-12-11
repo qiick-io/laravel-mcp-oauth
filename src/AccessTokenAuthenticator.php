@@ -98,8 +98,9 @@ final class AccessTokenAuthenticator
 
         $audience = $validatedRequest->getAttribute(PassportBearerValidator::AUDIENCE_ATTRIBUTE);
 
-        // RFC 9068 §4: the token names this resource; its profile is the validator's.
-        if (! is_array($audience) || ! in_array($resource, $audience, true)) {
+        // RFC 9068 §4: the validator read the profile; the token must name this resource.
+        if ($validatedRequest->getAttribute(PassportBearerValidator::PROFILE_ATTRIBUTE) !== true
+            || ! is_array($audience) || ! in_array($resource, $audience, true)) {
             return AuthorizationDecisionData::invalidToken(self::NOT_VALID);
         }
 
