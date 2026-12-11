@@ -130,21 +130,25 @@ final class PassportBearerValidator implements AuthorizationValidatorInterface
 
     /** The token row names the client, whatever the JWT says. */
     /**
-     * The real lookup on every request, never a cached schema check: the
-     * database resolves the table as the model does (PostgreSQL search_path).
-     * Only a host without the package table has no MCP tokens; any other
-     * error fails closed. A savepoint keeps a host's open transaction usable.
+     * The real lookups on every request, never a cached schema check: the
+     * database resolves the tables as the models do (PostgreSQL search_path).
+     * The token row is required, so any failure there fails the request. Only
+     * the package's own metadata table may be missing (a host that never
+     * installed it has no MCP tokens); a savepoint, when the host has a
+     * transaction open, keeps that transaction usable.
      */
     private function isMcpClientToken(mixed $tokenId): bool
     {
-        try {
-            return (new OAuthClientMetadata)->getConnection()->transaction(static function () use ($tokenId): bool {
-                $clientId = Passport::token()->newQuery()->useWritePdo()->whereKey($tokenId)->value('client_id');
+        $clientId = Passport::token()->newQuery()->useWritePdo()->whereKey($tokenId)->value('client_id');
 
-                return is_string($clientId) && OAuthClientMetadata::isRegisteredClient($clientId);
-            });
+        if (! is_string($clientId)) {
+            return false;
+        }
+
+        try {
+            return OAuthClientMetadata::query()->withSavepointIfNeeded(static fn (): bool => OAuthClientMetadata::isRegisteredClient($clientId));
         } catch (QueryException $exception) {
-            if (self::isMissingTable($exception)) {
+            if (self::isMissingTable($exception->errorInfo)) {
                 return false;
             }
 
@@ -152,10 +156,21 @@ final class PassportBearerValidator implements AuthorizationValidatorInterface
         }
     }
 
-    /** PostgreSQL 42P01, MySQL and MariaDB 42S02, SQLite "no such table". */
-    private static function isMissingTable(QueryException $exception): bool
+    /**
+     * The driver's own error for a query that reads one table: SQLSTATE 42P01
+     * (PostgreSQL) or 42S02 (MySQL, MariaDB). SQLite reports every error as
+     * HY000, so its driver message, never Laravel's formatted one with the
+     * SQL and bindings, names the condition.
+     *
+     * @param  array<mixed>|null  $errorInfo
+     */
+    private static function isMissingTable(?array $errorInfo): bool
     {
-        return in_array($exception->getCode(), ['42P01', '42S02'], true) || str_contains($exception->getMessage(), 'no such table');
+        $sqlState = $errorInfo[0] ?? null;
+        $driverMessage = $errorInfo[2] ?? null;
+
+        return in_array($sqlState, ['42P01', '42S02'], true)
+            || ($sqlState === 'HY000' && is_string($driverMessage) && str_starts_with($driverMessage, 'no such table: '));
     }
 
     /** The claims the parser accepted; a JSON array instead of an object has none. */

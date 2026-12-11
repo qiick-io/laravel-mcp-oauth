@@ -509,26 +509,24 @@ it('excludes MCP tokens when PostgreSQL finds the package tables through search_
     }
 })->skip(fn (): bool => getenv('DB_CONNECTION') !== 'pgsql', 'search_path is PostgreSQL\'s');
 
-it('reads only a missing package table as no MCP tokens, and fails closed on any other error', function (string $sqlState, bool $isMissingTable): void {
+it('reads only a missing package table as no MCP tokens, and fails closed on any other error', function (string $table, int $queriesBefore, array $errorInfo, bool $isMissingTable): void {
     $this->enableOAuth();
     McpOAuthRoutes::register();
     $tokens = mcpAndNativeTokens($this);
     // The connection outlives the test; the failure must not.
     $isFailing = true;
-    DB::connection((new OAuthClientMetadata)->getConnectionName())->beforeExecuting(static function (string $query, array $bindings, Connection $connection) use ($sqlState, &$isFailing): void {
-        if ($isFailing && str_contains($query, 'oauth_client_metadata')) {
-            // PDO reports the SQLSTATE as a string code.
-            $error = new class($sqlState) extends PDOException
-            {
-                public function __construct(string $sqlState)
-                {
-                    parent::__construct('database error');
-                    $this->code = $sqlState;
-                }
-            };
-
-            throw new QueryException((string) $connection->getName(), $query, $bindings, $error);
+    DB::connection((new OAuthClientMetadata)->getConnectionName())->beforeExecuting(static function (string $query, array $bindings, Connection $connection) use ($table, &$queriesBefore, $errorInfo, &$isFailing): void {
+        if (! $isFailing || ! str_contains($query, $table) || $queriesBefore-- > 0) {
+            return;
         }
+
+        // What PDO reports: the SQLSTATE as the code, and the driver's own errorInfo.
+        $error = new PDOException('SQLSTATE['.$errorInfo[0].']: '.$errorInfo[2]);
+        $error->errorInfo = $errorInfo;
+        $code = new ReflectionProperty(Exception::class, 'code');
+        $code->setValue($error, $errorInfo[0]);
+
+        throw new QueryException((string) $connection->getName(), $query, $bindings, $error);
     });
     $verify = static fn () => app(ResourceServer::class)->validateAuthenticatedRequest(new ServerRequest('GET', '/api-user', ['Authorization' => 'Bearer '.$tokens['legacy']]));
 
@@ -542,9 +540,14 @@ it('reads only a missing package table as no MCP tokens, and fails closed on any
         $isFailing = false;
     }
 })->with([
-    'PostgreSQL undefined table' => ['42P01', true],
-    'MySQL and MariaDB missing table' => ['42S02', true],
-    'permission denied' => ['42501', false],
+    'PostgreSQL: no metadata table' => ['oauth_client_metadata', 0, ['42P01', 7, 'relation "oauth_client_metadata" does not exist'], true],
+    'MySQL and MariaDB: no metadata table' => ['oauth_client_metadata', 0, ['42S02', 1146, "Table 'app.oauth_client_metadata' doesn't exist"], true],
+    'SQLite: no metadata table' => ['oauth_client_metadata', 0, ['HY000', 1, 'no such table: oauth_client_metadata'], true],
+    'permission denied on the metadata table' => ['oauth_client_metadata', 0, ['42501', 7, 'permission denied for table oauth_client_metadata'], false],
+    // Laravel's formatted message says "no such table"; the driver's error does not.
+    'SQLite: another error that only quotes "no such table"' => ['oauth_client_metadata', 0, ['HY000', 1, 'no such column: "no such table"'], false],
+    // League reads the token row first; the package's own read of it must never count as missing.
+    'no Passport token table' => ['oauth_access_tokens', 1, ['42P01', 7, 'relation "oauth_access_tokens" does not exist'], false],
 ]);
 
 it('revokes a pre-upgrade access token and its refresh token for its owner (RFC 7009 §2.1)', function (): void {
