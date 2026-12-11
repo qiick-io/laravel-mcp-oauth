@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -20,8 +21,10 @@ use Lcobucci\JWT\Encoding\JoseEncoder;
 use Lcobucci\JWT\Token\Parser;
 use League\OAuth2\Server\CryptKey;
 use League\OAuth2\Server\CryptKeyInterface;
+use League\OAuth2\Server\ResourceServer;
 use Qiick\McpOAuth\AccessTokenAuthenticator;
 use Qiick\McpOAuth\Bridge\McpOAuthAccessToken;
+use Qiick\McpOAuth\Bridge\McpResourceServer;
 use Qiick\McpOAuth\Bridge\ResourceAccessTokenRepository;
 use Qiick\McpOAuth\Contracts\ApiKeyAuthenticatorContract;
 use Qiick\McpOAuth\Contracts\GrantAuthorizerContract;
@@ -417,6 +420,12 @@ it('keeps MCP tokens, pre-upgrade ones included, off Passport\'s api guard, and 
 
 it('never queries the uuid metadata column with a non-UUID client id', function (): void {
     $this->enableOAuth();
+    $metadataQueries = [];
+    DB::listen(static function (QueryExecuted $query) use (&$metadataQueries): void {
+        if (str_contains($query->sql, 'oauth_client_metadata')) {
+            $metadataQueries[] = $query->sql;
+        }
+    });
 
     expect(OAuthClientMetadata::isRegisteredClient('7'))->toBeFalse()
         ->and(OAuthClientMetadata::wireClientIdOf('legacy-client'))->toBeNull()
@@ -424,6 +433,18 @@ it('never queries the uuid metadata column with a non-UUID client id', function 
 
     // The binding listener Passport fires after it stores a token.
     event(new AccessTokenCreated('legacy-token', '42', '7'));
+
+    // PostgreSQL would refuse each of these queries (SQLSTATE 22P02).
+    expect($metadataQueries)->toBe([]);
+});
+
+it('leaves Passport\'s resource servers as Passport made them while MCP OAuth is off', function (): void {
+    $this->enableOAuth();
+    config()->set('mcp-oauth.enabled', false);
+    $validatorOf = static fn (ResourceServer $server): mixed => Closure::bind(fn (): mixed => $this->authorizationValidator, $server, ResourceServer::class)();
+
+    expect($validatorOf(app(ResourceServer::class)))->toBeNull()
+        ->and($validatorOf(app(McpResourceServer::class)))->toBeNull();
 });
 
 it('keeps Passport tokens for the product\'s own clients (S82)', function (): void {

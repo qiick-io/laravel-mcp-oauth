@@ -120,7 +120,7 @@ final class OAuthClientMetadata extends Model
      */
     public static function wireClientIdOf(string $clientId): ?string
     {
-        $metadata = self::registeredQuery($clientId)?->first(['client_id', 'metadata_document_url']);
+        $metadata = self::registeredQuery($clientId)?->first();
         $url = $metadata?->getAttribute('metadata_document_url');
 
         return $metadata === null ? null : (is_string($url) ? $url : $clientId);
