@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 use Carbon\CarbonImmutable;
 use GuzzleHttp\Psr7\ServerRequest;
+use Illuminate\Database\Connection;
 use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -24,6 +26,7 @@ use Lcobucci\JWT\Token\Parser;
 use League\OAuth2\Server\CryptKey;
 use League\OAuth2\Server\CryptKeyInterface;
 use League\OAuth2\Server\ResourceServer;
+use PDOException;
 use Qiick\McpOAuth\AccessTokenAuthenticator;
 use Qiick\McpOAuth\Bridge\McpOAuthAccessToken;
 use Qiick\McpOAuth\Bridge\McpResourceServer;
@@ -461,25 +464,88 @@ it('keeps the product\'s own tokens working on a host without the package tables
         ->assertJsonPath('id', $user->getKey());
 });
 
-it('looks for the package tables once per process, not on every api request', function (): void {
+/**
+ * An MCP token, its pre-upgrade Passport-format twin for the same row, and a
+ * native token of a product client, all live.
+ *
+ * @return array{access_token: string, legacy: string, native: string, user_id: int}
+ */
+function mcpAndNativeTokens(AuthorizeFlowTestCase $testCase): array
+{
+    ['access_token' => $accessToken, 'client' => $client] = mcpAccessToken($testCase);
+    $row = (array) DB::table('oauth_access_tokens')->sole();
+    $productClient = $testCase->createClient();
+    OAuthClientMetadata::query()->where('client_id', $productClient->getKey())->delete();
+    DB::table('oauth_access_tokens')->insert([...$row, 'id' => 'product-token', 'client_id' => $productClient->getKey()]);
+
+    return [
+        'access_token' => $accessToken,
+        'legacy' => passportFormatToken((string) $row['id'], (string) $client->getKey(), (string) $row['user_id']),
+        'native' => passportFormatToken('product-token', (string) $productClient->getKey(), (string) $row['user_id']),
+        'user_id' => (int) $row['user_id'],
+    ];
+}
+
+it('excludes MCP tokens when PostgreSQL finds the package tables through search_path (S83)', function (): void {
     $this->enableOAuth();
     McpOAuthRoutes::register();
-    ['access_token' => $accessToken] = mcpAccessToken($this);
-    $server = app(ResourceServer::class);
-    $queries = 0;
-    DB::listen(static function () use (&$queries): void {
-        $queries++;
+    Route::get('api-user', static fn (Request $request): array => ['id' => $request->user()?->getAuthIdentifier()])->middleware('auth:api');
+    $tokens = mcpAndNativeTokens($this);
+    $searchPath = DB::selectOne('show search_path')->search_path;
+    // An empty first schema: Laravel's hasTable() looks only there, queries search on.
+    DB::statement('create schema mcp_oauth_search_path');
+    DB::statement('set search_path to mcp_oauth_search_path, public');
+
+    try {
+        expect(Schema::hasTable('oauth_client_metadata'))->toBeFalse()
+            ->and(OAuthClientMetadata::query()->exists())->toBeTrue();
+
+        $this->getJson('/api-user', ['Authorization' => 'Bearer '.$tokens['native']])->assertOk()->assertJsonPath('id', $tokens['user_id']);
+        $this->app['auth']->forgetGuards();
+        $this->getJson('/api-user', ['Authorization' => 'Bearer '.$tokens['legacy']])->assertUnauthorized();
+    } finally {
+        DB::statement('set search_path to '.$searchPath);
+        DB::statement('drop schema mcp_oauth_search_path');
+    }
+})->skip(fn (): bool => getenv('DB_CONNECTION') !== 'pgsql', 'search_path is PostgreSQL\'s');
+
+it('reads only a missing package table as no MCP tokens, and fails closed on any other error', function (string $sqlState, bool $isMissingTable): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    $tokens = mcpAndNativeTokens($this);
+    // The connection outlives the test; the failure must not.
+    $isFailing = true;
+    DB::connection((new OAuthClientMetadata)->getConnectionName())->beforeExecuting(static function (string $query, array $bindings, Connection $connection) use ($sqlState, &$isFailing): void {
+        if ($isFailing && str_contains($query, 'oauth_client_metadata')) {
+            // PDO reports the SQLSTATE as a string code.
+            $error = new class($sqlState) extends PDOException
+            {
+                public function __construct(string $sqlState)
+                {
+                    parent::__construct('database error');
+                    $this->code = $sqlState;
+                }
+            };
+
+            throw new QueryException((string) $connection->getName(), $query, $bindings, $error);
+        }
     });
-    $queriesOf = static function () use ($server, $accessToken, &$queries): int {
-        $before = $queries;
-        rescue(static fn () => $server->validateAuthenticatedRequest(new ServerRequest('GET', '/api-user', ['Authorization' => 'Bearer '.$accessToken])), report: false);
+    $verify = static fn () => app(ResourceServer::class)->validateAuthenticatedRequest(new ServerRequest('GET', '/api-user', ['Authorization' => 'Bearer '.$tokens['legacy']]));
 
-        return $queries - $before;
-    };
-
-    // The first request also reads the schema; later ones only the token rows.
-    expect($queriesOf() - $queriesOf())->toBeGreaterThan(0);
-});
+    try {
+        if ($isMissingTable) {
+            expect($verify()->getAttribute('oauth_access_token_id'))->not->toBeNull();
+        } else {
+            expect($verify)->toThrow(QueryException::class);
+        }
+    } finally {
+        $isFailing = false;
+    }
+})->with([
+    'PostgreSQL undefined table' => ['42P01', true],
+    'MySQL and MariaDB missing table' => ['42S02', true],
+    'permission denied' => ['42501', false],
+]);
 
 it('revokes a pre-upgrade access token and its refresh token for its owner (RFC 7009 §2.1)', function (): void {
     $this->enableOAuth();

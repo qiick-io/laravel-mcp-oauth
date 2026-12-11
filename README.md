@@ -130,8 +130,10 @@ keep Passport's claims. Passport's own resource server (the `api` guard and
 Passport's middleware) refuses every token of a client the package
 registered, including tokens issued before this format, with MCP OAuth on or
 off, and every token whose `jti` is not a string or whose `aud` is not a
-string or a list of strings. On a host without the package tables it refuses
-nothing more than Passport does. MCP tokens
+string or a list of strings, or that is not sent as `Bearer <token>`. It looks
+up the token's client on every request, as the database resolves the table
+(PostgreSQL `search_path` included). Only a missing package table counts as
+"no MCP tokens"; any other database error fails the request. MCP tokens
 work only on `/mcp`, through `AccessTokenAuthenticator`.
 
 The product's settings page switches OAuth on and off through

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Qiick\McpOAuth\Bridge;
 
+use Illuminate\Database\QueryException;
 use Laravel\Passport\Bridge\AccessTokenRepository;
 use Laravel\Passport\Passport;
 use Lcobucci\JWT\Encoding\JoseEncoder;
@@ -44,9 +45,6 @@ final class PassportBearerValidator implements AuthorizationValidatorInterface
 
     /** Whether the verified token has the RFC 9068 profile. */
     public const string PROFILE_ATTRIBUTE = 'mcp_oauth_profile';
-
-    /** Read once: a host that never migrated the package has no MCP tokens to refuse. */
-    private ?bool $hasMetadataTable = null;
 
     /**
      * @param  CryptKey|null  $publicKey  the configured key; null for the managed keyring
@@ -131,18 +129,33 @@ final class PassportBearerValidator implements AuthorizationValidatorInterface
     }
 
     /** The token row names the client, whatever the JWT says. */
+    /**
+     * The real lookup on every request, never a cached schema check: the
+     * database resolves the table as the model does (PostgreSQL search_path).
+     * Only a host without the package table has no MCP tokens; any other
+     * error fails closed. A savepoint keeps a host's open transaction usable.
+     */
     private function isMcpClientToken(mixed $tokenId): bool
     {
-        $metadata = new OAuthClientMetadata;
-        $this->hasMetadataTable ??= $metadata->getConnection()->getSchemaBuilder()->hasTable($metadata->getTable());
+        try {
+            return (new OAuthClientMetadata)->getConnection()->transaction(static function () use ($tokenId): bool {
+                $clientId = Passport::token()->newQuery()->useWritePdo()->whereKey($tokenId)->value('client_id');
 
-        if (! $this->hasMetadataTable) {
-            return false;
+                return is_string($clientId) && OAuthClientMetadata::isRegisteredClient($clientId);
+            });
+        } catch (QueryException $exception) {
+            if (self::isMissingTable($exception)) {
+                return false;
+            }
+
+            throw $exception;
         }
+    }
 
-        $clientId = Passport::token()->newQuery()->useWritePdo()->whereKey($tokenId)->value('client_id');
-
-        return is_string($clientId) && OAuthClientMetadata::isRegisteredClient($clientId);
+    /** PostgreSQL 42P01, MySQL and MariaDB 42S02, SQLite "no such table". */
+    private static function isMissingTable(QueryException $exception): bool
+    {
+        return in_array($exception->getCode(), ['42P01', '42S02'], true) || str_contains($exception->getMessage(), 'no such table');
     }
 
     /** The claims the parser accepted; a JSON array instead of an object has none. */
