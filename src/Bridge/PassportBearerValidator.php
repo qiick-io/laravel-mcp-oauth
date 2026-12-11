@@ -73,7 +73,7 @@ final class PassportBearerValidator implements AuthorizationValidatorInterface
 
         // The parser decodes JSON objects to arrays and numeric strings to
         // dates; the profile needs the types the issuer wrote.
-        $claims = get_object_vars(self::payloadOf($metadata[1]));
+        $claims = get_object_vars(self::payloadOf($token->toString()));
         $audience = self::audienceOf($claims['aud'] ?? null);
 
         // League passes `jti` to a string parameter and reads `aud[0]`.
@@ -83,17 +83,13 @@ final class PassportBearerValidator implements AuthorizationValidatorInterface
 
         $validated = $this->validatorFor($token->headers()->get('kid'))->validateAuthorization($request);
 
-        if ($this->issuer === null) {
-            if ($this->isMcpClientToken($validated->getAttribute('oauth_access_token_id'))) {
-                throw OAuthServerException::accessDenied('Access token could not be verified');
-            }
-
-            return $validated;
+        if ($this->issuer === null && $this->isMcpClientToken($validated->getAttribute('oauth_access_token_id'))) {
+            throw OAuthServerException::accessDenied('Access token could not be verified');
         }
 
         return $validated
             ->withAttribute(self::AUDIENCE_ATTRIBUTE, $audience)
-            ->withAttribute(self::PROFILE_ATTRIBUTE, $this->hasAccessTokenProfile($token->headers()->get('typ'), $claims));
+            ->withAttribute(self::PROFILE_ATTRIBUTE, $this->issuer !== null && $this->hasAccessTokenProfile($token->headers()->get('typ'), $claims));
     }
 
     /**

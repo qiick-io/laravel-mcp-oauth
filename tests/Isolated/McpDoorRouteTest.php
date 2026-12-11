@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Carbon\CarbonImmutable;
+use GuzzleHttp\Psr7\ServerRequest;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -331,6 +332,12 @@ it('refuses a token with a description that says why (S60)', function (Closure $
     'exp as a string (S82)' => [static fn ($testCase, array $issued): string => resignedAccessToken($issued['access_token'], ['exp' => (string) CarbonImmutable::now()->addHour()->getTimestamp()]), 'The access token is not valid.'],
     'iat as a string (S82)' => [static fn ($testCase, array $issued): string => resignedAccessToken($issued['access_token'], ['iat' => (string) CarbonImmutable::now()->getTimestamp()]), 'The access token is not valid.'],
     'aud an object with list keys (S82)' => [static fn ($testCase, array $issued): string => resignedAccessToken($issued['access_token'], ['aud' => (object) [AuthorizeFlowTestCase::RESOURCE]]), 'The access token is not valid.'],
+    'a JSON array payload (S82)' => [static function ($testCase, array $issued): string {
+        $signingInput = explode('.', $issued['access_token'])[0].'.'.rtrim(strtr(base64_encode('["'.AuthorizeFlowTestCase::RESOURCE.'"]'), '+/', '-_'), '=');
+        openssl_sign($signingInput, $signature, (string) config('passport.private_key'), OPENSSL_ALGO_SHA256);
+
+        return $signingInput.'.'.rtrim(strtr(base64_encode($signature), '+/', '-_'), '=');
+    }, 'The access token is not valid.'],
     'no client_id (S82)' => [static fn ($testCase, array $issued): string => resignedAccessToken($issued['access_token'], without: ['client_id']), 'The access token is not valid.'],
     'a numeric client_id (S82)' => [static fn ($testCase, array $issued): string => resignedAccessToken($issued['access_token'], ['client_id' => 5]), 'The access token is not valid.'],
     'no aud (S82)' => [static fn ($testCase, array $issued): string => resignedAccessToken($issued['access_token'], without: ['aud']), 'The access token is not valid.'],
@@ -452,6 +459,26 @@ it('keeps the product\'s own tokens working on a host without the package tables
     $this->getJson('/api-user', ['Authorization' => 'Bearer '.passportFormatToken('product-token', (string) $productClient->getKey(), (string) $user->getKey())])
         ->assertOk()
         ->assertJsonPath('id', $user->getKey());
+});
+
+it('looks for the package tables once per process, not on every api request', function (): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    ['access_token' => $accessToken] = mcpAccessToken($this);
+    $server = app(ResourceServer::class);
+    $queries = 0;
+    DB::listen(static function () use (&$queries): void {
+        $queries++;
+    });
+    $queriesOf = static function () use ($server, $accessToken, &$queries): int {
+        $before = $queries;
+        rescue(static fn () => $server->validateAuthenticatedRequest(new ServerRequest('GET', '/api-user', ['Authorization' => 'Bearer '.$accessToken])), report: false);
+
+        return $queries - $before;
+    };
+
+    // The first request also reads the schema; later ones only the token rows.
+    expect($queriesOf() - $queriesOf())->toBeGreaterThan(0);
 });
 
 it('revokes a pre-upgrade access token and its refresh token for its owner (RFC 7009 §2.1)', function (): void {
