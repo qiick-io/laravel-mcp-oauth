@@ -10,13 +10,12 @@ use Laravel\Passport\Client;
 use Laravel\Passport\Passport;
 use Laravel\Passport\Token;
 use Lcobucci\JWT\Encoding\JoseEncoder;
-use Lcobucci\JWT\Exception;
 use Lcobucci\JWT\Token\Parser;
 use Lcobucci\JWT\Validation\RequiredConstraintsViolated;
 use League\OAuth2\Server\Exception\OAuthServerException;
 use League\OAuth2\Server\ResourceServer;
+use Psr\Http\Message\ServerRequestInterface;
 use Qiick\McpOAuth\Actions\RevokeConnectedAppAction;
-use Qiick\McpOAuth\Bridge\McpOAuthAccessToken;
 use Qiick\McpOAuth\Contracts\GrantAuthorizerContract;
 use Qiick\McpOAuth\Contracts\GrantStoreContract;
 use Qiick\McpOAuth\Data\AuthorizationDecisionData;
@@ -59,9 +58,6 @@ final class AccessTokenAuthenticator
 
     private const string NOT_VALID = 'The access token is not valid.';
 
-    /** RFC 9068 §4: `at+jwt`, or the same media type written in full. */
-    private const array ACCESS_TOKEN_TYPES = [McpOAuthAccessToken::TYPE, 'application/'.McpOAuthAccessToken::TYPE];
-
     public function __construct(
         private readonly ResourceServer $resourceServer,
         private readonly McpOAuthServer $mcpOAuthServer,
@@ -101,7 +97,7 @@ final class AccessTokenAuthenticator
             return AuthorizationDecisionData::invalidToken(self::descriptionOf($exception));
         }
 
-        if (! $this->hasAccessTokenProfile($request, $validatedRequest->getAttribute('oauth_access_token_id'), $resource)) {
+        if (! $this->hasAccessTokenProfile($validatedRequest, $resource)) {
             return AuthorizationDecisionData::invalidToken(self::NOT_VALID);
         }
 
@@ -180,31 +176,25 @@ final class AccessTokenAuthenticator
     }
 
     /**
-     * RFC 9068 §4 on the token League just verified: the same `jti`, so the
-     * Bearer read here is the one whose signature and expiry were checked.
-     * The media type in `typ` is case-insensitive (RFC 7515 §4.1.9).
+     * RFC 9068 §4 on the token League just verified. The Bearer is taken the
+     * way League's validator takes it, from the same header, so this parses
+     * the very string whose signature and expiry were checked. The `typ`
+     * media type compares case-insensitively (RFC 7515 §4.1.9).
      */
-    private function hasAccessTokenProfile(Request $request, mixed $tokenId, string $resource): bool
+    private function hasAccessTokenProfile(ServerRequestInterface $validatedRequest, string $resource): bool
     {
-        $bearer = (string) $request->bearerToken();
+        /** @var non-empty-string $bearer League refuses an empty or unparsable one first. */
+        $bearer = trim((string) preg_replace('/^\s*Bearer\s/i', '', $validatedRequest->getHeader('authorization')[0]));
+        /** @var non-empty-string $issuer APP_URL: OAuth is not ready without an absolute issuer. */
         $issuer = $this->mcpOAuthServer->issuer();
-
-        if ($bearer === '' || $issuer === '' || $resource === '') {
-            return false;
-        }
-
-        try {
-            $token = (new Parser(new JoseEncoder))->parse($bearer);
-        } catch (Exception) {
-            return false;
-        }
-
+        /** @var non-empty-string $audience An identifier this server registered. */
+        $audience = $resource;
+        $token = (new Parser(new JoseEncoder))->parse($bearer);
         $type = $token->headers()->get('typ');
 
-        return is_string($tokenId) && $tokenId !== '' && $token->isIdentifiedBy($tokenId)
-            && is_string($type) && in_array(strtolower($type), self::ACCESS_TOKEN_TYPES, true)
+        return is_string($type) && in_array(strtolower($type), ['at+jwt', 'application/at+jwt'], true)
             && $token->hasBeenIssuedBy($issuer)
-            && $token->isPermittedFor($resource);
+            && $token->isPermittedFor($audience);
     }
 
     private function hasUsableClientMetadata(Client $client, ?ProtectedResourceDefinitionData $resource): bool

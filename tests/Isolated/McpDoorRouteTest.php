@@ -351,6 +351,15 @@ it('accepts the RFC 9068 typ spellings and an aud list holding the resource (S82
     'aud list' => [[], ['aud' => ['https://elsewhere.example/mcp', AuthorizeFlowTestCase::RESOURCE]]],
 ]);
 
+it('reads the Bearer the way League verified it, extra spaces included (S82)', function (): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    registerMcpRoute();
+    ['access_token' => $accessToken] = mcpAccessToken($this);
+
+    callMcp($this, '  '.$accessToken.' ')->assertOk();
+});
+
 it('keeps Passport tokens for the product\'s own clients (S82)', function (): void {
     $this->enableOAuth();
     $tokens = app(ResourceAccessTokenRepository::class);
