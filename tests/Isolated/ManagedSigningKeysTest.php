@@ -17,8 +17,8 @@ use League\OAuth2\Server\CryptKey;
 use League\OAuth2\Server\Exception\OAuthServerException;
 use League\OAuth2\Server\ResourceServer;
 use Qiick\McpOAuth\AccessTokenAuthenticator;
-use Qiick\McpOAuth\Bridge\ManagedPassportAccessToken;
 use Qiick\McpOAuth\Bridge\ManagedPassportCryptKey;
+use Qiick\McpOAuth\Bridge\McpOAuthAccessToken;
 use Qiick\McpOAuth\Bridge\ResourceAccessTokenRepository;
 use Qiick\McpOAuth\Contracts\AdminSwitchContract;
 use Qiick\McpOAuth\Data\AuthorizationDecisionData;
@@ -81,10 +81,26 @@ it('issues an MCP access token without Passport key files or environment keys', 
     $parsed = (new Parser(new JoseEncoder))->parse($token);
 
     expect($parsed->headers()->get('kid'))->toBe($publicKeys->json('keys.0.kid'));
-    expect($parsed->claims()->get('sub'))->toBe((string) $authorization['user']->getKey());
+    expect($parsed->headers()->get('typ'))->toBe('at+jwt')
+        ->and($parsed->claims()->get('aud'))->toBe(['https://mcp-oauth.test/mcp'])
+        ->and($parsed->claims()->get('sub'))->not->toBe((string) $authorization['user']->getKey());
     expect(app(ResourceServer::class)->validateAuthenticatedRequest(
         new ServerRequest('POST', '/mcp', ['Authorization' => 'Bearer '.$token]),
     )->getAttribute('oauth_access_token_id'))->toBe($parsed->claims()->get('jti'));
+});
+
+it('signs the product\'s own client tokens with the managed key and Passport\'s claims', function (): void {
+    $token = app(ResourceAccessTokenRepository::class)->getNewToken(new PassportClient('product-client'), [], '42');
+    $token->setIdentifier('token-1');
+    $token->setExpiryDateTime(new DateTimeImmutable('+1 hour'));
+    $token->setPrivateKey(new ManagedPassportCryptKey(app(ManagedSigningKeysService::class), 'private'));
+    $parsed = (new Parser(new JoseEncoder))->parse($token->toString());
+
+    expect($parsed->headers()->get('typ'))->toBe('JWT')
+        ->and($parsed->headers()->get('kid'))->toBe(ManagedSigningKeysData::jwk(app(ManagedSigningKeysService::class)->keys()->publicKey)['kid'])
+        ->and($parsed->claims()->get('aud'))->toBe(['product-client'])
+        ->and($parsed->claims()->get('sub'))->toBe('42')
+        ->and($parsed->claims()->has('iss'))->toBeFalse();
 });
 
 it('preserves how Passport represents an empty access token subject', function (): void {
@@ -127,7 +143,7 @@ it('provides Passport the managed PEMs without materializing either key as a fil
     expect($private->getKeyContents())->not->toBe($initial->privateKey)
         ->and($public->getKeyContents())->not->toBe($initial->publicKey);
 
-    $token = new ManagedPassportAccessToken('user', [], new PassportClient('client', 'client', [], false));
+    $token = new McpOAuthAccessToken('user', [], new PassportClient('client', 'client', [], false), null, true);
     expect(fn () => $token->setPrivateKey(new CryptKey($initial->privateKey)))->toThrow(LogicException::class, 'managed access token requires');
 });
 

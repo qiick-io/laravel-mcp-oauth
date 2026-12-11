@@ -9,10 +9,14 @@ use Illuminate\Http\Request;
 use Laravel\Passport\Client;
 use Laravel\Passport\Passport;
 use Laravel\Passport\Token;
+use Lcobucci\JWT\Encoding\JoseEncoder;
+use Lcobucci\JWT\Exception;
+use Lcobucci\JWT\Token\Parser;
 use Lcobucci\JWT\Validation\RequiredConstraintsViolated;
 use League\OAuth2\Server\Exception\OAuthServerException;
 use League\OAuth2\Server\ResourceServer;
 use Qiick\McpOAuth\Actions\RevokeConnectedAppAction;
+use Qiick\McpOAuth\Bridge\McpOAuthAccessToken;
 use Qiick\McpOAuth\Contracts\GrantAuthorizerContract;
 use Qiick\McpOAuth\Contracts\GrantStoreContract;
 use Qiick\McpOAuth\Data\AuthorizationDecisionData;
@@ -30,18 +34,20 @@ use Symfony\Bridge\PsrHttpMessage\Factory\PsrHttpFactory;
  * order, with nothing cached, so a revocation takes effect on the next call:
  *
  * 1. signature, expiry and token row (Passport's ResourceServer);
- * 2. the row exists and its audience is the requested resource (RFC 8707);
- * 3. the client exists, is not revoked (a fresh query) and was registered by
+ * 2. the RFC 9068 §4 profile: `typ` `at+jwt`, `iss` this issuer, and `aud`
+ *    containing the requested resource;
+ * 3. the row exists and its audience is the requested resource (RFC 8707);
+ * 4. the client exists, is not revoked (a fresh query) and was registered by
  *    the package. A CIMD client also needs its feature on and its last
  *    validation must not have failed on trust or document policy;
- * 4. none of the client's redirect hosts is blocked;
- * 5. the client and user have an active grant, and the token is bound to it;
- * 6. the scope is the one approved for that audience;
- * 7. the product's GrantAuthorizerContract allows.
+ * 5. none of the client's redirect hosts is blocked;
+ * 6. the client and user have an active grant, and the token is bound to it;
+ * 7. the scope is the one approved for that audience;
+ * 8. the product's GrantAuthorizerContract allows.
  *
  * A refusal is `invalid_token` with one of three descriptions: expired,
  * revoked (the token, its client or its grant) or not valid; or the product's
- * own decision from step 7.
+ * own decision from step 8.
  *
  * @api
  */
@@ -52,6 +58,9 @@ final class AccessTokenAuthenticator
     private const string REVOKED = 'The access token was revoked.';
 
     private const string NOT_VALID = 'The access token is not valid.';
+
+    /** RFC 9068 §4: `at+jwt`, or the same media type written in full. */
+    private const array ACCESS_TOKEN_TYPES = [McpOAuthAccessToken::TYPE, 'application/'.McpOAuthAccessToken::TYPE];
 
     public function __construct(
         private readonly ResourceServer $resourceServer,
@@ -90,6 +99,10 @@ final class AccessTokenAuthenticator
             );
         } catch (OAuthServerException $exception) {
             return AuthorizationDecisionData::invalidToken(self::descriptionOf($exception));
+        }
+
+        if (! $this->hasAccessTokenProfile($request, $validatedRequest->getAttribute('oauth_access_token_id'), $resource)) {
+            return AuthorizationDecisionData::invalidToken(self::NOT_VALID);
         }
 
         // The row for this resource only (RFC 8707). Missing also when the row
@@ -164,6 +177,34 @@ final class AccessTokenAuthenticator
         $decision = $this->grantAuthorizer->authorize($request, $grant, new GrantOperationData($resource, $scope, $operation));
 
         return $decision->isAllowed ? $grant : $decision;
+    }
+
+    /**
+     * RFC 9068 §4 on the token League just verified: the same `jti`, so the
+     * Bearer read here is the one whose signature and expiry were checked.
+     * The media type in `typ` is case-insensitive (RFC 7515 §4.1.9).
+     */
+    private function hasAccessTokenProfile(Request $request, mixed $tokenId, string $resource): bool
+    {
+        $bearer = (string) $request->bearerToken();
+        $issuer = $this->mcpOAuthServer->issuer();
+
+        if ($bearer === '' || $issuer === '' || $resource === '') {
+            return false;
+        }
+
+        try {
+            $token = (new Parser(new JoseEncoder))->parse($bearer);
+        } catch (Exception) {
+            return false;
+        }
+
+        $type = $token->headers()->get('typ');
+
+        return is_string($tokenId) && $tokenId !== '' && $token->isIdentifiedBy($tokenId)
+            && is_string($type) && in_array(strtolower($type), self::ACCESS_TOKEN_TYPES, true)
+            && $token->hasBeenIssuedBy($issuer)
+            && $token->isPermittedFor($resource);
     }
 
     private function hasUsableClientMetadata(Client $client, ?ProtectedResourceDefinitionData $resource): bool

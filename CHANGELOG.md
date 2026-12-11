@@ -45,6 +45,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- MCP access tokens follow RFC 9068: header `typ` `at+jwt`, `iss`, `aud` set to
+  the selected resource, a pseudonymous `sub`, `client_id` and `scope`, in
+  every signing key mode. `AccessTokenAuthenticator` refuses a token whose
+  `typ`, `iss` or `aud` does not match, so tokens issued before the upgrade
+  must be refreshed. Revocation matches the client on the token row.
 - The deployment switch defaults to on. The host can still disable MCP OAuth
   from its admin setting or with `MCP_OAUTH_ENABLED=false`.
 - **Beta reset required.** Recreate the package tables from the create

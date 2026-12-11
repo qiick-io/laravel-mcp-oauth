@@ -12,9 +12,12 @@ use Laravel\Passport\Token;
 use League\OAuth2\Server\Entities\AccessTokenEntityInterface;
 use League\OAuth2\Server\Entities\ClientEntityInterface;
 use League\OAuth2\Server\Exception\OAuthServerException;
+use Qiick\McpOAuth\Data\AccessTokenClaimsData;
 use Qiick\McpOAuth\Data\TokenResourceSelectionData;
 use Qiick\McpOAuth\Internal\GrantBindingColumn;
 use Qiick\McpOAuth\McpOAuthServer;
+use Qiick\McpOAuth\Models\OAuthClientMetadata;
+use RuntimeException;
 
 /**
  * League asks to retire the refresh's source access token. Retire this
@@ -25,15 +28,36 @@ use Qiick\McpOAuth\McpOAuthServer;
  */
 final class ResourceAccessTokenRepository extends AccessTokenRepository
 {
+    /** Separates this pseudonym from any other HMAC of the application key. */
+    private const string SUBJECT_CONTEXT = 'mcp-oauth:access-token-subject:';
+
     public function __construct(Dispatcher $events, private readonly ConfigRepository $config)
     {
         parent::__construct($events);
     }
 
+    /**
+     * An MCP client's token gets the RFC 9068 claims whatever the key source;
+     * the product's own clients keep Passport's token, managed-signed when the
+     * keys are managed.
+     */
     public function getNewToken(ClientEntityInterface $clientEntity, array $scopes, ?string $userIdentifier = null): AccessTokenEntityInterface
     {
-        if (app(McpOAuthServer::class)->passportKeySource() === 'managed') {
-            return new ManagedPassportAccessToken($userIdentifier === '' ? null : $userIdentifier, $scopes, $clientEntity);
+        $server = app(McpOAuthServer::class);
+        $userIdentifier = $userIdentifier === '' ? null : $userIdentifier;
+        $claims = OAuthClientMetadata::isRegisteredClient($clientEntity->getIdentifier())
+            ? new AccessTokenClaimsData(
+                $server->issuer(),
+                // The audience BindAccessTokenAction writes on the row.
+                TokenResourceSelectionData::from(request())->identifier ?? $server->resourceIdentifier(),
+                $userIdentifier === null ? $clientEntity->getIdentifier() : $this->subjectOf($userIdentifier),
+            )
+            : null;
+
+        $isManagedKey = $server->passportKeySource() === 'managed';
+
+        if ($claims !== null || $isManagedKey) {
+            return new McpOAuthAccessToken($userIdentifier, $scopes, $clientEntity, $claims, $isManagedKey);
         }
 
         return parent::getNewToken($clientEntity, $scopes, $userIdentifier);
@@ -79,5 +103,21 @@ final class ResourceAccessTokenRepository extends AccessTokenRepository
                 parent::revokeAccessToken($identifier);
             }
         }
+    }
+
+    /**
+     * A stable pseudonym, so the token readable by the client never carries
+     * the product's internal user key (RFC 9068 §6 privacy). Nothing reads
+     * it back: the resource server finds the user on the token row.
+     */
+    private function subjectOf(string $userIdentifier): string
+    {
+        $appKey = $this->config->get('app.key');
+
+        if (! is_string($appKey) || $appKey === '') {
+            throw new RuntimeException('An MCP access token subject needs the application key.');
+        }
+
+        return hash_hmac('sha256', self::SUBJECT_CONTEXT.$userIdentifier, $appKey);
     }
 }

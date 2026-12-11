@@ -106,6 +106,7 @@ on SQLite, PostgreSQL 17, MySQL 8.4, and MariaDB 10.11 and 11.4.
 | S79 | Token material never in logs, exceptions, events, audit | `Isolated/SecretsStayOutOfLogsTest` (every log line and package event across exchange, rotation, reuse, replay and revocation); `Unit/Events/McpEventsCarryUuidsOnlyTest`; token error bodies are fixed strings (`Unit/Services/TokenErrorResponseServiceTest`) | Covered |
 | S80 | No bigint in contracts, events, route keys, props | `Unit/Data/GrantRecordTest`; `Unit/Events/McpEventsCarryUuidsOnlyTest`; admin and settings routes use UUIDs and `public_id` | Covered |
 | S81 | Without Inertia boots; enabled without a `ConsentViewContract` fails clearly | `Feature/AdapterBootTest` | Covered |
+| S82 | RFC 9068 access tokens: an MCP client's token has `typ` `at+jwt`, `iss`, `aud` = the selected resource, a pseudonymous `sub`, `client_id`, `iat`, `exp`, `jti`, `scope`; `/mcp` refuses another `typ`, `iss` or `aud`; the product's own clients keep Passport's token | `Isolated/McpDoorRouteTest` "issues RFC 9068 access tokens to MCP clients", the S82 refusals, "accepts the RFC 9068 typ spellings", "keeps Passport tokens for the product's own clients"; `Isolated/RegisteredResourcesTest` (aud per resource); `Isolated/ManagedSigningKeysTest` (managed keys) | Covered |
 
 ## Managed signing keys
 

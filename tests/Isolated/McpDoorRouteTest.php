@@ -10,19 +10,18 @@ use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
-use Laravel\Passport\Bridge\AccessToken;
 use Laravel\Passport\Bridge\Client as BridgeClient;
-use Laravel\Passport\Bridge\Scope;
 use Laravel\Passport\Client;
 use Laravel\Passport\Passport;
-use Lcobucci\JWT\Configuration;
-use Lcobucci\JWT\Signer\Key\InMemory;
-use Lcobucci\JWT\Signer\Rsa\Sha256;
-use League\OAuth2\Server\CryptKey;
+use Lcobucci\JWT\Encoding\JoseEncoder;
+use Lcobucci\JWT\Token\Parser;
 use Qiick\McpOAuth\AccessTokenAuthenticator;
+use Qiick\McpOAuth\Bridge\McpOAuthAccessToken;
+use Qiick\McpOAuth\Bridge\ResourceAccessTokenRepository;
 use Qiick\McpOAuth\Contracts\ApiKeyAuthenticatorContract;
 use Qiick\McpOAuth\Contracts\GrantAuthorizerContract;
 use Qiick\McpOAuth\Contracts\McpCredentialBinderContract;
+use Qiick\McpOAuth\Data\AccessTokenClaimsData;
 use Qiick\McpOAuth\Data\AuthorizationDecisionData;
 use Qiick\McpOAuth\Data\GrantRecordData;
 use Qiick\McpOAuth\Enums\RevocationReasonEnum;
@@ -92,57 +91,63 @@ function mcpAccessToken(AuthorizeFlowTestCase $testCase): array
 }
 
 /**
- * A token signed with the server's key but with the expiry and scopes a test
- * needs; its row is copied from a real token so the binding stays valid.
+ * The real token's header and claims with `$headers` and `$claims` merged in
+ * and the `$without` claims or headers removed, signed with the server's key:
+ * only a holder of that key can make one.
  *
+ * @param  array<string, mixed>  $claims
+ * @param  array<string, mixed>  $headers
+ * @param  list<string>  $without
+ */
+function resignedAccessToken(string $realToken, array $claims = [], array $headers = [], array $without = []): string
+{
+    $decode = static fn (string $part): array => json_decode(base64_decode(strtr($part, '-_', '+/')), true, flags: JSON_THROW_ON_ERROR);
+    $encode = static fn (array $part): string => rtrim(strtr(base64_encode(json_encode(array_diff_key($part, array_flip($without)), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES)), '+/', '-_'), '=');
+    [$header, $payload] = explode('.', $realToken);
+    $signingInput = $encode([...$decode($header), ...$headers]).'.'.$encode([...$decode($payload), ...$claims]);
+    openssl_sign($signingInput, $signature, (string) config('passport.private_key'), OPENSSL_ALGO_SHA256);
+
+    return $signingInput.'.'.rtrim(strtr(base64_encode($signature), '+/', '-_'), '=');
+}
+
+/**
+ * A copy of the real token's row under a new id, and the real token re-signed
+ * for that id with the given claims, so the binding stays valid.
+ *
+ * @param  array<string, mixed>  $row
+ * @param  array<string, mixed>  $claims
+ * @param  list<string>  $without
+ */
+function copiedAccessToken(string $realToken, array $row, array $claims, array $without = []): string
+{
+    $realRow = (array) DB::table('oauth_access_tokens')->where('id', (string) Passport::token()->newQuery()->value('id'))->first();
+    $tokenId = Str::random(80);
+    DB::table('oauth_access_tokens')->insert([...$realRow, ...$row, 'id' => $tokenId]);
+
+    return resignedAccessToken($realToken, [...$claims, 'jti' => $tokenId], without: $without);
+}
+
+/**
  * @param  list<string>  $scopes
  */
 function signedAccessTokenLike(string $realToken, array $scopes, CarbonImmutable $expiresAt): string
 {
-    $realTokenId = (string) Passport::token()->newQuery()->value('id');
-    $realRow = (array) DB::table('oauth_access_tokens')->where('id', $realTokenId)->first();
-    $tokenId = Str::random(80);
-    DB::table('oauth_access_tokens')->insert([...$realRow, 'id' => $tokenId, 'scopes' => json_encode($scopes), 'expires_at' => $expiresAt]);
-
-    $accessToken = new AccessToken((string) $realRow['user_id'], array_map(static fn (string $scope): Scope => new Scope($scope), $scopes), new BridgeClient((string) $realRow['client_id']));
-    $accessToken->setIdentifier($tokenId);
-    $accessToken->setExpiryDateTime($expiresAt->toDateTimeImmutable());
-    $accessToken->setPrivateKey(new CryptKey((string) config('passport.private_key'), null, false));
-
-    return $accessToken->toString();
+    return copiedAccessToken(
+        $realToken,
+        ['scopes' => json_encode($scopes), 'expires_at' => $expiresAt],
+        ['scopes' => $scopes, 'scope' => implode(' ', $scopes), 'exp' => $expiresAt->getTimestamp()],
+    );
 }
 
 /**
- * A token signed with the server's key but without league's `scopes` claim,
- * or with it null: only a holder of the private key can make one, and the
- * door must still refuse it as invalid rather than fail (#22 review N1).
+ * Without league's `scopes` claim, or with it null: the door must still
+ * refuse it as invalid rather than fail (#22 review N1).
  */
-function signedAccessTokenWithoutScopes(bool $hasNullScopesClaim): string
+function signedAccessTokenWithoutScopes(string $realToken, bool $hasNullScopesClaim): string
 {
-    $realTokenId = (string) Passport::token()->newQuery()->value('id');
-    $realRow = (array) DB::table('oauth_access_tokens')->where('id', $realTokenId)->first();
-    $tokenId = Str::random(80);
-    DB::table('oauth_access_tokens')->insert([...$realRow, 'id' => $tokenId, 'scopes' => '[]']);
-
-    $jwtConfiguration = Configuration::forAsymmetricSigner(
-        new Sha256,
-        InMemory::plainText((string) config('passport.private_key')),
-        InMemory::plainText((string) config('passport.public_key')),
-    );
-    $now = CarbonImmutable::now()->toDateTimeImmutable();
-    $builder = $jwtConfiguration->builder()
-        ->permittedFor((string) $realRow['client_id'])
-        ->identifiedBy($tokenId)
-        ->issuedAt($now)
-        ->canOnlyBeUsedAfter($now)
-        ->expiresAt($now->modify('+1 hour'))
-        ->relatedTo((string) $realRow['user_id']);
-
-    if ($hasNullScopesClaim) {
-        $builder = $builder->withClaim('scopes', null);
-    }
-
-    return $builder->getToken($jwtConfiguration->signer(), $jwtConfiguration->signingKey())->toString();
+    return $hasNullScopesClaim
+        ? copiedAccessToken($realToken, ['scopes' => '[]'], ['scopes' => null])
+        : copiedAccessToken($realToken, ['scopes' => '[]'], [], ['scopes']);
 }
 
 function refusedChallenge(string $description): string
@@ -298,9 +303,70 @@ it('refuses a token with a description that says why (S60)', function (Closure $
         return $issued['access_token'];
     }, 'The access token was revoked.'],
     'scopes other than mcp:use' => [static fn ($testCase, array $issued): string => signedAccessTokenLike($issued['access_token'], ['mcp:use', 'admin'], CarbonImmutable::now()->addHour()), 'The access token is not valid.'],
-    'no scopes claim' => [static fn (): string => signedAccessTokenWithoutScopes(false), 'The access token is not valid.'],
-    'a null scopes claim' => [static fn (): string => signedAccessTokenWithoutScopes(true), 'The access token is not valid.'],
+    'no scopes claim' => [static fn ($testCase, array $issued): string => signedAccessTokenWithoutScopes($issued['access_token'], false), 'The access token is not valid.'],
+    'a null scopes claim' => [static fn ($testCase, array $issued): string => signedAccessTokenWithoutScopes($issued['access_token'], true), 'The access token is not valid.'],
+    // RFC 9068 §4: each on a token whose signature, row and grant are valid.
+    'typ JWT (S82)' => [static fn ($testCase, array $issued): string => resignedAccessToken($issued['access_token'], headers: ['typ' => 'JWT']), 'The access token is not valid.'],
+    'no typ (S82)' => [static fn ($testCase, array $issued): string => resignedAccessToken($issued['access_token'], without: ['typ']), 'The access token is not valid.'],
+    'another issuer (S82)' => [static fn ($testCase, array $issued): string => resignedAccessToken($issued['access_token'], ['iss' => 'https://elsewhere.example']), 'The access token is not valid.'],
+    'no issuer (S82)' => [static fn ($testCase, array $issued): string => resignedAccessToken($issued['access_token'], without: ['iss']), 'The access token is not valid.'],
+    'aud another resource, row untouched (S82)' => [static fn ($testCase, array $issued): string => resignedAccessToken($issued['access_token'], ['aud' => 'https://elsewhere.example/mcp']), 'The access token is not valid.'],
+    'aud the client id, as Passport writes it (S82)' => [static fn ($testCase, array $issued): string => resignedAccessToken($issued['access_token'], ['aud' => (string) $issued['client']->getKey()]), 'The access token is not valid.'],
 ]);
+
+it('issues RFC 9068 access tokens to MCP clients (S82)', function (): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    $before = CarbonImmutable::now()->getTimestamp();
+    ['access_token' => $accessToken, 'client' => $client, 'grant' => $grant] = mcpAccessToken($this);
+    $token = (new Parser(new JoseEncoder))->parse($accessToken);
+    $row = Passport::token()->newQuery()->sole();
+
+    expect($token->headers()->get('typ'))->toBe('at+jwt')
+        ->and($token->claims()->get('iss'))->toBe('https://mcp-oauth.test')
+        ->and($token->claims()->get('aud'))->toBe([AuthorizeFlowTestCase::RESOURCE])
+        ->and($token->claims()->get('client_id'))->toBe((string) $client->getKey())
+        ->and($token->claims()->get('scope'))->toBe('mcp:use')
+        ->and($token->claims()->get('scopes'))->toBe(['mcp:use'])
+        ->and($token->claims()->get('jti'))->toBe($row->getKey())
+        ->and($token->claims()->get('iat')->getTimestamp())->toBeGreaterThanOrEqual($before)
+        ->and($token->claims()->get('exp')->getTimestamp())->toBe($row->expires_at->getTimestamp())
+        // A pseudonym of the user key under the app key, never the key itself.
+        ->and($token->claims()->get('sub'))->toBe(hash_hmac('sha256', 'mcp-oauth:access-token-subject:'.$grant->userIdentifier, (string) config('app.key')))
+        ->and($token->claims()->get('sub'))->not->toBe($grant->userIdentifier);
+});
+
+it('accepts the RFC 9068 typ spellings and an aud list holding the resource (S82)', function (array $headers, array $claims): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    registerMcpRoute();
+    ['access_token' => $accessToken] = mcpAccessToken($this);
+
+    callMcp($this, resignedAccessToken($accessToken, $claims, $headers))->assertOk();
+})->with([
+    'application/at+jwt' => [['typ' => 'application/at+jwt'], []],
+    'upper case' => [['typ' => 'AT+JWT'], []],
+    'aud list' => [[], ['aud' => ['https://elsewhere.example/mcp', AuthorizeFlowTestCase::RESOURCE]]],
+]);
+
+it('keeps Passport tokens for the product\'s own clients (S82)', function (): void {
+    $this->enableOAuth();
+    $token = app(ResourceAccessTokenRepository::class)->getNewToken(new BridgeClient('product-client'), [], '42');
+
+    expect($token)->not->toBeInstanceOf(McpOAuthAccessToken::class);
+});
+
+it('refuses to sign an RFC 9068 token without an application key, issuer, audience or subject', function (): void {
+    $this->enableOAuth();
+    $client = $this->createClient();
+    config()->set('app.key', '');
+
+    expect(fn () => app(ResourceAccessTokenRepository::class)->getNewToken(new BridgeClient((string) $client->getKey()), [], '42'))
+        ->toThrow(RuntimeException::class, 'needs the application key')
+        ->and(fn () => new AccessTokenClaimsData('', 'audience', 'subject'))->toThrow(InvalidArgumentException::class)
+        ->and(fn () => new AccessTokenClaimsData('issuer', '', 'subject'))->toThrow(InvalidArgumentException::class)
+        ->and(fn () => new AccessTokenClaimsData('issuer', 'audience', ''))->toThrow(InvalidArgumentException::class);
+});
 
 it('validates the Bearer of the request it is given, not the current one (#22 review N4)', function (): void {
     $this->enableOAuth();

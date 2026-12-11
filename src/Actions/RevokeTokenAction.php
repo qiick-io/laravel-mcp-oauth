@@ -216,9 +216,12 @@ final class RevokeTokenAction
             return;
         }
 
-        $accessToken = $validatedRequest->getAttribute('oauth_client_id') === $client->getKey()
-            ? Passport::token()->newQuery()->useWritePdo()->find($validatedRequest->getAttribute('oauth_access_token_id'))
-            : null;
+        // The row names the client: an RFC 9068 token's `aud`, which League
+        // reports as the client id, is the resource.
+        $accessToken = Passport::token()->newQuery()->useWritePdo()
+            ->whereKey($validatedRequest->getAttribute('oauth_access_token_id'))
+            ->where('client_id', $client->getKey())
+            ->first();
 
         if (! $accessToken instanceof Token) {
             return;
