@@ -11,6 +11,8 @@ use Illuminate\Support\Facades\RateLimiter;
 use Laravel\Passport\Client;
 use Laravel\Passport\ClientRepository;
 use Laravel\Passport\Passport;
+use Lcobucci\JWT\Encoding\JoseEncoder;
+use Lcobucci\JWT\Token\Parser;
 use Qiick\McpOAuth\AccessTokenAuthenticator;
 use Qiick\McpOAuth\Contracts\ClientMetadataDocumentFetcherContract;
 use Qiick\McpOAuth\Data\AuthorizationDecisionData;
@@ -135,6 +137,9 @@ it('registers the exact URL once and accepts it on authorize, exchange, refresh 
     $this->post('/oauth/token', $refresh)->assertUnauthorized()->assertJsonPath('error', 'invalid_client');
     $refresh['client_id'] = CIMD_CLIENT_IDENTIFIER;
     $rotated = $this->post('/oauth/token', $refresh)->assertOk();
+    // RFC 9068 `client_id` is the identifier the client uses, not the internal UUID.
+    expect((new Parser(new JoseEncoder))->parse($tokens->json('access_token'))->claims()->get('client_id'))->toBe(CIMD_CLIENT_IDENTIFIER)
+        ->and((new Parser(new JoseEncoder))->parse($rotated->json('access_token'))->claims()->get('client_id'))->toBe(CIMD_CLIENT_IDENTIFIER);
 
     $revocation = [
         'client_id' => CIMD_CLIENT_IDENTIFIER,

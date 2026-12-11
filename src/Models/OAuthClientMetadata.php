@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Query\Builder as QueryBuilder;
+use Illuminate\Support\Str;
 use Laravel\Passport\Client;
 use Laravel\Passport\Passport;
 use Qiick\McpOAuth\Builders\ClientMetadataBuilder;
@@ -109,9 +110,33 @@ final class OAuthClientMetadata extends Model
      */
     public static function isRegisteredClient(Client|string $client): bool
     {
+        return self::registeredQuery($client)?->exists() ?? false;
+    }
+
+    /**
+     * The identifier a registered client uses on the wire: its metadata
+     * document URL (CIMD, Companion), else its Passport UUID. Null for a
+     * client the package did not register.
+     */
+    public static function wireClientIdOf(string $clientId): ?string
+    {
+        $metadata = self::registeredQuery($clientId)?->first(['client_id', 'metadata_document_url']);
+        $url = $metadata?->getAttribute('metadata_document_url');
+
+        return $metadata === null ? null : (is_string($url) ? $url : $clientId);
+    }
+
+    /**
+     * The package registers UUID clients only, so a product client with
+     * another key (a legacy numeric one) never reaches PostgreSQL's uuid column.
+     *
+     * @return Builder<self>|null
+     */
+    private static function registeredQuery(Client|string $client): ?Builder
+    {
         $clientId = $client instanceof Client ? $client->getKey() : $client;
 
-        return self::query()->useWritePdo()->where('client_id', $clientId)->exists();
+        return is_string($clientId) && Str::isUuid($clientId) ? self::query()->useWritePdo()->where('client_id', $clientId) : null;
     }
 
     /** The flag belongs to trusted enrollment and is unavailable to DCR or fetched CIMD. */

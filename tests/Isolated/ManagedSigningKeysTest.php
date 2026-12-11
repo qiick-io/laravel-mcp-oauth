@@ -19,6 +19,7 @@ use League\OAuth2\Server\ResourceServer;
 use Qiick\McpOAuth\AccessTokenAuthenticator;
 use Qiick\McpOAuth\Bridge\ManagedPassportCryptKey;
 use Qiick\McpOAuth\Bridge\McpOAuthAccessToken;
+use Qiick\McpOAuth\Bridge\McpResourceServer;
 use Qiick\McpOAuth\Bridge\ResourceAccessTokenRepository;
 use Qiick\McpOAuth\Contracts\AdminSwitchContract;
 use Qiick\McpOAuth\Data\AuthorizationDecisionData;
@@ -84,9 +85,39 @@ it('issues an MCP access token without Passport key files or environment keys', 
     expect($parsed->headers()->get('typ'))->toBe('at+jwt')
         ->and($parsed->claims()->get('aud'))->toBe(['https://mcp-oauth.test/mcp'])
         ->and($parsed->claims()->get('sub'))->not->toBe((string) $authorization['user']->getKey());
-    expect(app(ResourceServer::class)->validateAuthenticatedRequest(
+    expect(app(McpResourceServer::class)->validateAuthenticatedRequest(
         new ServerRequest('POST', '/mcp', ['Authorization' => 'Bearer '.$token]),
     )->getAttribute('oauth_access_token_id'))->toBe($parsed->claims()->get('jti'));
+});
+
+it('revokes an access token for its owner only with managed keys (RFC 7009 §2.1)', function (): void {
+    $client = $this->createClient();
+    $otherClient = $this->createClient();
+    $authorization = $this->obtainAuthorizationCode($client);
+    $accessToken = $this->post('/oauth/token', $this->codeExchange($client, $authorization['code']))->assertOk()->json('access_token');
+
+    $this->post('/oauth/revoke', ['token' => $accessToken, 'client_id' => (string) $otherClient->getKey()])->assertOk();
+    expect(DB::table('oauth_access_tokens')->where('revoked', false)->count())->toBe(1)
+        ->and(DB::table('oauth_refresh_tokens')->count())->toBe(1);
+
+    $this->post('/oauth/revoke', ['token' => $accessToken, 'client_id' => (string) $client->getKey()])->assertOk();
+    expect(DB::table('oauth_access_tokens')->where('revoked', false)->count())->toBe(0)
+        ->and(DB::table('oauth_refresh_tokens')->count())->toBe(0);
+});
+
+it('keeps MCP tokens off Passport\'s api guard with managed keys, pre-upgrade ones included (S83)', function (): void {
+    Route::get('api-user', static fn (Request $request): array => ['id' => $request->user()?->getAuthIdentifier()])->middleware('auth:api');
+    $client = $this->createClient();
+    $authorization = $this->obtainAuthorizationCode($client);
+    $accessToken = $this->post('/oauth/token', $this->codeExchange($client, $authorization['code']))->assertOk()->json('access_token');
+    // The Passport-format JWT a pre-upgrade release minted for the same row.
+    $legacy = new McpOAuthAccessToken((string) $authorization['user']->getKey(), [], new PassportClient((string) $client->getKey()), null, true);
+    $legacy->setIdentifier((string) Passport::token()->newQuery()->value('id'));
+    $legacy->setExpiryDateTime(new DateTimeImmutable('+1 hour'));
+    $legacy->setPrivateKey(new ManagedPassportCryptKey(app(ManagedSigningKeysService::class), 'private'));
+
+    $this->getJson('/api-user', ['Authorization' => 'Bearer '.$accessToken])->assertUnauthorized();
+    $this->getJson('/api-user', ['Authorization' => 'Bearer '.$legacy->toString()])->assertUnauthorized();
 });
 
 it('signs the product\'s own client tokens with the managed key and Passport\'s claims', function (): void {

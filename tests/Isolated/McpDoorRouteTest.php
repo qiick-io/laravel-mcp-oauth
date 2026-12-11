@@ -10,8 +10,11 @@ use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
+use Laravel\Passport\Bridge\AccessToken;
 use Laravel\Passport\Bridge\Client as BridgeClient;
+use Laravel\Passport\Bridge\Scope;
 use Laravel\Passport\Client;
+use Laravel\Passport\Events\AccessTokenCreated;
 use Laravel\Passport\Passport;
 use Lcobucci\JWT\Encoding\JoseEncoder;
 use Lcobucci\JWT\Token\Parser;
@@ -313,6 +316,17 @@ it('refuses a token with a description that says why (S60)', function (Closure $
     'another issuer (S82)' => [static fn ($testCase, array $issued): string => resignedAccessToken($issued['access_token'], ['iss' => 'https://elsewhere.example']), 'The access token is not valid.'],
     'no issuer (S82)' => [static fn ($testCase, array $issued): string => resignedAccessToken($issued['access_token'], without: ['iss']), 'The access token is not valid.'],
     'aud another resource, row untouched (S82)' => [static fn ($testCase, array $issued): string => resignedAccessToken($issued['access_token'], ['aud' => 'https://elsewhere.example/mcp']), 'The access token is not valid.'],
+    'no exp (S82)' => [static fn ($testCase, array $issued): string => resignedAccessToken($issued['access_token'], without: ['exp']), 'The access token is not valid.'],
+    'no iat (S82)' => [static fn ($testCase, array $issued): string => resignedAccessToken($issued['access_token'], without: ['iat']), 'The access token is not valid.'],
+    'no sub (S82)' => [static fn ($testCase, array $issued): string => resignedAccessToken($issued['access_token'], without: ['sub']), 'The access token is not valid.'],
+    'an empty sub (S82)' => [static fn ($testCase, array $issued): string => resignedAccessToken($issued['access_token'], ['sub' => '']), 'The access token is not valid.'],
+    'no client_id (S82)' => [static fn ($testCase, array $issued): string => resignedAccessToken($issued['access_token'], without: ['client_id']), 'The access token is not valid.'],
+    'a numeric client_id (S82)' => [static fn ($testCase, array $issued): string => resignedAccessToken($issued['access_token'], ['client_id' => 5]), 'The access token is not valid.'],
+    'no aud (S82)' => [static fn ($testCase, array $issued): string => resignedAccessToken($issued['access_token'], without: ['aud']), 'The access token is not valid.'],
+    'an empty aud list (S82)' => [static fn ($testCase, array $issued): string => resignedAccessToken($issued['access_token'], ['aud' => []]), 'The access token is not valid.'],
+    'aud an object (S82)' => [static fn ($testCase, array $issued): string => resignedAccessToken($issued['access_token'], ['aud' => ['resource' => AuthorizeFlowTestCase::RESOURCE]]), 'The access token is not valid.'],
+    'aud with a number (S82)' => [static fn ($testCase, array $issued): string => resignedAccessToken($issued['access_token'], ['aud' => [5, AuthorizeFlowTestCase::RESOURCE]]), 'The access token is not valid.'],
+    'aud with an empty string (S82)' => [static fn ($testCase, array $issued): string => resignedAccessToken($issued['access_token'], ['aud' => ['', AuthorizeFlowTestCase::RESOURCE]]), 'The access token is not valid.'],
     'aud the client id, as Passport writes it (S82)' => [static fn ($testCase, array $issued): string => resignedAccessToken($issued['access_token'], ['aud' => (string) $issued['client']->getKey()]), 'The access token is not valid.'],
 ]);
 
@@ -360,6 +374,58 @@ it('reads the Bearer the way League verified it, extra spaces included (S82)', f
     callMcp($this, '  '.$accessToken.' ')->assertOk();
 });
 
+/**
+ * The Passport-format JWT a release before RFC 9068 minted, for a token row.
+ */
+function passportFormatToken(string $tokenId, string $clientId, string $userId): string
+{
+    $token = new AccessToken($userId, [new Scope('mcp:use')], new BridgeClient($clientId));
+    $token->setIdentifier($tokenId);
+    $token->setExpiryDateTime(new DateTimeImmutable('+1 hour'));
+    $token->setPrivateKey(new CryptKey((string) config('passport.private_key'), null, false));
+
+    return $token->toString();
+}
+
+it('keeps MCP tokens, pre-upgrade ones included, off Passport\'s api guard, and lets the product\'s own tokens in (S83)', function (): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    registerMcpRoute();
+    Route::get('api-user', static fn (Request $request): array => ['id' => $request->user()?->getAuthIdentifier()])->middleware('auth:api');
+    ['access_token' => $accessToken, 'client' => $client] = mcpAccessToken($this);
+    $row = (array) DB::table('oauth_access_tokens')->sole();
+    $legacy = passportFormatToken((string) $row['id'], (string) $client->getKey(), (string) $row['user_id']);
+    $productClient = $this->createClient();
+    OAuthClientMetadata::query()->where('client_id', $productClient->getKey())->delete();
+    DB::table('oauth_access_tokens')->insert([...$row, 'id' => 'product-token', 'client_id' => $productClient->getKey()]);
+    $native = passportFormatToken('product-token', (string) $productClient->getKey(), (string) $row['user_id']);
+    // A fresh guard for each call: it remembers the user it resolved.
+    $bearer = function (string $token): array {
+        $this->app['auth']->forgetGuards();
+
+        return ['Authorization' => 'Bearer '.$token];
+    };
+
+    $this->getJson('/api-user', $bearer($native))->assertOk()->assertJsonPath('id', (int) $row['user_id']);
+    $this->getJson('/api-user', $bearer($accessToken))->assertUnauthorized();
+    $this->getJson('/api-user', $bearer($legacy))->assertUnauthorized();
+    // A signed token without `aud` is refused, not a 500 from League's `aud[0]`.
+    $this->getJson('/api-user', $bearer(resignedAccessToken($native, without: ['aud'])))->assertUnauthorized();
+    // And a pre-upgrade token no longer opens /mcp either.
+    callMcp($this, $legacy)->assertUnauthorized();
+});
+
+it('never queries the uuid metadata column with a non-UUID client id', function (): void {
+    $this->enableOAuth();
+
+    expect(OAuthClientMetadata::isRegisteredClient('7'))->toBeFalse()
+        ->and(OAuthClientMetadata::wireClientIdOf('legacy-client'))->toBeNull()
+        ->and(app(ResourceAccessTokenRepository::class)->getNewToken(new BridgeClient('7'), [], '42'))->not->toBeInstanceOf(McpOAuthAccessToken::class);
+
+    // The binding listener Passport fires after it stores a token.
+    event(new AccessTokenCreated('legacy-token', '42', '7'));
+});
+
 it('keeps Passport tokens for the product\'s own clients (S82)', function (): void {
     $this->enableOAuth();
     $tokens = app(ResourceAccessTokenRepository::class);
@@ -372,7 +438,7 @@ it('signs with a pass-phrase protected Passport key and refuses an empty one', f
     $rsa = openssl_pkey_new(['private_key_bits' => 2048]);
     expect(openssl_pkey_export($rsa, $encryptedPem, 'secret'))->toBeTrue();
     $tokenFor = static function (CryptKeyInterface $key): McpOAuthAccessToken {
-        $token = new McpOAuthAccessToken('42', [], new BridgeClient('client'), new AccessTokenClaimsData('https://issuer.example', 'https://issuer.example/mcp', 'subject'), false);
+        $token = new McpOAuthAccessToken('42', [], new BridgeClient('client'), new AccessTokenClaimsData('https://issuer.example', 'https://issuer.example/mcp', 'subject', 'client'), false);
         $token->setIdentifier('token-1');
         $token->setExpiryDateTime(new DateTimeImmutable('+1 hour'));
         $token->setPrivateKey($key);
@@ -410,9 +476,10 @@ it('refuses to sign an RFC 9068 token without an application key, issuer, audien
 
     expect(fn () => app(ResourceAccessTokenRepository::class)->getNewToken(new BridgeClient((string) $client->getKey()), [], '42'))
         ->toThrow(RuntimeException::class, 'needs the application key')
-        ->and(fn () => new AccessTokenClaimsData('', 'audience', 'subject'))->toThrow(InvalidArgumentException::class)
-        ->and(fn () => new AccessTokenClaimsData('issuer', '', 'subject'))->toThrow(InvalidArgumentException::class)
-        ->and(fn () => new AccessTokenClaimsData('issuer', 'audience', ''))->toThrow(InvalidArgumentException::class);
+        ->and(fn () => new AccessTokenClaimsData('', 'audience', 'subject', 'client'))->toThrow(InvalidArgumentException::class)
+        ->and(fn () => new AccessTokenClaimsData('issuer', '', 'subject', 'client'))->toThrow(InvalidArgumentException::class)
+        ->and(fn () => new AccessTokenClaimsData('issuer', 'audience', '', 'client'))->toThrow(InvalidArgumentException::class)
+        ->and(fn () => new AccessTokenClaimsData('issuer', 'audience', 'subject', ''))->toThrow(InvalidArgumentException::class);
 });
 
 it('validates the Bearer of the request it is given, not the current one (#22 review N4)', function (): void {

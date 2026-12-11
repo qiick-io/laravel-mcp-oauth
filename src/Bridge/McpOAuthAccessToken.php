@@ -92,7 +92,7 @@ final class McpOAuthAccessToken extends AccessToken
                 ->issuedBy($this->claims->issuer)
                 ->permittedFor($this->claims->audience)
                 ->relatedTo($this->claims->subject)
-                ->withClaim('client_id', $clientIdentifier)
+                ->withClaim('client_id', $this->claims->clientId)
                 ->withClaim('scope', implode(' ', array_map(static fn (ScopeEntityInterface $scope): string => $scope->getIdentifier(), $this->getScopes())));
         }
 

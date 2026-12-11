@@ -9,13 +9,11 @@ use Illuminate\Http\Request;
 use Laravel\Passport\Client;
 use Laravel\Passport\Passport;
 use Laravel\Passport\Token;
-use Lcobucci\JWT\Encoding\JoseEncoder;
-use Lcobucci\JWT\Token\Parser;
 use Lcobucci\JWT\Validation\RequiredConstraintsViolated;
 use League\OAuth2\Server\Exception\OAuthServerException;
-use League\OAuth2\Server\ResourceServer;
-use Psr\Http\Message\ServerRequestInterface;
 use Qiick\McpOAuth\Actions\RevokeConnectedAppAction;
+use Qiick\McpOAuth\Bridge\McpResourceServer;
+use Qiick\McpOAuth\Bridge\PassportBearerValidator;
 use Qiick\McpOAuth\Contracts\GrantAuthorizerContract;
 use Qiick\McpOAuth\Contracts\GrantStoreContract;
 use Qiick\McpOAuth\Data\AuthorizationDecisionData;
@@ -32,9 +30,10 @@ use Symfony\Bridge\PsrHttpMessage\Factory\PsrHttpFactory;
  * The use-time checks on an OAuth access token at a protected resource, in
  * order, with nothing cached, so a revocation takes effect on the next call:
  *
- * 1. signature, expiry and token row (Passport's ResourceServer);
- * 2. the RFC 9068 §4 profile: `typ` `at+jwt`, `iss` this issuer, and `aud`
- *    containing the requested resource;
+ * 1. signature, expiry and token row, and the RFC 9068 profile (`typ`
+ *    `at+jwt`, `iss`, `exp`, `iat`, `sub`, `client_id`, a list `aud`), by
+ *    the package's McpResourceServer;
+ * 2. the token's `aud` contains the requested resource (RFC 9068 §4);
  * 3. the row exists and its audience is the requested resource (RFC 8707);
  * 4. the client exists, is not revoked (a fresh query) and was registered by
  *    the package. A CIMD client also needs its feature on and its last
@@ -59,7 +58,7 @@ final class AccessTokenAuthenticator
     private const string NOT_VALID = 'The access token is not valid.';
 
     public function __construct(
-        private readonly ResourceServer $resourceServer,
+        private readonly McpResourceServer $resourceServer,
         private readonly McpOAuthServer $mcpOAuthServer,
         private readonly RedirectUriGuard $redirectUriGuard,
         private readonly GrantStoreContract $grantStore,
@@ -97,7 +96,10 @@ final class AccessTokenAuthenticator
             return AuthorizationDecisionData::invalidToken(self::descriptionOf($exception));
         }
 
-        if (! $this->hasAccessTokenProfile($validatedRequest, $resource)) {
+        $audience = $validatedRequest->getAttribute(PassportBearerValidator::AUDIENCE_ATTRIBUTE);
+
+        // RFC 9068 §4: the token names this resource; its profile is the validator's.
+        if (! is_array($audience) || ! in_array($resource, $audience, true)) {
             return AuthorizationDecisionData::invalidToken(self::NOT_VALID);
         }
 
@@ -173,28 +175,6 @@ final class AccessTokenAuthenticator
         $decision = $this->grantAuthorizer->authorize($request, $grant, new GrantOperationData($resource, $scope, $operation));
 
         return $decision->isAllowed ? $grant : $decision;
-    }
-
-    /**
-     * RFC 9068 §4 on the token League just verified. The Bearer is taken the
-     * way League's validator takes it, from the same header, so this parses
-     * the very string whose signature and expiry were checked. The `typ`
-     * media type compares case-insensitively (RFC 7515 §4.1.9).
-     */
-    private function hasAccessTokenProfile(ServerRequestInterface $validatedRequest, string $resource): bool
-    {
-        /** @var non-empty-string $bearer League refuses an empty or unparsable one first. */
-        $bearer = trim((string) preg_replace('/^\s*Bearer\s/i', '', $validatedRequest->getHeader('authorization')[0]));
-        /** @var non-empty-string $issuer APP_URL: OAuth is not ready without an absolute issuer. */
-        $issuer = $this->mcpOAuthServer->issuer();
-        /** @var non-empty-string $audience An identifier this server registered. */
-        $audience = $resource;
-        $token = (new Parser(new JoseEncoder))->parse($bearer);
-        $type = $token->headers()->get('typ');
-
-        return is_string($type) && in_array(strtolower($type), ['at+jwt', 'application/at+jwt'], true)
-            && $token->hasBeenIssuedBy($issuer)
-            && $token->isPermittedFor($audience);
     }
 
     private function hasUsableClientMetadata(Client $client, ?ProtectedResourceDefinitionData $resource): bool

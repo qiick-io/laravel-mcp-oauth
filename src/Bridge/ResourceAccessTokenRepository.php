@@ -6,7 +6,6 @@ namespace Qiick\McpOAuth\Bridge;
 
 use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Contracts\Events\Dispatcher;
-use Illuminate\Support\Str;
 use Laravel\Passport\Bridge\AccessTokenRepository;
 use Laravel\Passport\Passport;
 use Laravel\Passport\Token;
@@ -46,17 +45,16 @@ final class ResourceAccessTokenRepository extends AccessTokenRepository
     {
         $server = app(McpOAuthServer::class);
         $userIdentifier = $userIdentifier === '' ? null : $userIdentifier;
-        $clientIdentifier = $clientEntity->getIdentifier();
-        // The package registers UUID clients only; a product client with
-        // another key must not reach PostgreSQL's uuid column.
-        $claims = Str::isUuid($clientIdentifier) && OAuthClientMetadata::isRegisteredClient($clientIdentifier)
-            ? new AccessTokenClaimsData(
+        $wireClientId = OAuthClientMetadata::wireClientIdOf($clientEntity->getIdentifier());
+        $claims = $wireClientId === null
+            ? null
+            : new AccessTokenClaimsData(
                 $server->issuer(),
                 // The audience BindAccessTokenAction writes on the row.
                 TokenResourceSelectionData::from(request())->identifier ?? $server->resourceIdentifier(),
-                $userIdentifier === null ? $clientIdentifier : $this->subjectOf($userIdentifier),
-            )
-            : null;
+                $userIdentifier === null ? $wireClientId : $this->subjectOf($userIdentifier),
+                $wireClientId,
+            );
 
         $isManagedKey = $server->passportKeySource() === 'managed';
 

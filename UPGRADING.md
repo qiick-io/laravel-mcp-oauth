@@ -19,7 +19,8 @@ Products change nothing. MCP access tokens now carry `typ: at+jwt`, `iss`,
 before the upgrade are refused once with `invalid_token`; MCP clients refresh
 or authorize again. Code that read an MCP token's `sub` as the user key, or its
 `aud` as the client id, must read the token row instead (`user_id`,
-`client_id`). An MCP token no longer authenticates on Passport's `api` guard.
+`client_id`). An MCP token, old or new, no longer authenticates on Passport's
+`api` guard or Passport's middleware; the product's own Passport tokens still do.
 
 ### Default-on OAuth and signing key storage
 

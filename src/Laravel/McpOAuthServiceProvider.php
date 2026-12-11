@@ -30,12 +30,12 @@ use Laravel\Passport\Passport;
 use Laravel\Passport\Scope;
 use League\OAuth2\Server\AuthorizationServer;
 use League\OAuth2\Server\Grant\AuthCodeGrant;
-use League\OAuth2\Server\ResourceServer;
 use Qiick\McpOAuth\Actions\BindAccessTokenAction;
 use Qiick\McpOAuth\Actions\RevokeAuthCodeTokensAction;
 use Qiick\McpOAuth\Actions\RevokeGrantTokensAction;
 use Qiick\McpOAuth\Actions\RevokeTokenAction;
 use Qiick\McpOAuth\Bridge\FamilyRevokingRefreshTokenRepository;
+use Qiick\McpOAuth\Bridge\McpResourceServer;
 use Qiick\McpOAuth\Bridge\OneShotAuthCodeRepository;
 use Qiick\McpOAuth\Bridge\ResourceAccessTokenRepository;
 use Qiick\McpOAuth\Bridge\ResourceRefreshGrant;
@@ -202,7 +202,7 @@ final class McpOAuthServiceProvider extends ServiceProvider
             return new RevokeTokenAction(
                 $app->make(GrantStoreContract::class),
                 $app->make(FamilyRevokingRefreshTokenRepository::class),
-                $app->make(ResourceServer::class),
+                $app->make(McpResourceServer::class),
                 $app->make(ConfigRepository::class),
                 $app->make(Dispatcher::class),
                 $app->make(AuditLoggerContract::class),
