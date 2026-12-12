@@ -19,7 +19,10 @@ use League\OAuth2\Server\RequestTypes\AuthorizationRequestInterface;
  */
 final readonly class PendingAuthorizationRequestData
 {
-    /** @param array<string, string> $resourceScopes */
+    /**
+     * @param  array<string, string>  $resourceScopes
+     * @param  list<string>  $requestedProductScopes
+     */
     public function __construct(
         public AuthorizationRequestInterface $authorizationRequest,
         public Client $client,
@@ -29,5 +32,6 @@ final readonly class PendingAuthorizationRequestData
         public string $renderedResource,
         public array $resourceScopes = [],
         public ?GrantInstallationData $installation = null,
+        public array $requestedProductScopes = [],
     ) {}
 }

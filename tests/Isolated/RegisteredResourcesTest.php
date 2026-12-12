@@ -105,15 +105,13 @@ it('reads literal protocol fields without using PHP parameter coercion', functio
     'scope is a distinct field' => ['resource=one&scope=mcp%3Ause+companion%3Adevice', null, 'scope', ['mcp:use companion:device']],
 ]);
 
-it('limits legacy scope compatibility to the MCP audience', function (): void {
+it('limits the legacy grant scope to the MCP audience', function (): void {
     $service = app(ResourceIndicatorsService::class);
     $mcpResource = app(McpOAuthServer::class)->resourceIdentifier();
     $legacyGrant = new GrantRecordData('grant', 'client', 'user', false, [], null, null);
     $companionGrant = new GrantRecordData('companion-grant', 'client', 'user', false, [], null, null, resourceScopes: [COMPANION_RESOURCE => 'companion:device']);
 
-    expect($service->allowsRequestedScope('mcp:use unadvertised', [$mcpResource => 'mcp:use']))->toBeTrue()
-        ->and($service->allowsRequestedScope('companion:device unadvertised', $companionGrant->resourceScopes))->toBeFalse()
-        ->and($service->scopeInGrant($legacyGrant, $mcpResource))->toBe('mcp:use')
+    expect($service->scopeInGrant($legacyGrant, $mcpResource))->toBe('mcp:use')
         ->and($service->scopeInGrant($legacyGrant, COMPANION_RESOURCE))->toBeNull()
         ->and($service->scopeInGrant($companionGrant, $mcpResource))->toBeNull();
 });

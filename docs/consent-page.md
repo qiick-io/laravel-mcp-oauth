@@ -13,8 +13,8 @@ The page component itself belongs to the app-ui registry (decision
 2. A guest is sent to the `login` route; the full authorize URL is kept as the
    intended URL, so the user comes back here after password or passkey login.
 3. `ConsentPageService` asks the product's `ConsentProviderContract::options()` what
-   this user may grant this client, builds a `ConsentPageData` and passes it to the
-   bound `ConsentViewContract`.
+   this user may grant this client, caps the choices to the explicit product scope
+   request, and passes a `ConsentPageData` to the bound `ConsentViewContract`.
 4. With `inertiajs/inertia-laravel` installed the default view is
    `InertiaConsentView`, which renders the Inertia page **`oauth/authorize`**.
    A product without Inertia binds its own `ConsentViewContract`.
@@ -69,6 +69,8 @@ interface OAuthAuthorizePageProps {
     advanced: { key: string; label: string; value: string }[];
     /** Present when consent covers an additional RFC 8707 resource. */
     resourceScopes?: Record<string, string>;
+    /** Explicit product levels before user narrowing. Empty means unspecified. */
+    requestedProductScopes: string[];
     /** Present for a consent that authorizes pairing with this installation. */
     isInstallationPairing?: true;
     options: {
@@ -84,6 +86,9 @@ interface OAuthAuthorizePageProps {
         /** false: explain why and offer only "Deny" */
         canGrant: boolean;
         notices: string[];
+        workspaceName: string | null;
+        /** Same-origin product endpoint returning { can: string, cannot: string }. */
+        effectiveAccessUrl: string | null;
     };
 }
 ```
@@ -113,6 +118,27 @@ What the page must show:
 - each requested protocol resource in `resourceScopes`, which is independent
   of the product permissions in `options.resources`;
 - every entry of `notices`.
+
+The OAuth `scope` parameter may include product scopes alongside the wire
+scope, for example `mcp:use brain:write`. A write request also allows the
+corresponding read choice. For an omitted or wire-only scope, the user may
+choose any product permission they may grant. Preselect only eligible read
+levels for that case. The product reports supported levels in `options.scopes`
+with `isGrantable` false for any level the current user cannot grant.
+Scope tokens outside the product vocabulary are ignored. The server stores
+the recognized request before rendering and rechecks approvals against it.
+Product scopes do not become Passport token scopes.
+
+Use the real organisation name as the organisation option's label and its
+UUID as the value. Supply `workspaceName` when the product fixes a workspace.
+If the product sets `effectiveAccessUrl`, pass the current selection to that
+authenticated endpoint and show its server-computed summary. Pass the
+product controller to `McpOAuthRoutes::register()` to mount the preview
+under the OAuth gate and the same session guard as approval. The preview has
+its own per-IP throttle using the authorize limit. Use
+`ConsentPreviewService::decision()` to check the same pending scope request,
+organisation and product perimeter as approval. The preview query uses the
+approval field names, excluding `auth_token`, which stays in the session.
 
 When `isInstallationPairing` is true, display “Pair this phone”. The
 authorization request's installation id and key thumbprint stay in the
@@ -147,7 +173,7 @@ Approve, `POST /oauth/authorize`:
 | Field | Type | Rule |
 | --- | --- | --- |
 | `auth_token` | string | the `authToken` prop; anything else is a 403 |
-| `scopes[]` | list of strings | at least one; each offered and grantable |
+| `scopes[]` | list of strings | at least one; each within the pending scope request and currently grantable |
 | `role` | string | required and grantable when `roles` is not empty; refused when it is |
 | `resources[]` | list of strings | each offered and grantable |
 | `all_resources` | boolean | explicit "every resource"; `resources[]` is then ignored |
@@ -156,7 +182,9 @@ Approve, `POST /oauth/authorize`:
 Errors come back as normal Laravel validation errors (422, or the Inertia
 error bag) on those field names; the pending request stays in the session, so
 the user can correct and post again. The product's `ConsentProviderContract::validate()`
-runs after these checks and may add its own field errors.
+runs after these checks and may add its own field errors. The pending scope
+request is read from the session record for this page. In-flight consent
+pages rendered before this field was recorded must be opened again.
 
 Deny, `DELETE /oauth/authorize` with `auth_token` only.
 
@@ -175,4 +203,6 @@ Every decision writes one row in `oauth_consent_records`, with the consent
 version, locale and resource of the page the user saw (stored in the session
 when it was rendered): `approved` with the new grant id, or `denied` with `retention_until` set 90 days ahead
 (`revoked_retention_days`). Approve also dispatches `McpConsentApprovedEvent`, deny
-`McpConsentDeniedEvent`.
+`McpConsentDeniedEvent`. The record includes explicit requested product scopes
+alongside the wire scopes in `requested_scopes` and the approved product
+scopes in `granted_scopes`.

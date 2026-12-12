@@ -16,17 +16,14 @@ use Laravel\Passport\Passport;
 use League\OAuth2\Server\Exception\OAuthServerException;
 use LogicException;
 use Qiick\McpOAuth\Contracts\AuditLoggerContract;
-use Qiick\McpOAuth\Contracts\ConsentProviderContract;
 use Qiick\McpOAuth\Contracts\GrantCeilingContract;
 use Qiick\McpOAuth\Contracts\GrantStoreContract;
 use Qiick\McpOAuth\Contracts\InstallationGrantStoreContract;
-use Qiick\McpOAuth\Data\ClientInfoData;
 use Qiick\McpOAuth\Data\ConsentDecisionData;
 use Qiick\McpOAuth\Data\GrantRecordData;
 use Qiick\McpOAuth\Data\PendingAuthorizationRequestData;
 use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Events\McpConsentApprovedEvent;
-use Qiick\McpOAuth\Internal\PassportUserIdentifier;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Qiick\McpOAuth\Services\AuthorizationResponseService;
 use Qiick\McpOAuth\Services\ConsentDecisionService;
@@ -70,7 +67,6 @@ final class ApproveConsentAction
     public function __construct(
         private readonly ConsentPageService $consentPages,
         private readonly ConsentDecisionService $consentDecisions,
-        private readonly ConsentProviderContract $consentProvider,
         private readonly GrantStoreContract $grantStore,
         private readonly RecordConsentDecisionAction $recordConsentDecision,
         private readonly RevokeGrantTokensAction $revokeGrantTokens,
@@ -91,24 +87,13 @@ final class ApproveConsentAction
      */
     public function execute(Request $request, PendingAuthorizationRequestData $pendingAuthorizationRequest): Response
     {
-        $user = $pendingAuthorizationRequest->user;
         $authorizationRequest = $pendingAuthorizationRequest->authorizationRequest;
-        $clientInfo = $this->consentPages->clientInfo($pendingAuthorizationRequest->client, $authorizationRequest->getRedirectUri());
-        $consentOptions = $this->consentProvider->options($request, $user, $clientInfo);
-
-        if (! $consentOptions->canGrant) {
-            throw new AccessDeniedHttpException('You may not grant access to this client.');
-        }
-
-        if ($consentOptions->consentVersion !== $pendingAuthorizationRequest->renderedConsentVersion) {
-            throw new ConflictHttpException('The consent text changed after this page was shown. Start the authorization again.');
-        }
-
-        $redirectUri = $authorizationRequest->getRedirectUri() ?? $clientInfo->redirectUris[0];
-        $userIdentifier = PassportUserIdentifier::of($user);
-        $decision = $this->consentDecisions->fromRequest($request, $consentOptions, $pendingAuthorizationRequest, $clientInfo->id, $userIdentifier, $redirectUri);
-
-        $this->consentProvider->validate($request, $user, $decision);
+        $client = $this->consentPages->clientInfo(
+            $pendingAuthorizationRequest->client, $authorizationRequest->getRedirectUri(),
+            $pendingAuthorizationRequest->requestedProductScopes,
+        );
+        $decision = $this->consentDecisions->validate($request, $pendingAuthorizationRequest, $client);
+        $redirectHost = $client->redirectHost;
 
         $connection = OAuthClientMetadata::query()->getConnection();
 
@@ -120,15 +105,15 @@ final class ApproveConsentAction
         // Keep the metadata row locked through code issuance. Re-consent must
         // see the earlier code when it retires that grant and its credentials.
         /** @var array{GrantRecordData, Response} $approval Laravel 12 types transaction() as mixed */
-        $approval = $connection->transaction(function () use ($request, $pendingAuthorizationRequest, $redirectUri, $decision, $clientInfo, $userIdentifier, $authorizationRequest): array {
-            $grant = $this->persistApproval($request, $pendingAuthorizationRequest, $redirectUri, $decision, $clientInfo, $userIdentifier);
+        $approval = $connection->transaction(function () use ($request, $pendingAuthorizationRequest, $decision, $redirectHost, $authorizationRequest): array {
+            $grant = $this->persistApproval($request, $pendingAuthorizationRequest, $decision);
             $request->attributes->set(GrantRecordData::APPROVED_GRANT_ATTRIBUTE, $grant);
             $authorizationRequest->setAuthorizationApproved(true);
             $response = $this->authorizationResponses->complete($request, $authorizationRequest);
 
             $this->auditLogger->record('oauth_consent_approved', $pendingAuthorizationRequest->user, $grant->id, [
-                'client_id' => $clientInfo->id,
-                'redirect_host' => $clientInfo->redirectHost,
+                'client_id' => $decision->clientId,
+                'redirect_host' => $redirectHost,
                 'scopes' => $decision->scopes,
                 'resources' => $decision->resources,
                 ...($grant->installation === null ? [] : ['install_id' => $grant->installation->installId]),
@@ -139,10 +124,10 @@ final class ApproveConsentAction
         [$grant, $response] = $approval;
 
         $this->events->dispatch(new McpConsentApprovedEvent(
-            clientId: $clientInfo->id,
-            userIdentifier: $userIdentifier,
+            clientId: $decision->clientId,
+            userIdentifier: $decision->userIdentifier,
             grantId: $grant->id,
-            redirectHost: $clientInfo->redirectHost,
+            redirectHost: $redirectHost,
             scopes: $decision->scopes,
             resources: $decision->resources,
             resource: $decision->resource,
@@ -164,12 +149,9 @@ final class ApproveConsentAction
     private function persistApproval(
         Request $request,
         PendingAuthorizationRequestData $pendingAuthorizationRequest,
-        string $redirectUri,
         ConsentDecisionData $decision,
-        ClientInfoData $clientInfo,
-        string $userIdentifier,
     ): GrantRecordData {
-        $registeredClient = OAuthClientMetadata::lockForGrantWrite($clientInfo->id);
+        $registeredClient = OAuthClientMetadata::lockForGrantWrite($decision->clientId);
 
         if ($registeredClient === null) {
             throw new AccessDeniedHttpException('This client is no longer registered.');
@@ -185,7 +167,7 @@ final class ApproveConsentAction
             throw new AccessDeniedHttpException('This client belongs to another organisation.');
         }
 
-        $principalId = $this->grantBindings->principalId($userIdentifier, $decision->organisationId);
+        $principalId = $this->grantBindings->principalId($decision->userIdentifier, $decision->organisationId);
 
         if ($principalId === null) {
             throw new AccessDeniedHttpException('You have no active principal in this organisation.');
@@ -222,9 +204,9 @@ final class ApproveConsentAction
         }
 
         $this->storeBinding($decision, $grant, $principalId, $ceilingPrincipalId);
-        $this->recordConsentDecision->execute($request, $pendingAuthorizationRequest, $redirectUri, $decision, $grant, $principalId);
+        $this->recordConsentDecision->execute($request, $pendingAuthorizationRequest, $decision->redirectUri, $decision, $grant, $principalId);
         OAuthClientMetadata::query()
-            ->where('client_id', $clientInfo->id)
+            ->where('client_id', $decision->clientId)
             ->whereNull('first_authorized_at')
             ->update(['first_authorized_at' => now('UTC')]);
 

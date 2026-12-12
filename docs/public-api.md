@@ -127,6 +127,10 @@ the contracts may change.
 
 - `McpOAuthServiceProvider` (class)
 
+### `Qiick\McpOAuth\Services`
+
+- `ConsentPreviewService` (class)
+
 ### `Qiick\McpOAuth\Testing`
 
 - `FakeAdminSwitch` (class)

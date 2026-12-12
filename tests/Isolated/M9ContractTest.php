@@ -231,6 +231,7 @@ it('refuses a decision without the record of the rendered page, or with one for 
         ->and(session()->has('authRequest'))->toBeFalse();
 })->with([
     'no record' => [static fn () => session()->forget(PendingAuthorizationRequestService::RENDERED_CONSENT_SESSION_KEY)],
+    'a record from before product scopes were recorded' => [static fn () => session()->forget(PendingAuthorizationRequestService::RENDERED_CONSENT_SESSION_KEY.'.requestedProductScopes')],
     'a record for another page' => [static fn () => session()->put(PendingAuthorizationRequestService::RENDERED_CONSENT_SESSION_KEY.'.authToken', 'another-page')],
 ]);
 
