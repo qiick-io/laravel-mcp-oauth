@@ -32,6 +32,7 @@ final class InertiaConsentView implements ConsentViewContract
             'authToken' => $page->authToken,
             'options' => $page->options,
             'advanced' => $page->advanced,
+            'requestedProductScopes' => $page->requestedProductScopes,
         ];
 
         if ($page->isInstallationPairing) {

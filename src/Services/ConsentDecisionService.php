@@ -10,11 +10,16 @@ use Illuminate\Contracts\Validation\Validator;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
+use Qiick\McpOAuth\Contracts\ConsentProviderContract;
+use Qiick\McpOAuth\Data\ClientInfoData;
 use Qiick\McpOAuth\Data\ConsentDecisionData;
 use Qiick\McpOAuth\Data\ConsentOptionData;
 use Qiick\McpOAuth\Data\ConsentOptionsData;
 use Qiick\McpOAuth\Data\GrantInstallationData;
 use Qiick\McpOAuth\Data\PendingAuthorizationRequestData;
+use Qiick\McpOAuth\Internal\PassportUserIdentifier;
+use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
+use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
 
 /**
  * Turns the posted consent form into a {@see ConsentDecisionData}, judged against
@@ -41,7 +46,31 @@ final class ConsentDecisionService
 {
     public function __construct(
         private readonly ValidationFactory $validationFactory,
+        private readonly ConsentPageService $consentPages,
+        private readonly ConsentProviderContract $consentProvider,
     ) {}
+
+    /** Recheck the live product perimeter before approval or an access preview. */
+    public function validate(Request $request, PendingAuthorizationRequestData $pending, ClientInfoData $client): ConsentDecisionData
+    {
+        $options = $this->consentPages->options($request, $pending->user, $client);
+
+        if (! $options->canGrant) {
+            throw new AccessDeniedHttpException('You may not grant access to this client.');
+        }
+
+        if ($options->consentVersion !== $pending->renderedConsentVersion) {
+            throw new ConflictHttpException('The consent text changed after this page was shown. Start the authorization again.');
+        }
+
+        $decision = $this->fromRequest(
+            $request, $options, $pending, $client->id, PassportUserIdentifier::of($pending->user),
+            $pending->authorizationRequest->getRedirectUri() ?? $client->redirectUris[0],
+        );
+        $this->consentProvider->validate($request, $pending->user, $decision);
+
+        return $decision;
+    }
 
     /**
      * @throws ValidationException 422 field errors

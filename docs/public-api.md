@@ -121,6 +121,10 @@ only consumed. See the deprecation policy for how they may change.
 
 - `McpOAuthServiceProvider` (class)
 
+### `Qiick\McpOAuth\Services`
+
+- `ConsentPreviewService` (class)
+
 ### `Qiick\McpOAuth\Testing`
 
 - `FakeAdminSwitch` (class)

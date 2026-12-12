@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Context;
@@ -30,6 +31,7 @@ use Qiick\McpOAuth\McpOAuthRoutes;
 use Qiick\McpOAuth\Models\OAuthBlockedRedirectHost;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Qiick\McpOAuth\Models\OAuthConsentRecord;
+use Qiick\McpOAuth\Services\ConsentPreviewService;
 use Qiick\McpOAuth\Services\PendingAuthorizationRequestService;
 use Qiick\McpOAuth\Testing\FakeConsentProvider;
 use Qiick\McpOAuth\Tests\Support\AuthorizeFlowTestCase;
@@ -41,6 +43,15 @@ use Qiick\McpOAuth\Tests\Support\TestUser;
 uses(AuthorizeFlowTestCase::class);
 
 const INERTIA_HEADERS = ['X-Inertia' => 'true', 'Accept' => 'text/html, application/xhtml+xml'];
+
+/** Echoes the validated choices so the test can check the product preview boundary. */
+final class ConsentTestPreviewController
+{
+    public function __invoke(Request $request, ConsentPreviewService $preview): JsonResponse
+    {
+        return response()->json(['scopes' => $preview->decision($request)->scopes]);
+    }
+}
 
 beforeEach(function (): void {
     RateLimiter::clear('authorize');
@@ -344,7 +355,7 @@ it('never redirects to a redirect_uri that is not exactly registered', function 
     'missing with two registered' => ['', ['https://app.example/a', 'https://app.example/b']],
 ]);
 
-it('drops foreign wire scopes before Passport sees them', function (string|array $scope): void {
+it('keeps product scopes out of Passport and allows the default wire scope', function (?string $scope): void {
     $this->enableOAuth();
     McpOAuthRoutes::register();
     $client = $this->createClient();
@@ -359,10 +370,28 @@ it('drops foreign wire scopes before Passport sees them', function (string|array
 
     expect($scopeIdentifiers)->toBe(['mcp:use']);
 })->with([
-    'foreign scopes around the wire scope' => ['openid mcp:use admin'],
-    'only foreign scopes' => ['openid profile'],
+    'product scopes around the wire scope' => ['mcp:read mcp:use admin'],
+    'one product scope' => ['mcp:read'],
+    'omitted scope' => [null],
     'empty scope' => [''],
-    'repeated scope parameter' => [['mcp:use', 'admin']],
+]);
+
+it('refuses unknown or ambiguous requested scopes before showing consent', function (string $scope): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    $client = $this->createClient();
+
+    $this->actingAs($this->createUser())
+        ->get($this->authorizeUrl($client, ['scope' => null]).$scope, INERTIA_HEADERS)
+        ->assertBadRequest()
+        ->assertJsonPath('error', 'invalid_scope')
+        ->assertHeaderMissing('Location');
+
+    expect(session()->has(PendingAuthorizationRequestService::RENDERED_CONSENT_SESSION_KEY))->toBeFalse();
+})->with([
+    'unknown product scope' => ['&scope=mcp%3Ause+unknown%3Aread'],
+    'repeated scope field' => ['&scope=mcp%3Ause&scope=mcp%3Aread'],
+    'array scope field' => ['&scope%5B%5D=mcp%3Aread'],
 ]);
 
 // --- Login and the consent page ----------------------------------------------
@@ -371,14 +400,15 @@ it('sends a guest to the login page and keeps the full authorize URL as intended
     $this->enableOAuth();
     McpOAuthRoutes::register();
     $client = $this->createClient();
-    $authorizeUrl = $this->authorizeUrl($client);
+    $requestedScope = ['scope' => 'mcp:use mcp:read'];
+    $authorizeUrl = $this->authorizeUrl($client, $requestedScope);
 
     $this->get($authorizeUrl)->assertRedirect('/login');
 
     $intendedUrl = (string) session('url.intended');
 
     expect($intendedUrl)->toStartWith(url('/oauth/authorize').'?')
-        ->and(queryOfLocation($intendedUrl))->toEqualCanonicalizing($this->authorizeQuery($client));
+        ->and(queryOfLocation($intendedUrl))->toEqualCanonicalizing($this->authorizeQuery($client, $requestedScope));
 });
 
 it('renders the consent page with the client as self-asserted, the return host and the options', function (): void {
@@ -462,13 +492,86 @@ it('throttles the authorization endpoint with mcp-oauth-authorize', function ():
 
 // --- Approve -----------------------------------------------------------------
 
+it('offers only explicitly requested product scopes and approves a narrower selection', function (): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    $client = $this->createClient();
+    $props = renderConsentPage($this, $this->createUser(), $client, ['scope' => 'mcp:use mcp:read admin']);
+
+    expect(array_keys($props['options']['scopes']))->toBe([0, 1])
+        ->and(array_column($props['options']['scopes'], 'value'))->toBe(['mcp:read', 'admin'])
+        ->and(array_column($props['options']['scopes'], 'isGrantable'))->toBe([true, false])
+        ->and($props['requestedProductScopes'])->toBe(['mcp:read', 'admin']);
+
+    $this->post('/oauth/authorize', validApproval($props['authToken']))->assertRedirect();
+
+    expect($this->grantStore()->replacedDecisions[0]->scopes)->toBe(['mcp:read'])
+        ->and(OAuthConsentRecord::query()->sole()->requested_scopes)->toBe(['mcp:use', 'mcp:read', 'admin']);
+});
+
+it('does not offer read access to an unrelated resource', function (): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    $props = renderConsentPage($this, $this->createUser(), $this->createClient(), ['scope' => 'mcp:use admin']);
+
+    expect(array_keys($props['options']['scopes']))->toBe([0])
+        ->and(array_column($props['options']['scopes'], 'value'))->toBe(['admin']);
+});
+
+it('lets the user reduce a requested write level to read', function (): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    $client = $this->createClient();
+    $props = renderConsentPage($this, $this->createUser(), $client, ['scope' => 'mcp:use mcp:write']);
+
+    expect(array_column($props['options']['scopes'], 'value'))->toBe(['mcp:read', 'mcp:write']);
+
+    $this->post('/oauth/authorize', validApproval($props['authToken']))->assertRedirect();
+    expect($this->grantStore()->replacedDecisions[0]->scopes)->toBe(['mcp:read']);
+});
+
+it('previews only a live pending approval and leaves consent available for the user to decide', function (): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register(ConsentTestPreviewController::class);
+    $client = $this->createClient();
+    $previewUrl = '/oauth/authorize/effective-access?'.http_build_query(['role' => 'editor', 'resources' => ['news']]);
+
+    $this->getJson($previewUrl)->assertUnauthorized();
+    $user = $this->createUser();
+    $this->actingAs($user)->getJson($previewUrl)->assertForbidden();
+
+    $props = renderConsentPage($this, $user, $client, ['scope' => 'mcp:use mcp:read']);
+    $this->getJson($previewUrl.'&scopes%5B%5D=mcp%3Awrite')->assertUnprocessable();
+    $this->getJson($previewUrl.'&scopes%5B%5D=mcp%3Aread')->assertOk()->assertJsonPath('scopes', ['mcp:read']);
+
+    expect(McpOAuthRoutes::foreignPassportRouteNames())->toBe([])
+        ->and($this->grantStore()->replacedDecisions)->toBe([])
+        ->and(OAuthConsentRecord::query()->exists())->toBeFalse();
+
+    $this->post('/oauth/authorize', validApproval($props['authToken']))->assertRedirect();
+});
+
+it('refuses approval scopes outside the pending request or the current grantable options', function (string $scope): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    $client = $this->createClient();
+    $props = renderConsentPage($this, $this->createUser(), $client, ['scope' => 'mcp:use mcp:read admin']);
+
+    $this->postJson('/oauth/authorize', validApproval($props['authToken'], ['scopes' => [$scope]]))
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors(['scopes.0']);
+
+    expect($this->grantStore()->replacedDecisions)->toBe([])
+        ->and(OAuthConsentRecord::query()->exists())->toBeFalse();
+})->with(['mcp:write', 'admin', 'unknown:read']);
+
 it('approves: narrowed grant, consent record, event, then the code with state and iss', function (): void {
     Event::fake([McpConsentApprovedEvent::class]);
     $this->enableOAuth();
     McpOAuthRoutes::register();
     $client = $this->createClient();
     $user = $this->createUser();
-    $props = renderConsentPage($this, $user, $client, ['scope' => 'openid mcp:use']);
+    $props = renderConsentPage($this, $user, $client, ['scope' => 'mcp:use']);
 
     $response = $this->post('/oauth/authorize', validApproval($props['authToken'], [
         'scopes' => ['mcp:read', 'mcp:write'],

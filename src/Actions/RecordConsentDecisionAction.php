@@ -76,7 +76,7 @@ final class RecordConsentDecisionAction
             'resource' => $pendingAuthorizationRequest->renderedResource,
             'resource_scopes' => $pendingAuthorizationRequest->resourceScopes !== [] ? $pendingAuthorizationRequest->resourceScopes : null,
             // League scope entities JSON-serialise to their identifier.
-            'requested_scopes' => $authorizationRequest->getScopes(),
+            'requested_scopes' => array_merge($authorizationRequest->getScopes(), $pendingAuthorizationRequest->requestedProductScopes),
             'granted_scopes' => $decision?->scopes,
             'role' => $decision?->role,
             'resources' => $decision?->resources,

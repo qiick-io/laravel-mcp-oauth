@@ -52,11 +52,11 @@ final class PendingAuthorizationRequestService
      *
      * @throws AccessDeniedHttpException
      */
-    public function peek(Request $request): PendingAuthorizationRequestData
+    public function peek(Request $request, bool $isPreview = false): PendingAuthorizationRequestData
     {
         $session = $request->session();
         $sessionAuthToken = $session->get('authToken');
-        $postedAuthToken = $request->input('auth_token');
+        $postedAuthToken = $isPreview ? $sessionAuthToken : $request->input('auth_token');
 
         if (! is_string($sessionAuthToken) || ! is_string($postedAuthToken) || ! hash_equals($sessionAuthToken, $postedAuthToken)) {
             $this->refuse($request);
@@ -64,7 +64,8 @@ final class PendingAuthorizationRequestService
 
         $renderedConsent = $session->get(self::RENDERED_CONSENT_SESSION_KEY);
 
-        if (! is_array($renderedConsent) || ($renderedConsent['authToken'] ?? null) !== $sessionAuthToken) {
+        if (! is_array($renderedConsent) || ($renderedConsent['authToken'] ?? null) !== $sessionAuthToken
+            || ! isset($renderedConsent['requestedProductScopes'])) {
             $this->refuse($request);
         }
 
@@ -117,7 +118,7 @@ final class PendingAuthorizationRequestService
             }
         }
 
-        /** @var array{authToken: string, consentVersion: ?string, locale: string, resource: string, resourceScopes?: array<string, string>, installation?: array{installId: string, keyThumbprint: string}} $renderedConsent written by ConsentPageService::render() */
+        /** @var array{authToken: string, consentVersion: ?string, locale: string, resource: string, requestedProductScopes: list<string>, resourceScopes?: array<string, string>, installation?: array{installId: string, keyThumbprint: string}} $renderedConsent written by ConsentPageService::render() */
         $resourceScopes = $renderedConsent['resourceScopes'] ?? [];
         $installation = $renderedConsent['installation'] ?? null;
 
@@ -140,6 +141,7 @@ final class PendingAuthorizationRequestService
             renderedResource: $renderedConsent['resource'],
             resourceScopes: $resourceScopes,
             installation: $installation === null ? null : new GrantInstallationData($installation['installId'], $installation['keyThumbprint']),
+            requestedProductScopes: $renderedConsent['requestedProductScopes'],
         );
     }
 

@@ -11,6 +11,7 @@ use Illuminate\Support\Str;
 use Laravel\Passport\Client;
 use Laravel\Passport\Passport;
 use Qiick\McpOAuth\ClientThrottleKey;
+use Qiick\McpOAuth\Data\ClientInfoData;
 use Qiick\McpOAuth\Data\GrantInstallationData;
 use Qiick\McpOAuth\Exceptions\ClientMetadataUnavailableException;
 use Qiick\McpOAuth\McpOAuthServer;
@@ -42,9 +43,8 @@ use Symfony\Component\HttpKernel\Exception\TooManyRequestsHttpException;
  *
  * Refusals are local JSON responses: the redirect URI is not
  * trusted yet, and RFC 6749 §4.1.2.1 forbids redirecting to an unvalidated
- * one. A repeated (array) parameter league reads is refused by league itself
- * as a JSON `invalid_request`. The MCP-only flow drops the requested scope
- * (RFC 6749 §3.3) and lets Passport apply its default, `mcp:use`.
+ * one. Product scopes go to consent, while Passport receives the wire
+ * scopes for the selected audiences (RFC 6749 §3.3 and RFC 8707 §2.1).
  *
  * @internal
  */
@@ -70,6 +70,29 @@ final class ValidateAuthorizationRequestMiddleware
 
         /** @var array<string, string>|null $resourceScopes set by registeredResourceRefusal for the additional resources */
         $resourceScopes = $request->attributes->get(ResourceIndicatorsService::REQUEST_ATTRIBUTE);
+        $query = $request->server->get('QUERY_STRING');
+        $requestedScopes = $this->resourceIndicators->parse(
+            is_string($query) ? $query : '',
+            $request->query->all()['scope'] ?? null,
+            'scope',
+        );
+
+        if ($requestedScopes === null || count($requestedScopes) > 1) {
+            return self::oauthError('invalid_scope', 'Send a single space-delimited scope parameter.');
+        }
+
+        $requestedScopes = explode(' ', $requestedScopes[0] ?? '');
+        $wireScopes = array_keys($this->mcpOAuthServer->scopeDescriptions());
+        $requestedWireScopes = array_intersect($requestedScopes, $wireScopes);
+
+        if (array_diff($requestedWireScopes, $resourceScopes ?? [McpOAuthServer::WIRE_SCOPE]) !== []) {
+            return self::oauthError('invalid_scope', 'A requested scope is outside the selected resources.');
+        }
+
+        $request->attributes->set(
+            ClientInfoData::REQUESTED_PRODUCT_SCOPES_ATTRIBUTE,
+            array_values(array_unique(array_diff($requestedScopes, $wireScopes, ['']))),
+        );
 
         if ($resourceScopes !== null) {
             $request->query->set('scope', implode(' ', $resourceScopes));
@@ -223,13 +246,6 @@ final class ValidateAuthorizationRequestMiddleware
 
         if ($resourceScopes === []) {
             return self::oauthError('invalid_target', 'Each resource must be known, unique and available to this client.');
-        }
-
-        $requestedScopes = $this->resourceIndicators->parse($query, $queryParameters['scope'] ?? null, 'scope');
-
-        if ($requestedScopes === null || count($requestedScopes) > 1
-            || ! $this->resourceIndicators->allowsRequestedScope($requestedScopes[0] ?? null, $resourceScopes)) {
-            return self::oauthError('invalid_scope', 'A requested scope is outside the selected resources.');
         }
 
         if ($resourceScopes !== [$this->mcpOAuthServer->resourceIdentifier() => McpOAuthServer::WIRE_SCOPE]) {

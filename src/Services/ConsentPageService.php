@@ -6,6 +6,8 @@ namespace Qiick\McpOAuth\Services;
 
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Container\Container;
+use Illuminate\Http\Exceptions\HttpResponseException;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Laravel\Passport\Client;
 use Laravel\Passport\Scope;
@@ -13,6 +15,7 @@ use LogicException;
 use Qiick\McpOAuth\Contracts\ConsentProviderContract;
 use Qiick\McpOAuth\Contracts\ConsentViewContract;
 use Qiick\McpOAuth\Data\ClientInfoData;
+use Qiick\McpOAuth\Data\ConsentOptionsData;
 use Qiick\McpOAuth\Data\ConsentPageData;
 use Qiick\McpOAuth\Data\GrantInstallationData;
 use Qiick\McpOAuth\McpOAuthServer;
@@ -51,14 +54,16 @@ final class ConsentPageService
      */
     public function render(array $parameters): Response
     {
-        $redirectUri = $parameters['request']->query('redirect_uri');
-        $clientInfo = $this->clientInfo($parameters['client'], is_string($redirectUri) ? $redirectUri : null);
+        $request = $parameters['request'];
+        $redirectUri = $request->query('redirect_uri');
+        /** @var list<string> $requestedProductScopes captured by the authorization middleware */
+        $requestedProductScopes = $request->attributes->get(ClientInfoData::REQUESTED_PRODUCT_SCOPES_ATTRIBUTE, []);
+        $clientInfo = $this->clientInfo($parameters['client'], is_string($redirectUri) ? $redirectUri : null, $requestedProductScopes);
 
-        $consentOptions = $this->container->make(ConsentProviderContract::class)
-            ->options($parameters['request'], $parameters['user'], $clientInfo);
+        $consentOptions = $this->options($request, $parameters['user'], $clientInfo);
         /** @var array<string, string> $resourceScopes validated by the authorization middleware */
-        $resourceScopes = $parameters['request']->attributes->get(ResourceIndicatorsService::REQUEST_ATTRIBUTE, []);
-        $installation = $parameters['request']->attributes->get(GrantInstallationData::REQUEST_ATTRIBUTE);
+        $resourceScopes = $request->attributes->get(ResourceIndicatorsService::REQUEST_ATTRIBUTE, []);
+        $installation = $request->attributes->get(GrantInstallationData::REQUEST_ATTRIBUTE);
         $resource = array_key_first($resourceScopes) ?? $this->mcpOAuthServer->resourceIdentifier();
         $locale = app()->getLocale();
 
@@ -76,6 +81,7 @@ final class ConsentPageService
             'consentVersion' => $consentOptions->consentVersion,
             'locale' => $locale,
             'resource' => $resource,
+            'requestedProductScopes' => $requestedProductScopes,
         ];
 
         if ($resourceScopes !== []) {
@@ -86,7 +92,7 @@ final class ConsentPageService
             $renderedConsent['installation'] = ['installId' => $installation->installId, 'keyThumbprint' => $installation->keyThumbprint];
         }
 
-        $parameters['request']->session()->put(PendingAuthorizationRequestService::RENDERED_CONSENT_SESSION_KEY, $renderedConsent);
+        $request->session()->put(PendingAuthorizationRequestService::RENDERED_CONSENT_SESSION_KEY, $renderedConsent);
 
         $consentPage = new ConsentPageData(
             client: [
@@ -106,15 +112,36 @@ final class ConsentPageService
             ),
             resourceScopes: $resourceScopes,
             isInstallationPairing: $installation instanceof GrantInstallationData,
+            requestedProductScopes: $requestedProductScopes,
         );
 
         return $this->container->make(ConsentViewContract::class)->render($parameters, $consentPage);
     }
 
     /**
-     * @param  string|null  $redirectUri  the request's validated URI; null uses the client's first
+     * Recompute current grantable options using the client request captured on
+     * GET. An unsupported request fails on GET, before consent is recorded.
+     * Approval separately validates the submitted values against live options.
      */
-    public function clientInfo(Client $client, ?string $redirectUri): ClientInfoData
+    public function options(Request $request, Authenticatable $user, ClientInfoData $client): ConsentOptionsData
+    {
+        $options = $this->container->make(ConsentProviderContract::class)->options($request, $user, $client);
+
+        if ($request->isMethod('GET') && array_diff($client->requestedProductScopes, array_column($options->scopes, 'value')) !== []) {
+            throw new HttpResponseException(new JsonResponse([
+                'error' => 'invalid_scope',
+                'error_description' => 'A requested product scope is unavailable for this authorization.',
+            ], Response::HTTP_BAD_REQUEST));
+        }
+
+        return $options->limitScopesTo($client->requestedProductScopes);
+    }
+
+    /**
+     * @param  string|null  $redirectUri  the request's validated URI; null uses the client's first
+     * @param  list<string>  $requestedProductScopes
+     */
+    public function clientInfo(Client $client, ?string $redirectUri, array $requestedProductScopes = []): ClientInfoData
     {
         // Passport casts redirect_uris to a list of strings; DCR stores at least one.
         /** @var non-empty-list<string> $registeredRedirectUris */
@@ -153,6 +180,7 @@ final class ConsentPageService
             isRedirectLoopback: $this->redirectUriGuard->isLoopbackRedirectUri($redirectUri ?? $registeredRedirectUris[0]),
             isNameSelfAsserted: $operator === null,
             operatorName: $operator,
+            requestedProductScopes: $requestedProductScopes,
         );
     }
 

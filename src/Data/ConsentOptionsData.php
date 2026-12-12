@@ -30,5 +30,40 @@ final readonly class ConsentOptionsData
         public array $notices = [],
         public array $organisations = [],
         public ?string $consentVersion = null,
+        public ?string $workspaceName = null,
+        public ?string $effectiveAccessUrl = null,
     ) {}
+
+    /**
+     * Preserve the user's grantability per level. In the product scope
+     * vocabulary a write request also allows the user to select read.
+     *
+     * @param  list<string>  $requestedScopes
+     */
+    public function limitScopesTo(array $requestedScopes): self
+    {
+        if ($requestedScopes === []) {
+            return $this;
+        }
+
+        $scopes = array_values(array_filter(
+            $this->scopes,
+            static fn (ConsentOptionData $scope): bool => in_array($scope->value, $requestedScopes, true)
+                || (str_ends_with($scope->value, ':read')
+                    && in_array(substr($scope->value, 0, -strlen('read')).'write', $requestedScopes, true)),
+        ));
+
+        return new self(
+            scopes: $scopes,
+            roles: $this->roles,
+            resources: $this->resources,
+            isResourceSelectionRequired: $this->isResourceSelectionRequired,
+            canGrant: $this->canGrant,
+            notices: $this->notices,
+            organisations: $this->organisations,
+            consentVersion: $this->consentVersion,
+            workspaceName: $this->workspaceName,
+            effectiveAccessUrl: $this->effectiveAccessUrl,
+        );
+    }
 }
