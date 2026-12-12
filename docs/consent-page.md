@@ -43,6 +43,8 @@ interface OAuthAuthorizePageProps {
         name: string;
         /** The host the grant returns to (or the scheme of a private-use URI) */
         redirectHost: string;
+        /** The hostname of the fetched client metadata document */
+        metadataDocumentHost?: string;
         isNameSelfAsserted: boolean;
         /** Present for first-party Companion clients enrolled by the server */
         operatorName?: string;
@@ -93,11 +95,19 @@ English fallback. The keys are `client_id`, `registered_through`, `resource`,
 from `isInstallationPairing` and `client.operatorName`. Product-supplied
 `options.notices` are passed through as supplied.
 
+Set `mcp-oauth.cimd.consent_displays_metadata_document_host` to `true`
+after the product consent page displays `client.metadataDocumentHost`.
+The declaration and the product's CIMD setting adapter are both required
+for fetched clients to reach consent.
+
 What the page must show:
 
-- the client name and `redirectHost` prominently alongside it. When
+- the client name, `metadataDocumentHost` when present, and `redirectHost`
+  prominently. When
   `isNameSelfAsserted` is true, label the name as the client's own claim.
   For a first-party client, display its `operatorName`;
+- a warning when `isRedirectLoopback` is true that the authorization code
+  goes to whichever program is listening on the callback port on this device;
 - the scopes, roles, resources and organisations, with non-grantable options
   visible but disabled;
 - each requested protocol resource in `resourceScopes`, which is independent

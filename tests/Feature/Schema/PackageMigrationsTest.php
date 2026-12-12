@@ -300,9 +300,8 @@ it('creates the tables its Passport-connection models use on passport.connection
     'auth-code exchanges' => ['2026_11_23_100300_create_oauth_auth_code_exchanges_table.php', 'oauth_auth_code_exchanges'],
 ]);
 
-it('S2: CIMD runtime is off by default while schema columns exist', function (): void {
-    expect(config('mcp-oauth.cimd.enabled'))->toBeFalse()
-        ->and(Schema::hasColumn('oauth_client_metadata', 'metadata_document_url'))->toBeTrue()
+it('provides storage for validated CIMD client metadata', function (): void {
+    expect(Schema::hasColumn('oauth_client_metadata', 'metadata_document_url'))->toBeTrue()
         ->and(Schema::hasColumn('oauth_client_metadata', 'metadata_document_url_digest'))->toBeTrue();
 });
 

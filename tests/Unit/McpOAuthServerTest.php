@@ -282,9 +282,9 @@ it('advertises the revocation endpoint from APP_URL and no client ID metadata do
     expect($server->revocationEndpointUrl())->toBe('https://mcp-oauth.test/oauth/revoke')
         ->and($server->supportsClientIdMetadataDocuments())->toBeFalse();
 
-    config()->set('mcp-oauth.cimd.enabled', true);
+    config()->set('mcp-oauth.cimd.consent_displays_metadata_document_host', true);
 
-    // No fetcher yet: switching CIMD on must not make the metadata claim it.
+    // A declaration alone cannot make CIMD available without the product adapters.
     expect($server->supportsClientIdMetadataDocuments())->toBeFalse();
 });
 

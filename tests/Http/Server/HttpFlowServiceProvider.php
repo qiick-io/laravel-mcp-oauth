@@ -19,6 +19,7 @@ use Qiick\McpOAuth\AccessTokenAuthenticator;
 use Qiick\McpOAuth\Contracts\AdminSwitchContract;
 use Qiick\McpOAuth\Contracts\ApiKeyAuthenticatorContract;
 use Qiick\McpOAuth\Contracts\ClientMetadataDocumentFetcherContract;
+use Qiick\McpOAuth\Contracts\ClientMetadataDocumentSwitchContract;
 use Qiick\McpOAuth\Contracts\ConsentProviderContract;
 use Qiick\McpOAuth\Contracts\ConsentViewContract;
 use Qiick\McpOAuth\Contracts\GrantAuthorizerContract;
@@ -36,6 +37,7 @@ use Qiick\McpOAuth\McpOAuthRoutes;
 use Qiick\McpOAuth\McpOAuthServer;
 use Qiick\McpOAuth\Testing\FakeAdminSwitch;
 use Qiick\McpOAuth\Testing\FakeApiKeyAuthenticator;
+use Qiick\McpOAuth\Testing\FakeClientMetadataDocumentSwitch;
 use Qiick\McpOAuth\Testing\FakeConsentProvider;
 use Qiick\McpOAuth\Testing\FakeGrantAuthorizer;
 use Qiick\McpOAuth\Testing\FakeMcpCredentialBinder;
@@ -133,6 +135,9 @@ final class HttpFlowServiceProvider extends ServiceProvider
         }
 
         $this->app->instance(AdminSwitchContract::class, new FakeAdminSwitch(isEnabled: ! is_file($storagePath.'/'.self::ADMIN_SWITCH_OFF_FLAG)));
+        $this->app->instance(ClientMetadataDocumentSwitchContract::class, new FakeClientMetadataDocumentSwitch(
+            isEnabled: is_file($storagePath.'/'.self::CIMD_ENABLED_FLAG),
+        ));
         $this->app->instance(ConsentProviderContract::class, new FakeConsentProvider(AuthorizeFlowTestCase::defaultConsentOptions()));
         $this->app->bind(ConsentViewContract::class, HtmlConsentView::class);
         $this->app->bind(GrantStoreContract::class, DatabaseGrantStore::class);
@@ -154,9 +159,8 @@ final class HttpFlowServiceProvider extends ServiceProvider
 
     public function boot(): void
     {
-        // The package has merged its shipped CIMD settings by this point.
         $storagePath = (string) getenv('MCP_HTTP_STORAGE');
-        $this->app['config']->set('mcp-oauth.cimd.enabled', is_file($storagePath.'/'.self::CIMD_ENABLED_FLAG));
+        $this->app['config']->set('mcp-oauth.cimd.consent_displays_metadata_document_host', true);
 
         if (is_file($storagePath.'/'.self::COMPANION_ENABLED_FLAG)) {
             $server = $this->app->make(McpOAuthServer::class);

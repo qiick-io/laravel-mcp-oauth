@@ -46,6 +46,7 @@ use Qiick\McpOAuth\Console\Commands\CheckMcpOAuthCommand;
 use Qiick\McpOAuth\Console\Commands\PruneAuthCodeExchangesCommand;
 use Qiick\McpOAuth\Console\Commands\PruneRevokedRecordsCommand;
 use Qiick\McpOAuth\Console\Commands\PruneUnusedClientsCommand;
+use Qiick\McpOAuth\Console\Commands\RevokeCimdClientsCommand;
 use Qiick\McpOAuth\Console\Commands\RotateSigningKeysCommand;
 use Qiick\McpOAuth\Contracts\AdminSwitchContract;
 use Qiick\McpOAuth\Contracts\ApiKeyAuthenticatorContract;
@@ -330,9 +331,7 @@ final class McpOAuthServiceProvider extends ServiceProvider
         $this->validateRemainingIntegerConfig();
         InstallationGrantLifetimeService::maximumAgeDays($this->app->make(ConfigRepository::class));
 
-        if ($this->app->make(ConfigRepository::class)->get('mcp-oauth.cimd.enabled')) {
-            $this->app->bindIf(ClientMetadataDocumentFetcherContract::class, OutboundClientMetadataDocumentFetcher::class);
-        }
+        $this->app->bindIf(ClientMetadataDocumentFetcherContract::class, OutboundClientMetadataDocumentFetcher::class);
 
         $this->bindAccessTokensOnCreation();
         $this->assertAdaptersBoundWhileEnabled();
@@ -381,6 +380,7 @@ final class McpOAuthServiceProvider extends ServiceProvider
             PruneUnusedClientsCommand::class,
             CheckMcpOAuthCommand::class,
             RotateSigningKeysCommand::class,
+            RevokeCimdClientsCommand::class,
         ]);
 
         $this->publishes([
@@ -407,7 +407,7 @@ final class McpOAuthServiceProvider extends ServiceProvider
             }
         }
 
-        foreach (['enabled', 'companion.enabled', 'cimd.enabled', 'revocation_enabled', 'retention.schedule', 'migrations.load', 'migrations.client_organisation_trigger'] as $key) {
+        foreach (['enabled', 'companion.enabled', 'cimd.consent_displays_metadata_document_host', 'revocation_enabled', 'retention.schedule', 'migrations.load', 'migrations.client_organisation_trigger'] as $key) {
             $config->set('mcp-oauth.'.$key, self::booleanConfig($config->get('mcp-oauth.'.$key), $key));
         }
     }
