@@ -19,6 +19,7 @@ use League\OAuth2\Server\RequestTypes\AuthorizationRequest;
 use League\Uri\UriString;
 use Qiick\McpOAuth\Actions\BlockClientAction;
 use Qiick\McpOAuth\Contracts\ConsentProviderContract;
+use Qiick\McpOAuth\Data\ClientInfoData;
 use Qiick\McpOAuth\Data\ConsentDecisionData;
 use Qiick\McpOAuth\Data\ConsentOptionData;
 use Qiick\McpOAuth\Data\ConsentOptionsData;
@@ -27,6 +28,7 @@ use Qiick\McpOAuth\Events\McpConsentApprovedEvent;
 use Qiick\McpOAuth\Events\McpConsentDeniedEvent;
 use Qiick\McpOAuth\Exceptions\InvalidMcpOAuthConfigException;
 use Qiick\McpOAuth\Http\Controllers\AuthorizeClientController;
+use Qiick\McpOAuth\Http\Middleware\ValidateAuthorizationRequestMiddleware;
 use Qiick\McpOAuth\McpOAuthRoutes;
 use Qiick\McpOAuth\Models\OAuthBlockedRedirectHost;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
@@ -398,6 +400,19 @@ it('keeps product scopes out of Passport and allows the default wire scope', fun
     'one product scope' => ['mcp:read'],
     'omitted scope' => [null],
     'empty scope' => [''],
+]);
+
+it('passes a dense list of distinct product scope tokens to consent', function (?string $scope, array $expected): void {
+    $this->enableOAuth();
+    $request = Request::create($this->authorizeUrl($this->createClient(), ['scope' => $scope]));
+
+    $response = app(ValidateAuthorizationRequestMiddleware::class)->handle($request, static fn () => response()->noContent());
+
+    expect($response->getStatusCode())->toBe(204)
+        ->and($request->attributes->get(ClientInfoData::REQUESTED_PRODUCT_SCOPES_ATTRIBUTE))->toBe($expected);
+})->with([
+    'omitted scope' => [null, []],
+    'repeated product and empty tokens around the wire scope' => ['mcp:use  mcp:read mcp:read offline_access ', ['mcp:read', 'offline_access']],
 ]);
 
 it('drops unrecognized scope tokens without restricting the offered choices', function (string $scope): void {
