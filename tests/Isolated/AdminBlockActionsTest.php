@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Events\TransactionBeginning;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
@@ -12,10 +13,13 @@ use Laravel\Passport\Passport;
 use Qiick\McpOAuth\Actions\BlockClientAction;
 use Qiick\McpOAuth\Actions\BlockRedirectHostAction;
 use Qiick\McpOAuth\Actions\BulkBlockClientsAction;
+use Qiick\McpOAuth\Actions\ReassignClientOrganisationAction;
 use Qiick\McpOAuth\Actions\RevokeCimdClientsAction;
 use Qiick\McpOAuth\Actions\UnblockRedirectHostAction;
 use Qiick\McpOAuth\Contracts\AuditLoggerContract;
 use Qiick\McpOAuth\Contracts\ClientMetadataDocumentFetcherContract;
+use Qiick\McpOAuth\Contracts\GrantStoreContract;
+use Qiick\McpOAuth\Data\ConsentDecisionData;
 use Qiick\McpOAuth\Data\GrantRecordData;
 use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Events\McpClientBlockedEvent;
@@ -27,6 +31,7 @@ use Qiick\McpOAuth\Models\OAuthBlockedRedirectHost;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Qiick\McpOAuth\Services\GrantBindingsService;
 use Qiick\McpOAuth\Testing\FakeAuditLogger;
+use Qiick\McpOAuth\Testing\FakeGrantStore;
 use Qiick\McpOAuth\Tests\Support\AuthorizeFlowTestCase;
 use Qiick\McpOAuth\Tests\Support\TestUser;
 
@@ -510,3 +515,77 @@ it('blocks a host without one transaction around the client walk (S39)', functio
     expect(array_slice($openedLevels, -3))->toBe([1, 1, 1])
         ->and(array_filter($openedLevels, static fn (int $level): bool => $level === 1))->toHaveCount(4);
 });
+
+/**
+ * The grant store, observed: whether any of the client's Passport rows was already written when
+ * the package asked the store to revoke the client's grants.
+ */
+final class PassportStateRecordingGrantStore implements GrantStoreContract
+{
+    /** @var list<bool> */
+    public array $passportWrittenBeforeRevocation = [];
+
+    public function __construct(private readonly FakeGrantStore $inner) {}
+
+    public function revokeAllForClient(string $clientId, ?string $actorIdentifier, RevocationReasonEnum $reason): void
+    {
+        $this->passportWrittenBeforeRevocation[] = (bool) Passport::client()->newQuery()->whereKey($clientId)->value('revoked')
+            || DB::table('oauth_access_tokens')->where('client_id', $clientId)->where('revoked', true)->exists()
+            || DB::table('oauth_auth_codes')->where('client_id', $clientId)->where('revoked', true)->exists();
+        $this->inner->revokeAllForClient($clientId, $actorIdentifier, $reason);
+    }
+
+    public function find(string $grantId): ?GrantRecordData
+    {
+        return $this->inner->find($grantId);
+    }
+
+    public function replace(ConsentDecisionData $decision): GrantRecordData
+    {
+        return $this->inner->replace($decision);
+    }
+
+    public function revoke(string $grantId, ?string $actorIdentifier, RevocationReasonEnum $reason): void
+    {
+        $this->inner->revoke($grantId, $actorIdentifier, $reason);
+    }
+
+    public function purgeRevokedBefore(DateTimeImmutable $cutoff): int
+    {
+        return $this->inner->purgeRevokedBefore($cutoff);
+    }
+
+    public function everAuthorized(array $clientIds): array
+    {
+        return $this->inner->everAuthorized($clientIds);
+    }
+
+    public function activeForUser(Authenticatable $user): array
+    {
+        return $this->inner->activeForUser($user);
+    }
+
+    public function bindingKey(GrantRecordData $grant): string|int
+    {
+        return $this->inner->bindingKey($grant);
+    }
+}
+
+it('revokes the product\'s grants before it writes any Passport row of the client', function (string $action): void {
+    ['client' => $client] = clientWithCredentials($this);
+    $clientId = (string) $client->getKey();
+    $recorder = new PassportStateRecordingGrantStore($this->grantStore());
+    $this->app->instance(GrantStoreContract::class, $recorder);
+
+    match ($action) {
+        'block' => app(BlockClientAction::class)->execute($client, null),
+        'organisation reassignment' => app(ReassignClientOrganisationAction::class)->execute($clientId, (string) Str::uuid7()),
+        'CIMD sweep' => (function () use ($clientId): void {
+            OAuthClientMetadata::query()->where('client_id', $clientId)->update(['registration_source' => 'cimd']);
+            test()->artisan('mcp-oauth:revoke-cimd-clients')->assertSuccessful();
+        })(),
+    };
+
+    expect($recorder->passportWrittenBeforeRevocation)->toBe([false])
+        ->and(areClientCredentialsRevoked($client))->toBeTrue();
+})->with(['block', 'organisation reassignment', 'CIMD sweep']);

@@ -10,6 +10,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Blocking a client, reassigning its organisation and the CIMD credential
+  sweep call `GrantStoreContract::revokeAllForClient()` right after the
+  client's metadata lock, before any Passport row is written. A product that
+  locks its grant rows and then deletes Passport rows (an account erasure) now
+  takes the shared rows in the same order, so the two can no longer deadlock.
+  A grant store that commits on its own can leave grants revoked when a later
+  step fails; the action is idempotent and a retry completes it.
 - The two hand-built 429s, the `/mcp` failure brake and the CIMD registration
   quota, send `RateLimit-Policy` and `RateLimit`
   (draft-ietf-httpapi-ratelimit-headers-12; policies `"mcp-auth-failures"` and
