@@ -12,10 +12,12 @@ use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
+use Laravel\Passport\Bridge\ClientRepository as PassportClientRepository;
 use Laravel\Passport\Bridge\User;
 use Laravel\Passport\Client;
 use Laravel\Passport\Passport;
 use League\OAuth2\Server\AuthorizationServer;
+use League\OAuth2\Server\Entities\ClientEntityInterface;
 use League\OAuth2\Server\Exception\OAuthServerException;
 use League\OAuth2\Server\RequestEvent;
 use League\OAuth2\Server\RequestTypes\AuthorizationRequest;
@@ -390,11 +392,24 @@ it('accepts a different port on a DCR loopback redirect', function (string $host
         ->assertJsonPath('props.client.isRedirectLoopback', true);
 })->with(['localhost', '127.0.0.1', '[::1]']);
 
-it('rechecks the loaded client redirect in the authorization code grant', function (): void {
+it('rechecks a League client with a single string redirect in the authorization code grant', function (): void {
     $this->enableOAuth();
-    $client = $this->createClient(['http://localhost:8080/callback']);
+    $registeredUri = 'http://localhost:8080/callback';
+    $client = $this->createClient([$registeredUri]);
+    $clientEntity = Mockery::mock(ClientEntityInterface::class);
+    $clientEntity->shouldReceive('getRedirectUri')->twice()->andReturn($registeredUri);
+    $this->mock(PassportClientRepository::class)->shouldReceive('getClientEntity')->twice()
+        ->with($client->getKey())->andReturn($clientEntity);
+
     $server = app(AuthorizationServer::class);
-    $request = new ServerRequest('GET', '/oauth/authorize')->withQueryParams(
+    $redirectUri = 'http://localhost:50074/callback';
+    $request = new ServerRequest('GET', '/oauth/authorize');
+    $authorizedRequest = $server->validateAuthorizationRequest($request->withQueryParams(
+        $this->authorizeQuery($client, ['redirect_uri' => $redirectUri]),
+    ));
+    expect($authorizedRequest->getRedirectUri())->toBe($redirectUri);
+
+    $invalidRequest = $request->withQueryParams(
         $this->authorizeQuery($client, ['redirect_uri' => 'http://localhost:50074/different']),
     );
     $refusal = null;
@@ -402,8 +417,8 @@ it('rechecks the loaded client redirect in the authorization code grant', functi
         $refusal = $event;
     });
 
-    expect(fn () => $server->validateAuthorizationRequest($request))->toThrow(OAuthServerException::class, 'Client authentication failed')
-        ->and($refusal?->getRequest())->toBe($request);
+    expect(fn () => $server->validateAuthorizationRequest($invalidRequest))->toThrow(OAuthServerException::class, 'Client authentication failed')
+        ->and($refusal?->getRequest())->toBe($invalidRequest);
 });
 
 it('drops foreign wire scopes before Passport sees them', function (string|array $scope): void {
