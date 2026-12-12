@@ -127,8 +127,9 @@ checks DNS restrictions, refusal of redirects, JSON media types, size and
 timeout limits, and conditional requests.
 `Http/RealHttpFlowTest` exercises the CIMD login and token lifecycle over HTTP
 with a deterministic outbound transport fixture.
-`Isolated/AdminBlockActionsTest` covers incident revocation of fetched CIMD
-clients, their grants, tokens and codes while CIMD is off.
+`Isolated/AdminBlockActionsTest` covers incident revocation of CIMD grants,
+tokens and codes while CIMD is off, client reauthorization after re-enabling,
+and refusal to run the sweep while CIMD is on.
 
 ## Additional protected resources (Companion CMP3 and CMP4)
 

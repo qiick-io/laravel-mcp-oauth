@@ -76,6 +76,10 @@ final class CheckMcpOAuthCommand extends Command
             $this->warn($problem);
         }
 
+        if ($config->has('mcp-oauth.cimd.enabled')) {
+            $this->warn('Remove the legacy mcp-oauth.cimd.enabled key from config/mcp-oauth.php. Use the product admin setting for CIMD.');
+        }
+
         $this->line('Orphaned client metadata: '.self::orphanedMetadataReport());
         $triggerStatus = self::clientOrganisationTriggerReport();
         $this->line('Client organisation trigger: '.$triggerStatus);

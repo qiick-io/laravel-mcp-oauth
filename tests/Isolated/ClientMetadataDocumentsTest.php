@@ -83,10 +83,7 @@ it('refuses cached CIMD clients without each product readiness requirement', fun
         unset($this->app[ClientMetadataDocumentSwitchContract::class]);
     }
 
-    config()->set([
-        'mcp-oauth.cimd.consent_displays_metadata_document_host' => $hasConsentHost,
-        'mcp-oauth.cimd.enabled' => true,
-    ]);
+    config()->set('mcp-oauth.cimd.consent_displays_metadata_document_host', $hasConsentHost);
     identifyAsMetadataClient($this->createClient());
 
     if ($hasFetcher) {
@@ -113,7 +110,9 @@ it('advertises CIMD with the prerequisites in place and follows the live product
     $this->get('/.well-known/oauth-authorization-server')
         ->assertOk()
         ->assertJsonPath('client_id_metadata_document_supported', true);
-    $this->artisan('mcp-oauth:check')->expectsOutput('CIMD: on')->assertSuccessful();
+    $this->artisan('mcp-oauth:check')->expectsOutput('CIMD: on')
+        ->doesntExpectOutput('Remove the legacy mcp-oauth.cimd.enabled key from config/mcp-oauth.php. Use the product admin setting for CIMD.')
+        ->assertSuccessful();
 
     identifyAsMetadataClient($this->createClient());
     $this->mock(ClientMetadataDocumentFetcherContract::class)->shouldNotReceive('fetch');
@@ -138,6 +137,15 @@ it('advertises CIMD with the prerequisites in place and follows the live product
         ->assertOk()
         ->assertJsonPath('client_id_metadata_document_supported', true);
 });
+
+it('warns about the removed published CIMD setting without applying it', function (mixed $legacyValue): void {
+    config()->set('mcp-oauth.cimd.enabled', $legacyValue);
+
+    $this->artisan('mcp-oauth:check')
+        ->expectsOutput('CIMD: on')
+        ->expectsOutput('Remove the legacy mcp-oauth.cimd.enabled key from config/mcp-oauth.php. Use the product admin setting for CIMD.')
+        ->assertSuccessful();
+})->with(['legacy opt-out' => false, 'legacy null' => null]);
 
 it('omits CIMD from discovery when the product setting cannot be read', function (): void {
     $this->mock(ClientMetadataDocumentSwitchContract::class)->shouldReceive('isEnabled')

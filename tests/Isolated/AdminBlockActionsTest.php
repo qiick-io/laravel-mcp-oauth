@@ -12,7 +12,10 @@ use Laravel\Passport\Passport;
 use Qiick\McpOAuth\Actions\BlockClientAction;
 use Qiick\McpOAuth\Actions\BlockRedirectHostAction;
 use Qiick\McpOAuth\Actions\BulkBlockClientsAction;
+use Qiick\McpOAuth\Actions\RevokeCimdClientsAction;
 use Qiick\McpOAuth\Actions\UnblockRedirectHostAction;
+use Qiick\McpOAuth\Contracts\AuditLoggerContract;
+use Qiick\McpOAuth\Contracts\ClientMetadataDocumentFetcherContract;
 use Qiick\McpOAuth\Data\GrantRecordData;
 use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Events\McpClientBlockedEvent;
@@ -23,6 +26,7 @@ use Qiick\McpOAuth\McpOAuthRoutes;
 use Qiick\McpOAuth\Models\OAuthBlockedRedirectHost;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Qiick\McpOAuth\Services\GrantBindingsService;
+use Qiick\McpOAuth\Testing\FakeAuditLogger;
 use Qiick\McpOAuth\Tests\Support\AuthorizeFlowTestCase;
 use Qiick\McpOAuth\Tests\Support\TestUser;
 
@@ -66,11 +70,15 @@ function isClientRevoked(Client $client): bool
 
 function isClientFullyRevoked(Client $client): bool
 {
+    return isClientRevoked($client) && areClientCredentialsRevoked($client);
+}
+
+function areClientCredentialsRevoked(Client $client): bool
+{
     $clientId = (string) $client->getKey();
     $accessTokenIds = DB::table('oauth_access_tokens')->where('client_id', $clientId)->pluck('id');
 
-    return (bool) Passport::client()->newQuery()->whereKey($clientId)->value('revoked')
-        && $accessTokenIds->isNotEmpty()
+    return $accessTokenIds->isNotEmpty()
         && DB::table('oauth_access_tokens')->where('client_id', $clientId)->where('revoked', false)->doesntExist()
         && DB::table('oauth_refresh_tokens')->whereIn('access_token_id', $accessTokenIds)->where('revoked', false)->doesntExist()
         && DB::table('oauth_auth_codes')->where('client_id', $clientId)->where('revoked', false)->doesntExist();
@@ -123,41 +131,93 @@ it('bulk blocks each listed client and ignores unknown or already revoked ones (
     Event::assertDispatchedTimes(McpClientBlockedEvent::class, 2);
 });
 
-it('revokes fetched CIMD clients and all their credentials while CIMD is off', function (): void {
+it('revokes all fetched CIMD credentials while CIMD is off and lets the client authorize again', function (): void {
     Event::fake([McpClientBlockedEvent::class]);
+    $this->app->instance(AuditLoggerContract::class, $auditLogger = new FakeAuditLogger);
     ['client' => $firstClient, 'user' => $firstUser] = clientWithCredentials($this);
     ['client' => $secondClient] = clientWithCredentials($this);
     ['client' => $dcrClient] = clientWithCredentials($this);
     ['client' => $companionClient] = clientWithCredentials($this);
 
-    OAuthClientMetadata::query()->whereIn('client_id', [$firstClient->getKey(), $secondClient->getKey()])
+    $identifier = 'https://client.example/oauth-client.json';
+    $firstMetadata = OAuthClientMetadata::query()->where('client_id', $firstClient->getKey())->sole();
+    $firstMetadata->update([
+        'registration_source' => 'cimd',
+        'metadata_document_url' => $identifier,
+        'metadata_document_url_digest' => 'sha256:'.hash('sha256', $identifier),
+        'metadata_document_status' => 'valid',
+        'metadata_document_expires_at' => now()->addMinutes(5),
+    ]);
+    $originalMetadata = $firstMetadata->refresh()->getRawOriginal();
+    OAuthClientMetadata::query()->where('client_id', $secondClient->getKey())
         ->update(['registration_source' => 'cimd']);
     OAuthClientMetadata::query()->where('client_id', $companionClient->getKey())
         ->update(['registration_source' => 'companion']);
 
-    $this->artisan('mcp-oauth:revoke-cimd-clients')->expectsOutput('Revoked 2 CIMD clients.')->assertSuccessful();
-    $this->artisan('mcp-oauth:revoke-cimd-clients')->expectsOutput('Revoked 0 CIMD clients.')->assertSuccessful();
+    $this->artisan('mcp-oauth:revoke-cimd-clients')->expectsOutput('Processed credential revocation for 2 CIMD clients.')->assertSuccessful();
 
-    expect(isClientFullyRevoked($firstClient))->toBeTrue()
-        ->and(isClientFullyRevoked($secondClient))->toBeTrue()
+    expect(areClientCredentialsRevoked($firstClient))->toBeTrue()
+        ->and(areClientCredentialsRevoked($secondClient))->toBeTrue()
         ->and($this->grantStore()->activeFor((string) $firstClient->getKey(), (string) $firstUser->getKey()))->toBeNull()
         ->and(GrantBindingsService::query()->where('client_id', $firstClient->getKey())->sole()->revoked_at)->not->toBeNull()
+        ->and(isClientRevoked($firstClient))->toBeFalse()
+        ->and(isClientRevoked($secondClient))->toBeFalse()
+        ->and($firstMetadata->refresh()->getRawOriginal())->toBe($originalMetadata)
         ->and(isClientRevoked($dcrClient))->toBeFalse()
-        ->and(isClientRevoked($companionClient))->toBeFalse();
-
-    Event::assertDispatchedTimes(McpClientBlockedEvent::class, 2);
-});
-
-it('keeps a client whose registration changed after the incident sweep selected it', function (): void {
-    Event::fake([McpClientBlockedEvent::class]);
-    ['client' => $client] = clientWithCredentials($this);
-    OAuthClientMetadata::query()->where('client_id', $client->getKey())->update(['registration_source' => 'companion']);
-
-    expect(app(BlockClientAction::class)->execute($client, null, requiredRegistrationSource: 'cimd'))->toBeFalse()
-        ->and(isClientRevoked($client))->toBeFalse();
+        ->and(isClientRevoked($companionClient))->toBeFalse()
+        ->and(areClientCredentialsRevoked($dcrClient))->toBeFalse()
+        ->and(areClientCredentialsRevoked($companionClient))->toBeFalse()
+        ->and(array_column($auditLogger->entries, 'event'))->toBe(['oauth_cimd_credentials_revoked', 'oauth_cimd_credentials_revoked'])
+        ->and(array_column($auditLogger->entries, 'properties'))->toEqualCanonicalizing([
+            ['client_id' => $firstClient->getKey()],
+            ['client_id' => $secondClient->getKey()],
+        ]);
 
     Event::assertNotDispatched(McpClientBlockedEvent::class);
+
+    $this->enableClientMetadataDocuments();
+    $this->mock(ClientMetadataDocumentFetcherContract::class)->shouldNotReceive('fetch');
+    $page = $this->actingAs($firstUser)
+        ->get($this->authorizeUrl($firstClient, ['client_id' => $identifier]), ['X-Inertia' => 'true'])
+        ->assertOk();
+    $approval = $this->post('/oauth/authorize', [
+        'auth_token' => $page->json('props.authToken'),
+        'scopes' => ['mcp:read'],
+        'role' => 'editor',
+        'resources' => ['news'],
+    ])->assertRedirectContains('code=');
+    parse_str((string) parse_url((string) $approval->headers->get('Location'), PHP_URL_QUERY), $redirect);
+
+    $this->post('/oauth/token', $this->codeExchange($firstClient, $redirect['code'], ['client_id' => $identifier]))
+        ->assertOk()->assertJsonStructure(['access_token', 'refresh_token']);
 });
+
+it('refuses the incident sweep while live CIMD is on', function (): void {
+    $this->enableClientMetadataDocuments();
+    ['client' => $client, 'user' => $user] = clientWithCredentials($this);
+    OAuthClientMetadata::query()->where('client_id', $client->getKey())->update(['registration_source' => 'cimd']);
+
+    $this->artisan('mcp-oauth:revoke-cimd-clients')
+        ->expectsOutput('Switch CIMD off in the product admin settings before revoking its credentials.')
+        ->assertFailed();
+
+    expect($client->tokens()->sole()->getAttribute('revoked'))->toBeFalse()
+        ->and($this->grantStore()->activeFor((string) $client->getKey(), (string) $user->getKey()))->not->toBeNull();
+});
+
+it('skips a registration that became ineligible after the incident sweep selected it', function (bool $wasReclassified): void {
+    ['client' => $client] = clientWithCredentials($this);
+    OAuthClientMetadata::query()->where('client_id', $client->getKey())->update(['registration_source' => 'cimd']);
+
+    Event::listen(TransactionBeginning::class, static function () use ($client, $wasReclassified): void {
+        OAuthClientMetadata::query()->where('client_id', $client->getKey())->update(
+            $wasReclassified ? ['registration_source' => 'companion'] : ['revoked_at' => now()],
+        );
+    });
+
+    expect(app(RevokeCimdClientsAction::class)->execute())->toBe(0)
+        ->and(areClientCredentialsRevoked($client))->toBeFalse();
+})->with(['reclassified' => true, 'revoked' => false]);
 
 it('blocks a host and its subdomains, normalised to ASCII, and blocks the clients that redirect there', function (): void {
     Event::fake([McpRedirectHostBlockedEvent::class, McpClientBlockedEvent::class]);

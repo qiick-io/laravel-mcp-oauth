@@ -350,8 +350,9 @@ A present invalid value stops boot with an error naming the key.
 - `mcp-oauth:rotate-keys` rotates a managed signing key. The previous public
   key remains valid for 24 hours. An external key or an active overlap blocks
   the command.
-- `mcp-oauth:revoke-cimd-clients` blocks fetched CIMD clients and revokes their
-  grants and credentials, including when the instance's CIMD setting is off.
+- `mcp-oauth:revoke-cimd-clients` revokes the existing grants and credentials of
+  fetched CIMD clients while preserving their registrations. It refuses to run
+  while CIMD is on.
 - `mcp-oauth:prune-auth-code-exchanges {--dry-run}`
 - `mcp-oauth:prune-unused-clients {--dry-run}`
 - `mcp-oauth:prune-revoked {--dry-run}`

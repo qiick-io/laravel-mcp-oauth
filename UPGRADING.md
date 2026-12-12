@@ -17,6 +17,8 @@ Remove `MCP_OAUTH_CIMD_ENABLED` from the environment and delete the legacy
 `cimd.enabled` entry in any published `config/mcp-oauth.php`. If an
 administrator previously opted out through the environment, carry that
 choice into the product's instance setting before deployment.
+`mcp-oauth:check` warns when the published configuration still contains
+the removed key.
 
 Bind `ClientMetadataDocumentSwitchContract` to the instance setting with
 enabled as the default. Update the consent component to display
@@ -29,8 +31,10 @@ Run `php artisan mcp-oauth:check` to verify readiness. See the
 
 Turning the instance setting off suspends fetched clients and their refresh
 tokens, which can resume after re-enabling if still valid. For incident
-revocation, switch CIMD off and run
+revocation, switch CIMD off, let in-flight requests finish, and run
 `php artisan mcp-oauth:revoke-cimd-clients` on the affected instance.
+Keep CIMD off during the sweep. The command preserves client registrations,
+so clients can authorize again after re-enabling.
 
 Dynamic Client Registration is deprecated. The endpoint and existing
 registrations remain supported for compatibility. Use CIMD for new public

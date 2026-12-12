@@ -445,11 +445,13 @@ See the [consent page interface](docs/consent-page.md).
 
 Switching CIMD off suspends fetched clients and their existing credentials.
 An unexpired refresh token can be used again after re-enabling, subject to
-normal validation. To revoke the credentials during an incident, switch CIMD
-off first and run `php artisan mcp-oauth:revoke-cimd-clients` on the instance.
-This revokes fetched CIMD clients, their grants, access tokens, refresh
-tokens and authorization codes. DCR and shipped Companion clients continue
-to work.
+normal validation. To revoke credentials during an incident, switch CIMD off,
+let in-flight requests finish, and run `php artisan mcp-oauth:revoke-cimd-clients`
+on the instance. The command refuses while CIMD is on. Keep the
+setting off during the sweep. The command revokes existing grants, access
+tokens, refresh tokens and authorization codes for fetched CIMD clients.
+It preserves their registrations so clients can authorize again after
+re-enabling. DCR and shipped Companion clients continue to work.
 
 Dynamic Client Registration (RFC 7591) is deprecated in
 [MCP 2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization#overview).
