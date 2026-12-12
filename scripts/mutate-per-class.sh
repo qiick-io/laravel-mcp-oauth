@@ -141,10 +141,48 @@ if [[ "${MUTATE_LIST:-}" == 1 ]]; then
 fi
 
 # CI uses isolated SQLite databases so Pest can run mutants concurrently.
-parallel_options=()
+parallel_log=""
 if [[ "${MUTATE_PARALLEL:-}" == 1 ]]; then
-  parallel_options=(--parallel)
+  parallel_log="$(mktemp)"
+  trap 'rm -f -- "${parallel_log}"' EXIT
 fi
+
+# Pest counts timeouts as kills, and the faster parallel baseline shortens its
+# per-mutant timeout. Use the original serial gate when this could decide the score.
+needs_serial_confirmation() {
+  awk -v minimum="${MIN}" '
+    { gsub(/\033\[[0-9;]*m/, "") }
+    /^[[:space:]]*Mutations:/ {
+      has_summary = 1
+      for (field = 2; field < NF; field += 2) {
+        count = $field
+        gsub(/,/, "", count)
+        result = $(field + 1)
+        sub(/,$/, "", result)
+        total += count
+        if (result == "tested") tested += count
+        if (result == "timeout") timed_out += count
+      }
+    }
+    END { exit !( !has_summary || (timed_out > 0 && 100 * tested < minimum * total)) }
+  ' "${parallel_log}"
+}
+
+run_mutation() {
+  if [[ -z "${parallel_log}" ]]; then
+    "$@"
+    return
+  fi
+
+  if ! "$@" --parallel | tee "${parallel_log}"; then
+    return 1
+  fi
+
+  if needs_serial_confirmation; then
+    echo "Confirming the mutation score with serial Pest."
+    "$@"
+  fi
+}
 
 status=0
 for entry in "${SELECTED[@]}"; do
@@ -156,7 +194,7 @@ for entry in "${SELECTED[@]}"; do
 
   echo "==> mutate ${entry} (min=${MIN}, shard ${SHARD}/${SHARDS})"
   # Marker classes, constructor-only DTOs and case-only enums can have zero mutants.
-  if ! vendor/bin/pest --mutate --min="${MIN}" --path="${file}" --ignore-min-score-on-zero-mutations "${parallel_options[@]}" "${mutator_options[@]}"; then
+  if ! run_mutation vendor/bin/pest --mutate --min="${MIN}" --path="${file}" --ignore-min-score-on-zero-mutations "${mutator_options[@]}"; then
     status=1
   fi
 done

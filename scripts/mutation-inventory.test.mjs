@@ -53,7 +53,7 @@ test('rejects partial shard settings', () => {
     }
 });
 
-test('parallel mutation keeps the per-class Pest gate', (context) => {
+test('confirms a parallel score serially only when timeouts could decide the gate', (context) => {
     const fixture = mkdtempSync(join(tmpdir(), 'mcp-oauth-mutation-run-'));
     context.after(() => rmSync(fixture, { recursive: true, force: true }));
     mkdirSync(join(fixture, 'scripts'));
@@ -61,7 +61,18 @@ test('parallel mutation keeps the per-class Pest gate', (context) => {
     mkdirSync(join(fixture, 'vendor', 'bin'), { recursive: true });
     cpSync('scripts/mutate-per-class.sh', join(fixture, 'scripts/mutate-per-class.sh'));
     writeFileSync(join(fixture, 'src', 'SampleAction.php'), '<?php\nfinal class SampleAction {}\n');
-    writeFileSync(join(fixture, 'vendor', 'bin', 'pest'), '#!/usr/bin/env bash\nprintf "%s\\n" "$@"\n', { mode: 0o700 });
+    writeFileSync(join(fixture, 'vendor', 'bin', 'pest'), [
+        '#!/usr/bin/env bash',
+        'printf "%s\\n" "$@"',
+        'if [[ "${*: -1}" == --parallel ]]; then',
+        '  if [[ -n "$TEST_MUTATION_SUMMARY" ]]; then',
+        '    printf "  \\033[90mMutations:\\033[39m %s\\n" "$TEST_MUTATION_SUMMARY"',
+        '  fi',
+        '  exit 0',
+        'fi',
+        'exit "${TEST_SERIAL_EXIT_CODE:-0}"',
+        '',
+    ].join('\n'), { mode: 0o700 });
     const expectedArguments = [
         '--mutate',
         '--min=95',
@@ -69,16 +80,29 @@ test('parallel mutation keeps the per-class Pest gate', (context) => {
         '--ignore-min-score-on-zero-mutations',
     ];
 
-    for (const [parallel, argumentsForMode] of [[undefined, []], ['1', ['--parallel']]]) {
+    const parallelArguments = [...expectedArguments, '--parallel'];
+    const scenarios = [
+        { parallel: undefined, summary: '', serialExitCode: '0', expected: expectedArguments },
+        { parallel: '1', summary: '0 tested', serialExitCode: '0', expected: parallelArguments },
+        { parallel: '1', summary: '61 tested', serialExitCode: '0', expected: parallelArguments },
+        { parallel: '1', summary: '1 timeout, 19 tested', serialExitCode: '0', expected: parallelArguments },
+        { parallel: '1', summary: '4 timeout, 57 tested', serialExitCode: '0', expected: [...parallelArguments, ...expectedArguments] },
+        { parallel: '1', summary: '1 timeout, 1 tested', serialExitCode: '1', expected: [...parallelArguments, ...expectedArguments] },
+        { parallel: '1', summary: '', serialExitCode: '0', expected: [...parallelArguments, ...expectedArguments] },
+    ];
+
+    for (const { parallel, summary, serialExitCode, expected } of scenarios) {
         const result = inventory({
             MUTATE_LIST: undefined,
             MUTATE_MIN: undefined,
             MUTATE_PARALLEL: parallel,
             MUTATE_CLASSES: '["src/SampleAction.php"]',
+            TEST_MUTATION_SUMMARY: summary,
+            TEST_SERIAL_EXIT_CODE: serialExitCode,
         }, fixture);
 
-        assert.equal(result.status, 0, result.stderr);
-        assert.deepEqual(result.stdout.trim().split('\n').slice(1), [...expectedArguments, ...argumentsForMode]);
+        assert.equal(result.status, Number(serialExitCode), result.stderr);
+        assert.deepEqual(result.stdout.split('\n').filter((line) => line.startsWith('--')), expected);
     }
 });
 
