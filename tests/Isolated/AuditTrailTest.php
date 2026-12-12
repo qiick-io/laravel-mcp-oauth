@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use GuzzleHttp\Psr7\ServerRequest;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\Event;
@@ -11,7 +12,9 @@ use Laravel\Passport\Client;
 use Laravel\Passport\Passport;
 use Qiick\McpOAuth\Actions\BlockClientAction;
 use Qiick\McpOAuth\Actions\BlockRedirectHostAction;
+use Qiick\McpOAuth\Actions\PruneUnusedClientsAction;
 use Qiick\McpOAuth\Actions\RevokeConnectedAppAction;
+use Qiick\McpOAuth\Actions\RevokeTokenAction;
 use Qiick\McpOAuth\Actions\SwitchMcpOAuthAction;
 use Qiick\McpOAuth\Actions\UnblockRedirectHostAction;
 use Qiick\McpOAuth\Contracts\AuditLoggerContract;
@@ -310,6 +313,38 @@ it('records a grant revoke once when two Connected apps requests revoke the same
     Event::assertDispatchedTimes(McpGrantRevokedEvent::class, 1);
 });
 
+it('takes the approval lock before blocking or pruning a client', function (string $action): void {
+    $client = $this->createClient();
+    $client->forceFill(['created_at' => now()->subHours(25)])->save();
+    $connection = $client->getConnection();
+    $statements = [];
+    $connection->listen(static function (QueryExecuted $query) use (&$statements, $connection): void {
+        if ($connection->transactionLevel() > 0) {
+            $statements[] = $query->sql;
+        }
+    });
+
+    match ($action) {
+        'block' => app(BlockClientAction::class)->execute($client, null),
+        'prune' => app(PruneUnusedClientsAction::class)->execute(isDryRun: false),
+    };
+
+    $isSqlite = $connection->getDriverName() === 'sqlite';
+
+    if ($isSqlite) {
+        expect(array_shift($statements))->toMatch('/^update .?oauth_client_metadata.? set .?has_per_install_grants.? = \\?/');
+    }
+
+    $metadataLock = array_shift($statements);
+    expect($metadataLock)->toMatch('/^select \\* from .?oauth_client_metadata.? where .?client_id.? = \\?/');
+
+    if (! $isSqlite) {
+        expect($metadataLock)->toEndWith('for update');
+    }
+
+    expect(implode("\n", $statements))->toMatch('/^(?:update|delete from) .?oauth_clients.? /m');
+})->with(['block', 'prune']);
+
 it('takes the approval lock before revoking a grant', function (string $path, bool $hasMetadata): void {
     $client = $this->createClient();
     ['refresh_token' => $refreshToken, 'user_id' => $userIdentifier] = auditedTokensFor($this, $client);
@@ -332,6 +367,8 @@ it('takes the approval lock before revoking a grant', function (string $path, bo
         'RFC 7009' => $this->withHeaders(['Accept' => 'application/json'])
             ->post('/oauth/revoke', ['token' => $refreshToken, 'client_id' => (string) $client->getKey()])
             ->assertOk(),
+        // The route already authenticated the client when its metadata disappeared.
+        'RFC 7009 after authentication' => app(RevokeTokenAction::class)->execute($client, $refreshToken, new ServerRequest('POST', '/oauth/revoke')),
     };
 
     $isSqlite = $connection->getDriverName() === 'sqlite';
@@ -348,12 +385,20 @@ it('takes the approval lock before revoking a grant', function (string $path, bo
     }
 
     if (! $hasMetadata) {
-        expect($statementsInTransaction[0] ?? '')->toMatch('/^select \\* from .?oauth_clients.? where .?oauth_clients.?\\..?id.? = \\?/');
+        $fallbackLock = $statementsInTransaction[0] ?? '';
+        expect($fallbackLock)->toMatch('/^select \\* from .?oauth_clients.? where .?oauth_clients.?\\..?id.? = \\?/');
+
+        if (! $isSqlite) {
+            expect($fallbackLock)->toEndWith('for update');
+        }
     }
+
+    expect($this->grantStore()->find($grant->id)?->isRevoked)->toBeTrue();
 })->with([
     'Connected apps' => ['Connected apps', true],
     'RFC 7009' => ['RFC 7009', true],
     'Connected apps without metadata' => ['Connected apps', false],
+    'RFC 7009 without metadata' => ['RFC 7009 after authentication', false],
 ]);
 
 /**
