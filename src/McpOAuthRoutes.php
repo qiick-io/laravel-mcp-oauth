@@ -185,6 +185,8 @@ final class McpOAuthRoutes
 
                     if ($consentPreviewController !== null) {
                         Route::get('oauth/authorize/effective-access', $consentPreviewController)
+                            ->withoutMiddleware('throttle:mcp-oauth-authorize')
+                            ->middleware('throttle:mcp-oauth-consent-preview')
                             ->name('passport.authorizations.effective-access');
                     }
                 });

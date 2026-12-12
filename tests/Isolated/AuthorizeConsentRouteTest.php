@@ -400,7 +400,19 @@ it('keeps product scopes out of Passport and allows the default wire scope', fun
     'empty scope' => [''],
 ]);
 
-it('refuses unknown or ambiguous requested scopes before showing consent', function (string $scope): void {
+it('drops unrecognized scope tokens without restricting the offered choices', function (string $scope): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    $props = renderConsentPage($this, $this->createUser(), $this->createClient(), ['scope' => $scope]);
+
+    expect($props['requestedProductScopes'])->toBe([])
+        ->and(array_column($props['options']['scopes'], 'value'))->toBe(['mcp:read', 'mcp:write', 'admin']);
+
+    $this->post('/oauth/authorize', validApproval($props['authToken']))->assertRedirect();
+    expect(OAuthConsentRecord::query()->sole()->requested_scopes)->toBe(['mcp:use']);
+})->with(['mcp:use offline_access', 'openid profile unknown:read']);
+
+it('refuses ambiguous scope parameters before showing consent', function (string $scope): void {
     $this->enableOAuth();
     McpOAuthRoutes::register();
     $client = $this->createClient();
@@ -413,7 +425,6 @@ it('refuses unknown or ambiguous requested scopes before showing consent', funct
 
     expect(session()->has(PendingAuthorizationRequestService::RENDERED_CONSENT_SESSION_KEY))->toBeFalse();
 })->with([
-    'unknown product scope' => ['&scope=mcp%3Ause+unknown%3Aread'],
     'repeated scope field' => ['&scope=mcp%3Ause&scope=mcp%3Aread'],
     'array scope field' => ['&scope%5B%5D=mcp%3Aread'],
 ]);
@@ -520,7 +531,7 @@ it('offers only explicitly requested product scopes and approves a narrower sele
     $this->enableOAuth();
     McpOAuthRoutes::register();
     $client = $this->createClient();
-    $props = renderConsentPage($this, $this->createUser(), $client, ['scope' => 'mcp:use mcp:read admin']);
+    $props = renderConsentPage($this, $this->createUser(), $client, ['scope' => 'mcp:use offline_access mcp:read admin unknown:read']);
 
     expect(array_keys($props['options']['scopes']))->toBe([0, 1])
         ->and(array_column($props['options']['scopes'], 'value'))->toBe(['mcp:read', 'admin'])
@@ -572,6 +583,22 @@ it('previews only a live pending approval and leaves consent available for the u
         ->and($this->grantStore()->replacedDecisions)->toBe([])
         ->and(OAuthConsentRecord::query()->exists())->toBeFalse();
 
+    $this->post('/oauth/authorize', validApproval($props['authToken']))->assertRedirect();
+});
+
+it('throttles consent previews independently of authorization and approval', function (): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register(ConsentTestPreviewController::class);
+    RateLimiter::for('mcp-oauth-authorize', static fn (Request $request): Limit => Limit::perMinute(2)->by('authorize'));
+    $props = renderConsentPage($this, $this->createUser(), $this->createClient(), ['scope' => 'mcp:use mcp:read']);
+    $previewUrl = '/oauth/authorize/effective-access?'.http_build_query(['role' => 'editor', 'resources' => ['news'], 'scopes' => ['mcp:read']]);
+    $previewLimit = (int) config('mcp-oauth.authorize_requests_per_minute');
+
+    for ($index = 0; $index < $previewLimit; $index++) {
+        $this->getJson($previewUrl)->assertOk();
+    }
+
+    $this->getJson($previewUrl)->assertTooManyRequests()->assertHeader('Retry-After');
     $this->post('/oauth/authorize', validApproval($props['authToken']))->assertRedirect();
 });
 

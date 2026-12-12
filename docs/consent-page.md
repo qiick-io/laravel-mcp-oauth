@@ -125,15 +125,17 @@ corresponding read choice. For an omitted or wire-only scope, the user may
 choose any product permission they may grant. Preselect only eligible read
 levels for that case. The product reports supported levels in `options.scopes`
 with `isGrantable` false for any level the current user cannot grant.
-Unknown requested scopes answer `invalid_scope`. Product scopes do not
-become Passport token scopes.
+Scope tokens outside the product vocabulary are ignored. The server stores
+the recognized request before rendering and rechecks approvals against it.
+Product scopes do not become Passport token scopes.
 
 Use the real organisation name as the organisation option's label and its
 UUID as the value. Supply `workspaceName` when the product fixes a workspace.
 If the product sets `effectiveAccessUrl`, pass the current selection to that
 authenticated endpoint and show its server-computed summary. Pass the
 product controller to `McpOAuthRoutes::register()` to mount the preview
-under the OAuth gate and the same session guard as approval. Use
+under the OAuth gate and the same session guard as approval. The preview has
+its own per-IP throttle using the authorize limit. Use
 `ConsentPreviewService::decision()` to check the same pending scope request,
 organisation and product perimeter as approval. The preview query uses the
 approval field names, excluding `auth_token`, which stays in the session.

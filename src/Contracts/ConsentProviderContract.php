@@ -19,8 +19,9 @@ interface ConsentProviderContract
 {
     /**
      * Describe the product scope levels and the user's current grantability.
-     * Include disabled requested levels so consent can explain the limit.
-     * The client carries any explicit request on both render and approval.
+     * Include supported but ungrantable levels so the page can explain them.
+     * On approval or preview, the client carries the recognized scope ceiling
+     * captured from this vocabulary when consent was rendered.
      */
     public function options(Request $request, Authenticatable $user, ClientInfoData $client): ConsentOptionsData;
 

@@ -6,8 +6,6 @@ namespace Qiick\McpOAuth\Services;
 
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Container\Container;
-use Illuminate\Http\Exceptions\HttpResponseException;
-use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Laravel\Passport\Client;
 use Laravel\Passport\Scope;
@@ -58,12 +56,16 @@ final class ConsentPageService
         $redirectUri = $request->query('redirect_uri');
         /** @var list<string> $requestedProductScopes captured by the authorization middleware */
         $requestedProductScopes = $request->attributes->get(ClientInfoData::REQUESTED_PRODUCT_SCOPES_ATTRIBUTE, []);
-        $clientInfo = $this->clientInfo($parameters['client'], is_string($redirectUri) ? $redirectUri : null, $requestedProductScopes);
+        $clientInfo = $this->clientInfo($parameters['client'], is_string($redirectUri) ? $redirectUri : null);
         $metadataDocumentHost = $clientInfo->registrationSource === 'cimd' && $clientInfo->metadataDocumentUrl !== null
             ? $this->redirectUriGuard->displayHostOf($clientInfo->metadataDocumentUrl)
             : '';
 
         $consentOptions = $this->options($request, $parameters['user'], $clientInfo);
+        // Resolve unknown tokens once, while the full vocabulary is available.
+        // Approval must retain this ceiling even if supported levels change.
+        $requestedProductScopes = array_values(array_intersect($requestedProductScopes, array_column($consentOptions->scopes, 'value')));
+        $consentOptions = $consentOptions->limitScopesTo($requestedProductScopes);
         /** @var array<string, string> $resourceScopes validated by the authorization middleware */
         $resourceScopes = $request->attributes->get(ResourceIndicatorsService::REQUEST_ATTRIBUTE, []);
         $installation = $request->attributes->get(GrantInstallationData::REQUEST_ATTRIBUTE);
@@ -123,20 +125,11 @@ final class ConsentPageService
     }
 
     /**
-     * Recompute current grantable options using the client request captured on
-     * GET. An unsupported request fails on GET, before consent is recorded.
-     * Approval separately validates the submitted values against live options.
+     * Recompute grantability against the recognized request saved at render.
      */
     public function options(Request $request, Authenticatable $user, ClientInfoData $client): ConsentOptionsData
     {
         $options = $this->container->make(ConsentProviderContract::class)->options($request, $user, $client);
-
-        if ($request->isMethod('GET') && array_diff($client->requestedProductScopes, array_column($options->scopes, 'value')) !== []) {
-            throw new HttpResponseException(new JsonResponse([
-                'error' => 'invalid_scope',
-                'error_description' => 'A requested product scope is unavailable for this authorization.',
-            ], Response::HTTP_BAD_REQUEST));
-        }
 
         return $options->limitScopesTo($client->requestedProductScopes);
     }

@@ -694,6 +694,10 @@ final class McpOAuthServiceProvider extends ServiceProvider
             return $this->rateLimitsFor($request, 'authorize', $authorizePerMinute, $authorizePerClient);
         });
 
+        RateLimiter::for('mcp-oauth-consent-preview', function (Request $request) use ($authorizePerMinute): array {
+            return $this->rateLimitsFor($request, 'consent-preview', $authorizePerMinute, null);
+        });
+
         RateLimiter::for('mcp-oauth-token', function (Request $request) use ($tokenPerMinute, $tokenPerClient): array {
             return $this->rateLimitsFor($request, 'token', $tokenPerMinute, $tokenPerClient);
         });
