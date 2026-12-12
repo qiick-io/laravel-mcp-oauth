@@ -13,6 +13,7 @@ use Laravel\Passport\Passport;
 use League\Uri\UriString;
 use Qiick\McpOAuth\Contracts\AdminSwitchContract;
 use Qiick\McpOAuth\Contracts\ClientMetadataDocumentFetcherContract;
+use Qiick\McpOAuth\Contracts\ClientMetadataDocumentSwitchContract;
 use Qiick\McpOAuth\Data\CompanionClientDefinitionData;
 use Qiick\McpOAuth\Data\ProtectedResourceDefinitionData;
 use Qiick\McpOAuth\Exceptions\InvalidMcpOAuthConfigException;
@@ -381,8 +382,17 @@ final class McpOAuthServer
     /** Whether this issuer actually has a handler for a CIMD URL client ID. */
     public function supportsClientIdMetadataDocuments(): bool
     {
-        return filter_var($this->config->get('mcp-oauth.cimd.enabled', false), FILTER_VALIDATE_BOOLEAN)
-            && $this->container?->bound(ClientMetadataDocumentFetcherContract::class) === true;
+        if (! self::isDeploymentEnabled($this->config->get('mcp-oauth.cimd.enabled', true))
+            || $this->container?->bound(ClientMetadataDocumentFetcherContract::class) !== true) {
+            return false;
+        }
+
+        try {
+            return ! $this->container->bound(ClientMetadataDocumentSwitchContract::class)
+                || $this->container->make(ClientMetadataDocumentSwitchContract::class)->isEnabled();
+        } catch (Throwable) {
+            return false;
+        }
     }
 
     /**

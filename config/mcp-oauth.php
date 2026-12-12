@@ -107,11 +107,11 @@ return [
     'spec_revision' => env('MCP_OAUTH_SPEC_REVISION', '2026-07-28'),
 
     /*
-     * Client ID Metadata Documents. Runtime off by default; schema cache
-     * columns ship in oauth_client_metadata regardless.
+     * Client ID Metadata Documents. Products can turn off live discovery
+     * with their instance setting through ClientMetadataDocumentSwitchContract.
      */
     'cimd' => [
-        'enabled' => env('MCP_OAUTH_CIMD_ENABLED', false),
+        'enabled' => true,
         'max_document_bytes' => env('MCP_OAUTH_CIMD_MAX_DOCUMENT_BYTES', '65536'),
         'timeout_seconds' => env('MCP_OAUTH_CIMD_TIMEOUT_SECONDS', '5'),
         'cache_min_seconds' => env('MCP_OAUTH_CIMD_CACHE_MIN_SECONDS', '60'),

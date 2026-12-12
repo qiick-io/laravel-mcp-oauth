@@ -15,6 +15,7 @@ use Lcobucci\JWT\Encoding\JoseEncoder;
 use Lcobucci\JWT\Token\Parser;
 use Qiick\McpOAuth\AccessTokenAuthenticator;
 use Qiick\McpOAuth\Contracts\ClientMetadataDocumentFetcherContract;
+use Qiick\McpOAuth\Contracts\ClientMetadataDocumentSwitchContract;
 use Qiick\McpOAuth\Data\AuthorizationDecisionData;
 use Qiick\McpOAuth\Data\ClientMetadataDocumentData;
 use Qiick\McpOAuth\Data\GrantRecordData;
@@ -75,21 +76,64 @@ beforeEach(function (): void {
     $this->enableOAuth();
 });
 
-it('advertises CIMD only while enabled', function (): void {
+it('advertises CIMD by default and follows the live product setting', function (): void {
+    config()->set('mcp.redirect_domains', ['https://app.example']);
+
     $this->get('/.well-known/oauth-authorization-server')
         ->assertOk()
-        ->assertJsonMissingPath('client_id_metadata_document_supported');
+        ->assertJsonPath('client_id_metadata_document_supported', true);
 
-    config()->set('mcp-oauth.cimd.enabled', true);
-    $this->mock(ClientMetadataDocumentFetcherContract::class);
+    identifyAsMetadataClient($this->createClient());
+    $this->mock(ClientMetadataDocumentFetcherContract::class)->shouldNotReceive('fetch');
+    $this->mock(ClientMetadataDocumentSwitchContract::class)->shouldReceive('isEnabled')->times(3)
+        ->andReturn(false, false, true);
+
+    $this->get('/.well-known/oauth-authorization-server')
+        ->assertOk()
+        ->assertJsonMissingPath('client_id_metadata_document_supported')
+        ->assertJsonPath('registration_endpoint', 'https://mcp-oauth.test/oauth/register');
+
+    $this->actingAs($this->createUser())->getJson(metadataAuthorizeUrl())
+        ->assertBadRequest()
+        ->assertJsonPath('error', 'invalid_client');
+
+    $this->postJson('/oauth/register', [
+        'client_name' => 'Legacy client',
+        'redirect_uris' => [AuthorizeFlowTestCase::REGISTERED_REDIRECT_URI],
+    ])->assertCreated();
 
     $this->get('/.well-known/oauth-authorization-server')
         ->assertOk()
         ->assertJsonPath('client_id_metadata_document_supported', true);
 });
 
+it('omits CIMD from discovery when the product setting cannot be read', function (): void {
+    $this->mock(ClientMetadataDocumentSwitchContract::class)->shouldReceive('isEnabled')->once()
+        ->andThrow(new RuntimeException('setting unavailable'));
+
+    $this->get('/.well-known/oauth-authorization-server')
+        ->assertOk()
+        ->assertJsonMissingPath('client_id_metadata_document_supported');
+});
+
+it('gives consent the CIMD name and document host alongside the selected loopback callback warning', function (): void {
+    $loopback = 'http://127.0.0.1:31415/callback';
+    config()->set('mcp.redirect_domains', ['http://localhost']);
+    $this->mock(ClientMetadataDocumentFetcherContract::class)->shouldReceive('fetch')->once()
+        ->with(CIMD_CLIENT_IDENTIFIER, null)
+        ->andReturn(fetchedMetadata(['client_name' => 'Document client', 'redirect_uris' => [$loopback]]));
+
+    $this->actingAs($this->createUser())
+        ->get(metadataAuthorizeUrl(redirectUri: $loopback), ['X-Inertia' => 'true'])
+        ->assertOk()
+        ->assertJsonPath('props.client.name', 'Document client')
+        ->assertJsonPath('props.client.metadataDocumentHost', 'client.example')
+        ->assertJsonPath('props.client.redirectHost', '127.0.0.1')
+        ->assertJsonPath('props.client.isNameSelfAsserted', true)
+        ->assertJsonPath('props.client.isRedirectLoopback', true);
+});
+
 it('registers the exact URL once and accepts it on authorize, exchange, refresh and revoke', function (): void {
-    config()->set('mcp-oauth.cimd.enabled', true);
     $fetcher = $this->mock(ClientMetadataDocumentFetcherContract::class);
     $fetcher->shouldReceive('fetch')->once()->with(CIMD_CLIENT_IDENTIFIER, null)->andReturn(
         new ClientMetadataDocumentData(ClientMetadataFetchStatusEnum::Fetched, [

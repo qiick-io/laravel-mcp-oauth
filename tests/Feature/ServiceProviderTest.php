@@ -29,7 +29,7 @@ it('merges the package defaults into the mcp-oauth config', function (): void {
     expect(config('mcp-oauth.unused_client_retention_hours'))->toBe('24');
     expect(config('mcp-oauth.revoked_retention_days'))->toBe('90');
     expect(config('mcp-oauth.spec_revision'))->toBe('2026-07-28');
-    expect(config('mcp-oauth.cimd.enabled'))->toBeFalse();
+    expect(config('mcp-oauth.cimd.enabled'))->toBeTrue();
     expect(config('mcp-oauth.cimd.max_document_bytes'))->toBe('65536');
     expect(config('mcp-oauth.mcp_auth_failures_per_minute'))->toBe('20');
     expect(config('mcp-oauth.host_block_chunk_size'))->toBe(100);
@@ -39,12 +39,13 @@ it('merges the package defaults into the mcp-oauth config', function (): void {
 });
 
 it('binds the isolated Outbound fetcher only when CIMD is enabled', function (): void {
-    expect(app()->bound(ClientMetadataDocumentFetcherContract::class))->toBeFalse();
+    expect(app(ClientMetadataDocumentFetcherContract::class))->toBeInstanceOf(OutboundClientMetadataDocumentFetcher::class);
 
-    config()->set('mcp-oauth.cimd.enabled', true);
+    unset($this->app[ClientMetadataDocumentFetcherContract::class]);
+    config()->set('mcp-oauth.cimd.enabled', false);
     (new McpOAuthServiceProvider($this->app))->boot();
 
-    expect(app(ClientMetadataDocumentFetcherContract::class))->toBeInstanceOf(OutboundClientMetadataDocumentFetcher::class);
+    expect(app()->bound(ClientMetadataDocumentFetcherContract::class))->toBeFalse();
 });
 
 it('refuses to boot with an invalid CIMD switch', function (): void {

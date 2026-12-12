@@ -53,6 +53,9 @@ final class ConsentPageService
     {
         $redirectUri = $parameters['request']->query('redirect_uri');
         $clientInfo = $this->clientInfo($parameters['client'], is_string($redirectUri) ? $redirectUri : null);
+        $metadataDocumentHost = $clientInfo->registrationSource === 'cimd' && $clientInfo->metadataDocumentUrl !== null
+            ? $this->redirectUriGuard->displayHostOf($clientInfo->metadataDocumentUrl)
+            : '';
 
         $consentOptions = $this->container->make(ConsentProviderContract::class)
             ->options($parameters['request'], $parameters['user'], $clientInfo);
@@ -95,6 +98,7 @@ final class ConsentPageService
                 'redirectHost' => $clientInfo->redirectHost,
                 'isNameSelfAsserted' => $clientInfo->isNameSelfAsserted,
                 'isRedirectLoopback' => $clientInfo->isRedirectLoopback,
+                ...($metadataDocumentHost === '' ? [] : ['metadataDocumentHost' => $metadataDocumentHost]),
                 ...($clientInfo->operatorName === null ? [] : ['operatorName' => $clientInfo->operatorName]),
             ],
             authToken: $parameters['authToken'],

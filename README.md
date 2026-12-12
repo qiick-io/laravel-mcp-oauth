@@ -424,16 +424,30 @@ always `APP_URL`.
 
 ### Client ID Metadata Documents
 
-Set `MCP_OAUTH_CIMD_ENABLED=true` to accept public HTTPS `client_id` URLs
-at authorize, token and revocation. The discovery flag is omitted by default.
+Client ID Metadata Documents (CIMD) are enabled by default. The authorization
+server advertises `client_id_metadata_document_supported: true` and accepts
+public HTTPS `client_id` URLs at authorize, token and revocation.
 The document's `client_id` must match the URL byte for byte. The URL needs a
 non-root path without dot segments. The package resolves it to a Passport UUID internally and
 requires an exact registered callback for CIMD authorization and code exchange.
 Only public clients using authorization code with PKCE are supported. A
 document may omit its authentication method or declare `none`.
 
+Bind `ClientMetadataDocumentSwitchContract` to an adapter that reads a
+boolean instance setting from the product's admin UI. An unset setting means
+enabled. Disabling it removes the discovery flag and suspends the use of
+fetched clients, including clients with cached metadata. The package checks
+the setting at runtime. The product consent page displays the client name,
+the document hostname, the callback host and a warning for loopback callbacks.
+See the [consent page interface](docs/consent-page.md).
+
+Dynamic Client Registration (RFC 7591) is deprecated in
+[MCP 2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization#overview).
+The package keeps `/oauth/register` and existing registrations for
+compatibility. New public clients should use CIMD.
+
 CIMD uses an isolated Outbound transport with HTTPS, pinned public DNS answers,
-no redirects, and the timeout and byte ceilings in `cimd.*`. Document
+JSON responses, no redirects, and the timeout and byte ceilings in `cimd.*`. Document
 freshness is bounded by `cache_min_seconds` and `cache_max_seconds`.
 `max-age=0`, `no-cache` and `no-store` all use the minimum interval before the
 next fetch. `no-store` retains only the validated fields needed for the client

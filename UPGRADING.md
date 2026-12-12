@@ -11,6 +11,23 @@ The release candidate needs stable `qiick/laravel-outbound:^1.0`.
 If the host pins an Outbound beta, update its Composer constraint before
 installing the release candidate.
 
+### Client ID Metadata Documents
+
+CIMD now defaults to on. Remove `MCP_OAUTH_CIMD_ENABLED` from the environment
+and replace any published `env('MCP_OAUTH_CIMD_ENABLED', false)` entry in
+`config/mcp-oauth.php` with `true` so administrators can control the feature.
+A literal `cimd.enabled = false` keeps the deployment-level opt-out.
+
+Bind `ClientMetadataDocumentSwitchContract` to the product's instance
+setting, with enabled as the default. Update the consent component to
+display `client.metadataDocumentHost` alongside the existing name,
+callback host and loopback warning. See the
+[consent page interface](docs/consent-page.md).
+
+Dynamic Client Registration is deprecated. The endpoint and existing
+registrations remain supported for compatibility. Use CIMD for new public
+clients.
+
 ### RFC 9068 access tokens
 
 Products change nothing. MCP access tokens now carry `typ: at+jwt`, `iss`,

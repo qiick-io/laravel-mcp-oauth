@@ -36,6 +36,7 @@ function registerPinnedCompanion(): Client
 
 it('uses shipped public metadata with CIMD fetching disabled and supplies the exact issuer', function (): void {
     $this->enableOAuth();
+    config()->set('mcp-oauth.cimd.enabled', false);
     config()->set('mcp-oauth.companion.enabled', true);
     config()->set('mcp.redirect_domains', ['https://other.example']);
     $this->mock(ClientMetadataDocumentFetcherContract::class)->shouldReceive('fetch')->never();
@@ -64,6 +65,7 @@ it('uses shipped public metadata with CIMD fetching disabled and supplies the ex
         ->assertJsonPath('props.client.name', 'qiick Companion')
         ->assertJsonPath('props.client.isNameSelfAsserted', false)
         ->assertJsonPath('props.client.operatorName', 'qiick')
+        ->assertJsonMissingPath('props.client.metadataDocumentHost')
         ->assertJsonPath('props.options.notices', [])
         ->assertJsonPath('props.isInstallationPairing', true);
 

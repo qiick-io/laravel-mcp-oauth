@@ -27,6 +27,7 @@ const AUTHORIZATION_SERVER_METADATA = [
     'token_endpoint_auth_methods_supported' => ['none', 'client_secret_basic', 'client_secret_post'],
     'revocation_endpoint_auth_methods_supported' => ['none', 'client_secret_basic', 'client_secret_post'],
     'authorization_response_iss_parameter_supported' => true,
+    'client_id_metadata_document_supported' => true,
 ];
 
 const PROTECTED_RESOURCE_METADATA = [
