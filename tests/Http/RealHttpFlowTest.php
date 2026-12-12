@@ -555,10 +555,12 @@ it('races two installation approvals on independent database connections', funct
         $forms = [];
 
         foreach ($targets as $participant => $target) {
-            $marker = $storage.'/consent-arrived-'.$participant;
+            foreach (['consent-arrived-', 'consent-committed-'] as $prefix) {
+                $marker = $storage.'/'.$prefix.$participant;
 
-            if (is_file($marker)) {
-                unlink($marker);
+                if (is_file($marker)) {
+                    unlink($marker);
+                }
             }
 
             $cookieJar = new CookieJar;
@@ -584,6 +586,8 @@ it('races two installation approvals on independent database connections', funct
         ));
         expect(is_file($storage.'/consent-arrived-first'))->toBeTrue()
             ->and(is_file($storage.'/consent-arrived-second'))->toBeTrue()
+            ->and(is_file($storage.'/consent-committed-first'))->toBeTrue()
+            ->and(is_file($storage.'/consent-committed-second'))->toBeTrue()
             ->and(trim(runHttpFlowCommand($httpFlowServer, 'count-active-installations', $clientId)))->toBe((string) $expectedActive);
         $successfulExchanges = 0;
 
