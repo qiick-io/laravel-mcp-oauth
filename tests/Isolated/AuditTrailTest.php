@@ -310,10 +310,15 @@ it('records a grant revoke once when two Connected apps requests revoke the same
     Event::assertDispatchedTimes(McpGrantRevokedEvent::class, 1);
 });
 
-it('takes the client row lock inside the revoke transaction, before any write', function (string $path): void {
+it('takes the approval lock before revoking a grant', function (string $path, bool $hasMetadata): void {
     $client = $this->createClient();
     ['refresh_token' => $refreshToken, 'user_id' => $userIdentifier] = auditedTokensFor($this, $client);
     $grant = $this->grantStore()->activeFor((string) $client->getKey(), $userIdentifier);
+
+    if (! $hasMetadata) {
+        OAuthClientMetadata::query()->where('client_id', $client->getKey())->delete();
+    }
+
     $connection = Passport::token()->getConnection();
     $statementsInTransaction = [];
     $connection->listen(static function (QueryExecuted $query) use (&$statementsInTransaction, $connection): void {
@@ -329,10 +334,27 @@ it('takes the client row lock inside the revoke transaction, before any write', 
             ->assertOk(),
     };
 
-    // The locking read is the transaction's first statement (SQLite compiles
-    // no FOR UPDATE; the other grammars quote identifiers their own way).
-    expect($statementsInTransaction[0] ?? '')->toMatch('/^select \\* from .?oauth_clients.? where .?oauth_clients.?\\..?id.? = \\?/');
-})->with(['Connected apps', 'RFC 7009']);
+    $isSqlite = $connection->getDriverName() === 'sqlite';
+
+    if ($isSqlite) {
+        expect(array_shift($statementsInTransaction))->toMatch('/^update .?oauth_client_metadata.? set .?has_per_install_grants.? = \\?/');
+    }
+
+    $metadataLock = array_shift($statementsInTransaction);
+    expect($metadataLock)->toMatch('/^select \\* from .?oauth_client_metadata.? where .?client_id.? = \\?/');
+
+    if (! $isSqlite) {
+        expect($metadataLock)->toEndWith('for update');
+    }
+
+    if (! $hasMetadata) {
+        expect($statementsInTransaction[0] ?? '')->toMatch('/^select \\* from .?oauth_clients.? where .?oauth_clients.?\\..?id.? = \\?/');
+    }
+})->with([
+    'Connected apps' => ['Connected apps', true],
+    'RFC 7009' => ['RFC 7009', true],
+    'Connected apps without metadata' => ['Connected apps', false],
+]);
 
 /**
  * A product sink that writes on Passport's connection: its entry commits or

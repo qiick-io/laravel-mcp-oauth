@@ -126,7 +126,7 @@ final class RevokeTokenAction
         try {
             /** @var array{grant: GrantRecordData|null, revokedTokenCount: int}|null $revocation Laravel 12 types transaction() as mixed */
             $revocation = Passport::token()->getConnection()->transaction(function () use ($accessToken, $refreshTokenPayload, &$grantBeingRevoked): ?array {
-                Passport::client()->newQuery()->whereKey($accessToken->getAttribute('client_id'))->lockForUpdate()->first();
+                GrantBindingsService::lockClientForRevocation(self::ownerOf($accessToken)['client_id']);
 
                 if (! Passport::refreshToken()->newQuery()->whereKey($refreshTokenPayload['refresh_token_id'])->exists()) {
                     return null;
@@ -156,6 +156,7 @@ final class RevokeTokenAction
             $revokedGrant = $grantBeingRevoked;
             /** @var array{grant: GrantRecordData, revokedTokenCount: int} $revocation */
             $revocation = Passport::token()->getConnection()->transaction(function () use ($accessToken, $revokedGrant): array {
+                GrantBindingsService::lockClientForRevocation($revokedGrant->clientId);
                 $revokedTokenCount = $this->revokeFamilyTokens($accessToken);
                 $this->recordGrantRevokedByClient($revokedGrant);
 

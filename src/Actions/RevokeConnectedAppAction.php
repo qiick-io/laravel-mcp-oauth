@@ -6,7 +6,6 @@ namespace Qiick\McpOAuth\Actions;
 
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Debug\ExceptionHandler;
-use Illuminate\Database\SQLiteConnection;
 use Laravel\Passport\Passport;
 use Qiick\McpOAuth\Contracts\AuditLoggerContract;
 use Qiick\McpOAuth\Contracts\GrantStoreContract;
@@ -14,8 +13,8 @@ use Qiick\McpOAuth\Data\GrantRecordData;
 use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Events\McpGrantRevokedEvent;
 use Qiick\McpOAuth\Internal\PassportUserIdentifier;
-use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Qiick\McpOAuth\Models\OAuthConsentRecord;
+use Qiick\McpOAuth\Services\GrantBindingsService;
 use Throwable;
 
 /**
@@ -54,7 +53,7 @@ final class RevokeConnectedAppAction
         $actorIdentifier = $user === null ? null : PassportUserIdentifier::of($user);
 
         // One transaction on Passport's connection, holding the client's row
-        // lock so two revokes of one grant run one after the other: the
+        // lock shared with approval and other revokes. Of two revokes, the
         // second finds it no longer active and changes and records nothing.
         // The grant is written last, after the tokens, codes and audit entry
         // (AuditLoggerContract): a failure before it leaves the grant active, even in
@@ -67,14 +66,7 @@ final class RevokeConnectedAppAction
 
         try {
             $isRevoked = $connection->transaction(function () use ($grant, $user, $actorIdentifier, $reason, &$isGrantWriteStarted): bool {
-                $metadata = OAuthClientMetadata::query()->where('client_id', $grant->clientId);
-
-                if ($grant->installation !== null && $metadata->getConnection() instanceof SQLiteConnection) {
-                    // SQLite needs a write lock before checking whether this installation is active.
-                    $metadata->where('has_per_install_grants', true)->toBase()->update(['has_per_install_grants' => true]);
-                }
-
-                Passport::client()->newQuery()->whereKey($grant->clientId)->lockForUpdate()->first();
+                GrantBindingsService::lockClientForRevocation($grant->clientId);
 
                 if (! $this->hasActiveGrant($grant)) {
                     return false;
@@ -100,7 +92,10 @@ final class RevokeConnectedAppAction
             }
 
             app(ExceptionHandler::class)->report($transactionFailure);
-            $connection->transaction(fn () => $this->revokeCredentialsAndRecord($grant, $user, $reason));
+            $connection->transaction(function () use ($grant, $user, $reason): void {
+                GrantBindingsService::lockClientForRevocation($grant->clientId);
+                $this->revokeCredentialsAndRecord($grant, $user, $reason);
+            });
             $isRevoked = true;
         }
 
