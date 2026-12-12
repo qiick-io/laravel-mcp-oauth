@@ -64,9 +64,8 @@ final class McpOAuthRoutes
 
             self::registerTokenRoutes();
 
-            if (app(McpOAuthServer::class)->revocationEndpointUrl() !== null) {
-                self::registerRevocationRoutes();
-            }
+            // Always registered: the controller answers 404 while the product setting has revocation off.
+            self::registerRevocationRoutes();
 
             self::registerAuthorizationRoutes($consentPreviewController);
             self::registerDiscoveryRoutes();

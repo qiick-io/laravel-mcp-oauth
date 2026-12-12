@@ -8,6 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `MCP_OAUTH_COMPANION_ENABLED` and `MCP_OAUTH_REVOCATION_ENABLED` are removed.
+  Products bind the new `CompanionSwitchContract` and `RevocationSwitchContract`
+  to audited admin settings. Unbound, the config defaults apply (Companion off,
+  revocation on). `oauth/revoke` is always registered and answers 404 while
+  revocation is off. See
+  [UPGRADING](./UPGRADING.md#companion-and-revocation-switches-admin-settings-not-env).
+
 ### Fixed
 
 - The two hand-built 429s, the `/mcp` failure brake and the CIMD registration

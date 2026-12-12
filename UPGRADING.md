@@ -11,6 +11,25 @@ The release candidate needs stable `qiick/laravel-outbound:^1.0`.
 If the host pins an Outbound beta, update its Composer constraint before
 installing the release candidate.
 
+### Companion and revocation switches: admin settings, not env
+
+`MCP_OAUTH_COMPANION_ENABLED` and `MCP_OAUTH_REVOCATION_ENABLED` are removed.
+The package config keeps the defaults (`companion.enabled` off,
+`revocation_enabled` on) without reading the environment.
+
+- To let an administrator change either one, bind `CompanionSwitchContract` or
+  `RevocationSwitchContract` in a service provider's `register()` to an audited,
+  permission-checked instance setting. The package resolves the binding on every
+  read. A binding that throws reads as the safe state: Companion off,
+  revocation on.
+- `oauth/revoke` is now always registered. While revocation is off it answers
+  404, and the metadata omits `revocation_endpoint`, as before. A product route
+  on `POST oauth/revoke` no longer takes that path when revocation is off.
+- Remove both variables from the environment. A published
+  `config/mcp-oauth.php` that still reads them keeps working, but carry the
+  choice into the product setting and replace the `env()` call with the
+  literal default.
+
 ### OAuth on/off: the admin setting only
 
 `MCP_OAUTH_ENABLED` and the `enabled` config key are removed. OAuth is on by

@@ -6,6 +6,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
 use Laravel\Passport\Passport;
 use Qiick\McpOAuth\Contracts\AdminSwitchContract;
+use Qiick\McpOAuth\Contracts\CompanionSwitchContract;
 use Qiick\McpOAuth\Exceptions\InvalidMcpOAuthConfigException;
 use Qiick\McpOAuth\McpOAuthReadiness;
 use Qiick\McpOAuth\McpOAuthServer;
@@ -338,6 +339,38 @@ it('builds the RFC 8414 and RFC 9728 documents from APP_URL', function (): void 
         'scopes_supported' => ['mcp:use'],
         'bearer_methods_supported' => ['header'],
     ]);
+});
+
+it('reads Companion clients from the bound product setting, off when unbound or unreadable', function (): void {
+    config()->set('mcp-oauth.companion.enabled', true);
+    $server = new McpOAuthServer(config(), new FakeAdminSwitch(true), container: app());
+
+    $shipped = require dirname(__DIR__, 2).'/config/mcp-oauth.php';
+    expect($shipped['companion']['enabled'])->toBeFalse()
+        ->and(file_get_contents(dirname(__DIR__, 2).'/config/mcp-oauth.php'))->not->toContain('MCP_OAUTH_COMPANION_ENABLED')
+        ->and($server->isCompanionClientEnabled())->toBeTrue();
+
+    app()->bind(CompanionSwitchContract::class, static fn (): CompanionSwitchContract => new class implements CompanionSwitchContract
+    {
+        public function isEnabled(): bool
+        {
+            return false;
+        }
+    });
+    expect($server->isCompanionClientEnabled())->toBeFalse();
+
+    config()->set('mcp-oauth.companion.enabled', false);
+    app()->bind(CompanionSwitchContract::class, static fn (): CompanionSwitchContract => new class implements CompanionSwitchContract
+    {
+        public function isEnabled(): bool
+        {
+            return true;
+        }
+    });
+    expect($server->isCompanionClientEnabled())->toBeTrue();
+
+    app()->bind(CompanionSwitchContract::class, static fn (): never => throw new RuntimeException('settings store down'));
+    expect($server->isCompanionClientEnabled())->toBeFalse();
 });
 
 it('serves no revocation endpoint when revocation_enabled reads as false', function (mixed $isRevocationEnabled): void {
