@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use GuzzleHttp\Psr7\ServerRequest;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -12,9 +13,14 @@ use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
+use Laravel\Passport\Bridge\ClientRepository as PassportClientRepository;
 use Laravel\Passport\Bridge\User;
 use Laravel\Passport\Client;
 use Laravel\Passport\Passport;
+use League\OAuth2\Server\AuthorizationServer;
+use League\OAuth2\Server\Entities\ClientEntityInterface;
+use League\OAuth2\Server\Exception\OAuthServerException;
+use League\OAuth2\Server\RequestEvent;
 use League\OAuth2\Server\RequestTypes\AuthorizationRequest;
 use League\Uri\UriString;
 use Qiick\McpOAuth\Actions\BlockClientAction;
@@ -357,7 +363,7 @@ it('refuses a client with a blocked redirect host as JSON', function (): void {
         ->assertJsonPath('error', 'invalid_client');
 });
 
-it('never redirects to a redirect_uri that is not exactly registered', function (string $redirectUri, array $registeredUris): void {
+it('never redirects to a redirect_uri that does not match the registration', function (string $redirectUri, array $registeredUris): void {
     $this->enableOAuth();
     McpOAuthRoutes::register();
     $client = $this->createClient($registeredUris);
@@ -374,12 +380,59 @@ it('never redirects to a redirect_uri that is not exactly registered', function 
     'trailing slash' => ['https://app.example/callback/', ['https://app.example/callback']],
     'extra query' => ['https://app.example/callback?next=evil', ['https://app.example/callback']],
     'other port' => ['https://app.example:8443/callback', ['https://app.example/callback']],
-    'loopback with another port' => ['http://127.0.0.1:9999/callback', ['http://127.0.0.1:8080/callback']],
-    'ipv6 loopback with another port' => ['http://[::1]:9999/callback', ['http://[::1]:8080/callback']],
+    'loopback host' => ['http://127.0.0.1:9999/callback', ['http://localhost:8080/callback']],
+    'loopback path' => ['http://localhost:9999/other', ['http://localhost:8080/callback']],
+    'loopback scheme' => ['https://localhost:9999/callback', ['http://localhost:8080/callback']],
+    'loopback query' => ['http://localhost:9999/callback?value=2', ['http://localhost:8080/callback?value=1']],
     'fragment' => ['https://app.example/callback#x', ['https://app.example/callback']],
     'http instead of https' => ['http://app.example/callback', ['https://app.example/callback']],
     'missing with two registered' => ['', ['https://app.example/a', 'https://app.example/b']],
 ]);
+
+it('accepts a different port on a DCR loopback redirect', function (string $host): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    config()->set('mcp.redirect_domains', ['*']);
+    $registration = $this->postJson('/oauth/register', [
+        'client_name' => 'Native client',
+        'redirect_uris' => ["http://{$host}:8080/callback"],
+    ])->assertCreated();
+    $client = Passport::client()->newQuery()->findOrFail($registration->json('client_id'));
+
+    $this->actingAs($this->createUser())
+        ->get($this->authorizeUrl($client, ['redirect_uri' => "http://{$host}:9999/callback"]), INERTIA_HEADERS)
+        ->assertOk()
+        ->assertJsonPath('props.client.isRedirectLoopback', true);
+})->with(['localhost', '127.0.0.1', '[::1]']);
+
+it('rechecks a League client with a single string redirect in the authorization code grant', function (): void {
+    $this->enableOAuth();
+    $registeredUri = 'http://localhost:8080/callback';
+    $client = $this->createClient([$registeredUri]);
+    $clientEntity = Mockery::mock(ClientEntityInterface::class);
+    $clientEntity->shouldReceive('getRedirectUri')->twice()->andReturn($registeredUri);
+    $this->mock(PassportClientRepository::class)->shouldReceive('getClientEntity')->twice()
+        ->with($client->getKey())->andReturn($clientEntity);
+
+    $server = app(AuthorizationServer::class);
+    $redirectUri = 'http://localhost:50074/callback';
+    $request = new ServerRequest('GET', '/oauth/authorize');
+    $authorizedRequest = $server->validateAuthorizationRequest($request->withQueryParams(
+        $this->authorizeQuery($client, ['redirect_uri' => $redirectUri]),
+    ));
+    expect($authorizedRequest->getRedirectUri())->toBe($redirectUri);
+
+    $invalidRequest = $request->withQueryParams(
+        $this->authorizeQuery($client, ['redirect_uri' => 'http://localhost:50074/different']),
+    );
+    $refusal = null;
+    $server->getEmitter()->subscribeTo(RequestEvent::CLIENT_AUTHENTICATION_FAILED, function (RequestEvent $event) use (&$refusal): void {
+        $refusal = $event;
+    });
+
+    expect(fn () => $server->validateAuthorizationRequest($invalidRequest))->toThrow(OAuthServerException::class, 'Client authentication failed')
+        ->and($refusal?->getRequest())->toBe($invalidRequest);
+});
 
 it('keeps product scopes out of Passport and allows the default wire scope', function (?string $scope): void {
     $this->enableOAuth();

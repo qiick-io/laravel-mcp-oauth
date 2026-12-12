@@ -100,3 +100,21 @@ it('matches a client redirect_uri only under exact canonical equality', function
         ->and($guard->clientHasExactRedirectUri($client, 'https://app.example/other'))->toBeFalse()
         ->and($guard->clientHasExactRedirectUri($client, 'https://app.example/callback?x=1'))->toBeFalse();
 });
+
+it('matches a registered redirect with only the HTTP loopback port allowed to vary', function (string $registeredUri, string $redirectUri, bool $isMatch): void {
+    expect((new RedirectUriGuard)->hasRegisteredRedirectUri([$registeredUri], $redirectUri))->toBe($isMatch);
+})->with([
+    'portless registration' => ['http://localhost/cb', 'http://localhost:50074/cb', true],
+    'changed port and identical query' => ['http://127.0.0.1:3000/cb?mode=x', 'http://127.0.0.1:50074/cb?mode=x', true],
+    'maximum port' => ['http://[::1]/cb', 'http://[::1]:65535/cb', true],
+    'out of range port' => ['http://[::1]/cb', 'http://[::1]:65536/cb', false],
+    'host case' => ['http://localhost/cb', 'http://LOCALHOST:50074/cb', false],
+    'host suffix' => ['http://localhost/cb', 'http://localhost.example:50074/cb', false],
+    'mapped IPv4' => ['http://127.0.0.1/cb', 'http://[::ffff:127.0.0.1]:50074/cb', false],
+    'userinfo' => ['http://localhost/cb', 'http://localhost:50074@example.com/cb', false],
+    'empty query' => ['http://localhost/cb', 'http://localhost:50074/cb?', false],
+    'fragment' => ['http://localhost/cb', 'http://localhost:50074/cb#fragment', false],
+    'HTTPS loopback port' => ['https://localhost/cb', 'https://localhost:50074/cb', false],
+    'HTTPS non-loopback port' => ['https://app.example/cb', 'https://app.example:443/cb', false],
+    'HTTPS exact' => ['https://app.example/cb', 'https://app.example/cb', true],
+]);

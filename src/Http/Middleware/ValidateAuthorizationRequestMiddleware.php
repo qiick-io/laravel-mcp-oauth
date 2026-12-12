@@ -33,13 +33,9 @@ use Symfony\Component\HttpKernel\Exception\TooManyRequestsHttpException;
  * - the RFC 8707 `resource` names this server's MCP endpoint;
  * - the client is registered by the package through DCR or CIMD, is active
  *   and has no blocked redirect host. Passport only receives its internal UUID;
- * - `redirect_uri` equals one registered URI under
- *   {@see RedirectUriGuard::areExactlyEqual()}, or is omitted while the client
- *   has exactly one. League would accept another port on a loopback URI
- *   (RFC 8252 §7.3); here the port must match too, because DCR clients
- *   register the exact URI they listen on. League then compares the raw
- *   strings, so a host-case or empty-query variant that passes here is still
- *   refused there (as `invalid_client`, without a redirect).
+ * - `redirect_uri` matches one registered URI under
+ *   {@see RedirectUriGuard::hasRegisteredRedirectUri()}, or is omitted while
+ *   the client has exactly one.
  *
  * Refusals are local JSON responses: the redirect URI is not
  * trusted yet, and RFC 6749 §4.1.2.1 forbids redirecting to an unvalidated
@@ -184,7 +180,7 @@ final class ValidateAuthorizationRequestMiddleware
             return self::oauthError('invalid_client', 'The client is unknown, revoked or blocked on this server.');
         }
 
-        if (! $this->isRegisteredRedirectUri($client, $request->query('redirect_uri'), ! $isUuid)) {
+        if (! $this->isRegisteredRedirectUri($client, $request->query('redirect_uri'))) {
             return self::oauthError('invalid_request', 'The redirect_uri is not registered for this client.');
         }
 
@@ -270,7 +266,7 @@ final class ValidateAuthorizationRequestMiddleware
         return $client;
     }
 
-    private function isRegisteredRedirectUri(Client $client, mixed $redirectUri, bool $requiresLiteralMatch): bool
+    private function isRegisteredRedirectUri(Client $client, mixed $redirectUri): bool
     {
         /** @var list<string> $registeredRedirectUris Passport casts the column to a list */
         $registeredRedirectUris = $client->getAttribute('redirect_uris');
@@ -281,9 +277,7 @@ final class ValidateAuthorizationRequestMiddleware
             return count($registeredRedirectUris) === 1;
         }
 
-        return is_string($redirectUri) && ($requiresLiteralMatch
-            ? in_array($redirectUri, $registeredRedirectUris, true)
-            : $this->redirectUriGuard->clientHasExactRedirectUri($client, $redirectUri));
+        return is_string($redirectUri) && $this->redirectUriGuard->hasRegisteredRedirectUri($registeredRedirectUris, $redirectUri);
     }
 
     /**

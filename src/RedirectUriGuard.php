@@ -27,6 +27,8 @@ use Throwable;
  */
 final class RedirectUriGuard
 {
+    private const int MAX_HTTP_PORT = 65535;
+
     public function __construct(
         private readonly BlockedHostCatalog $blockedHosts = new BlockedHostCatalog,
     ) {}
@@ -131,6 +133,51 @@ final class RedirectUriGuard
         }
 
         return false;
+    }
+
+    /**
+     * RFC 8252 §§7.3 and 8.4 allow a native client to choose its HTTP loopback
+     * port at authorization. Compare everything else as registered, including
+     * the literal host, path and query. Code exchange also checks the URI
+     * bound to the code, including its port, under RFC 6749 §4.1.3.
+     *
+     * @internal
+     *
+     * @param  array<mixed>  $registeredRedirectUris
+     */
+    public function hasRegisteredRedirectUri(array $registeredRedirectUris, string $redirectUri): bool
+    {
+        if (in_array($redirectUri, $registeredRedirectUris, true)) {
+            return true;
+        }
+
+        $loopbackUri = $this->withoutLoopbackPort($redirectUri);
+
+        if ($loopbackUri === null) {
+            return false;
+        }
+
+        foreach ($registeredRedirectUris as $registeredUri) {
+            if (is_string($registeredUri) && $loopbackUri === $this->withoutLoopbackPort($registeredUri)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** Drop only the decimal port from the original authority without normalizing the URI. */
+    private function withoutLoopbackPort(string $redirectUri): ?string
+    {
+        if (preg_match('~\A(http://(?:localhost|127\.0\.0\.1|\[::1\]))(?::([0-9]+))?(?=[/?]|\z)~i', $redirectUri, $matches) !== 1) {
+            return null;
+        }
+
+        if (isset($matches[2]) && (int) $matches[2] > self::MAX_HTTP_PORT) {
+            return null;
+        }
+
+        return $matches[1].substr($redirectUri, strlen($matches[0]));
     }
 
     public function displayHostOf(string $redirectUri): string
