@@ -61,7 +61,7 @@ final class ValidateAuthorizationRequestMiddleware
         $refusal = $this->refusalFor($request);
 
         if ($refusal !== null) {
-            return $refusal;
+            return self::forBrowser($request, $refusal);
         }
 
         /** @var array<string, string>|null $resourceScopes set by registeredResourceRefusal for the additional resources */
@@ -74,7 +74,7 @@ final class ValidateAuthorizationRequestMiddleware
         );
 
         if ($requestedScopes === null || count($requestedScopes) > 1) {
-            return self::oauthError('invalid_scope', 'Send a single space-delimited scope parameter.');
+            return self::forBrowser($request, self::oauthError('invalid_scope', 'Send a single space-delimited scope parameter.'));
         }
 
         $requestedScopes = explode(' ', $requestedScopes[0] ?? '');
@@ -82,7 +82,7 @@ final class ValidateAuthorizationRequestMiddleware
         $requestedWireScopes = array_intersect($requestedScopes, $wireScopes);
 
         if (array_diff($requestedWireScopes, $resourceScopes ?? [McpOAuthServer::WIRE_SCOPE]) !== []) {
-            return self::oauthError('invalid_scope', 'A requested scope is outside the selected resources.');
+            return self::forBrowser($request, self::oauthError('invalid_scope', 'A requested scope is outside the selected resources.'));
         }
 
         $request->attributes->set(
@@ -278,6 +278,24 @@ final class ValidateAuthorizationRequestMiddleware
         }
 
         return is_string($redirectUri) && $this->redirectUriGuard->hasRegisteredRedirectUri($registeredRedirectUris, $redirectUri);
+    }
+
+    /**
+     * An Inertia visit cannot show a JSON body, so it gets a 409
+     * `X-Inertia-Location` back to this same URL: the browser loads it as a
+     * full page and the user sees the error (RFC 6749 §4.1.2.1). The location
+     * is this request's own path and raw query, never the client's URI.
+     */
+    private static function forBrowser(Request $request, JsonResponse $refusal): Response
+    {
+        if ($request->header('X-Inertia') === null) {
+            return $refusal;
+        }
+
+        return new Response('', Response::HTTP_CONFLICT, [
+            'X-Inertia-Location' => $request->getRequestUri(),
+            'Cache-Control' => 'no-store',
+        ]);
     }
 
     /**

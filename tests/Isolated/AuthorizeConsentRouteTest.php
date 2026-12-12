@@ -6,6 +6,7 @@ use GuzzleHttp\Psr7\ServerRequest;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Routing\Events\RouteMatched;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Context;
 use Illuminate\Support\Facades\DB;
@@ -13,6 +14,8 @@ use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
+use Inertia\Inertia;
+use Inertia\ResponseFactory;
 use Laravel\Passport\Bridge\ClientRepository as PassportClientRepository;
 use Laravel\Passport\Bridge\User;
 use Laravel\Passport\Client;
@@ -144,7 +147,7 @@ it('refuses to open consent for a blocked client even while the replica reports 
     $this->withLaggingReadReplica(
         static fn () => app(BlockClientAction::class)->execute($client, null),
         function () use ($client): void {
-            $this->get($this->authorizeUrl($client), INERTIA_HEADERS)
+            $this->get($this->authorizeUrl($client))
                 ->assertBadRequest()
                 ->assertJsonPath('error', 'invalid_client');
         },
@@ -486,7 +489,7 @@ it('refuses ambiguous scope parameters before showing consent', function (string
     $client = $this->createClient();
 
     $this->actingAs($this->createUser())
-        ->get($this->authorizeUrl($client, ['scope' => null]).$scope, INERTIA_HEADERS)
+        ->get($this->authorizeUrl($client, ['scope' => null]).$scope)
         ->assertBadRequest()
         ->assertJsonPath('error', 'invalid_scope')
         ->assertHeaderMissing('Location');
@@ -565,6 +568,54 @@ it('asks for consent every time, even right after an approval', function (): voi
 
     renderConsentPage($this, $user, $client);
 });
+
+it('leaves out shared props Inertia would load with a second GET of the authorization endpoint', function (): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    // A product registers Inertia's provider, which makes the factory a singleton.
+    $this->app->singleton(ResponseFactory::class);
+    // As a product's HandleInertiaRequests middleware shares them on each request.
+    Event::listen(RouteMatched::class, static fn () => Inertia::share([
+        'locale' => 'en',
+        'notifications' => Inertia::defer(static fn (): array => ['unread' => 1]),
+        'review' => Inertia::optional(static fn (): array => ['open' => 1]),
+        'presence' => Inertia::always(static fn (): array => ['online' => 1])->live('presence.updated'),
+        'feed' => Inertia::scroll(static fn (): array => ['data' => []])->defer(),
+    ]));
+
+    $response = $this->actingAs($this->createUser())
+        ->get($this->authorizeUrl($this->createClient()), INERTIA_HEADERS)
+        ->assertOk()
+        ->assertJsonPath('props.locale', 'en')
+        ->assertJsonMissingPath('props.presence')
+        ->assertJsonMissingPath('props.feed')
+        ->assertJsonMissingPath('mergeProps')
+        ->assertJsonMissingPath('deferredProps')
+        ->assertJsonMissingPath('liveProps');
+
+    $this->post('/oauth/authorize', validApproval($response->json('props.authToken')))->assertRedirect();
+});
+
+it('sends an Inertia visit to a refused authorization request a full page load of the same URL', function (array $overrides): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    $url = $this->authorizeUrl($this->createClient(), $overrides);
+
+    $this->actingAs($this->createUser())
+        ->get($url, INERTIA_HEADERS)
+        ->assertStatus(409)
+        ->assertHeader('X-Inertia-Location', $url)
+        ->assertHeaderMissing('Location')
+        ->assertNoContent(409);
+
+    $this->get('/oauth/authorize', INERTIA_HEADERS + ['X-Inertia-Partial-Data' => 'notifications'])
+        ->assertStatus(409)
+        ->assertHeader('X-Inertia-Location', '/oauth/authorize');
+    $this->get($url)->assertStatus(400)->assertJsonStructure(['error', 'error_description']);
+})->with([
+    'response type' => [['response_type' => 'token']],
+    'scope' => [['scope' => ['mcp', 'mcp']]],
+]);
 
 it('answers prompt=none with consent_required on the registered URI, keeping state and adding iss', function (): void {
     $this->enableOAuth();

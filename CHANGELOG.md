@@ -10,6 +10,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Connect on the default Inertia consent page works when the product shares
+  deferred props. Inertia loaded them with a second `GET /oauth/authorize`,
+  which started a new pending request, so the approval was refused with 403.
+  The consent page now leaves out deferred, optional and live shared props.
+- An Inertia visit to a refused authorization request gets a full page load
+  of the same URL instead of a JSON body Inertia cannot show.
+
 - The two hand-built 429s, the `/mcp` failure brake and the CIMD registration
   quota, send `RateLimit-Policy` and `RateLimit`
   (draft-ietf-httpapi-ratelimit-headers-12; policies `"mcp-auth-failures"` and

@@ -9,7 +9,9 @@ The page component itself belongs to the app-ui registry (decision
 
 1. `ValidateAuthorizationRequestMiddleware` has already checked PKCE `S256`,
    `resource`, the client, the blocked hosts and the exact `redirect_uri`.
-   Every refusal before this point is a JSON 400, never a redirect.
+   Every refusal before this point is a JSON 400, never a redirect. An
+   Inertia visit (`X-Inertia`) gets a 409 `X-Inertia-Location` to the same
+   URL instead, so the browser shows that JSON as a full page.
 2. A guest is sent to the `login` route; the full authorize URL is kept as the
    intended URL, so the user comes back here after password or passkey login.
 3. `ConsentPageService` asks the product's `ConsentProviderContract::options()` what
@@ -18,6 +20,9 @@ The page component itself belongs to the app-ui registry (decision
 4. With `inertiajs/inertia-laravel` installed the default view is
    `InertiaConsentView`, which renders the Inertia page **`oauth/authorize`**.
    A product without Inertia binds its own `ConsentViewContract`.
+   The page leaves out the product's deferred, optional and live shared
+   props: Inertia would load them with a second `GET /oauth/authorize`,
+   which starts a new pending request and voids the form's `authToken`.
 
 The page is shown on every authorization: a grant narrows scopes, role and
 resources, and only the user can choose that again. It is served with
