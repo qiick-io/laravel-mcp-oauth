@@ -16,6 +16,7 @@ use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\ResponseFactory;
+use Inertia\SupportsLiveUpdates;
 use Laravel\Passport\Bridge\ClientRepository as PassportClientRepository;
 use Laravel\Passport\Bridge\User;
 use Laravel\Passport\Client;
@@ -579,8 +580,11 @@ it('leaves out shared props Inertia would load with a second GET of the authoriz
         'locale' => 'en',
         'notifications' => Inertia::defer(static fn (): array => ['unread' => 1]),
         'review' => Inertia::optional(static fn (): array => ['open' => 1]),
-        'presence' => Inertia::always(static fn (): array => ['online' => 1])->live('presence.updated'),
         'feed' => Inertia::scroll(static fn (): array => ['data' => []])->defer(),
+        // Live props arrived after inertia-laravel 3.0, the lowest supported release.
+        ...(interface_exists(SupportsLiveUpdates::class)
+            ? ['presence' => Inertia::always(static fn (): array => ['online' => 1])->live('presence.updated')]
+            : []),
     ]));
 
     $response = $this->actingAs($this->createUser())
