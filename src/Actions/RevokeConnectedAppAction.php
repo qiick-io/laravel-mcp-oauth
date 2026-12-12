@@ -55,11 +55,13 @@ final class RevokeConnectedAppAction
         // One transaction on Passport's connection, holding the client's row
         // lock shared with approval and other revokes. Of two revokes, the
         // second finds it no longer active and changes and records nothing.
-        // The grant is written last, after the tokens, codes and audit entry
-        // (AuditLoggerContract): a failure before it leaves the grant active, even in
-        // a GrantStoreContract that commits on its own, and the bookkeeping can be retried.
-        // The event follows the commit, so listeners never hear of a revoke
-        // that rolled back.
+        // The grant is written first, before any binding, token, code or audit
+        // write: a product that locks its grant rows and then deletes Passport
+        // rows (an account erasure) takes the shared rows in the same order, so
+        // the two never deadlock. A GrantStoreContract that commits on its own
+        // keeps the grant revoked if a later write fails; the catch below then
+        // revokes the tokens and retries the bookkeeping once. The event follows
+        // the commit, so listeners never hear of a revoke that rolled back.
         $isGrantWriteStarted = false;
 
         $connection = Passport::token()->getConnection();
@@ -72,9 +74,9 @@ final class RevokeConnectedAppAction
                     return false;
                 }
 
-                $this->revokeCredentialsAndRecord($grant, $user, $reason);
                 $isGrantWriteStarted = true;
                 $this->grantStore->revoke($grant->id, $actorIdentifier, $reason);
+                $this->revokeCredentialsAndRecord($grant, $user, $reason);
 
                 return true;
             });
