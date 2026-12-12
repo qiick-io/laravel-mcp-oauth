@@ -846,6 +846,8 @@ it('limits new metadata registrations per address without charging existing clie
     $this->get(metadataAuthorizeUrl($secondIdentifier), ['X-Inertia' => 'true'])
         ->assertTooManyRequests()
         ->assertHeader('Retry-After', '86400')
+        ->assertHeader('RateLimit-Policy', '"mcp-oauth-cimd-registration";q=1;w=86400')
+        ->assertHeader('RateLimit', '"mcp-oauth-cimd-registration";a=0;w=86400')
         ->assertJsonPath('error', 'temporarily_unavailable');
 
     $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.10'])

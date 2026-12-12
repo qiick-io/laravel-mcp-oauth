@@ -10,6 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The two hand-built 429s, the `/mcp` failure brake and the CIMD registration
+  quota, send `RateLimit-Policy` and `RateLimit`
+  (draft-ietf-httpapi-ratelimit-headers-12; policies `"mcp-auth-failures"` and
+  `"mcp-oauth-cimd-registration"`) next to `Retry-After`. Bodies are unchanged.
 - Revoking an access token with managed signing keys revokes it; the
   verifier refused the token without its `Bearer` scheme and the endpoint
   answered 200 without revoking.

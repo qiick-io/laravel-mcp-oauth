@@ -682,6 +682,7 @@ it('renders the product\'s refusal: 403 insufficient_scope or 401 invalid_token'
 // --- The failure brake (S74) --------------------------------------------------------
 
 it('answers 429 before reading the credential once an address has failed too often (S74)', function (?string $failingBearer): void {
+    $this->freezeSecond();
     $this->enableOAuth();
     app()->instance(ApiKeyAuthenticatorContract::class, new FakeApiKeyAuthenticator(['ak_valid'], ['ak_forbidden']));
     config()->set('mcp-oauth.mcp_auth_failures_per_minute', 3);
@@ -698,7 +699,9 @@ it('answers 429 before reading the credential once an address has failed too oft
 
     // The key the design names: one counter per address, whatever the credential.
     expect(RateLimiter::attempts('mcp-auth-failures:127.0.0.1'))->toBe(3)
-        ->and((int) $brakeResponse->headers->get('Retry-After'))->toBeGreaterThan(0)
+        ->and($brakeResponse->headers->get('Retry-After'))->toBe('60')
+        ->and($brakeResponse->headers->get('RateLimit-Policy'))->toBe('"mcp-auth-failures";q=3;w=60')
+        ->and($brakeResponse->headers->get('RateLimit'))->toBe('"mcp-auth-failures";a=0;w=60')
         ->and(app(ApiKeyAuthenticatorContract::class)->authenticatedBearers)->not->toContain('ak_valid');
 })->with([
     'unknown API keys (the product\'s 401)' => ['ak_unknown'],

@@ -40,6 +40,11 @@ use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
  */
 final class McpBearerAuthenticationMiddleware
 {
+    private const int FAILURE_WINDOW_SECONDS = 60;
+
+    /** The identifier in the RateLimit fields; never the address (draft-ietf-httpapi-ratelimit-headers-12 §10). */
+    private const string FAILURE_RATE_LIMIT_POLICY = 'mcp-auth-failures';
+
     public function __construct(
         private readonly McpOAuthServer $mcpOAuthServer,
         private readonly ApiKeyAuthenticatorContract $apiKeyAuthenticator,
@@ -61,10 +66,17 @@ final class McpBearerAuthenticationMiddleware
         );
 
         if (RateLimiter::tooManyAttempts($failureKey, $maxFailures)) {
+            $retryAfter = RateLimiter::availableIn($failureKey);
+
+            // Draft §2, §3 and §5: the brake is exhausted, so `a` is 0 and `w` equals Retry-After.
             return new JsonResponse(
                 ['error' => 'temporarily_unavailable', 'error_description' => 'Too many failed attempts. Try again later.'],
                 429,
-                ['Retry-After' => RateLimiter::availableIn($failureKey)],
+                [
+                    'Retry-After' => $retryAfter,
+                    'RateLimit-Policy' => sprintf('"%s";q=%d;w=%d', self::FAILURE_RATE_LIMIT_POLICY, $maxFailures, self::FAILURE_WINDOW_SECONDS),
+                    'RateLimit' => sprintf('"%s";a=0;w=%d', self::FAILURE_RATE_LIMIT_POLICY, $retryAfter),
+                ],
             );
         }
 
@@ -151,7 +163,7 @@ final class McpBearerAuthenticationMiddleware
     private function countFailure(string $failureKey, int $status): void
     {
         if ($status === 401 || $status === 403) {
-            RateLimiter::hit($failureKey);
+            RateLimiter::hit($failureKey, self::FAILURE_WINDOW_SECONDS);
         }
     }
 }
