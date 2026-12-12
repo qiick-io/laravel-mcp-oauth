@@ -229,7 +229,7 @@ it('keeps an incomplete or broken mounted key pair authoritative', function (): 
 });
 
 it('does not provision or replace a managed key when the deployment switch is off', function (): void {
-    config()->set('mcp-oauth.enabled', false);
+    $this->unwireProduct();
 
     $this->getJson('/oauth/jwks')->assertNotFound();
     expect(fn () => app(ResourceServer::class))->toThrow(LogicException::class);

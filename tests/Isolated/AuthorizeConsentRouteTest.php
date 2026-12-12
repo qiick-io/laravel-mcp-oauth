@@ -179,7 +179,7 @@ it('refuses approval when the client is blocked after the pending request was ch
 
 it('with OAuth off matches an unregistered /oauth/authorize on every method', function (string $method, string $accept): void {
     config()->set('app.debug', false);
-    config()->set('mcp-oauth.enabled', false);
+    $this->unwireProduct();
     $server = ['HTTP_ACCEPT' => $accept];
 
     $unregisteredResponse = $this->call($method, '/oauth/authorize?client_id=x', server: $server);

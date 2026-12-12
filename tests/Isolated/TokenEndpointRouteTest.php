@@ -136,7 +136,7 @@ it('rotates a just-issued refresh token while the replica is behind', function (
 
 it('with OAuth off matches an unregistered /oauth/token on every method', function (string $method, string $accept): void {
     config()->set('app.debug', false);
-    config()->set('mcp-oauth.enabled', false);
+    $this->unwireProduct();
     $server = ['HTTP_ACCEPT' => $accept];
 
     $unregisteredResponse = $this->call($method, '/oauth/token', ['grant_type' => 'authorization_code'], server: $server);
@@ -774,7 +774,7 @@ it('binds only tokens of MCP clients and leaves the product\'s own tokens alone'
 });
 
 it('leaves token creation alone while OAuth is off, even without adapters', function (): void {
-    config()->set('mcp-oauth.enabled', false);
+    $this->unwireProduct();
     app()->offsetUnset(GrantStoreContract::class);
 
     expect(fn () => event(new AccessTokenCreated('any-token', '1', '0195f0a0-0000-7000-8000-000000000000')))

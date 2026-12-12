@@ -70,9 +70,14 @@ both key types into `database/stubs/mcp-oauth`. Run
 
 The service provider is auto-discovered. Products implement the contracts
 (`AdminSwitchContract`, `GrantStoreContract`, `ConsentProviderContract`, …), call
-`McpOAuthRoutes::register()` from their MCP routes file, and default the admin
-setting to on. The package's deployment switch defaults to on. Operators can
-set `MCP_OAUTH_ENABLED=false` to turn it off for the deployment.
+`McpOAuthRoutes::register()` from their MCP routes file, and bind
+`AdminSwitchContract` to an admin setting that is on while unset. That setting
+is the only way to turn OAuth off: there is no environment switch. OAuth is on
+by default: an unbound switch counts as on (`mcp-oauth:check` asks for the
+binding), and only an explicit off or an unreadable store turns it off. The
+package reads the binding on every request. Until the product sets
+`mcp_enabled`, the package stays inert (OAuth off, no adapter check, Passport
+left alone).
 
 `McpOAuthRoutes::register()` serves DCR, authorize, token, revocation (RFC 7009)
 and the RFC 8414 / RFC 9728 discovery documents. Do not also call
@@ -192,7 +197,7 @@ grant and every token bound to it, answering 204 to a JSON call and
 redirecting back otherwise. A grant that is not the user's own active one is a
 404.
 
-The package schedules its retention jobs itself while `mcp-oauth.enabled` is on,
+The package schedules its retention jobs itself once `mcp_enabled` is set,
 on one server and never overlapping. On more than one server, the single-server
 lock needs a cache store every server shares (database, Redis, Memcached,
 DynamoDB); with a local store each server runs the jobs.
@@ -370,7 +375,7 @@ export and erasure accept an optional `organisationId` to scope the request.
 
 | Threat | Mitigation |
 | --- | --- |
-| Public DCR flood / phishing | Address-based limits, a daily registration quota, global cap, retention, admin block and an operator kill switch |
+| Public DCR flood / phishing | Address-based limits, a daily registration quota, global cap, retention, admin block and the admin setting that turns OAuth off |
 | Shared proxy addresses | Trust only your reverse proxies so address-based limits and consent evidence use the caller address |
 | Hostile redirect hosts | League URI only; ASCII hosts; UTS #46; exact/subdomain block |
 | Host-header discovery poisoning | Issuer and resource from `APP_URL` only |
