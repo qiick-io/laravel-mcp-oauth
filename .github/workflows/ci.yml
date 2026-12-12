@@ -198,6 +198,9 @@ jobs:
       - name: Pest mutate per class
         if: needs.mutation-plan.outputs.scope == 'all' || needs.mutation-plan.outputs.classes != '[]'
         env:
+          DB_CONNECTION: sqlite
+          DB_DATABASE: ':memory:'
+          MUTATE_PARALLEL: '1'
           MUTATE_SCOPE: ${{ needs.mutation-plan.outputs.scope }}
           MUTATE_CLASSES: ${{ needs.mutation-plan.outputs.classes }}
           MUTATE_SHARD: ${{ matrix.shard }}

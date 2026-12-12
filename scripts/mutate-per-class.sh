@@ -140,6 +140,12 @@ if [[ "${MUTATE_LIST:-}" == 1 ]]; then
   exit 0
 fi
 
+# CI uses isolated SQLite databases so Pest can run mutants concurrently.
+parallel_options=()
+if [[ "${MUTATE_PARALLEL:-}" == 1 ]]; then
+  parallel_options=(--parallel)
+fi
+
 status=0
 for entry in "${SELECTED[@]}"; do
   file="${entry%%|*}"
@@ -150,7 +156,7 @@ for entry in "${SELECTED[@]}"; do
 
   echo "==> mutate ${entry} (min=${MIN}, shard ${SHARD}/${SHARDS})"
   # Marker classes, constructor-only DTOs and case-only enums can have zero mutants.
-  if ! vendor/bin/pest --mutate --min="${MIN}" --path="${file}" --ignore-min-score-on-zero-mutations "${mutator_options[@]}"; then
+  if ! vendor/bin/pest --mutate --min="${MIN}" --path="${file}" --ignore-min-score-on-zero-mutations "${parallel_options[@]}" "${mutator_options[@]}"; then
     status=1
   fi
 done

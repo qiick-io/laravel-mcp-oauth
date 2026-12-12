@@ -17,6 +17,7 @@ function inventory(overrides = {}, workingDirectory = process.cwd()) {
             MUTATE_CLASSES: '[]',
             MUTATE_SHARD: undefined,
             MUTATE_SHARDS: undefined,
+            MUTATE_PARALLEL: undefined,
             ...overrides,
         },
     });
@@ -49,6 +50,35 @@ test('rejects partial shard settings', () => {
         const result = inventory({ MUTATE_SCOPE: 'all', ...shardSettings });
         assert.notEqual(result.status, 0);
         assert.match(result.stderr, /Set both MUTATE_SHARD and MUTATE_SHARDS/);
+    }
+});
+
+test('parallel mutation keeps the per-class Pest gate', (context) => {
+    const fixture = mkdtempSync(join(tmpdir(), 'mcp-oauth-mutation-run-'));
+    context.after(() => rmSync(fixture, { recursive: true, force: true }));
+    mkdirSync(join(fixture, 'scripts'));
+    mkdirSync(join(fixture, 'src'));
+    mkdirSync(join(fixture, 'vendor', 'bin'), { recursive: true });
+    cpSync('scripts/mutate-per-class.sh', join(fixture, 'scripts/mutate-per-class.sh'));
+    writeFileSync(join(fixture, 'src', 'SampleAction.php'), '<?php\nfinal class SampleAction {}\n');
+    writeFileSync(join(fixture, 'vendor', 'bin', 'pest'), '#!/usr/bin/env bash\nprintf "%s\\n" "$@"\n', { mode: 0o700 });
+    const expectedArguments = [
+        '--mutate',
+        '--min=95',
+        '--path=src/SampleAction.php',
+        '--ignore-min-score-on-zero-mutations',
+    ];
+
+    for (const [parallel, argumentsForMode] of [[undefined, []], ['1', ['--parallel']]]) {
+        const result = inventory({
+            MUTATE_LIST: undefined,
+            MUTATE_MIN: undefined,
+            MUTATE_PARALLEL: parallel,
+            MUTATE_CLASSES: '["src/SampleAction.php"]',
+        }, fixture);
+
+        assert.equal(result.status, 0, result.stderr);
+        assert.deepEqual(result.stdout.trim().split('\n').slice(1), [...expectedArguments, ...argumentsForMode]);
     }
 });
 
