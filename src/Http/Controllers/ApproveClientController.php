@@ -6,7 +6,6 @@ namespace Qiick\McpOAuth\Http\Controllers;
 
 use Illuminate\Http\Request;
 use Qiick\McpOAuth\Actions\ApproveConsentAction;
-use Qiick\McpOAuth\Services\AuthorizationResponseService;
 use Qiick\McpOAuth\Services\PendingAuthorizationRequestService;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
@@ -23,7 +22,6 @@ final class ApproveClientController
     public function __construct(
         private readonly PendingAuthorizationRequestService $pendingAuthorizationRequests,
         private readonly ApproveConsentAction $approveConsent,
-        private readonly AuthorizationResponseService $authorizationResponses,
     ) {}
 
     public function __invoke(Request $request): Response
@@ -31,7 +29,7 @@ final class ApproveClientController
         $pendingAuthorizationRequest = $this->pendingAuthorizationRequests->peek($request);
 
         try {
-            $this->approveConsent->execute($request, $pendingAuthorizationRequest);
+            $response = $this->approveConsent->execute($request, $pendingAuthorizationRequest);
         } catch (ConflictHttpException $consentTextChanged) {
             // A stale page cannot be approved later either.
             $this->pendingAuthorizationRequests->forget($request);
@@ -41,6 +39,6 @@ final class ApproveClientController
 
         $this->pendingAuthorizationRequests->forget($request);
 
-        return $this->authorizationResponses->complete($request, $pendingAuthorizationRequest->authorizationRequest);
+        return $response;
     }
 }
