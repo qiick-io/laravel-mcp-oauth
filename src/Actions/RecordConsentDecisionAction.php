@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\Context;
 use Illuminate\Support\Str;
 use LogicException;
 use Qiick\McpOAuth\Contracts\GrantCeilingContract;
+use Qiick\McpOAuth\Data\ClientInfoData;
 use Qiick\McpOAuth\Data\ConsentDecisionData;
 use Qiick\McpOAuth\Data\GrantRecordData;
 use Qiick\McpOAuth\Data\PendingAuthorizationRequestData;
@@ -39,6 +40,7 @@ final class RecordConsentDecisionAction
     ) {}
 
     /**
+     * @param  ClientInfoData  $clientInfo  the client as the consent page showed it
      * @param  ConsentDecisionData|null  $decision  null for a denial
      * @param  GrantRecordData|null  $grant  the new grant of an approval
      */
@@ -46,6 +48,7 @@ final class RecordConsentDecisionAction
         Request $request,
         PendingAuthorizationRequestData $pendingAuthorizationRequest,
         string $redirectUri,
+        ClientInfoData $clientInfo,
         ?ConsentDecisionData $decision,
         ?GrantRecordData $grant,
         ?string $approvedPrincipalId = null,
@@ -73,6 +76,11 @@ final class RecordConsentDecisionAction
             'decision' => $isDenied ? 'denied' : 'approved',
             'redirect_uri' => $redirectUri,
             'redirect_host' => $this->redirectUriGuard->displayHostOf($redirectUri),
+            // The client as the page showed it; approval refuses a name changed since rendering.
+            'client_name' => $clientInfo->name,
+            'metadata_document_host' => $clientInfo->registrationSource === 'cimd' && $clientInfo->metadataDocumentUrl !== null
+                ? $this->redirectUriGuard->displayHostOf($clientInfo->metadataDocumentUrl)
+                : null,
             'resource' => $pendingAuthorizationRequest->renderedResource,
             'resource_scopes' => $pendingAuthorizationRequest->resourceScopes !== [] ? $pendingAuthorizationRequest->resourceScopes : null,
             // League scope entities JSON-serialise to their identifier.

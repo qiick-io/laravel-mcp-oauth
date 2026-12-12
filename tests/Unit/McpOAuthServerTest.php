@@ -138,19 +138,23 @@ it('normalises a trailing slash in mcp_path', function (): void {
     expect(makeServer(true)->resourceIdentifier())->toBe('https://mcp-oauth.test/mcp');
 });
 
-it('reports passport_keys only while OAuth is enabled', function (): void {
+it('reports the issuer and passport_keys only while OAuth is enabled', function (): void {
     $off = makeServer(false);
     expect((new McpOAuthReadiness($off))->checks())->toBe([]);
 
     config()->set('passport.private_key', null);
     config()->set('passport.public_key', null);
     $failing = makeServer(true);
-    expect((new McpOAuthReadiness($failing))->checks())->toBe(['passport_keys' => 'fail']);
+    expect((new McpOAuthReadiness($failing))->checks())->toBe(['issuer' => 'ok', 'passport_keys' => 'fail']);
 
     config()->set('passport.private_key', "-----BEGIN RSA PRIVATE KEY-----\na\n-----END RSA PRIVATE KEY-----");
     config()->set('passport.public_key', "-----BEGIN PUBLIC KEY-----\nb\n-----END PUBLIC KEY-----");
     $ready = makeServer(true);
-    expect((new McpOAuthReadiness($ready))->checks())->toBe(['passport_keys' => 'ok']);
+    expect((new McpOAuthReadiness($ready))->checks())->toBe(['issuer' => 'ok', 'passport_keys' => 'ok']);
+
+    config()->set('app.url', 'http://mcp-oauth.test');
+    expect((new McpOAuthReadiness($ready))->checks())->toBe(['issuer' => 'fail', 'passport_keys' => 'ok']);
+    config()->set('app.url', 'https://mcp-oauth.test');
 
     config()->set('passport.private_key', null);
     config()->set('passport.public_key', null);

@@ -169,8 +169,8 @@ it('revokes all fetched CIMD credentials while CIMD is off and lets the client a
         ->and(areClientCredentialsRevoked($companionClient))->toBeFalse()
         ->and(array_column($auditLogger->entries, 'event'))->toBe(['oauth_cimd_credentials_revoked', 'oauth_cimd_credentials_revoked'])
         ->and(array_column($auditLogger->entries, 'properties'))->toEqualCanonicalizing([
-            ['client_id' => $firstClient->getKey()],
-            ['client_id' => $secondClient->getKey()],
+            ['client_id' => $firstClient->getKey(), 'cause' => 'operator'],
+            ['client_id' => $secondClient->getKey(), 'cause' => 'operator'],
         ]);
 
     Event::assertNotDispatched(McpClientBlockedEvent::class);

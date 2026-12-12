@@ -10,6 +10,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A leftover `MCP_OAUTH_ENABLED` or `MCP_OAUTH_CIMD_ENABLED` set to anything
+  but true keeps OAuth or CIMD off (fail-safe) until it is removed, instead of
+  being ignored; `mcp-oauth:check` fails, console boots log a warning and the
+  admin switch refuses to turn on.
+- `mcp_enabled` is parsed as a boolean: `off`, `no` and `false` are off.
+- A refused CIMD refetch (any non-200, wrong media type, invalid document)
+  suspends the client instead of revoking every user's grant. A refetched
+  document that changes its callbacks or grant types revokes through the
+  grant store and the audit log (`cause` on `oauth_cimd_credentials_revoked`).
+- CIMD client names follow the DCR name rule, so a blank-looking name falls
+  back to the document host. Consent records keep the shown `client_name` and
+  `metadata_document_host`.
+- A CIMD client can revoke its own tokens while CIMD is switched off.
+- Switching OAuth on is refused while the product flag is off or the schema
+  check fails; the readiness probe reports `issuer`. `mcp-oauth:check` warns
+  when the CIMD fetcher is not the package's guarded one.
+
+### Deprecated
+
+- `RedirectUriGuard::areExactlyEqual()` and `clientHasExactRedirectUri()`: they
+  do not model the loopback port rule the package enforces. Removed before 1.0.
+
 - The two hand-built 429s, the `/mcp` failure brake and the CIMD registration
   quota, send `RateLimit-Policy` and `RateLimit`
   (draft-ietf-httpapi-ratelimit-headers-12; policies `"mcp-auth-failures"` and

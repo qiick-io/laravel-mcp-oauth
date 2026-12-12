@@ -40,6 +40,8 @@ final class OAuthConsentRecord extends Model
         'decision',
         'redirect_uri',
         'redirect_host',
+        'client_name',
+        'metadata_document_host',
         'resource',
         'resource_scopes',
         'requested_scopes',

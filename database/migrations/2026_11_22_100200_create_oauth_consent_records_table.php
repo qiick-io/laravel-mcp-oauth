@@ -28,6 +28,10 @@ return new class extends Migration
             $table->string('decision', 16);
             $table->text('redirect_uri')->nullable();
             $table->string('redirect_host')->nullable();
+            // The client name and CIMD document host the page showed: a later
+            // refetch can rename the client, the evidence keeps what was approved.
+            $table->string('client_name')->nullable();
+            $table->string('metadata_document_host')->nullable();
             $table->string('resource', 512)->nullable();
             $table->json('resource_scopes')->nullable();
             $table->json('requested_scopes');

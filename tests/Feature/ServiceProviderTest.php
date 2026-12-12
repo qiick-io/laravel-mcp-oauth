@@ -13,8 +13,9 @@ use Qiick\McpOAuth\Laravel\McpOAuthServiceProvider;
 use Qiick\McpOAuth\McpOAuthServer;
 
 it('merges the package defaults into the mcp-oauth config', function (): void {
-    // No deployment switch: OAuth follows the product admin setting alone.
-    expect(require __DIR__.'/../../config/mcp-oauth.php')->not->toHaveKey('enabled');
+    // No deployment switch: OAuth follows the product admin setting alone; the
+    // removed one is read only so a leftover off fails safe.
+    expect(config('mcp-oauth.enabled'))->toBeNull();
     expect(config('mcp-oauth.mcp_enabled'))->toBeNull();
     expect(config('mcp-oauth.mcp_path'))->toBe('mcp');
     expect(config('mcp-oauth.access_token_ttl_minutes'))->toBe('60');
@@ -128,6 +129,24 @@ it('reads the migration switch from MCP_OAUTH_MIGRATIONS_LOAD and refuses the pr
     } finally {
         putenv('MCP_OAUTH_MIGRATIONS_LOAD');
         putenv('MCP_OAUTH_LOAD_MIGRATIONS');
+    }
+});
+
+it('reads the removed MCP_OAUTH_ENABLED and MCP_OAUTH_CIMD_ENABLED so a leftover off fails safe', function (): void {
+    $configFile = dirname(__DIR__, 2).'/config/mcp-oauth.php';
+    $loadConfig = static fn (): array => require $configFile;
+
+    try {
+        expect($loadConfig()['enabled'])->toBeNull()
+            ->and($loadConfig()['cimd']['enabled'])->toBeNull();
+
+        putenv('MCP_OAUTH_ENABLED=false');
+        putenv('MCP_OAUTH_CIMD_ENABLED=false');
+        expect($loadConfig()['enabled'])->toBeFalse()
+            ->and($loadConfig()['cimd']['enabled'])->toBeFalse();
+    } finally {
+        putenv('MCP_OAUTH_ENABLED');
+        putenv('MCP_OAUTH_CIMD_ENABLED');
     }
 });
 

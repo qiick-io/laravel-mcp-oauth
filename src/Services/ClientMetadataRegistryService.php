@@ -16,13 +16,15 @@ use Illuminate\Support\Str;
 use Laravel\Passport\Client;
 use Laravel\Passport\ClientRepository;
 use Laravel\Passport\Passport;
+use LogicException;
+use Qiick\McpOAuth\Actions\RevokeCimdClientsAction;
 use Qiick\McpOAuth\Contracts\ClientMetadataDocumentFetcherContract;
 use Qiick\McpOAuth\Data\ClientMetadataDocumentData;
 use Qiick\McpOAuth\Data\CompanionClientDefinitionData;
 use Qiick\McpOAuth\Enums\ClientMetadataFetchStatusEnum;
-use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Exceptions\ClientMetadataUnavailableException;
 use Qiick\McpOAuth\Internal\BoundedPositiveInt;
+use Qiick\McpOAuth\Internal\ClientName;
 use Qiick\McpOAuth\McpOAuthServer;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Qiick\McpOAuth\RedirectUriGuard;
@@ -147,7 +149,11 @@ final class ClientMetadataRegistryService
         return $resolved;
     }
 
-    /** A client can revoke its own tokens even during a metadata outage. */
+    /**
+     * A client can revoke its own tokens even during a metadata outage, and
+     * while CIMD is switched off: revoking is always safe, and a token that
+     * could not be revoked would work again once CIMD is switched back on.
+     */
     public function findForRevocation(string $url): ?Client
     {
         if ($this->server->companionClientFor($url) !== null) {
@@ -156,7 +162,7 @@ final class ClientMetadataRegistryService
             return $metadata?->getAttribute('registration_source') === 'companion' ? $this->findActiveClient($metadata) : null;
         }
 
-        if (! $this->server->supportsClientIdMetadataDocuments() || ! $this->isIdentifierAllowed($url)) {
+        if (! $this->isIdentifierAllowed($url)) {
             return null;
         }
 
@@ -261,7 +267,7 @@ final class ClientMetadataRegistryService
         if ($client === null) {
             $client = $this->clients->createAuthorizationCodeGrantClient($definition->name, $definition->redirectUris, confidential: false);
         } else {
-            $this->revokeIssuedCredentials($client);
+            $this->revokeIssuedCredentials($client, 'companion_definition_changed');
             $client->forceFill([
                 'name' => $definition->name,
                 'redirect_uris' => $definition->redirectUris,
@@ -458,11 +464,11 @@ final class ClientMetadataRegistryService
         $document = $response->document;
         $validated = $response->status === ClientMetadataFetchStatusEnum::Fetched ? $this->validateDocument($url, $document) : null;
 
+        // A refused fetch (any non-200, wrong type, unparsable or invalid
+        // document) only suspends: `invalid` already stops authorize, refresh
+        // and /mcp, and the next valid fetch heals it. A host outage must not
+        // end every user's grant. Only a changed callback or grant policy revokes.
         if ($validated === null) {
-            if ($client !== null) {
-                $this->revokeIssuedCredentials($client);
-            }
-
             $metadata?->update([
                 'metadata_document_status' => 'invalid',
                 'metadata_document_error' => 'invalid_document',
@@ -476,7 +482,7 @@ final class ClientMetadataRegistryService
         ['client_name' => $name, 'redirect_uris' => $redirectUris, 'grant_types' => $grantTypes] = $validated;
 
         if ($client !== null && ($client->getAttribute('redirect_uris') !== $redirectUris || $client->getAttribute('grant_types') !== $grantTypes)) {
-            $this->revokeIssuedCredentials($client);
+            $this->revokeIssuedCredentials($client, 'metadata_document_changed');
         }
 
         $client ??= $this->clients->createAuthorizationCodeGrantClient($name, $redirectUris, confidential: false);
@@ -496,13 +502,22 @@ final class ClientMetadataRegistryService
         return $client;
     }
 
-    /** A terminal refusal or changed callback/grant policy retires credentials issued under the previous policy. */
-    private function revokeIssuedCredentials(Client $client): void
+    /**
+     * A changed callback or grant policy retires credentials issued under the
+     * previous one, through the same audited path as the operator sweep, so
+     * the product's grant store and the bindings never disagree.
+     *
+     * @param  'metadata_document_changed'|'companion_definition_changed'  $cause
+     */
+    private function revokeIssuedCredentials(Client $client, string $cause): void
     {
-        GrantBindingsService::retire(GrantBindingsService::query()->where('client_id', $client->getKey()), RevocationReasonEnum::Security);
-        Passport::refreshToken()->newQuery()->whereIn('access_token_id', $client->tokens()->select('id'))->update(['revoked' => true]);
-        $client->tokens()->update(['revoked' => true]);
-        $client->authCodes()->update(['revoked' => true]);
+        $clientId = $client->getKey();
+
+        if (! is_string($clientId)) {
+            throw new LogicException('MCP OAuth clients need string Passport identifiers.');
+        }
+
+        $this->container->make(RevokeCimdClientsAction::class)->revokeLockedClient($clientId, $cause);
     }
 
     private function cacheMinimumSeconds(): int
@@ -571,7 +586,9 @@ final class ClientMetadataRegistryService
 
         $name = $document['client_name'] ?? null;
 
-        if (! is_string($name) || Str::length($name) > 255 || preg_match('/\A[\p{L}\p{N}\p{P}\p{S}\p{M} ]+\z/u', $name) !== 1 || trim($name) === '') {
+        // The DCR rule as well, so a name of blank letters or marks never renders empty.
+        if (! is_string($name) || Str::length($name) > 255 || preg_match('/\A[\p{L}\p{N}\p{P}\p{S}\p{M} ]+\z/u', $name) !== 1
+            || trim($name) === '' || ! ClientName::isDisplayable($name)) {
             $name = $this->redirectUriGuard->displayHostOf($url);
         }
 
