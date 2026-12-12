@@ -14,11 +14,15 @@ namespace Qiick\McpOAuth\Data;
  */
 final readonly class ClientInfoData
 {
+    /** @internal Populated before Passport replaces the wire scope. */
+    public const string REQUESTED_PRODUCT_SCOPES_ATTRIBUTE = 'mcp_oauth_requested_product_scopes';
+
     /**
      * @param  list<string>  $redirectUris
      * @param  bool  $isRedirectLoopback  the callback this request returns to is loopback http
      * @param  string  $registrationSource  how the client came to exist (`dcr`, later `cimd`)
      * @param  list<string>  $contacts
+     * @param  list<string>  $requestedProductScopes  empty when the client leaves product access to the user
      */
     public function __construct(
         public string $id,
@@ -37,5 +41,6 @@ final readonly class ClientInfoData
         public ?string $metadataDocumentUrl = null,
         public bool $isNameSelfAsserted = true,
         public ?string $operatorName = null,
+        public array $requestedProductScopes = [],
     ) {}
 }

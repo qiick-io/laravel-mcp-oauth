@@ -41,11 +41,12 @@ use Symfony\Component\HttpKernel\Exception\MethodNotAllowedHttpException;
  */
 final class McpOAuthRoutes
 {
-    public static function register(): void
+    /** @param  class-string|null  $consentPreviewController  a product's read-only effective access endpoint */
+    public static function register(?string $consentPreviewController = null): void
     {
         self::assertNoForeignPassportRoutes();
 
-        Route::middleware([EnsureMcpOAuthEnabledMiddleware::class])->group(static function (): void {
+        Route::middleware([EnsureMcpOAuthEnabledMiddleware::class])->group(static function () use ($consentPreviewController): void {
             // Non-POST methods share the off-gate. When OAuth is on they 405;
             // when off the middleware already answered the router's 404.
             // The router adds HEAD to every GET route.
@@ -67,7 +68,7 @@ final class McpOAuthRoutes
                 self::registerRevocationRoutes();
             }
 
-            self::registerAuthorizationRoutes();
+            self::registerAuthorizationRoutes($consentPreviewController);
             self::registerDiscoveryRoutes();
 
             Route::get('oauth/jwks', AuthorizationServerJwksController::class)->name('mcp-oauth.jwks');
@@ -158,11 +159,11 @@ final class McpOAuthRoutes
      * `frame-ancestors 'none'` on the `passport.authorizations.*` names,
      * error responses included.
      */
-    private static function registerAuthorizationRoutes(): void
+    private static function registerAuthorizationRoutes(?string $consentPreviewController): void
     {
         // Framing outside `web`, so a CSRF 419 thrown inside `web` carries it too.
         Route::middleware([AddAuthorizationFramingHeaders::class, 'web', 'throttle:mcp-oauth-authorize'])
-            ->group(static function (): void {
+            ->group(static function () use ($consentPreviewController): void {
                 // Named under passport.authorizations.* so the framing middleware covers it.
                 Route::match(['PUT', 'PATCH', 'OPTIONS'], 'oauth/authorize', static function (): never {
                     throw new MethodNotAllowedHttpException(['GET', 'HEAD', 'POST', 'DELETE']);
@@ -175,12 +176,19 @@ final class McpOAuthRoutes
                 $guard = config('passport.guard');
                 $authentication = is_string($guard) && $guard !== '' ? 'auth:'.$guard : 'auth';
 
-                Route::middleware([$authentication, 'verified', UsePrimaryPassportConnectionMiddleware::class])->group(static function (): void {
+                Route::middleware([$authentication, 'verified', UsePrimaryPassportConnectionMiddleware::class])->group(static function () use ($consentPreviewController): void {
                     Route::post('oauth/authorize', ApproveClientController::class)
                         ->name('passport.authorizations.approve');
 
                     Route::delete('oauth/authorize', DenyClientController::class)
                         ->name('passport.authorizations.deny');
+
+                    if ($consentPreviewController !== null) {
+                        Route::get('oauth/authorize/effective-access', $consentPreviewController)
+                            ->withoutMiddleware('throttle:mcp-oauth-authorize')
+                            ->middleware('throttle:mcp-oauth-consent-preview')
+                            ->name('passport.authorizations.effective-access');
+                    }
                 });
             });
     }
@@ -306,6 +314,7 @@ final class McpOAuthRoutes
             'passport.authorizations.authorize',
             'passport.authorizations.approve',
             'passport.authorizations.deny',
+            'passport.authorizations.effective-access',
             'passport.authorizations.unsupported-method',
         ];
         $foreignRouteNames = [];
