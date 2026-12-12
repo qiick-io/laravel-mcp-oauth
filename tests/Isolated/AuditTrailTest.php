@@ -28,6 +28,7 @@ use Qiick\McpOAuth\Events\McpRedirectHostUnblockedEvent;
 use Qiick\McpOAuth\Events\McpTokenRevokedEvent;
 use Qiick\McpOAuth\Internal\NullAuditLogger;
 use Qiick\McpOAuth\McpOAuthRoutes;
+use Qiick\McpOAuth\Models\OAuthAuthCodeExchange;
 use Qiick\McpOAuth\Models\OAuthBlockedRedirectHost;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Qiick\McpOAuth\Models\OAuthConsentRecord;
@@ -222,6 +223,8 @@ it('records no approval when its audit fails', function (): void {
         ->assertServerError();
 
     expect(OAuthConsentRecord::query()->count())->toBe(0)
+        ->and(Passport::authCode()->newQuery()->count())->toBe(0)
+        ->and(OAuthAuthCodeExchange::query()->count())->toBe(0)
         ->and(OAuthClientMetadata::query()->where('client_id', $client->getKey())->value('first_authorized_at'))->toBeNull();
     Event::assertNotDispatched(McpConsentApprovedEvent::class);
 });

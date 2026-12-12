@@ -25,10 +25,12 @@ use Qiick\McpOAuth\Data\PendingAuthorizationRequestData;
 use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Events\McpConsentApprovedEvent;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
+use Qiick\McpOAuth\Services\AuthorizationResponseService;
 use Qiick\McpOAuth\Services\ConsentDecisionService;
 use Qiick\McpOAuth\Services\ConsentPageService;
 use Qiick\McpOAuth\Services\GrantBindingsService;
 use Qiick\McpOAuth\Services\InstallationGrantLifetimeService;
+use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
 
@@ -48,10 +50,10 @@ use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
  *    by the product), the earlier auth codes, access tokens and refresh tokens
  *    are revoked, the consent record is written, and the client
  *    is marked authorised the first time (`first_authorized_at`, which
- *    keeps mcp-oauth:prune-unused-clients off it after the grant is purged);
- * 5. McpConsentApprovedEvent is dispatched after the commit;
- * 6. the request is marked approved, ready for
- *    AuthorizationResponseService::complete().
+ *    keeps mcp-oauth:prune-unused-clients off it after the grant is purged).
+ *    Passport issues the code before this transaction releases the lock;
+ * 5. McpConsentApprovedEvent is dispatched after the commit and the redirect
+ *    is returned to the caller.
  *
  * For installation grants, replacement and credential revocation are scoped
  * to the exact installation and organisation. The code carries that binding
@@ -73,13 +75,14 @@ final class ApproveConsentAction
         private readonly GrantCeilingContract $grantCeilings,
         private readonly GrantBindingsService $grantBindings,
         private readonly ConfigRepository $config,
+        private readonly AuthorizationResponseService $authorizationResponses,
     ) {}
 
     /**
      * @throws AccessDeniedHttpException when the user may not grant anything
      * @throws ConflictHttpException when the consent text changed after the page was rendered
      */
-    public function execute(Request $request, PendingAuthorizationRequestData $pendingAuthorizationRequest): void
+    public function execute(Request $request, PendingAuthorizationRequestData $pendingAuthorizationRequest): Response
     {
         $authorizationRequest = $pendingAuthorizationRequest->authorizationRequest;
         $client = $this->consentPages->clientInfo(
@@ -96,11 +99,26 @@ final class ApproveConsentAction
             throw new LogicException('OAuth approval requires consent, Passport and Access to share a database connection.');
         }
 
-        // The metadata row lock serializes approval, re-consent and pruning.
-        /** @var GrantRecordData $grant Laravel 12 types transaction() as mixed */
-        $grant = $connection->transaction(
-            fn (): GrantRecordData => $this->persistApproval($request, $pendingAuthorizationRequest, $decision, $redirectHost),
-        );
+        // Keep the metadata row locked through code issuance. Re-consent must
+        // see the earlier code when it retires that grant and its credentials.
+        /** @var array{GrantRecordData, Response} $approval Laravel 12 types transaction() as mixed */
+        $approval = $connection->transaction(function () use ($request, $pendingAuthorizationRequest, $decision, $redirectHost, $authorizationRequest): array {
+            $grant = $this->persistApproval($request, $pendingAuthorizationRequest, $decision);
+            $request->attributes->set(GrantRecordData::APPROVED_GRANT_ATTRIBUTE, $grant);
+            $authorizationRequest->setAuthorizationApproved(true);
+            $response = $this->authorizationResponses->complete($request, $authorizationRequest);
+
+            $this->auditLogger->record('oauth_consent_approved', $pendingAuthorizationRequest->user, $grant->id, [
+                'client_id' => $decision->clientId,
+                'redirect_host' => $redirectHost,
+                'scopes' => $decision->scopes,
+                'resources' => $decision->resources,
+                ...($grant->installation === null ? [] : ['install_id' => $grant->installation->installId]),
+            ]);
+
+            return [$grant, $response];
+        });
+        [$grant, $response] = $approval;
 
         $this->events->dispatch(new McpConsentApprovedEvent(
             clientId: $decision->clientId,
@@ -114,9 +132,7 @@ final class ApproveConsentAction
             installId: $grant->installation?->installId,
         ));
 
-        $request->attributes->set(GrantRecordData::APPROVED_GRANT_ATTRIBUTE, $grant);
-
-        $authorizationRequest->setAuthorizationApproved(true);
+        return $response;
     }
 
     /**
@@ -131,7 +147,6 @@ final class ApproveConsentAction
         Request $request,
         PendingAuthorizationRequestData $pendingAuthorizationRequest,
         ConsentDecisionData $decision,
-        string $redirectHost,
     ): GrantRecordData {
         $metadata = OAuthClientMetadata::query()->where('client_id', $decision->clientId);
 
@@ -195,13 +210,6 @@ final class ApproveConsentAction
             ->where('client_id', $decision->clientId)
             ->whereNull('first_authorized_at')
             ->update(['first_authorized_at' => now('UTC')]);
-        $this->auditLogger->record('oauth_consent_approved', $pendingAuthorizationRequest->user, $grant->id, [
-            'client_id' => $decision->clientId,
-            'redirect_host' => $redirectHost,
-            'scopes' => $decision->scopes,
-            'resources' => $decision->resources,
-            ...($grant->installation === null ? [] : ['install_id' => $grant->installation->installId]),
-        ]);
 
         return $grant;
     }

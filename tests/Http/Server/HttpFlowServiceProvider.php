@@ -27,6 +27,7 @@ use Qiick\McpOAuth\Contracts\McpCredentialBinderContract;
 use Qiick\McpOAuth\Data\AuthorizationDecisionData;
 use Qiick\McpOAuth\Data\GrantRecordData;
 use Qiick\McpOAuth\Data\ProtectedResourceDefinitionData;
+use Qiick\McpOAuth\Events\McpConsentApprovedEvent;
 use Qiick\McpOAuth\Http\Middleware\McpBearerAuthenticationMiddleware;
 use Qiick\McpOAuth\Http\Middleware\McpChallengeMiddleware;
 use Qiick\McpOAuth\Internal\OutboundClientMetadataDocumentFetcher;
@@ -217,8 +218,9 @@ final class HttpFlowServiceProvider extends ServiceProvider
     }
 
     /**
-     * Stop both consent requests after reading the pending client and before
-     * approval takes its metadata row lock, then release them together.
+     * Bring both approvals to the client's metadata lock together. Hold both
+     * HTTP responses until both approvals have committed so re-consent can
+     * retire the earlier grant before the browser receives its redirect.
      */
     private function synchroniseConsentValidation(string $storagePath): void
     {
@@ -235,6 +237,14 @@ final class HttpFlowServiceProvider extends ServiceProvider
 
             $hasArrived = true;
             self::waitForRacePeer($storagePath.'/consent-arrived-', $participant, $participant === 'first' ? 'second' : 'first');
+        });
+
+        $this->app['events']->listen(McpConsentApprovedEvent::class, static function () use ($storagePath): void {
+            $participant = request()->header('X-Consent-Race');
+
+            if (in_array($participant, ['first', 'second'], true)) {
+                self::waitForRacePeer($storagePath.'/consent-committed-', $participant, $participant === 'first' ? 'second' : 'first');
+            }
         });
     }
 
