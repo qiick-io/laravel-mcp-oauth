@@ -5,11 +5,9 @@ declare(strict_types=1);
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Event;
 use Laravel\Passport\Passport;
-use Qiick\McpOAuth\Contracts\AdminSwitchContract;
 use Qiick\McpOAuth\Events\McpPassportKeysFoundMissingEvent;
 use Qiick\McpOAuth\Http\Middleware\EnsureMcpOAuthEnabledMiddleware;
 use Qiick\McpOAuth\McpOAuthServer;
-use Qiick\McpOAuth\Testing\FakeAdminSwitch;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 function middlewareServer(): McpOAuthServer
@@ -20,8 +18,7 @@ function middlewareServer(): McpOAuthServer
 }
 
 it('aborts 404 when OAuth is off', function (): void {
-    config()->set('mcp-oauth.enabled', false);
-    app()->instance(AdminSwitchContract::class, new FakeAdminSwitch(isEnabled: false));
+    $this->bindAdminSwitch(isEnabled: false);
 
     $middleware = new EnsureMcpOAuthEnabledMiddleware(middlewareServer());
 
@@ -32,11 +29,10 @@ it('aborts 404 when OAuth is off', function (): void {
 it('answers 503 with both wire keys when Passport keys are missing', function (): void {
     Event::fake([McpPassportKeysFoundMissingEvent::class]);
 
-    config()->set('mcp-oauth.enabled', true);
     config()->set('mcp-oauth.mcp_enabled', true);
     config()->set('passport.private_key', '');
     config()->set('passport.public_key', '');
-    app()->instance(AdminSwitchContract::class, new FakeAdminSwitch(isEnabled: true));
+    $this->bindAdminSwitch();
 
     $missingKeyDirectory = sys_get_temp_dir().'/mcp-oauth-mw-keys-'.uniqid('', true);
     mkdir($missingKeyDirectory, 0700);
@@ -64,11 +60,10 @@ it('passes through when OAuth is on and keys are present', function (): void {
     openssl_pkey_export($privateKey, $privatePem);
     $details = openssl_pkey_get_details($privateKey);
 
-    config()->set('mcp-oauth.enabled', true);
     config()->set('mcp-oauth.mcp_enabled', true);
     config()->set('passport.private_key', $privatePem);
     config()->set('passport.public_key', $details['key']);
-    app()->instance(AdminSwitchContract::class, new FakeAdminSwitch(isEnabled: true));
+    $this->bindAdminSwitch();
 
     $middleware = new EnsureMcpOAuthEnabledMiddleware(middlewareServer());
     $response = $middleware->handle(

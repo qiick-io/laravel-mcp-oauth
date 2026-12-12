@@ -93,7 +93,7 @@ class AuthorizeFlowTestCase extends PassportBootedTestCase
     }
 
     /**
-     * Turns all three gates on with a usable key pair and binds the fakes.
+     * Turns both gates on with a usable key pair and binds the fakes.
      */
     protected function enableOAuth(?ConsentOptionsData $consentOptions = null): FakeConsentProvider
     {
@@ -101,7 +101,6 @@ class AuthorizeFlowTestCase extends PassportBootedTestCase
 
         config()->set('passport.private_key', self::$passportKeyPair['private']);
         config()->set('passport.public_key', self::$passportKeyPair['public']);
-        config()->set('mcp-oauth.enabled', true);
         config()->set('mcp-oauth.mcp_enabled', true);
 
         app()->instance(AdminSwitchContract::class, new FakeAdminSwitch(isEnabled: true));

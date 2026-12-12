@@ -41,7 +41,6 @@ use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Http\Middleware\McpBearerAuthenticationMiddleware;
 use Qiick\McpOAuth\Http\Middleware\McpChallengeMiddleware;
 use Qiick\McpOAuth\McpOAuthRoutes;
-use Qiick\McpOAuth\McpOAuthServer;
 use Qiick\McpOAuth\Models\OAuthBlockedRedirectHost;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Qiick\McpOAuth\Testing\FakeApiKeyAuthenticator;
@@ -172,7 +171,7 @@ function refusedChallenge(string $description): string
 // --- OAuth off: API keys exactly as before (S5, S6) -----------------------------
 
 it('with OAuth off keeps the plain challenge and the API-key door (S5, S6)', function (?string $bearer, int $status): void {
-    config()->set('mcp-oauth.enabled', false);
+    $this->unbindAdminSwitch();
     app()->instance(ApiKeyAuthenticatorContract::class, new FakeApiKeyAuthenticator(['ak_valid']));
     app()->instance(McpCredentialBinderContract::class, $binder = new FakeMcpCredentialBinder);
     McpOAuthRoutes::register();
@@ -408,7 +407,7 @@ function passportFormatToken(string $tokenId, string $clientId, string $userId):
     return $token->toString();
 }
 
-it('keeps MCP tokens, pre-upgrade ones included, off Passport\'s api guard, and lets the product\'s own tokens in (S83)', function (mixed $deploymentSwitch): void {
+it('keeps MCP tokens, pre-upgrade ones included, off Passport\'s api guard, and lets the product\'s own tokens in (S83)', function (?bool $adminSwitch): void {
     $this->enableOAuth();
     McpOAuthRoutes::register();
     registerMcpRoute();
@@ -420,8 +419,8 @@ it('keeps MCP tokens, pre-upgrade ones included, off Passport\'s api guard, and 
     OAuthClientMetadata::query()->where('client_id', $productClient->getKey())->delete();
     DB::table('oauth_access_tokens')->insert([...$row, 'id' => 'product-token', 'client_id' => $productClient->getKey()]);
     $native = passportFormatToken('product-token', (string) $productClient->getKey(), (string) $row['user_id']);
-    // The switch as env() can leave it, or turned off after tokens were issued.
-    config()->set('mcp-oauth.enabled', $deploymentSwitch);
+    // The admin setting on, off after tokens were issued, or the product unbinding it.
+    $adminSwitch === null ? $this->unbindAdminSwitch() : $this->bindAdminSwitch($adminSwitch);
     app()->forgetInstance(ResourceServer::class);
     app()->forgetInstance(McpResourceServer::class);
     // A fresh guard for each call: it remembers the user it resolved.
@@ -438,12 +437,11 @@ it('keeps MCP tokens, pre-upgrade ones included, off Passport\'s api guard, and 
     $this->getJson('/api-user', $bearer(resignedAccessToken($native, without: ['aud'])))->assertUnauthorized();
     // A pre-upgrade token no longer opens /mcp either; a new one does while on.
     callMcp($this, $legacy)->assertUnauthorized();
-    callMcp($this, $accessToken)->assertStatus(McpOAuthServer::isDeploymentEnabled($deploymentSwitch) ? 200 : 401);
+    callMcp($this, $accessToken)->assertStatus($adminSwitch === true ? 200 : 401);
 })->with([
     'on' => [true],
-    'on as env() leaves "1"' => ['1'],
-    'on as "true"' => ['true'],
-    'off after issuing' => [false],
+    'admin setting off after issuing' => [false],
+    'admin switch unbound after issuing' => [null],
 ]);
 
 it('keeps the product\'s own tokens working on a host without the package tables', function (): void {
@@ -455,7 +453,7 @@ it('keeps the product\'s own tokens working on a host without the package tables
         'id' => 'product-token', 'user_id' => $user->getKey(), 'client_id' => $productClient->getKey(),
         'scopes' => '[]', 'revoked' => false, 'created_at' => now(), 'updated_at' => now(), 'expires_at' => now()->addHour(),
     ]);
-    config()->set('mcp-oauth.enabled', false);
+    $this->unbindAdminSwitch();
     Schema::disableForeignKeyConstraints();
     Schema::drop('oauth_client_metadata');
 
@@ -725,7 +723,7 @@ it('answers a Bearer with no token like no credentials', function (): void {
 });
 
 it('with OAuth off takes any Bearer the product accepts, API-key-shaped or not', function (): void {
-    config()->set('mcp-oauth.enabled', false);
+    $this->unbindAdminSwitch();
     app()->instance(ApiKeyAuthenticatorContract::class, new FakeApiKeyAuthenticator(['legacy-opaque-key']));
     app()->instance(McpCredentialBinderContract::class, $binder = new FakeMcpCredentialBinder);
     McpOAuthRoutes::register();

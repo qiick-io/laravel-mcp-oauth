@@ -18,6 +18,7 @@ use Qiick\McpOAuth\Data\CompanionClientDefinitionData;
 use Qiick\McpOAuth\Data\ProtectedResourceDefinitionData;
 use Qiick\McpOAuth\Exceptions\InvalidMcpOAuthConfigException;
 use Qiick\McpOAuth\Internal\BoundedPositiveInt;
+use Qiick\McpOAuth\Internal\DisabledAdminSwitch;
 use Qiick\McpOAuth\Services\ManagedSigningKeysService;
 use Throwable;
 
@@ -97,14 +98,34 @@ final class McpOAuthServer
     ) {}
 
     /**
-     * The deployment switch as every caller reads it: config from `env()`
-     * can still hold "1" or "true" when read before boot normalizes it.
+     * Whether the product bound AdminSwitchContract. Until it does the package
+     * stays inert: no adapter check, no Passport changes, no managed keys.
      *
      * @internal
      */
-    public static function isDeploymentEnabled(mixed $value): bool
+    public function hasAdminSwitch(): bool
     {
-        return filter_var($value, FILTER_VALIDATE_BOOLEAN);
+        return ! $this->adminSwitch instanceof DisabledAdminSwitch;
+    }
+
+    /**
+     * The admin setting as mcp-oauth:check reports it.
+     *
+     * @return 'not bound'|'on'|'off'|'unreadable'
+     *
+     * @internal
+     */
+    public function adminSwitchState(): string
+    {
+        if (! $this->hasAdminSwitch()) {
+            return 'not bound';
+        }
+
+        try {
+            return $this->adminSwitch->isEnabled() ? 'on' : 'off';
+        } catch (Throwable) {
+            return 'unreadable';
+        }
     }
 
     public function isEnabled(): bool
@@ -112,13 +133,9 @@ final class McpOAuthServer
         return $this->hasAbsoluteIssuer() && $this->isConfiguredEnabled();
     }
 
-    /** Whether the operator and administrator have allowed OAuth, independent of issuer readiness. */
+    /** Whether the administrator and the product have allowed OAuth, independent of issuer readiness. */
     public function isConfiguredEnabled(): bool
     {
-        if (! self::isDeploymentEnabled($this->config->get('mcp-oauth.enabled', false))) {
-            return false;
-        }
-
         // a throwing admin switch counts as OFF, never 500.
         try {
             if (! $this->adminSwitch->isEnabled()) {
@@ -180,7 +197,8 @@ final class McpOAuthServer
 
     private function hasManagedPassportKeys(): bool
     {
-        if (! self::isDeploymentEnabled($this->config->get('mcp-oauth.enabled', false))) {
+        // Never provision an issuer key for a product that has not wired the package.
+        if (! $this->hasAdminSwitch()) {
             return false;
         }
 

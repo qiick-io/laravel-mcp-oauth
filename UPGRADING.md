@@ -11,6 +11,26 @@ The release candidate needs stable `qiick/laravel-outbound:^1.0`.
 If the host pins an Outbound beta, update its Composer constraint before
 installing the release candidate.
 
+### OAuth on/off: the admin setting only
+
+`MCP_OAUTH_ENABLED` and the `enabled` config key are removed. OAuth is on by
+default and an administrator turns it off from the product UI.
+
+- Bind `AdminSwitchContract` in a service provider's `register()` to the
+  instance setting. `isEnabled()` returns `true` while the setting is unset and
+  `false` (never an exception) when its store cannot be read. Write the setting
+  only through `SwitchMcpOAuthAction`.
+- Until it is bound, OAuth stays off, boot does not check the adapters, the
+  package leaves Passport's grants and keys alone and schedules no retention
+  jobs, and `mcp-oauth:check` reports `Admin setting: not bound`.
+- Remove `MCP_OAUTH_ENABLED` from the environment and delete `enabled` from any
+  published `config/mcp-oauth.php`. The key is ignored, so a published
+  `false` no longer keeps OAuth off; `mcp-oauth:check` warns while it is
+  present. If an operator set it to `false`, carry that choice into the
+  admin setting before deploying.
+- Tests that set `mcp-oauth.enabled` bind `Qiick\McpOAuth\Testing\FakeAdminSwitch`
+  instead (and forget the resolved `McpOAuthServer`).
+
 ### Client ID Metadata Documents
 
 Remove `MCP_OAUTH_CIMD_ENABLED` from the environment and delete the legacy
@@ -49,16 +69,15 @@ before the upgrade are refused once with `invalid_token`; MCP clients refresh
 or authorize again. Code that read an MCP token's `sub` as the user key, or its
 `aud` as the client id, must read the token row instead (`user_id`,
 `client_id`). An MCP token, old or new, no longer authenticates on Passport's
-`api` guard or Passport's middleware, even with `MCP_OAUTH_ENABLED=false`; the
+`api` guard or Passport's middleware, even with OAuth off; the
 product's own Passport tokens still do. A client can still revoke a token
 issued before the upgrade, and its refresh token with it.
 
 ### Default-on OAuth and signing key storage
 
-`MCP_OAUTH_ENABLED` now defaults to `true`. A published configuration's
-explicit value keeps taking precedence. OAuth also follows the host's MCP
-availability and its instance admin setting. Set the deployment switch to
-`false` before deploying if OAuth must stay off.
+OAuth is on by default. It follows the host's MCP availability and the
+instance admin setting (see above); turn the setting off before deploying if
+OAuth must stay off.
 
 Apply the additive `create_oauth_signing_keys_table` migration on the Passport
 connection and run `php artisan mcp-oauth:check` before serving traffic. Products

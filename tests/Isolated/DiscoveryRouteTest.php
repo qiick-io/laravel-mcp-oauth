@@ -93,7 +93,7 @@ it('builds every URL from APP_URL, never from the Host header', function (): voi
 
 it('with OAuth off answers every discovery document like a missing route', function (string $path): void {
     config()->set('app.debug', false);
-    config()->set('mcp-oauth.enabled', false);
+    $this->unbindAdminSwitch();
     $unregisteredResponse = $this->getJson($path);
 
     McpOAuthRoutes::register();
@@ -121,7 +121,7 @@ it('leaves the /mcp challenge of laravel/mcp as if the package were absent', fun
     if ($isOAuthEnabled) {
         $this->enableOAuth();
     } else {
-        config()->set('mcp-oauth.enabled', false);
+        $this->unbindAdminSwitch();
     }
 
     McpOAuthRoutes::register();

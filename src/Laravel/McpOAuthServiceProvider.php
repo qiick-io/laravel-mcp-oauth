@@ -90,9 +90,9 @@ use Symfony\Component\HttpFoundation\Response;
  * `McpBearerTokenResponse`, rate limiters for DCR / authorize / token /
  * revoke (per-IP via ClientThrottleKey and per-client when known; 429 with
  * Retry-After), and the family-revoking refresh-token repository binding
- * land in `register()` / `boot()`, with the AccessTokenCreated binding. With
- * `mcp-oauth.enabled` on, boot fails closed when ConsentViewContract, ConsentProviderContract
- * or GrantStoreContract is not bound; while it is false (the default), missing
+ * land in `register()` / `boot()`, with the AccessTokenCreated binding. Once
+ * the product binds AdminSwitchContract, boot fails closed when ConsentViewContract,
+ * ConsentProviderContract or GrantStoreContract is not bound; until then missing
  * product adapters are allowed so products can install before writing them.
  *
  * @api
@@ -144,7 +144,6 @@ final class McpOAuthServiceProvider extends ServiceProvider
      */
     private function registerDefaultBindings(): void
     {
-        $this->app->singletonIf(AdminSwitchContract::class, DisabledAdminSwitch::class);
         // Audit is optional: the package always writes, a product binds its sink.
         $this->app->bindIf(AuditLoggerContract::class, NullAuditLogger::class);
 
@@ -243,7 +242,8 @@ final class McpOAuthServiceProvider extends ServiceProvider
         $this->app->singleton(McpOAuthServer::class, function (Application $app): McpOAuthServer {
             return new McpOAuthServer(
                 $app->make(ConfigRepository::class),
-                $app->make(AdminSwitchContract::class),
+                // Unbound, OAuth stays off: the product has not wired its admin setting yet.
+                $app->bound(AdminSwitchContract::class) ? $app->make(AdminSwitchContract::class) : new DisabledAdminSwitch,
                 container: $app,
             );
         });
@@ -257,8 +257,8 @@ final class McpOAuthServiceProvider extends ServiceProvider
      * The retention commands on the product's scheduler (fleet convention
      * F9): on one server and never overlapping, so a fleet of workers runs
      * each once (with a cache store every server shares). Only while
-     * `mcp-oauth.enabled` and `mcp-oauth.retention.schedule` are on: off
-     * schedules nothing (F3).
+     * AdminSwitchContract is bound and `mcp-oauth.retention.schedule` is on:
+     * otherwise it schedules nothing (F3).
      *
      * @throws InvalidMcpOAuthConfigException at boot when the switch is not a boolean (F1)
      */
@@ -268,9 +268,7 @@ final class McpOAuthServiceProvider extends ServiceProvider
         $this->shouldScheduleRetention();
 
         $this->callAfterResolving(Schedule::class, function (Schedule $schedule): void {
-            $isEnabled = McpOAuthServer::isDeploymentEnabled($this->app->make('config')->get('mcp-oauth.enabled'));
-
-            if (! $isEnabled || ! $this->shouldScheduleRetention()) {
+            if (! $this->isMcpOAuthEnabled() || ! $this->shouldScheduleRetention()) {
                 return;
             }
 
@@ -407,7 +405,7 @@ final class McpOAuthServiceProvider extends ServiceProvider
             }
         }
 
-        foreach (['enabled', 'companion.enabled', 'cimd.consent_displays_metadata_document_host', 'revocation_enabled', 'retention.schedule', 'migrations.load', 'migrations.client_organisation_trigger'] as $key) {
+        foreach (['companion.enabled', 'cimd.consent_displays_metadata_document_host', 'revocation_enabled', 'retention.schedule', 'migrations.load', 'migrations.client_organisation_trigger'] as $key) {
             $config->set('mcp-oauth.'.$key, self::booleanConfig($config->get('mcp-oauth.'.$key), $key));
         }
     }
@@ -462,9 +460,9 @@ final class McpOAuthServiceProvider extends ServiceProvider
     }
 
     /**
-     * with `mcp-oauth.enabled` on, the OAuth endpoints
+     * Once AdminSwitchContract is bound, the OAuth endpoints
      * cannot work without these adapters, so boot fails with a clear message
-     * instead of a 500 on the first request. Off, a product may install the
+     * instead of a 500 on the first request. Unbound, a product may install the
      * package before writing its adapters.
      *
      * @throws InvalidMcpOAuthConfigException
@@ -493,12 +491,13 @@ final class McpOAuthServiceProvider extends ServiceProvider
     }
 
     /**
-     * The deployment gate (`mcp-oauth.enabled`), read when a binding resolves:
-     * off, the package changes nothing in Passport.
+     * Whether the product wired the package by binding AdminSwitchContract,
+     * read when a binding resolves: until then the package changes nothing in
+     * Passport. The admin setting itself is read per request, not here.
      */
     private function isMcpOAuthEnabled(): bool
     {
-        return McpOAuthServer::isDeploymentEnabled($this->app->make(ConfigRepository::class)->get('mcp-oauth.enabled'));
+        return $this->app->make(McpOAuthServer::class)->hasAdminSwitch();
     }
 
     /**
@@ -536,7 +535,7 @@ final class McpOAuthServiceProvider extends ServiceProvider
     /**
      * Passport hardcodes AuthCodeGrant at PT10M and always enables
      * ClientCredentialsGrant. Patch the live AuthorizationServer: set the
-     * validated auth-code TTL, and, while `mcp-oauth.enabled` is on, drop
+     * validated auth-code TTL, and, once AdminSwitchContract is bound, drop
      * every grant outside the server's own (client_credentials, whose
      * hard-coded `*` scope must never be issued for MCP, and password or
      * implicit if a product enables them), so the token endpoint's own check

@@ -60,7 +60,6 @@ function enableMcpOAuthWithKeys(): void
 
     config()->set('passport.private_key', $keys['private']);
     config()->set('passport.public_key', $keys['public']);
-    config()->set('mcp-oauth.enabled', true);
     config()->set('mcp-oauth.mcp_enabled', true);
     config()->set('mcp.redirect_domains', ['*']);
     config()->set('mcp.custom_schemes', ['cursor']);
@@ -95,7 +94,7 @@ beforeEach(function (): void {
 
 it('with OAuth off matches an unregistered /oauth/register byte-for-byte on every method', function (string $method): void {
     config()->set('app.debug', false);
-    config()->set('mcp-oauth.enabled', false);
+    $this->unbindAdminSwitch();
 
     $server = ['HTTP_ACCEPT' => 'application/json'];
 
@@ -121,7 +120,6 @@ it('with OAuth off matches an unregistered /oauth/register byte-for-byte on ever
 it('answers 503 temporarily_unavailable when Passport keys are missing', function (): void {
     Event::fake([McpPassportKeysFoundMissingEvent::class]);
 
-    config()->set('mcp-oauth.enabled', true);
     config()->set('mcp-oauth.mcp_enabled', true);
     config()->set('passport.private_key', null);
     config()->set('passport.public_key', null);

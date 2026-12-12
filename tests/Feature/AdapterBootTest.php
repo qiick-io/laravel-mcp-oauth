@@ -25,8 +25,8 @@ use Qiick\McpOAuth\Tests\Support\AuthorizeFlowTestCase;
 use Qiick\McpOAuth\Views\InertiaConsentView;
 
 /**
- * With `mcp-oauth.enabled` on, boot fails closed when an
- * adapter the OAuth endpoints need is not bound; with it off, a product may
+ * Once the product binds AdminSwitchContract, boot fails closed when an
+ * adapter the OAuth endpoints need is not bound; until then, a product may
  * install the package before writing its adapters.
  */
 function bindEveryAdapter(): void
@@ -41,21 +41,21 @@ function bindEveryAdapter(): void
 }
 
 it('boots without adapters while OAuth is off', function (): void {
-    config()->set('mcp-oauth.enabled', false);
+    $this->unbindAdminSwitch();
     app()->offsetUnset(ConsentViewContract::class);
 
     expect(fn () => (new McpOAuthServiceProvider($this->app))->boot())->not->toThrow(Exception::class);
 });
 
 it('boots with OAuth on once every adapter is bound', function (): void {
-    config()->set('mcp-oauth.enabled', true);
+    $this->bindAdminSwitch();
     bindEveryAdapter();
 
     expect(fn () => (new McpOAuthServiceProvider($this->app))->boot())->not->toThrow(Exception::class);
 });
 
 it('fails boot with OAuth on and an adapter missing, naming it', function (string $contract): void {
-    config()->set('mcp-oauth.enabled', true);
+    $this->bindAdminSwitch();
     bindEveryAdapter();
     app()->offsetUnset($contract);
 
@@ -72,7 +72,7 @@ it('fails boot with OAuth on and an adapter missing, naming it', function (strin
 ]);
 
 it('tells a product without Inertia how to get a consent page', function (): void {
-    config()->set('mcp-oauth.enabled', true);
+    $this->bindAdminSwitch();
     bindEveryAdapter();
     app()->offsetUnset(ConsentViewContract::class);
 
@@ -81,7 +81,7 @@ it('tells a product without Inertia how to get a consent page', function (): voi
 });
 
 it('fails boot with OAuth on beside laravel/mcp\'s own OAuth routes, whose documents follow the request Host (S13)', function (Closure $mountLaravelMcpRoute, string $routeName): void {
-    config()->set('mcp-oauth.enabled', true);
+    $this->bindAdminSwitch();
     bindEveryAdapter();
     $mountLaravelMcpRoute();
     Route::getRoutes()->refreshNameLookups();
@@ -100,7 +100,7 @@ it('fails boot with OAuth on beside laravel/mcp\'s own OAuth routes, whose docum
 it('boots beside laravel/mcp\'s OAuth routes while OAuth is off', function (): void {
     Route::get('.well-known/oauth-protected-resource/{path}', static fn (): string => '')->where('path', '.*')->name('mcp.oauth.protected-resource.nested');
     Route::getRoutes()->refreshNameLookups();
-    config()->set('mcp-oauth.enabled', false);
+    $this->unbindAdminSwitch();
 
     expect(fn () => (new McpOAuthServiceProvider($this->app))->boot())->not->toThrow(Exception::class);
 });

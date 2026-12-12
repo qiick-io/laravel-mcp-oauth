@@ -70,6 +70,8 @@ final class PassportSigningServiceProvider extends PassportServiceProvider
 
     private function useManagedKeys(): bool
     {
-        return McpOAuthServer::isDeploymentEnabled(config('mcp-oauth.enabled')) && $this->app->make(McpOAuthServer::class)->passportKeySource() === 'managed';
+        $mcpOAuthServer = $this->app->make(McpOAuthServer::class);
+
+        return $mcpOAuthServer->hasAdminSwitch() && $mcpOAuthServer->passportKeySource() === 'managed';
     }
 }

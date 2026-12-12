@@ -11,8 +11,11 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Facades\Schema;
 use Orchestra\Testbench\TestCase;
+use Qiick\McpOAuth\Contracts\AdminSwitchContract;
 use Qiick\McpOAuth\Contracts\GrantCeilingContract;
 use Qiick\McpOAuth\Laravel\McpOAuthServiceProvider;
+use Qiick\McpOAuth\McpOAuthServer;
+use Qiick\McpOAuth\Testing\FakeAdminSwitch;
 
 /**
  * Boots a Testbench Laravel app with the package provider. CI runs the suite
@@ -72,14 +75,27 @@ abstract class PackageTestCase extends TestCase
         // The Testbench schema only contains the package's tables.
         $app['config']->set('cache.default', 'array');
         $app['config']->set('session.driver', 'array');
-        // Off by default: missing product adapters must not fail boot.
-        $app['config']->set('mcp-oauth.enabled', false);
+        // AdminSwitchContract stays unbound: missing product adapters must not fail boot.
         // Passport gives a client without a provider this guard's provider, and
         // export and erasure attribute credentials to it.
         $app['config']->set('auth.guards.api', ['driver' => 'passport', 'provider' => 'users']);
         $app->singleton(GrantCeilingContract::class, TestGrantCeiling::class);
 
         TestDatabaseConnection::configure($app['config'], ':memory:');
+    }
+
+    /** The product binds its admin setting: the package is wired and OAuth follows the setting. */
+    protected function bindAdminSwitch(bool $isEnabled = true): void
+    {
+        $this->app->instance(AdminSwitchContract::class, new FakeAdminSwitch($isEnabled));
+        $this->app->forgetInstance(McpOAuthServer::class);
+    }
+
+    /** The product has not bound AdminSwitchContract yet: the package stays inert. */
+    protected function unbindAdminSwitch(): void
+    {
+        $this->app->offsetUnset(AdminSwitchContract::class);
+        $this->app->forgetInstance(McpOAuthServer::class);
     }
 
     protected function defineDatabaseMigrations(): void

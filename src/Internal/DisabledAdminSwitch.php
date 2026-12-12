@@ -7,7 +7,7 @@ namespace Qiick\McpOAuth\Internal;
 use Qiick\McpOAuth\Contracts\AdminSwitchContract;
 
 /**
- * Default AdminSwitchContract while the product has not bound its own. Always off.
+ * Stands in for AdminSwitchContract while the product has not bound it: always off.
  *
  * @internal
  */

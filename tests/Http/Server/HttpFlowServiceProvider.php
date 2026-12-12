@@ -68,9 +68,6 @@ final class HttpFlowServiceProvider extends ServiceProvider
     /** The product's admin switch is off. */
     public const string ADMIN_SWITCH_OFF_FLAG = 'admin-switch-off';
 
-    /** `mcp-oauth.enabled` is false. */
-    public const string CONFIG_OFF_FLAG = 'config-off';
-
     /** Passport finds no key files. */
     public const string KEYS_MISSING_FLAG = 'keys-missing';
 
@@ -111,7 +108,6 @@ final class HttpFlowServiceProvider extends ServiceProvider
         $config->set('auth.providers.users.model', TestUser::class);
         $config->set('passport.guard', 'web');
         $config->set('mcp.redirect_domains', ['*']);
-        $config->set('mcp-oauth.enabled', ! is_file($storagePath.'/'.self::CONFIG_OFF_FLAG));
         $config->set('mcp-oauth.mcp_enabled', true);
         // All browser scenarios share loopback and this cache until the group ends.
         $config->set('mcp-oauth.registrations_per_minute', 60);

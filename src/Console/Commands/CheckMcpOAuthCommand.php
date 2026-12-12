@@ -59,6 +59,17 @@ final class CheckMcpOAuthCommand extends Command
         $servingProblems = McpOAuthRoutes::servingProblems();
 
         $this->line('OAuth: '.($isEnabled ? 'on' : 'off'));
+        $adminSwitchState = $mcpOAuthServer->adminSwitchState();
+        $this->line('Admin setting: '.$adminSwitchState);
+
+        if ($adminSwitchState === 'not bound') {
+            $this->warn('Bind AdminSwitchContract to the product admin setting. OAuth stays off until then.');
+        }
+
+        if ($config->has('mcp-oauth.enabled')) {
+            $this->warn('Remove the legacy mcp-oauth.enabled key (MCP_OAUTH_ENABLED) from config/mcp-oauth.php: it is ignored. Use the product admin setting to turn OAuth off.');
+        }
+
         $this->line('Issuer: '.$mcpOAuthServer->issuer());
 
         if ($isEnabled && ! $hasValidIssuer) {

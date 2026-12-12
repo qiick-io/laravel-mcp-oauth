@@ -10,7 +10,6 @@ use Qiick\McpOAuth\Tests\Support\TestUser;
 it('fills missing keys in older published sections and keeps their overrides', function (): void {
     $shipped = require __DIR__.'/../../config/mcp-oauth.php';
     $published = $shipped;
-    $published['enabled'] = false;
     $published['cimd'] = ['enabled' => false, 'max_document_bytes' => '2048'];
     $published['companion'] = ['grant_max_age_days' => '21'];
     $published['retention'] = [];
@@ -21,8 +20,7 @@ it('fills missing keys in older published sections and keeps their overrides', f
     $provider->register();
     $provider->boot();
 
-    expect(config('mcp-oauth.enabled'))->toBeFalse()
-        ->and(config('mcp-oauth.cimd.consent_displays_metadata_document_host'))->toBeFalse()
+    expect(config('mcp-oauth.cimd.consent_displays_metadata_document_host'))->toBeFalse()
         ->and(config('mcp-oauth.cimd.max_document_bytes'))->toBe('2048')
         ->and(config('mcp-oauth.cimd.timeout_seconds'))->toBe($shipped['cimd']['timeout_seconds'])
         ->and(config('mcp-oauth.cimd.cache_min_seconds'))->toBe($shipped['cimd']['cache_min_seconds'])
@@ -49,11 +47,10 @@ it('rejects a present invalid boolean by name during boot', function (string $ke
 
     expect(fn () => (new McpOAuthServiceProvider($this->app))->boot())
         ->toThrow(InvalidMcpOAuthConfigException::class, $key);
-})->with(['enabled', 'migrations.load', 'migrations.client_organisation_trigger', 'revocation_enabled', 'retention.schedule', 'cimd.consent_displays_metadata_document_host', 'companion.enabled']);
+})->with(['migrations.load', 'migrations.client_organisation_trigger', 'revocation_enabled', 'retention.schedule', 'cimd.consent_displays_metadata_document_host', 'companion.enabled']);
 
 it('normalizes supplied boolean switches and preserves product adapters', function (): void {
     $switches = [
-        'enabled' => ['off', false],
         'companion.enabled' => ['0', false],
         'cimd.consent_displays_metadata_document_host' => ['yes', true],
         'revocation_enabled' => ['no', false],
@@ -94,8 +91,8 @@ it('rejects invalid package values before boot completes', function (string $key
     expect(fn () => (new McpOAuthServiceProvider($this->app))->boot())
         ->toThrow(InvalidMcpOAuthConfigException::class, $key);
 })->with([
-    'empty switch' => ['enabled', ''],
-    'whitespace-only switch' => ['enabled', ' '],
+    'empty switch' => ['revocation_enabled', ''],
+    'whitespace-only switch' => ['revocation_enabled', ' '],
     'resource path' => ['mcp_path', '/?query=value'],
     'non-string resource path' => ['mcp_path', ['mcp']],
     'resource path with a backslash' => ['mcp_path', '/first\\second'],

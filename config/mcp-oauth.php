@@ -13,13 +13,12 @@ use Illuminate\Support\Env;
 return [
 
     /*
-     * Deployment kill switch (MCP_OAUTH_ENABLED), on by default. OAuth routes
-     * answer 404 unless this flag, the AdminSwitchContract and mcp_enabled are all true.
+     * There is no deployment switch: OAuth follows the product admin setting
+     * behind AdminSwitchContract (on while unset) and mcp_enabled below.
      */
-    'enabled' => env('MCP_OAUTH_ENABLED', true),
 
     /*
-     * Product MCP flag (gate 3). Config key string or closure bound by the
+     * Product MCP flag. Config key string or closure bound by the
      * product. Must be set before OAuth can be switched on; null until then.
      */
     'mcp_enabled' => null,
@@ -140,7 +139,7 @@ return [
 
     /*
      * The package schedules its retention commands itself (fleet convention
-     * F9), on one server and never overlapping, while `enabled` is on:
+     * F9), on one server and never overlapping, once AdminSwitchContract is bound:
      * prune-unused-clients hourly, prune-revoked and prune-auth-code-exchanges
      * daily. Set false to schedule them differently in the product.
      */

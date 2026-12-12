@@ -671,10 +671,10 @@ it('refuses an existing token once its redirect host is blocked (step 5)', funct
     }
 });
 
-it('switched off by the admin or by config, answers 404 on OAuth and keeps API keys (step 6)', function (string $flag) use (&$httpFlowServer): void {
+it('switched off by the admin, answers 404 on OAuth and keeps API keys (step 6)', function () use (&$httpFlowServer): void {
     $baseUrl = $httpFlowServer['baseUrl'];
 
-    withHttpFlowFlags($httpFlowServer['storage'], [$flag], static function () use ($baseUrl): void {
+    withHttpFlowFlags($httpFlowServer['storage'], [HttpFlowServiceProvider::ADMIN_SWITCH_OFF_FLAG], static function () use ($baseUrl): void {
         $client = httpFlowClient($baseUrl);
 
         expect($client->get('/.well-known/oauth-authorization-server')->getStatusCode())->toBe(404)
@@ -683,10 +683,7 @@ it('switched off by the admin or by config, answers 404 on OAuth and keeps API k
             ->and($client->post('/oauth/token', ['form_params' => ['grant_type' => 'refresh_token']])->getStatusCode())->toBe(404)
             ->and(listMcpTools($baseUrl, 'ak_valid')->getStatusCode())->toBe(200);
     });
-})->with([
-    'the admin switch' => [HttpFlowServiceProvider::ADMIN_SWITCH_OFF_FLAG],
-    'the config gate' => [HttpFlowServiceProvider::CONFIG_OFF_FLAG],
-]);
+});
 
 it('with the Passport keys missing, answers 503 to OAuth and keeps API keys (step 7)', function () use (&$httpFlowServer): void {
     $baseUrl = $httpFlowServer['baseUrl'];

@@ -124,9 +124,9 @@ it('disables ClientCredentialsGrant with OAuth on so Passport star scope cannot 
     app()->instance(GrantAuthorizerContract::class, new FakeGrantAuthorizer);
     app()->instance(ApiKeyAuthenticatorContract::class, new FakeApiKeyAuthenticator);
     app()->instance(McpCredentialBinderContract::class, new FakeMcpCredentialBinder);
+    // Grants are stripped only once the product binds its admin switch.
+    $this->bindAdminSwitch();
     config([
-        // Grants are stripped only while OAuth is on.
-        'mcp-oauth.enabled' => true,
         'passport.private_key' => passportTestKeyContents('oauth-private.key'),
         'passport.public_key' => passportTestKeyContents('oauth-public.key'),
     ]);
@@ -157,9 +157,9 @@ it('keeps only the MCP grants on the server, and personal access on its own, wha
     app()->instance(GrantAuthorizerContract::class, new FakeGrantAuthorizer);
     app()->instance(ApiKeyAuthenticatorContract::class, new FakeApiKeyAuthenticator);
     app()->instance(McpCredentialBinderContract::class, new FakeMcpCredentialBinder);
+    // Grants are stripped only once the product binds its admin switch.
+    $this->bindAdminSwitch();
     config([
-        // Grants are stripped only while OAuth is on.
-        'mcp-oauth.enabled' => true,
         'passport.private_key' => passportTestKeyContents('oauth-private.key'),
         'passport.public_key' => passportTestKeyContents('oauth-public.key'),
     ]);
@@ -188,8 +188,8 @@ it('keeps only the MCP grants on the server, and personal access on its own, wha
 });
 
 it('leaves the product\'s Passport grants alone while OAuth is off', function (): void {
+    $this->unbindAdminSwitch();
     config([
-        'mcp-oauth.enabled' => false,
         'passport.private_key' => passportTestKeyContents('oauth-private.key'),
         'passport.public_key' => passportTestKeyContents('oauth-public.key'),
     ]);
@@ -209,8 +209,8 @@ it('leaves the product\'s Passport grants alone while OAuth is off', function ()
 });
 
 it('leaves Passport\'s repositories alone and needs no GrantStoreContract while OAuth is off (S2)', function (): void {
+    $this->unbindAdminSwitch();
     config([
-        'mcp-oauth.enabled' => false,
         'passport.private_key' => passportTestKeyContents('oauth-private.key'),
         'passport.public_key' => passportTestKeyContents('oauth-public.key'),
     ]);

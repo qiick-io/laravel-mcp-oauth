@@ -57,10 +57,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   must be refreshed. `client_id` is a CIMD or Companion client's URL. Passport's
   `api` guard refuses MCP tokens, old and new, with MCP OAuth on or off.
   Revocation matches the client on the token row and still accepts a
-  pre-upgrade token. Every reader of `mcp-oauth.enabled` parses it the same way
-  (`1`, `"1"` and `"true"` enable it).
-- The deployment switch defaults to on. The host can still disable MCP OAuth
-  from its admin setting or with `MCP_OAUTH_ENABLED=false`.
+  pre-upgrade token.
+- **Breaking:** `MCP_OAUTH_ENABLED` and the `enabled` config key are removed.
+  OAuth is on by default and only the product admin setting behind
+  `AdminSwitchContract` turns it off (`true` while unset, `false` when
+  unreadable). Until the product binds it, the package stays inert.
+  `mcp-oauth:check` reports the setting and warns while it is unbound or a
+  published config still sets `enabled`.
 - **Beta reset required.** Recreate the package tables from the create
   migrations and have clients consent again. The create migration owns the
   optional organisation guard and there is no forward beta migration. See
