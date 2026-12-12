@@ -39,6 +39,8 @@ final class BlockClientAction
         $actorIdentifier = $actor === null ? null : PassportUserIdentifier::of($actor);
 
         $client->getConnection()->transaction(function () use ($client, $clientId, $actor, $actorIdentifier): void {
+            // Approval and pruning hold the metadata lock before touching Passport rows.
+            OAuthClientMetadata::lockForGrantWrite($clientId);
             $client->forceFill(['revoked' => true])->save();
 
             OAuthClientMetadata::query()

@@ -30,6 +30,7 @@ use Qiick\McpOAuth\Services\ConsentDecisionService;
 use Qiick\McpOAuth\Services\ConsentPageService;
 use Qiick\McpOAuth\Services\GrantBindingsService;
 use Qiick\McpOAuth\Services\InstallationGrantLifetimeService;
+use Qiick\McpOAuth\Services\PendingAuthorizationRequestService;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
@@ -46,7 +47,7 @@ use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
  * 3. the posted choices become a ConsentDecisionData judged against the offered
  *    options, then by ConsentProviderContract::validate();
  * 4. in one transaction, holding the client's metadata row lock (a client
- *    pruned meanwhile is refused): GrantStoreContract::replace() (the earlier grant is revoked
+ *    pruned or blocked meanwhile is refused): GrantStoreContract::replace() (the earlier grant is revoked
  *    by the product), the earlier auth codes, access tokens and refresh tokens
  *    are revoked, the consent record is written, and the client
  *    is marked authorised the first time (`first_authorized_at`, which
@@ -76,6 +77,7 @@ final class ApproveConsentAction
         private readonly GrantBindingsService $grantBindings,
         private readonly ConfigRepository $config,
         private readonly AuthorizationResponseService $authorizationResponses,
+        private readonly PendingAuthorizationRequestService $pendingAuthorizationRequests,
     ) {}
 
     /**
@@ -137,11 +139,11 @@ final class ApproveConsentAction
     }
 
     /**
-     * Inside the approval transaction: refuses a client pruned meanwhile,
+     * Inside the approval transaction: refuses a client pruned or blocked meanwhile,
      * replaces the grant, revokes the earlier credentials, records the consent
      * and marks the client authorised.
      *
-     * @throws AccessDeniedHttpException when the client is no longer registered
+     * @throws AccessDeniedHttpException when the client was pruned or blocked
      * @throws LogicException when the product's GrantStoreContract drops the approved resource scopes
      */
     private function persistApproval(
@@ -153,6 +155,10 @@ final class ApproveConsentAction
 
         if ($registeredClient === null) {
             throw new AccessDeniedHttpException('This client is no longer registered.');
+        }
+
+        if ($registeredClient->getAttribute('revoked_at') !== null) {
+            $this->pendingAuthorizationRequests->refuse($request);
         }
 
         $clientOrganisation = $registeredClient->getAttribute('organisation_id');

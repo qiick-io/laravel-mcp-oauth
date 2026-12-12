@@ -238,12 +238,10 @@ final class PruneUnusedClientsAction
     {
         /** @var bool $isDeleted Laravel 12 types transaction() as mixed */
         $isDeleted = OAuthClientMetadata::query()->getConnection()->transaction(function () use ($clientId): bool {
-            $isStillUnused = OAuthClientMetadata::query()
-                ->where('client_id', $clientId)
-                ->whereNull('first_authorized_at')
-                ->whereNull('revoked_at')
-                ->lockForUpdate()
-                ->exists();
+            $metadata = OAuthClientMetadata::lockForGrantWrite($clientId);
+            $isStillUnused = $metadata !== null
+                && $metadata->getAttribute('first_authorized_at') === null
+                && $metadata->getAttribute('revoked_at') === null;
 
             if ($isStillUnused) {
                 $this->deleteClient->execute($clientId);

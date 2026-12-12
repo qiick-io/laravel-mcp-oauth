@@ -157,7 +157,8 @@ final class PendingAuthorizationRequestService
     /**
      * @throws AccessDeniedHttpException
      */
-    private function refuse(Request $request): never
+    /** Reject the pending request and discard its form so it cannot be submitted again. */
+    public function refuse(Request $request): never
     {
         $this->forget($request);
 
