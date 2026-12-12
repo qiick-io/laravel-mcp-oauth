@@ -58,13 +58,14 @@ final class ReassignClientOrganisationAction
                 return;
             }
 
+            // The product's grant rows before any Passport row (see BlockClientAction).
+            $this->grantStore->revokeAllForClient($clientId, null, RevocationReasonEnum::Security);
             $this->revokeGrantTokens->revokeForClient($clientId, RevocationReasonEnum::Security);
             $this->auditLogger->record('oauth_client_organisation_reassigned', $actor, null, [
                 'client_id' => $clientId,
                 'previous_organisation_id' => $previousOrganisationId,
                 'organisation_id' => $organisationId,
             ]);
-            $this->grantStore->revokeAllForClient($clientId, null, RevocationReasonEnum::Security);
             $client->toBase()->update([
                 'organisation_id' => $organisationId,
                 'updated_at' => $metadata->freshTimestampString(),

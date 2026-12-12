@@ -64,9 +64,10 @@ final class RevokeCimdClientsAction
                 return false;
             }
 
+            // The product's grant rows before any Passport row (see BlockClientAction).
+            $this->grantStore->revokeAllForClient($clientId, null, RevocationReasonEnum::Security);
             $this->revokeGrantTokens->revokeForClient($clientId, RevocationReasonEnum::Security);
             $this->auditLogger->record('oauth_cimd_credentials_revoked', null, null, ['client_id' => $clientId]);
-            $this->grantStore->revokeAllForClient($clientId, null, RevocationReasonEnum::Security);
 
             return true;
         });

@@ -54,7 +54,15 @@ interface GrantStoreContract
     /**
      * Revoke every active grant of the client, with the reason the package
      * gives (`Admin` when an operator blocks the client). Idempotent like
-     * revoke(), and called inside the same kind of transaction.
+     * revoke().
+     *
+     * The package calls it first in a transaction on Passport's connection,
+     * right after the client's metadata lock and before it writes any Passport
+     * row (client block, organisation reassignment, CIMD sweep). So a product
+     * that locks its grant rows and then deletes Passport rows (an account
+     * erasure) takes the shared rows in the same order and never deadlocks with
+     * it. A store that commits on its own may leave the grants revoked when a
+     * later step fails; that fails closed, and a retry completes the rest.
      */
     public function revokeAllForClient(string $clientId, ?string $actorIdentifier, RevocationReasonEnum $reason): void;
 
