@@ -37,7 +37,10 @@ commands are public by name and signature (below), not as PHP classes.
 
 ### `Qiick\McpOAuth\Contracts`
 
-Products can implement these contracts. `AdminSwitchContract`,
+Products can implement these contracts. `AdminSwitchContract` is the
+instance admin setting and the only OAuth on/off switch: it returns `true`
+while unset and `false` when unreadable. Unbound counts as on, and the
+package resolves the binding on every read.
 `AuditLoggerContract`, `ClientMetadataDocumentFetcherContract` and
 `ConsentViewContract` have package defaults the product may replace.
 `ClientMetadataDocumentSwitchContract` reads the product's instance setting
@@ -297,7 +300,6 @@ A present invalid value stops boot with an error naming the key.
 
 | Key | Variable |
 | --- | --- |
-| `enabled` | `MCP_OAUTH_ENABLED` (true by default, operator kill switch) |
 | `mcp_enabled` | none: the product's own MCP flag |
 | `mcp_path` | none |
 | `access_token_ttl_minutes` | `MCP_OAUTH_ACCESS_TOKEN_TTL_MINUTES` |
@@ -334,9 +336,11 @@ A present invalid value stops boot with an error naming the key.
 
 ## Commands
 
-- `mcp-oauth:check` reports the switch, issuer, resource, keys and routes. It
-  provisions the managed signing key on a migrated database when no external
-  keys are configured and the deployment switch is on. It verifies an
+- `mcp-oauth:check` reports the admin setting (`on`, `off`, `unreadable` or
+  `unbound (on)`), issuer, resource, keys and routes, and warns while
+  `AdminSwitchContract` is unbound or a published config still sets the
+  removed `enabled` key. It provisions the managed signing key on a migrated
+  database when no external keys are configured and `mcp_enabled` is set. It verifies an
   external RSA pair is usable, including whether the two keys match. It
   exits 1 beside a foreign Passport or laravel/mcp OAuth route, or when
   enabled OAuth is unready or unavailable at the origin. With Companion

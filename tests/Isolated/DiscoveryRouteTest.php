@@ -5,7 +5,9 @@ declare(strict_types=1);
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Route;
 use Laravel\Mcp\Server\Middleware\AddWwwAuthenticateHeader;
+use Qiick\McpOAuth\Contracts\AdminSwitchContract;
 use Qiick\McpOAuth\McpOAuthRoutes;
+use Qiick\McpOAuth\Testing\FakeAdminSwitch;
 use Qiick\McpOAuth\Tests\Support\AuthorizeFlowTestCase;
 
 uses(AuthorizeFlowTestCase::class);
@@ -93,7 +95,7 @@ it('builds every URL from APP_URL, never from the Host header', function (): voi
 
 it('with OAuth off answers every discovery document like a missing route', function (string $path): void {
     config()->set('app.debug', false);
-    config()->set('mcp-oauth.enabled', false);
+    $this->unwireProduct();
     $unregisteredResponse = $this->getJson($path);
 
     McpOAuthRoutes::register();
@@ -109,6 +111,38 @@ it('with OAuth off answers every discovery document like a missing route', funct
     '/.well-known/oauth-protected-resource/mcp',
 ]);
 
+it('follows the admin setting between requests in the same worker, with no reset', function (): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    $isAdminSettingOn = false;
+    $this->app->bind(AdminSwitchContract::class, static function () use (&$isAdminSettingOn): FakeAdminSwitch {
+        return new FakeAdminSwitch($isAdminSettingOn);
+    });
+
+    $this->getJson('/.well-known/oauth-authorization-server')->assertNotFound();
+
+    $isAdminSettingOn = true;
+    $this->getJson('/.well-known/oauth-authorization-server')->assertOk();
+
+    $isAdminSettingOn = false;
+    $this->getJson('/.well-known/oauth-authorization-server')->assertNotFound();
+
+    $this->app->offsetUnset(AdminSwitchContract::class);
+    $this->getJson('/.well-known/oauth-authorization-server')->assertOk();
+});
+
+it('answers a missing route, not a 500, when the admin switch factory throws', function (): void {
+    config()->set('app.debug', false);
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    $this->app->bind(AdminSwitchContract::class, static function (): never {
+        throw new RuntimeException('settings store unavailable');
+    });
+
+    $this->getJson('/.well-known/oauth-authorization-server')->assertNotFound();
+    $this->postJson('/oauth/register', ['redirect_uris' => ['https://app.example/callback']])->assertNotFound();
+});
+
 it('serves the nested authorization server document only for the MCP path', function (): void {
     $this->enableOAuth();
     McpOAuthRoutes::register();
@@ -121,7 +155,7 @@ it('leaves the /mcp challenge of laravel/mcp as if the package were absent', fun
     if ($isOAuthEnabled) {
         $this->enableOAuth();
     } else {
-        config()->set('mcp-oauth.enabled', false);
+        $this->unwireProduct();
     }
 
     McpOAuthRoutes::register();

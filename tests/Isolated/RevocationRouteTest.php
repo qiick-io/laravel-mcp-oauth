@@ -81,7 +81,7 @@ function refreshWith(AuthorizeFlowTestCase $testCase, Client $client, string $re
 
 it('with OAuth off matches an unregistered /oauth/revoke on every method', function (string $method): void {
     config()->set('app.debug', false);
-    config()->set('mcp-oauth.enabled', false);
+    $this->unwireProduct();
     $unregisteredResponse = $this->call($method, '/oauth/revoke', ['token' => 'x'], server: ['HTTP_ACCEPT' => 'application/json']);
 
     McpOAuthRoutes::register();

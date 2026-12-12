@@ -59,7 +59,6 @@ function pruneInAnotherSession(string $signalFile = '', int $holdSeconds = 0, st
     $process = new Process(
         [PHP_BINARY, 'tests/Support/prune-unused-clients.php', $signalFile, (string) $holdSeconds, $selectionFile, $signalSql],
         dirname(__DIR__, 2),
-        ['MCP_OAUTH_ENABLED' => 'false'],
     );
     $process->start();
 

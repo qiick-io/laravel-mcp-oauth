@@ -13,7 +13,8 @@ use Qiick\McpOAuth\Laravel\McpOAuthServiceProvider;
 use Qiick\McpOAuth\McpOAuthServer;
 
 it('merges the package defaults into the mcp-oauth config', function (): void {
-    expect((require __DIR__.'/../../config/mcp-oauth.php')['enabled'])->toBeTrue();
+    // No deployment switch: OAuth follows the product admin setting alone.
+    expect(require __DIR__.'/../../config/mcp-oauth.php')->not->toHaveKey('enabled');
     expect(config('mcp-oauth.mcp_enabled'))->toBeNull();
     expect(config('mcp-oauth.mcp_path'))->toBe('mcp');
     expect(config('mcp-oauth.access_token_ttl_minutes'))->toBe('60');

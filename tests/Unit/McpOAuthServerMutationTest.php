@@ -9,12 +9,10 @@ use Qiick\McpOAuth\McpOAuthServer;
 use Qiick\McpOAuth\Testing\FakeAdminSwitch;
 
 function mutationServer(
-    bool $configEnabled = true,
     bool $adminEnabled = true,
     mixed $mcpEnabled = true,
     bool $skipUnixKeyModes = false,
 ): McpOAuthServer {
-    config()->set('mcp-oauth.enabled', $configEnabled);
     config()->set('mcp-oauth.mcp_enabled', $mcpEnabled);
     config()->set('app.url', 'https://mcp-oauth.test');
 
@@ -32,25 +30,28 @@ it('freezes the wire grant and challenge constants', function (): void {
         ->and(array_keys(mutationServer()->scopeDescriptions()))->toBe(['mcp:use']);
 });
 
-it('treats a missing mcp-oauth.enabled config default as off', function (): void {
-    // Never set the key: offsetUnset leaves null and does not exercise the default arg.
-    $config = new Repository([
-        'mcp-oauth' => [
-            'mcp_enabled' => true,
-        ],
-        'app' => [
-            'url' => 'https://mcp-oauth.test',
-        ],
-    ]);
-
-    expect((new McpOAuthServer($config, new FakeAdminSwitch(true)))->isEnabled())->toBeFalse();
-});
-
-it('treats string zero enabled config as off via bool cast', function (): void {
-    config()->set('mcp-oauth.enabled', '0');
+it('ignores a legacy mcp-oauth.enabled key: the admin setting alone switches OAuth', function (mixed $legacyValue): void {
+    config()->set('mcp-oauth.enabled', $legacyValue);
     config()->set('mcp-oauth.mcp_enabled', true);
+    config()->set('app.url', 'https://mcp-oauth.test');
 
-    expect((new McpOAuthServer(config(), new FakeAdminSwitch(true)))->isEnabled())->toBeFalse();
+    expect((new McpOAuthServer(config(), new FakeAdminSwitch(true)))->isEnabled())->toBeTrue()
+        ->and((new McpOAuthServer(config(), new FakeAdminSwitch(false)))->isEnabled())->toBeFalse();
+})->with([false, '0', 'false', true]);
+
+it('reports the admin setting state, an unbound switch as on, and the product flag as the wiring marker', function (): void {
+    config()->set('mcp-oauth.mcp_enabled', true);
+    config()->set('app.url', 'https://mcp-oauth.test');
+    $unbound = new McpOAuthServer(config());
+
+    expect($unbound->adminSwitchState())->toBe('unbound (on)')
+        ->and($unbound->isEnabled())->toBeTrue()
+        ->and($unbound->hasProductMcpFlag())->toBeTrue()
+        ->and(mutationServer(mcpEnabled: false)->hasProductMcpFlag())->toBeTrue()
+        ->and(mutationServer(mcpEnabled: null)->hasProductMcpFlag())->toBeFalse()
+        ->and(mutationServer()->adminSwitchState())->toBe('on')
+        ->and(mutationServer(adminEnabled: false)->adminSwitchState())->toBe('off')
+        ->and((new McpOAuthServer(config(), new FakeAdminSwitch(true, throwsOnRead: true)))->adminSwitchState())->toBe('unreadable');
 });
 
 it('requires both env PEMs to be non-empty strings', function (): void {
@@ -257,7 +258,6 @@ it('reads string integer TTLs and rejects non-positive values', function (): voi
 it('reads a product MCP flag config key with a false default when the key is missing', function (): void {
     $config = new Repository([
         'mcp-oauth' => [
-            'enabled' => true,
             'mcp_enabled' => 'product.missing.flag',
         ],
         'app' => [

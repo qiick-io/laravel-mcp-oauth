@@ -13,7 +13,7 @@ uses(AuthorizeFlowTestCase::class);
 /**
  * The package schedules its own retention commands (fleet convention F9):
  * on one server, never overlapping, behind `mcp-oauth.retention.schedule`,
- * and only while `mcp-oauth.enabled` is on (F3: off registers nothing).
+ * and only once the product sets mcp_enabled (F3: unset registers nothing).
  */
 
 /**
@@ -35,7 +35,7 @@ function scheduledRetentionCommands(): array
 }
 
 it('schedules every retention command on one server, without overlapping', function (): void {
-    config()->set('mcp-oauth.enabled', true);
+    $this->wireProduct();
 
     $scheduledCommands = scheduledRetentionCommands();
 
@@ -51,7 +51,7 @@ it('schedules every retention command on one server, without overlapping', funct
 });
 
 it('schedules them from a config published before the retention key existed (F1)', function (): void {
-    config()->set('mcp-oauth.enabled', true);
+    $this->wireProduct();
     $publishedConfig = config('mcp-oauth');
     unset($publishedConfig['retention']);
     config()->set('mcp-oauth', $publishedConfig);
@@ -59,13 +59,13 @@ it('schedules them from a config published before the retention key existed (F1)
     expect(scheduledRetentionCommands())->toHaveCount(3);
 });
 
-it('schedules nothing while OAuth is off in config (F3) or the product schedules them itself', function (bool $isEnabled, bool $shouldSchedule): void {
-    config()->set('mcp-oauth.enabled', $isEnabled);
+it('schedules nothing while the product has not set mcp_enabled (F3) or schedules them itself', function (bool $isProductWired, bool $shouldSchedule): void {
+    $isProductWired ? $this->wireProduct() : $this->unwireProduct();
     config()->set('mcp-oauth.retention.schedule', $shouldSchedule);
 
     expect(scheduledRetentionCommands())->toBe([]);
 })->with([
-    'OAuth off' => [false, true],
+    'mcp_enabled unset' => [false, true],
     'schedule switched off' => [true, false],
 ]);
 
