@@ -9,11 +9,11 @@ use DateTimeZone;
 use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Database\ConnectionInterface;
-use Illuminate\Database\SQLiteConnection;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Str;
 use Laravel\Passport\Passport;
+use League\OAuth2\Server\Exception\OAuthServerException;
 use LogicException;
 use Qiick\McpOAuth\Contracts\AuditLoggerContract;
 use Qiick\McpOAuth\Contracts\GrantCeilingContract;
@@ -81,6 +81,7 @@ final class ApproveConsentAction
     /**
      * @throws AccessDeniedHttpException when the user may not grant anything
      * @throws ConflictHttpException when the consent text changed after the page was rendered
+     * @throws OAuthServerException when code issuance fails and approval rolls back
      */
     public function execute(Request $request, PendingAuthorizationRequestData $pendingAuthorizationRequest): Response
     {
@@ -148,15 +149,7 @@ final class ApproveConsentAction
         PendingAuthorizationRequestData $pendingAuthorizationRequest,
         ConsentDecisionData $decision,
     ): GrantRecordData {
-        $metadata = OAuthClientMetadata::query()->where('client_id', $decision->clientId);
-
-        if ($metadata->getConnection() instanceof SQLiteConnection) {
-            // SQLite ignores FOR UPDATE. Acquire its write lock before reading,
-            // so two deferred transactions cannot both read then try to upgrade.
-            (clone $metadata)->where('has_per_install_grants', true)->toBase()->update(['has_per_install_grants' => true]);
-        }
-
-        $registeredClient = $metadata->lockForUpdate()->first();
+        $registeredClient = OAuthClientMetadata::lockForGrantWrite($decision->clientId);
 
         if ($registeredClient === null) {
             throw new AccessDeniedHttpException('This client is no longer registered.');

@@ -59,6 +59,9 @@ final class ConsentPageService
         /** @var list<string> $requestedProductScopes captured by the authorization middleware */
         $requestedProductScopes = $request->attributes->get(ClientInfoData::REQUESTED_PRODUCT_SCOPES_ATTRIBUTE, []);
         $clientInfo = $this->clientInfo($parameters['client'], is_string($redirectUri) ? $redirectUri : null, $requestedProductScopes);
+        $metadataDocumentHost = $clientInfo->registrationSource === 'cimd' && $clientInfo->metadataDocumentUrl !== null
+            ? $this->redirectUriGuard->displayHostOf($clientInfo->metadataDocumentUrl)
+            : '';
 
         $consentOptions = $this->options($request, $parameters['user'], $clientInfo);
         /** @var array<string, string> $resourceScopes validated by the authorization middleware */
@@ -101,6 +104,7 @@ final class ConsentPageService
                 'redirectHost' => $clientInfo->redirectHost,
                 'isNameSelfAsserted' => $clientInfo->isNameSelfAsserted,
                 'isRedirectLoopback' => $clientInfo->isRedirectLoopback,
+                ...($metadataDocumentHost === '' ? [] : ['metadataDocumentHost' => $metadataDocumentHost]),
                 ...($clientInfo->operatorName === null ? [] : ['operatorName' => $clientInfo->operatorName]),
             ],
             authToken: $parameters['authToken'],

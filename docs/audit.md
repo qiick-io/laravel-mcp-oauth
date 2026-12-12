@@ -31,6 +31,7 @@ before the change's event:
 | Consent denied | the package's connection | `McpConsentDeniedEvent` |
 | Grant revoked from Connected apps, at the installation deadline, or by the client (RFC 7009 refresh token) | Passport's | `McpGrantRevokedEvent`, `McpTokenRevokedEvent` |
 | Client blocked | Passport's | `McpClientBlockedEvent` |
+| CIMD credentials revoked by the incident sweep | Passport's | none |
 | Client organisation reassigned | Passport's | `McpClientOrganisationReassignedEvent` |
 | Redirect host blocked, unblocked | the package's | `McpRedirectHostBlockedEvent`, `McpRedirectHostUnblockedEvent` |
 | OAuth switched on or off | the default connection; the entry is written before the product's store | `McpOAuthEnabledEvent`, `McpOAuthDisabledEvent` |
@@ -47,6 +48,7 @@ callback URL, authorization header or request body. The causer is the
 | `oauth_consent_denied` | the user | null | `client_id`, `redirect_host` |
 | `oauth_grant_revoked` | the user (Connected apps) or null (RFC 7009 or expiry) | the grant | `client_id`, `redirect_host` (from the approval's consent record; null once purged), `reason` (`user`, `client` or `expired`) |
 | `oauth_client_blocked` | the admin | null | `client_id` |
+| `oauth_cimd_credentials_revoked` | null (the operator command) | null | `client_id` |
 | `oauth_client_organisation_reassigned` | the actor when supplied, otherwise null | null | `client_id`, `previous_organisation_id`, `organisation_id` (null denotes global ownership) |
 | `oauth_redirect_host_blocked` | the admin | null | `host`, `match_mode` |
 | `oauth_redirect_host_unblocked` | the admin | null | `host` |
@@ -71,7 +73,7 @@ package never writes the activity log itself. The adapter maps:
 | `oauth_grant_revoked` | `oauth_revoked` | `oauth_client_id` from `client_id`, `name` and `scopes` from the product's grant, and `reason` (`client` for an RFC 7009 revoke, `user` for Connected apps) |
 | `oauth_client_blocked` | `oauth_client_blocked` | `oauth_client_id` from `client_id`, `name` from the Passport client |
 | `oauth_redirect_host_blocked` | `oauth_redirect_host_blocked` | `host` |
-| `oauth_consent_denied`, `oauth_redirect_host_unblocked`, `mcp_oauth_enabled`, `mcp_oauth_disabled` | none in 1.5 | new events; log them under these names or drop them |
+| `oauth_consent_denied`, `oauth_cimd_credentials_revoked`, `oauth_redirect_host_unblocked`, `mcp_oauth_enabled`, `mcp_oauth_disabled` | none in 1.5 | new events; log them under these names or drop them |
 
 Each 1.5 entry is written once: the package records each change once, and
 the 1.5 actions that wrote these entries are replaced by the package's.

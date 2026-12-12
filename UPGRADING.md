@@ -11,6 +11,35 @@ The release candidate needs stable `qiick/laravel-outbound:^1.0`.
 If the host pins an Outbound beta, update its Composer constraint before
 installing the release candidate.
 
+### Client ID Metadata Documents
+
+Remove `MCP_OAUTH_CIMD_ENABLED` from the environment and delete the legacy
+`cimd.enabled` entry in any published `config/mcp-oauth.php`. If an
+administrator previously opted out through the environment, carry that
+choice into the product's instance setting before deployment.
+`mcp-oauth:check` warns when the published configuration still contains
+the removed key.
+
+Bind `ClientMetadataDocumentSwitchContract` to the instance setting with
+enabled as the default. Update the consent component to display
+`client.metadataDocumentHost` alongside the existing name, callback host
+and loopback warning, then declare the page ready with
+`cimd.consent_displays_metadata_document_host = true` in the product config.
+Until both integration steps are complete, fetched clients are refused.
+Run `php artisan mcp-oauth:check` to verify readiness. See the
+[consent page interface](docs/consent-page.md).
+
+Turning the instance setting off suspends fetched clients and their refresh
+tokens, which can resume after re-enabling if still valid. For incident
+revocation, switch CIMD off, let in-flight requests finish, and run
+`php artisan mcp-oauth:revoke-cimd-clients` on the affected instance.
+Keep CIMD off during the sweep. The command preserves client registrations,
+so clients can authorize again after re-enabling.
+
+Dynamic Client Registration is deprecated. The endpoint and existing
+registrations remain supported for compatibility. Use CIMD for new public
+clients.
+
 ### RFC 9068 access tokens
 
 Products change nothing. MCP access tokens now carry `typ: at+jwt`, `iss`,
@@ -284,9 +313,11 @@ list before running package discovery again. CIMD uses the Outbound library
 factory directly. Applications using Outbound's webhook features should keep
 the provider and follow its own upgrade guide.
 
-CIMD defaults to off. Enable `MCP_OAUTH_CIMD_ENABLED` for public clients
-using HTTPS identifiers and authorization code with PKCE. Register each
-callback URI exactly as used by the client, within the redirect policy.
+This beta used `MCP_OAUTH_CIMD_ENABLED` for public clients using HTTPS
+identifiers and authorization code with PKCE. See the unreleased section's
+[CIMD settings migration](#client-id-metadata-documents) when upgrading from
+this beta. Register each callback URI exactly as used by the client, within
+the redirect policy.
 
 The `create_oauth_consent_records` migration adds the nullable JSON
 `resource_scopes` column. Products that register extra protected resources

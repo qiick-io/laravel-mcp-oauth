@@ -424,16 +424,42 @@ always `APP_URL`.
 
 ### Client ID Metadata Documents
 
-Set `MCP_OAUTH_CIMD_ENABLED=true` to accept public HTTPS `client_id` URLs
-at authorize, token and revocation. The discovery flag is omitted by default.
+Client ID Metadata Documents (CIMD) are on by default once the product is
+ready. The authorization server then advertises
+`client_id_metadata_document_supported: true` and accepts public HTTPS
+`client_id` URLs at authorize, token and revocation.
 The document's `client_id` must match the URL byte for byte. The URL needs a
 non-root path without dot segments. The package resolves it to a Passport UUID internally and
 requires an exact registered callback for CIMD authorization and code exchange.
 Only public clients using authorization code with PKCE are supported. A
 document may omit its authentication method or declare `none`.
 
+Bind `ClientMetadataDocumentSwitchContract` to the product's admin UI setting.
+Its default value is enabled. Once the consent page renders
+`client.metadataDocumentHost` alongside the client name, callback host and
+loopback warning, set `cimd.consent_displays_metadata_document_host` to `true`
+in the product configuration. Until both prerequisites are in place, the
+server omits the discovery flag and refuses fetched clients. Run
+`php artisan mcp-oauth:check` to see which prerequisite is missing.
+See the [consent page interface](docs/consent-page.md).
+
+Switching CIMD off suspends fetched clients and their existing credentials.
+An unexpired refresh token can be used again after re-enabling, subject to
+normal validation. To revoke credentials during an incident, switch CIMD off,
+let in-flight requests finish, and run `php artisan mcp-oauth:revoke-cimd-clients`
+on the instance. The command refuses while CIMD is on. Keep the
+setting off during the sweep. The command revokes existing grants, access
+tokens, refresh tokens and authorization codes for fetched CIMD clients.
+It preserves their registrations so clients can authorize again after
+re-enabling. DCR and shipped Companion clients continue to work.
+
+Dynamic Client Registration (RFC 7591) is deprecated in
+[MCP 2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization#overview).
+The package keeps `/oauth/register` and existing registrations for
+compatibility. New public clients should use CIMD.
+
 CIMD uses an isolated Outbound transport with HTTPS, pinned public DNS answers,
-no redirects, and the timeout and byte ceilings in `cimd.*`. Document
+JSON responses, no redirects, and the timeout and byte ceilings in `cimd.*`. Document
 freshness is bounded by `cache_min_seconds` and `cache_max_seconds`.
 `max-age=0`, `no-cache` and `no-store` all use the minimum interval before the
 next fetch. `no-store` retains only the validated fields needed for the client

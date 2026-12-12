@@ -27,6 +27,6 @@ match ($action) {
     'classify-companion' => OAuthClientMetadata::query()->where('client_id', $subject)->sole()->update(['registration_source' => 'companion']),
     'classify-installation' => OAuthClientMetadata::query()->where('client_id', $subject)->sole()
         ->update(['registration_source' => 'companion', 'has_per_install_grants' => true]),
-    'count-active-installations' => print DB::table(DatabaseGrantStore::TABLE)
-        ->where('client_id', $subject)->whereNotNull('install_id')->where('revoked', false)->count(),
+    'active-installation-grants' => print DB::table(DatabaseGrantStore::TABLE)
+        ->where('client_id', $subject)->whereNotNull('install_id')->where('revoked', false)->pluck('id')->toJson(),
 };

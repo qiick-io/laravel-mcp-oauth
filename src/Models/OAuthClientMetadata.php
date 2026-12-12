@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Query\Builder as QueryBuilder;
+use Illuminate\Database\SQLiteConnection;
 use Illuminate\Support\Str;
 use Laravel\Passport\Client;
 use Laravel\Passport\Passport;
@@ -111,6 +112,24 @@ final class OAuthClientMetadata extends Model
     public static function isRegisteredClient(Client|string $client): bool
     {
         return self::registeredQuery($client)?->exists() ?? false;
+    }
+
+    /** Serializes grant writes for this client in the caller's Passport transaction. */
+    public static function lockForGrantWrite(string $clientId): ?self
+    {
+        $metadata = self::registeredQuery($clientId);
+
+        if ($metadata === null) {
+            return null;
+        }
+
+        if ($metadata->getConnection() instanceof SQLiteConnection) {
+            // SQLite ignores FOR UPDATE. Acquire its write lock before reading
+            // so a deferred transaction never has to upgrade its read lock.
+            (clone $metadata)->where('has_per_install_grants', true)->toBase()->update(['has_per_install_grants' => true]);
+        }
+
+        return $metadata->lockForUpdate()->first();
     }
 
     /**

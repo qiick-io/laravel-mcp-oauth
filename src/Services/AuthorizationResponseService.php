@@ -37,22 +37,28 @@ final class AuthorizationResponseService
     ) {}
 
     /**
-     * Side effect: an approved request persists a new auth code (league).
+     * An approved request persists a code inside the caller's transaction.
+     *
+     * @throws OAuthServerException The caller renders the response after any rollback.
      */
     public function complete(Request $request, AuthorizationRequestInterface $authorizationRequest): Response
     {
         /** @var ResponseInterface $psrResponse */
         $psrResponse = app(ResponseInterface::class);
 
-        try {
-            $clientRedirect = $this->convertResponse(
-                $this->authorizationServer->completeAuthorizationRequest($authorizationRequest, $psrResponse),
-            );
-        } catch (OAuthServerException $exception) {
-            $clientRedirect = $this->convertResponse($exception->generateHttpResponse($psrResponse));
-        }
+        $clientRedirect = $this->convertResponse(
+            $this->authorizationServer->completeAuthorizationRequest($authorizationRequest, $psrResponse),
+        );
 
         return $this->forClient($request, $clientRedirect);
+    }
+
+    public function forError(Request $request, OAuthServerException $exception): Response
+    {
+        /** @var ResponseInterface $psrResponse */
+        $psrResponse = app(ResponseInterface::class);
+
+        return $this->forClient($request, $this->convertResponse($exception->generateHttpResponse($psrResponse)));
     }
 
     /**

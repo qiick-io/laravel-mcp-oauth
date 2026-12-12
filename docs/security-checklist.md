@@ -118,12 +118,18 @@ token blocking while the product switch is off.
 
 ## Client ID Metadata Documents
 
-`Isolated/ClientMetadataDocumentsTest` covers truthful discovery, exact URL
-identity, the public client lifecycle, configured callback domains, and
+`Isolated/ClientMetadataDocumentsTest` covers fail-closed product
+readiness, discovery, reversible administrator disablement, exact URL
+identity, the public client lifecycle, configured callback domains, the
+consent hostname and loopback warning, and
 revalidation before consent. `Unit/OutboundClientMetadataDocumentFetcherTest`
-checks a changed DNS answer, no redirect following and conditional requests.
+checks DNS restrictions, refusal of redirects, JSON media types, size and
+timeout limits, and conditional requests.
 `Http/RealHttpFlowTest` exercises the CIMD login and token lifecycle over HTTP
 with a deterministic outbound transport fixture.
+`Isolated/AdminBlockActionsTest` covers incident revocation of CIMD grants,
+tokens and codes while CIMD is off, client reauthorization after re-enabling,
+and refusal to run the sweep while CIMD is on.
 
 ## Additional protected resources (Companion CMP3 and CMP4)
 

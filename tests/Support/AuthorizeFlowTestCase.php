@@ -16,6 +16,7 @@ use League\OAuth2\Server\AuthorizationServer;
 use PDO;
 use Qiick\McpOAuth\Contracts\AdminSwitchContract;
 use Qiick\McpOAuth\Contracts\ApiKeyAuthenticatorContract;
+use Qiick\McpOAuth\Contracts\ClientMetadataDocumentSwitchContract;
 use Qiick\McpOAuth\Contracts\ConsentProviderContract;
 use Qiick\McpOAuth\Contracts\GrantAuthorizerContract;
 use Qiick\McpOAuth\Contracts\GrantStoreContract;
@@ -27,6 +28,7 @@ use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Qiick\McpOAuth\RedirectUriGuard;
 use Qiick\McpOAuth\Testing\FakeAdminSwitch;
 use Qiick\McpOAuth\Testing\FakeApiKeyAuthenticator;
+use Qiick\McpOAuth\Testing\FakeClientMetadataDocumentSwitch;
 use Qiick\McpOAuth\Testing\FakeConsentProvider;
 use Qiick\McpOAuth\Testing\FakeGrantAuthorizer;
 use Qiick\McpOAuth\Testing\FakeGrantStore;
@@ -130,6 +132,12 @@ class AuthorizeFlowTestCase extends PassportBootedTestCase
         assert($grantStore instanceof FakeGrantStore);
 
         return $grantStore;
+    }
+
+    protected function enableClientMetadataDocuments(): void
+    {
+        config()->set('mcp-oauth.cimd.consent_displays_metadata_document_host', true);
+        $this->app->instance(ClientMetadataDocumentSwitchContract::class, new FakeClientMetadataDocumentSwitch);
     }
 
     public static function defaultConsentOptions(): ConsentOptionsData

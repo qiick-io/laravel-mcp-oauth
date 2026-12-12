@@ -14,10 +14,12 @@ use Illuminate\Support\ServiceProvider;
 use Laravel\Mcp\Facades\Mcp;
 use Laravel\Mcp\Server\Middleware\AddWwwAuthenticateHeader;
 use Laravel\Passport\Passport;
+use League\OAuth2\Server\Exception\OAuthServerException;
 use Qiick\McpOAuth\AccessTokenAuthenticator;
 use Qiick\McpOAuth\Contracts\AdminSwitchContract;
 use Qiick\McpOAuth\Contracts\ApiKeyAuthenticatorContract;
 use Qiick\McpOAuth\Contracts\ClientMetadataDocumentFetcherContract;
+use Qiick\McpOAuth\Contracts\ClientMetadataDocumentSwitchContract;
 use Qiick\McpOAuth\Contracts\ConsentProviderContract;
 use Qiick\McpOAuth\Contracts\ConsentViewContract;
 use Qiick\McpOAuth\Contracts\GrantAuthorizerContract;
@@ -35,6 +37,7 @@ use Qiick\McpOAuth\McpOAuthRoutes;
 use Qiick\McpOAuth\McpOAuthServer;
 use Qiick\McpOAuth\Testing\FakeAdminSwitch;
 use Qiick\McpOAuth\Testing\FakeApiKeyAuthenticator;
+use Qiick\McpOAuth\Testing\FakeClientMetadataDocumentSwitch;
 use Qiick\McpOAuth\Testing\FakeConsentProvider;
 use Qiick\McpOAuth\Testing\FakeGrantAuthorizer;
 use Qiick\McpOAuth\Testing\FakeMcpCredentialBinder;
@@ -86,6 +89,8 @@ final class HttpFlowServiceProvider extends ServiceProvider
 
     public const string CONSENT_RACE_FLAG = 'consent-race';
 
+    public const string AUTH_CODE_FAILURE_FLAG = 'auth-code-failure';
+
     public function register(): void
     {
         $storagePath = (string) getenv('MCP_HTTP_STORAGE');
@@ -130,6 +135,9 @@ final class HttpFlowServiceProvider extends ServiceProvider
         }
 
         $this->app->instance(AdminSwitchContract::class, new FakeAdminSwitch(isEnabled: ! is_file($storagePath.'/'.self::ADMIN_SWITCH_OFF_FLAG)));
+        $this->app->instance(ClientMetadataDocumentSwitchContract::class, new FakeClientMetadataDocumentSwitch(
+            isEnabled: is_file($storagePath.'/'.self::CIMD_ENABLED_FLAG),
+        ));
         $this->app->instance(ConsentProviderContract::class, new FakeConsentProvider(AuthorizeFlowTestCase::defaultConsentOptions()));
         $this->app->bind(ConsentViewContract::class, HtmlConsentView::class);
         $this->app->bind(GrantStoreContract::class, DatabaseGrantStore::class);
@@ -151,9 +159,8 @@ final class HttpFlowServiceProvider extends ServiceProvider
 
     public function boot(): void
     {
-        // The package has merged its shipped CIMD settings by this point.
         $storagePath = (string) getenv('MCP_HTTP_STORAGE');
-        $this->app['config']->set('mcp-oauth.cimd.enabled', is_file($storagePath.'/'.self::CIMD_ENABLED_FLAG));
+        $this->app['config']->set('mcp-oauth.cimd.consent_displays_metadata_document_host', true);
 
         if (is_file($storagePath.'/'.self::COMPANION_ENABLED_FLAG)) {
             $server = $this->app->make(McpOAuthServer::class);
@@ -174,6 +181,12 @@ final class HttpFlowServiceProvider extends ServiceProvider
 
         if (is_file($storagePath.'/'.self::CONSENT_RACE_FLAG)) {
             $this->synchroniseConsentValidation($storagePath);
+        }
+
+        if (is_file($storagePath.'/'.self::AUTH_CODE_FAILURE_FLAG)) {
+            $this->app['events']->listen('eloquent.created: '.Passport::authCode()::class, static function (): never {
+                throw OAuthServerException::serverError('Authorization code issuance failed.');
+            });
         }
 
         McpOAuthRoutes::register();
@@ -239,18 +252,18 @@ final class HttpFlowServiceProvider extends ServiceProvider
             self::waitForRacePeer($storagePath.'/consent-arrived-', $participant, $participant === 'first' ? 'second' : 'first');
         });
 
-        $this->app['events']->listen(McpConsentApprovedEvent::class, static function () use ($storagePath): void {
+        $this->app['events']->listen(McpConsentApprovedEvent::class, static function (McpConsentApprovedEvent $approval) use ($storagePath): void {
             $participant = request()->header('X-Consent-Race');
 
             if (in_array($participant, ['first', 'second'], true)) {
-                self::waitForRacePeer($storagePath.'/consent-committed-', $participant, $participant === 'first' ? 'second' : 'first');
+                self::waitForRacePeer($storagePath.'/consent-committed-', $participant, $participant === 'first' ? 'second' : 'first', $approval->grantId);
             }
         });
     }
 
-    private static function waitForRacePeer(string $prefix, string $participant, string $peer): void
+    private static function waitForRacePeer(string $prefix, string $participant, string $peer, string $value = ''): void
     {
-        touch($prefix.$participant);
+        file_put_contents($prefix.$participant, $value);
         $peerMarker = $prefix.$peer;
         $deadline = microtime(true) + 5;
 
