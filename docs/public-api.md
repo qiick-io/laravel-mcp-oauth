@@ -290,7 +290,11 @@ Client-specific limiters on authorize, token and revoke are scoped to one
 caller address. DCR has separate per-minute and daily address quotas. Fresh
 CIMD registrations use the same configured daily maximum in a separate
 address quota. The default is 120 attempts per day for each registration path.
-A caller that exhausts this quota receives HTTP 429 with `Retry-After`.
+A caller that exhausts this quota receives HTTP 429 with `Retry-After`,
+`RateLimit-Policy: "mcp-oauth-cimd-registration";q=<quota>;w=86400` and
+`RateLimit: "mcp-oauth-cimd-registration";a=0;w=<Retry-After>`
+(draft-ietf-httpapi-ratelimit-headers-12). The `/mcp` failure brake answers
+its 429 the same way, with the policy `"mcp-auth-failures"` and `w=60`.
 
 Every key of `config/mcp-oauth.php` (published with the `mcp-oauth-config` tag),
 with the variable that sets it where there is one:

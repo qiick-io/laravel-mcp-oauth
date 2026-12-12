@@ -36,6 +36,8 @@ use Symfony\Component\HttpKernel\Exception\TooManyRequestsHttpException;
  */
 final class ClientMetadataRegistryService
 {
+    private const string REGISTRATION_RATE_LIMIT_POLICY = 'mcp-oauth-cimd-registration';
+
     public function __construct(
         private readonly ConfigRepository $config,
         private readonly Container $container,
@@ -360,7 +362,13 @@ final class ClientMetadataRegistryService
         if (RateLimiter::increment($quotaKey, decaySeconds: $quota->decaySeconds) > $quota->maxAttempts) {
             $this->cache->forget($retryKey);
 
-            throw new TooManyRequestsHttpException(RateLimiter::availableIn($quotaKey));
+            $retryAfter = RateLimiter::availableIn($quotaKey);
+
+            // Draft-ietf-httpapi-ratelimit-headers-12 §2, §3 and §5; the identifier never names the address (§10).
+            throw new TooManyRequestsHttpException($retryAfter, headers: [
+                'RateLimit-Policy' => sprintf('"%s";q=%d;w=%d', self::REGISTRATION_RATE_LIMIT_POLICY, $quota->maxAttempts, $quota->decaySeconds),
+                'RateLimit' => sprintf('"%s";a=0;w=%d', self::REGISTRATION_RATE_LIMIT_POLICY, $retryAfter),
+            ]);
         }
     }
 
