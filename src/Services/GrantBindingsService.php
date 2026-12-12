@@ -86,6 +86,15 @@ final class GrantBindingsService
         return new GrantBindingData($grant->id, $binding->principal_id, $binding->ceiling_principal_id, $binding->organisation_id, (int) $binding->ceiling_version);
     }
 
+    /** Serialize with approval and other revokes before reading or writing grant state. */
+    public static function lockClientForRevocation(string $clientId): void
+    {
+        if (OAuthClientMetadata::lockForGrantWrite($clientId) === null) {
+            // Existing grants can outlive their metadata. Their revokes still share a lock.
+            Passport::client()->newQuery()->whereKey($clientId)->lockForUpdate()->first();
+        }
+    }
+
     public static function retire(Builder $bindings, ?RevocationReasonEnum $reason = null): void
     {
         // The retired row preserves its grant identity for erasure and retention.

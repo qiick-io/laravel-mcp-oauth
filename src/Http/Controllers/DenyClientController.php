@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Qiick\McpOAuth\Http\Controllers;
 
 use Illuminate\Http\Request;
+use League\OAuth2\Server\Exception\OAuthServerException;
 use Qiick\McpOAuth\Actions\DenyConsentAction;
 use Qiick\McpOAuth\Services\AuthorizationResponseService;
 use Qiick\McpOAuth\Services\PendingAuthorizationRequestService;
@@ -31,6 +32,10 @@ final class DenyClientController
         $this->denyConsent->execute($request, $pendingAuthorizationRequest);
         $this->pendingAuthorizationRequests->forget($request);
 
-        return $this->authorizationResponses->complete($request, $pendingAuthorizationRequest->authorizationRequest);
+        try {
+            return $this->authorizationResponses->complete($request, $pendingAuthorizationRequest->authorizationRequest);
+        } catch (OAuthServerException $denied) {
+            return $this->authorizationResponses->forError($request, $denied);
+        }
     }
 }

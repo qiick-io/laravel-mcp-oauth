@@ -538,6 +538,28 @@ it('CMP3: races one refresh on two database connections across both audiences', 
     });
 });
 
+it('preserves the prior grant and tokens when re-consent cannot issue a code', function () use (&$httpFlowServer): void {
+    $baseUrl = $httpFlowServer['baseUrl'];
+    $tokens = obtainHttpFlowTokens($baseUrl);
+    $browser = httpFlowClient($baseUrl);
+    $authorizeUrl = httpFlowAuthorizeUrl($baseUrl, $tokens['client_id'], HTTP_FLOW_REDIRECT_URI);
+    $consentForm = prepareHttpFlowConsent($browser, $authorizeUrl);
+
+    withHttpFlowFlags($httpFlowServer['storage'], [HttpFlowServiceProvider::AUTH_CODE_FAILURE_FLAG], static function () use ($browser, $consentForm): void {
+        $failure = $browser->post('/oauth/authorize', ['form_params' => $consentForm]);
+
+        expect($failure->getStatusCode())->toBe(500)
+            ->and(jsonOf($failure)['error'])->toBe('server_error');
+    });
+
+    expect(listMcpTools($baseUrl, $tokens['access_token'])->getStatusCode())->toBe(200);
+    $retry = $browser->post('/oauth/authorize', ['form_params' => $consentForm]);
+    parse_str((string) parse_url($retry->getHeaderLine('Location'), PHP_URL_QUERY), $redirect);
+    expect($retry->getStatusCode())->toBe(302)
+        ->and($redirect)->toHaveKey('code')
+        ->and(listMcpTools($baseUrl, $tokens['access_token'])->getStatusCode())->toBe(401);
+});
+
 it('races two installation approvals on independent database connections', function (string $secondInstallId, int $expectedActive) use (&$httpFlowServer): void {
     $baseUrl = $httpFlowServer['baseUrl'];
     $storage = $httpFlowServer['storage'];
@@ -572,7 +594,7 @@ it('races two installation approvals on independent database connections', funct
             $approvalUrl = $target['origin'].'/oauth/authorize';
             $consentForm = prepareHttpFlowConsent($browser, $authorizeUrl, ["{$baseUrl}/mcp", $companionResource]);
             $cookieHeader = $cookieJar->withCookieHeader(new HttpRequest('POST', $approvalUrl))->getHeaderLine('Cookie');
-            $forms[] = [$approvalUrl, [
+            $forms[$participant] = [$approvalUrl, [
                 'cookies' => false,
                 'headers' => ['Cookie' => $cookieHeader, 'X-Consent-Race' => $participant],
                 'form_params' => $consentForm,
@@ -584,17 +606,20 @@ it('races two installation approvals on independent database connections', funct
             static fn (array $form) => $transport->postAsync($form[0], $form[1]),
             $forms,
         ));
+        $activeGrantIds = json_decode(runHttpFlowCommand($httpFlowServer, 'active-installation-grants', $clientId), true, flags: JSON_THROW_ON_ERROR);
         expect(is_file($storage.'/consent-arrived-first'))->toBeTrue()
             ->and(is_file($storage.'/consent-arrived-second'))->toBeTrue()
             ->and(is_file($storage.'/consent-committed-first'))->toBeTrue()
             ->and(is_file($storage.'/consent-committed-second'))->toBeTrue()
-            ->and(trim(runHttpFlowCommand($httpFlowServer, 'count-active-installations', $clientId)))->toBe((string) $expectedActive);
+            ->and($activeGrantIds)->toHaveCount($expectedActive);
         $successfulExchanges = 0;
 
-        foreach ($approvals as $approval) {
+        foreach ($approvals as $participant => $approval) {
             expect($approval->getStatusCode())->toBe(302);
             parse_str((string) parse_url($approval->getHeaderLine('Location'), PHP_URL_QUERY), $redirect);
             expect($redirect)->toHaveKey('code');
+            $grantId = file_get_contents($storage.'/consent-committed-'.$participant);
+            expect($grantId)->toBeString()->not->toBeEmpty();
             $exchange = $transport->post('/oauth/token', ['form_params' => [
                 'grant_type' => 'authorization_code',
                 'client_id' => $clientId,
@@ -604,11 +629,14 @@ it('races two installation approvals on independent database connections', funct
                 'resource' => "{$baseUrl}/mcp",
             ]]);
 
-            if ($exchange->getStatusCode() === 200) {
+            if (in_array($grantId, $activeGrantIds, true)) {
+                expect($exchange->getStatusCode())->toBe(200);
                 $mcpTokens = jsonOf($exchange);
                 $companion = refreshHttpFlowTokens($transport, $baseUrl, $clientId, $mcpTokens['refresh_token'], $companionResource);
-                expect($companion->getStatusCode())->toBe(200)
-                    ->and(requestCompanion($transport, jsonOf($companion)['access_token'])->getStatusCode())->toBe(200)
+                expect($companion->getStatusCode())->toBe(200);
+                $companionResponse = requestCompanion($transport, jsonOf($companion)['access_token']);
+                expect($companionResponse->getStatusCode())->toBe(200)
+                    ->and(jsonOf($companionResponse)['grant_id'])->toBe($grantId)
                     ->and(listMcpTools($baseUrl, $mcpTokens['access_token'])->getStatusCode())->toBe(200);
                 $successfulExchanges++;
             } else {
