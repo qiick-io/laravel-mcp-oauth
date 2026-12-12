@@ -18,7 +18,6 @@ use Qiick\McpOAuth\Data\CompanionClientDefinitionData;
 use Qiick\McpOAuth\Data\ProtectedResourceDefinitionData;
 use Qiick\McpOAuth\Exceptions\InvalidMcpOAuthConfigException;
 use Qiick\McpOAuth\Internal\BoundedPositiveInt;
-use Qiick\McpOAuth\Internal\DisabledAdminSwitch;
 use Qiick\McpOAuth\Services\ManagedSigningKeysService;
 use Throwable;
 
@@ -90,42 +89,67 @@ final class McpOAuthServer
         return ['S256'];
     }
 
+    /**
+     * @param  ?AdminSwitchContract  $adminSwitch  a fixed switch for tests; null (the
+     *                                             provider's choice) resolves the product binding on every read
+     */
     public function __construct(
         private readonly ConfigRepository $config,
-        private readonly AdminSwitchContract $adminSwitch,
+        private readonly ?AdminSwitchContract $adminSwitch = null,
         private readonly bool $skipUnixKeyModes = PHP_OS_FAMILY === 'Windows',
         private readonly ?Container $container = null,
     ) {}
 
     /**
-     * Whether the product bound AdminSwitchContract. Until it does the package
-     * stays inert: no adapter check, no Passport changes, no managed keys.
+     * Whether the product declared its MCP flag (`mcp_enabled` not null). Until
+     * it does the package stays inert: no adapter check, no Passport changes,
+     * no managed keys. Read from config, never from the admin setting.
      *
      * @internal
      */
-    public function hasAdminSwitch(): bool
+    public function hasProductMcpFlag(): bool
     {
-        return ! $this->adminSwitch instanceof DisabledAdminSwitch;
+        return $this->config->get('mcp-oauth.mcp_enabled') !== null;
     }
 
     /**
-     * The admin setting as mcp-oauth:check reports it.
+     * The admin setting as mcp-oauth:check reports it: unbound counts as on.
      *
-     * @return 'not bound'|'on'|'off'|'unreadable'
+     * @return 'unbound (on)'|'on'|'off'|'unreadable'
      *
      * @internal
      */
     public function adminSwitchState(): string
     {
-        if (! $this->hasAdminSwitch()) {
-            return 'not bound';
-        }
-
         try {
-            return $this->adminSwitch->isEnabled() ? 'on' : 'off';
+            $adminSwitch = $this->adminSwitch();
+
+            if ($adminSwitch === null) {
+                return 'unbound (on)';
+            }
+
+            return $adminSwitch->isEnabled() ? 'on' : 'off';
         } catch (Throwable) {
             return 'unreadable';
         }
+    }
+
+    /**
+     * Resolved on every read, like the CIMD switch, so a scoped or per-request
+     * binding is honoured and a throwing factory stays inside the caller's
+     * exception boundary. Null means the product has not bound one.
+     */
+    private function adminSwitch(): ?AdminSwitchContract
+    {
+        if ($this->adminSwitch !== null) {
+            return $this->adminSwitch;
+        }
+
+        if ($this->container === null || ! $this->container->bound(AdminSwitchContract::class)) {
+            return null;
+        }
+
+        return $this->container->make(AdminSwitchContract::class);
     }
 
     public function isEnabled(): bool
@@ -136,9 +160,10 @@ final class McpOAuthServer
     /** Whether the administrator and the product have allowed OAuth, independent of issuer readiness. */
     public function isConfiguredEnabled(): bool
     {
-        // a throwing admin switch counts as OFF, never 500.
+        // On by default: only an explicit off, or a switch that cannot be
+        // resolved or read, turns OAuth off. Never a 500.
         try {
-            if (! $this->adminSwitch->isEnabled()) {
+            if ($this->adminSwitch()?->isEnabled() === false) {
                 return false;
             }
         } catch (Throwable) {
@@ -198,7 +223,7 @@ final class McpOAuthServer
     private function hasManagedPassportKeys(): bool
     {
         // Never provision an issuer key for a product that has not wired the package.
-        if (! $this->hasAdminSwitch()) {
+        if (! $this->hasProductMcpFlag()) {
             return false;
         }
 

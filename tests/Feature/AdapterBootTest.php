@@ -15,48 +15,29 @@ use Qiick\McpOAuth\Exceptions\InvalidMcpOAuthConfigException;
 use Qiick\McpOAuth\Http\Controllers\RegisterClientController;
 use Qiick\McpOAuth\Laravel\McpOAuthServiceProvider;
 use Qiick\McpOAuth\McpOAuthRoutes;
-use Qiick\McpOAuth\Testing\FakeApiKeyAuthenticator;
-use Qiick\McpOAuth\Testing\FakeConsentProvider;
-use Qiick\McpOAuth\Testing\FakeGrantAuthorizer;
-use Qiick\McpOAuth\Testing\FakeGrantCeiling;
-use Qiick\McpOAuth\Testing\FakeGrantStore;
-use Qiick\McpOAuth\Testing\FakeMcpCredentialBinder;
-use Qiick\McpOAuth\Tests\Support\AuthorizeFlowTestCase;
-use Qiick\McpOAuth\Views\InertiaConsentView;
 
 /**
  * Once the product binds AdminSwitchContract, boot fails closed when an
  * adapter the OAuth endpoints need is not bound; until then, a product may
  * install the package before writing its adapters.
  */
-function bindEveryAdapter(): void
-{
-    app()->instance(ConsentProviderContract::class, new FakeConsentProvider(AuthorizeFlowTestCase::defaultConsentOptions()));
-    app()->bind(ConsentViewContract::class, InertiaConsentView::class);
-    app()->singleton(GrantStoreContract::class, FakeGrantStore::class);
-    app()->singleton(GrantCeilingContract::class, FakeGrantCeiling::class);
-    app()->instance(GrantAuthorizerContract::class, new FakeGrantAuthorizer);
-    app()->instance(ApiKeyAuthenticatorContract::class, new FakeApiKeyAuthenticator);
-    app()->instance(McpCredentialBinderContract::class, new FakeMcpCredentialBinder);
-}
-
 it('boots without adapters while OAuth is off', function (): void {
-    $this->unbindAdminSwitch();
+    $this->unwireProduct();
     app()->offsetUnset(ConsentViewContract::class);
 
     expect(fn () => (new McpOAuthServiceProvider($this->app))->boot())->not->toThrow(Exception::class);
 });
 
 it('boots with OAuth on once every adapter is bound', function (): void {
-    $this->bindAdminSwitch();
-    bindEveryAdapter();
+    $this->wireProduct();
+    $this->bindEveryAdapter();
 
     expect(fn () => (new McpOAuthServiceProvider($this->app))->boot())->not->toThrow(Exception::class);
 });
 
 it('fails boot with OAuth on and an adapter missing, naming it', function (string $contract): void {
-    $this->bindAdminSwitch();
-    bindEveryAdapter();
+    $this->wireProduct();
+    $this->bindEveryAdapter();
     app()->offsetUnset($contract);
 
     expect(fn () => (new McpOAuthServiceProvider($this->app))->boot())
@@ -72,8 +53,8 @@ it('fails boot with OAuth on and an adapter missing, naming it', function (strin
 ]);
 
 it('tells a product without Inertia how to get a consent page', function (): void {
-    $this->bindAdminSwitch();
-    bindEveryAdapter();
+    $this->wireProduct();
+    $this->bindEveryAdapter();
     app()->offsetUnset(ConsentViewContract::class);
 
     expect(fn () => (new McpOAuthServiceProvider($this->app))->boot())
@@ -81,8 +62,8 @@ it('tells a product without Inertia how to get a consent page', function (): voi
 });
 
 it('fails boot with OAuth on beside laravel/mcp\'s own OAuth routes, whose documents follow the request Host (S13)', function (Closure $mountLaravelMcpRoute, string $routeName): void {
-    $this->bindAdminSwitch();
-    bindEveryAdapter();
+    $this->wireProduct();
+    $this->bindEveryAdapter();
     $mountLaravelMcpRoute();
     Route::getRoutes()->refreshNameLookups();
 
@@ -100,7 +81,7 @@ it('fails boot with OAuth on beside laravel/mcp\'s own OAuth routes, whose docum
 it('boots beside laravel/mcp\'s OAuth routes while OAuth is off', function (): void {
     Route::get('.well-known/oauth-protected-resource/{path}', static fn (): string => '')->where('path', '.*')->name('mcp.oauth.protected-resource.nested');
     Route::getRoutes()->refreshNameLookups();
-    $this->unbindAdminSwitch();
+    $this->unwireProduct();
 
     expect(fn () => (new McpOAuthServiceProvider($this->app))->boot())->not->toThrow(Exception::class);
 });

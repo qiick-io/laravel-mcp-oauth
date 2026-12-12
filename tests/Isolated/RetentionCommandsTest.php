@@ -640,7 +640,7 @@ it('attributes credentials of deleted clients to no one, and prunes all of them,
 });
 
 it('reports export and erasure as unknown in mcp-oauth:check when the clients cannot be read', function (): void {
-    $this->unbindAdminSwitch();
+    $this->unwireProduct();
     Schema::drop('oauth_refresh_tokens');
     Schema::drop('oauth_access_tokens');
     Schema::drop('oauth_auth_codes');
@@ -653,7 +653,7 @@ it('reports export and erasure as unknown in mcp-oauth:check when the clients ca
 });
 
 it('tells in mcp-oauth:check whether export and erasure can attribute credentials, and how to fix it', function (): void {
-    $this->unbindAdminSwitch();
+    $this->unwireProduct();
 
     $this->artisan('mcp-oauth:check')
         ->expectsOutput('Export and erasure: ready for user provider [users]')
@@ -747,7 +747,7 @@ it('deletes a heavily used orphan with a fixed number of bound values per statem
 });
 
 it('reports the orphan count as unknown and fails when an installed OAuth table is missing', function (): void {
-    $this->unbindAdminSwitch();
+    $this->unwireProduct();
     Schema::drop('oauth_client_metadata');
 
     $this->artisan('mcp-oauth:check')
@@ -758,7 +758,7 @@ it('reports the orphan count as unknown and fails when an installed OAuth table 
 });
 
 it('counts the inventory when the catalog hides a readable clients table, instead of calling it missing', function (): void {
-    $this->unbindAdminSwitch();
+    $this->unwireProduct();
     // A view is readable but absent from the table catalog, like a table the
     // database user may read but not list.
     Schema::rename('oauth_clients', 'oauth_clients_base');
@@ -814,26 +814,35 @@ it('prunes unused clients across more than one chunk of 100', function (): void 
 // --- mcp-oauth:check --------------------------------------------------------------
 
 it('reports OAuth off as a healthy state', function (): void {
-    $this->unbindAdminSwitch();
+    $this->unwireProduct();
 
     $this->artisan('mcp-oauth:check')
         ->expectsOutputToContain('OAuth: off')
-        ->expectsOutput('Admin setting: not bound')
-        ->expectsOutput('Bind AdminSwitchContract to the product admin setting. OAuth stays off until then.')
+        ->assertSuccessful();
+});
+
+it('reports an unbound admin switch as on by default and asks for the binding', function (): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    $this->app->offsetUnset(AdminSwitchContract::class);
+
+    $this->artisan('mcp-oauth:check')
+        ->expectsOutput('OAuth: on')
+        ->expectsOutput('Admin setting: unbound (on)')
+        ->expectsOutput('Bind AdminSwitchContract to the product admin setting so an administrator can turn OAuth off.')
         ->assertSuccessful();
 });
 
 it('reports the admin setting as off, unreadable or on without asking for a binding', function (FakeAdminSwitch $adminSwitch, string $state, string $oauthState): void {
     $this->enableOAuth();
     McpOAuthRoutes::register();
+    // No server reset: the switch is resolved on every read.
     $this->app->instance(AdminSwitchContract::class, $adminSwitch);
-    $this->app->forgetInstance(McpOAuthServer::class);
-    $this->app->forgetInstance(McpOAuthReadiness::class);
 
     $this->artisan('mcp-oauth:check')
         ->expectsOutput('OAuth: '.$oauthState)
         ->expectsOutput('Admin setting: '.$state)
-        ->doesntExpectOutput('Bind AdminSwitchContract to the product admin setting. OAuth stays off until then.')
+        ->doesntExpectOutput('Bind AdminSwitchContract to the product admin setting so an administrator can turn OAuth off.')
         ->assertSuccessful();
 })->with([
     'off' => [new FakeAdminSwitch(isEnabled: false), 'off', 'off'],
@@ -862,7 +871,7 @@ it('does not warn about the removed deployment switch when the published config 
 });
 
 it('fails readiness when a required client organisation trigger catalog cannot be read', function (): void {
-    $this->unbindAdminSwitch();
+    $this->unwireProduct();
     DB::connection()->beforeExecuting(static function (string $sql): void {
         if (preg_match('/tbl_name = \?|information_schema\.TRIGGERS|pg_trigger/', $sql) === 1) {
             $driverException = new PDOException('catalog refused');
@@ -907,7 +916,7 @@ it('reads the ownership trigger from the prefixed Passport primary instead of it
 
 it('reports usable Passport keys even with OAuth off', function (): void {
     $this->enableOAuth();
-    $this->unbindAdminSwitch();
+    $this->unwireProduct();
 
     $this->artisan('mcp-oauth:check')
         ->expectsOutputToContain('OAuth: off')
@@ -998,7 +1007,7 @@ it('reports an incomplete env key pair as env keys that are not usable', functio
 });
 
 it('tells a missing or hidden table apart from another failing inventory query', function (string $sqlState, string $report): void {
-    $this->unbindAdminSwitch();
+    $this->unwireProduct();
     // Both tables exist; the inventory query itself fails with this SQLSTATE.
     DB::connection()->beforeExecuting(static function (string $sql) use ($sqlState): void {
         if (str_contains($sql, 'count(*)') && str_contains($sql, 'oauth_client_metadata')) {

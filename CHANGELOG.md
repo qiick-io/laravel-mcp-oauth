@@ -61,7 +61,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking:** `MCP_OAUTH_ENABLED` and the `enabled` config key are removed.
   OAuth is on by default and only the product admin setting behind
   `AdminSwitchContract` turns it off (`true` while unset, `false` when
-  unreadable). Until the product binds it, the package stays inert.
+  unreadable or throwing; unbound counts as on). The binding is resolved on
+  every read. Until the product sets `mcp_enabled`, the package stays inert.
   `mcp-oauth:check` reports the setting and warns while it is unbound or a
   published config still sets `enabled`.
 - **Beta reset required.** Recreate the package tables from the create

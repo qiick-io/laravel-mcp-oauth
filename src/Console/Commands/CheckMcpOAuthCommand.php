@@ -62,8 +62,8 @@ final class CheckMcpOAuthCommand extends Command
         $adminSwitchState = $mcpOAuthServer->adminSwitchState();
         $this->line('Admin setting: '.$adminSwitchState);
 
-        if ($adminSwitchState === 'not bound') {
-            $this->warn('Bind AdminSwitchContract to the product admin setting. OAuth stays off until then.');
+        if ($adminSwitchState === 'unbound (on)') {
+            $this->warn('Bind AdminSwitchContract to the product admin setting so an administrator can turn OAuth off.');
         }
 
         if ($config->has('mcp-oauth.enabled')) {

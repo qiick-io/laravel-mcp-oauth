@@ -94,7 +94,7 @@ beforeEach(function (): void {
 
 it('with OAuth off matches an unregistered /oauth/register byte-for-byte on every method', function (string $method): void {
     config()->set('app.debug', false);
-    $this->unbindAdminSwitch();
+    $this->unwireProduct();
 
     $server = ['HTTP_ACCEPT' => 'application/json'];
 

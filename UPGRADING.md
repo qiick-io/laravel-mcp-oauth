@@ -19,17 +19,24 @@ default and an administrator turns it off from the product UI.
 - Bind `AdminSwitchContract` in a service provider's `register()` to the
   instance setting. `isEnabled()` returns `true` while the setting is unset and
   `false` (never an exception) when its store cannot be read. Write the setting
-  only through `SwitchMcpOAuthAction`.
-- Until it is bound, OAuth stays off, boot does not check the adapters, the
+  only through `SwitchMcpOAuthAction`. The package resolves the binding on
+  every read, so a scoped or per-request binding works; a factory that throws
+  counts as off.
+- Unbound counts as on: a ready product serves OAuth and `mcp-oauth:check`
+  reports `Admin setting: unbound (on)` and asks for the binding, because
+  without it an administrator cannot turn OAuth off.
+- `mcp_enabled` (the product MCP flag) now also marks the package as wired.
+  While it is null, OAuth stays off, boot does not check the adapters, and the
   package leaves Passport's grants and keys alone and schedules no retention
-  jobs, and `mcp-oauth:check` reports `Admin setting: not bound`.
+  jobs.
 - Remove `MCP_OAUTH_ENABLED` from the environment and delete `enabled` from any
   published `config/mcp-oauth.php`. The key is ignored, so a published
   `false` no longer keeps OAuth off; `mcp-oauth:check` warns while it is
   present. If an operator set it to `false`, carry that choice into the
   admin setting before deploying.
 - Tests that set `mcp-oauth.enabled` bind `Qiick\McpOAuth\Testing\FakeAdminSwitch`
-  instead (and forget the resolved `McpOAuthServer`).
+  instead (no server reset needed), or set `mcp_enabled` to null for a
+  product that has not wired the package.
 
 ### Client ID Metadata Documents
 

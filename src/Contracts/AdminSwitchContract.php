@@ -6,9 +6,10 @@ namespace Qiick\McpOAuth\Contracts;
 
 /**
  * The instance administrator's MCP OAuth setting, the only on/off switch:
- * there is no environment kill switch. Until a product binds it, OAuth stays
- * off and mcp-oauth:check says so. Read on every request; never cached by
- * the package.
+ * there is no environment kill switch. OAuth is on by default: unbound counts
+ * as on (mcp-oauth:check asks for the binding), and only an explicit off or an
+ * unreadable store turns it off. Resolved from the container on every read;
+ * never cached by the package.
  *
  * @api
  */

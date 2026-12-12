@@ -72,6 +72,6 @@ final class PassportSigningServiceProvider extends PassportServiceProvider
     {
         $mcpOAuthServer = $this->app->make(McpOAuthServer::class);
 
-        return $mcpOAuthServer->hasAdminSwitch() && $mcpOAuthServer->passportKeySource() === 'managed';
+        return $mcpOAuthServer->hasProductMcpFlag() && $mcpOAuthServer->passportKeySource() === 'managed';
     }
 }

@@ -12,10 +12,22 @@ use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Facades\Schema;
 use Orchestra\Testbench\TestCase;
 use Qiick\McpOAuth\Contracts\AdminSwitchContract;
+use Qiick\McpOAuth\Contracts\ApiKeyAuthenticatorContract;
+use Qiick\McpOAuth\Contracts\ConsentProviderContract;
+use Qiick\McpOAuth\Contracts\ConsentViewContract;
+use Qiick\McpOAuth\Contracts\GrantAuthorizerContract;
 use Qiick\McpOAuth\Contracts\GrantCeilingContract;
+use Qiick\McpOAuth\Contracts\GrantStoreContract;
+use Qiick\McpOAuth\Contracts\McpCredentialBinderContract;
 use Qiick\McpOAuth\Laravel\McpOAuthServiceProvider;
-use Qiick\McpOAuth\McpOAuthServer;
 use Qiick\McpOAuth\Testing\FakeAdminSwitch;
+use Qiick\McpOAuth\Testing\FakeApiKeyAuthenticator;
+use Qiick\McpOAuth\Testing\FakeConsentProvider;
+use Qiick\McpOAuth\Testing\FakeGrantAuthorizer;
+use Qiick\McpOAuth\Testing\FakeGrantCeiling;
+use Qiick\McpOAuth\Testing\FakeGrantStore;
+use Qiick\McpOAuth\Testing\FakeMcpCredentialBinder;
+use Qiick\McpOAuth\Views\InertiaConsentView;
 
 /**
  * Boots a Testbench Laravel app with the package provider. CI runs the suite
@@ -75,7 +87,7 @@ abstract class PackageTestCase extends TestCase
         // The Testbench schema only contains the package's tables.
         $app['config']->set('cache.default', 'array');
         $app['config']->set('session.driver', 'array');
-        // AdminSwitchContract stays unbound: missing product adapters must not fail boot.
+        // mcp_enabled stays null: missing product adapters must not fail boot.
         // Passport gives a client without a provider this guard's provider, and
         // export and erasure attribute credentials to it.
         $app['config']->set('auth.guards.api', ['driver' => 'passport', 'provider' => 'users']);
@@ -84,18 +96,34 @@ abstract class PackageTestCase extends TestCase
         TestDatabaseConnection::configure($app['config'], ':memory:');
     }
 
-    /** The product binds its admin setting: the package is wired and OAuth follows the setting. */
+    /** The product binds its admin setting; the package reads it on every request, so no reset is needed. */
     protected function bindAdminSwitch(bool $isEnabled = true): void
     {
         $this->app->instance(AdminSwitchContract::class, new FakeAdminSwitch($isEnabled));
-        $this->app->forgetInstance(McpOAuthServer::class);
     }
 
-    /** The product has not bound AdminSwitchContract yet: the package stays inert. */
-    protected function unbindAdminSwitch(): void
+    /** Every adapter a wired product must bind, as fakes. */
+    protected function bindEveryAdapter(): void
     {
-        $this->app->offsetUnset(AdminSwitchContract::class);
-        $this->app->forgetInstance(McpOAuthServer::class);
+        $this->app->instance(ConsentProviderContract::class, new FakeConsentProvider(AuthorizeFlowTestCase::defaultConsentOptions()));
+        $this->app->bind(ConsentViewContract::class, InertiaConsentView::class);
+        $this->app->singleton(GrantStoreContract::class, FakeGrantStore::class);
+        $this->app->singleton(GrantCeilingContract::class, FakeGrantCeiling::class);
+        $this->app->instance(GrantAuthorizerContract::class, new FakeGrantAuthorizer);
+        $this->app->instance(ApiKeyAuthenticatorContract::class, new FakeApiKeyAuthenticator);
+        $this->app->instance(McpCredentialBinderContract::class, new FakeMcpCredentialBinder);
+    }
+
+    /** The product declares its MCP flag: the package is wired (adapters required, Passport hardened). */
+    protected function wireProduct(): void
+    {
+        config()->set('mcp-oauth.mcp_enabled', true);
+    }
+
+    /** The product has not declared its MCP flag yet: the package stays inert and OAuth off. */
+    protected function unwireProduct(): void
+    {
+        config()->set('mcp-oauth.mcp_enabled', null);
     }
 
     protected function defineDatabaseMigrations(): void

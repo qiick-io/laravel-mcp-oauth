@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
 use Laravel\Passport\Passport;
+use Qiick\McpOAuth\Contracts\AdminSwitchContract;
 use Qiick\McpOAuth\Exceptions\InvalidMcpOAuthConfigException;
 use Qiick\McpOAuth\McpOAuthReadiness;
 use Qiick\McpOAuth\McpOAuthServer;
@@ -25,15 +26,43 @@ it('is off unless the admin switch and product MCP flag are both true', function
         ->and(makeServer(true, null)->isEnabled())->toBeFalse();
 });
 
-it('stays off when the product has no admin switch adapter', function (): void {
-    $this->unbindAdminSwitch();
+it('is on by default when the product has not bound an admin switch', function (): void {
     config()->set('mcp-oauth.mcp_enabled', true);
+    app()->offsetUnset(AdminSwitchContract::class);
 
-    expect(app(McpOAuthServer::class)->isEnabled())->toBeFalse();
+    expect(app(McpOAuthServer::class)->isEnabled())->toBeTrue()
+        ->and(app(McpOAuthServer::class)->adminSwitchState())->toBe('unbound (on)');
+});
+
+it('follows the bound switch on every read, without a server reset', function (): void {
+    config()->set('mcp-oauth.mcp_enabled', true);
+    $server = app(McpOAuthServer::class);
+    $isAdminSettingOn = false;
+    app()->bind(AdminSwitchContract::class, static function () use (&$isAdminSettingOn): FakeAdminSwitch {
+        return new FakeAdminSwitch($isAdminSettingOn);
+    });
+
+    expect($server->isEnabled())->toBeFalse();
+
+    $isAdminSettingOn = true;
+    expect($server->isEnabled())->toBeTrue();
+
+    $isAdminSettingOn = false;
+    expect($server->isEnabled())->toBeFalse()
+        ->and(app(McpOAuthServer::class))->toBe($server);
+});
+
+it('treats a throwing switch factory as off and unreadable, never a 500', function (): void {
+    config()->set('mcp-oauth.mcp_enabled', true);
+    app()->bind(AdminSwitchContract::class, static function (): never {
+        throw new RuntimeException('settings store unavailable');
+    });
+
+    expect(app(McpOAuthServer::class)->isEnabled())->toBeFalse()
+        ->and(app(McpOAuthServer::class)->adminSwitchState())->toBe('unreadable');
 });
 
 it('treats an unreadable admin switch store as off', function (): void {
-    $this->bindAdminSwitch();
     config()->set('mcp-oauth.mcp_enabled', true);
 
     $server = new McpOAuthServer(
@@ -45,7 +74,6 @@ it('treats an unreadable admin switch store as off', function (): void {
 });
 
 it('treats a throwing admin switch as off (S11)', function (): void {
-    $this->bindAdminSwitch();
     config()->set('mcp-oauth.mcp_enabled', true);
 
     $server = new McpOAuthServer(

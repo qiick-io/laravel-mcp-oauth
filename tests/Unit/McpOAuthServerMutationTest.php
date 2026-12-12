@@ -5,7 +5,6 @@ declare(strict_types=1);
 use Illuminate\Config\Repository;
 use Laravel\Passport\Passport;
 use Qiick\McpOAuth\Exceptions\InvalidMcpOAuthConfigException;
-use Qiick\McpOAuth\Internal\DisabledAdminSwitch;
 use Qiick\McpOAuth\McpOAuthServer;
 use Qiick\McpOAuth\Testing\FakeAdminSwitch;
 
@@ -40,15 +39,16 @@ it('ignores a legacy mcp-oauth.enabled key: the admin setting alone switches OAu
         ->and((new McpOAuthServer(config(), new FakeAdminSwitch(false)))->isEnabled())->toBeFalse();
 })->with([false, '0', 'false', true]);
 
-it('reports the admin setting state, and an unbound switch as inert', function (): void {
+it('reports the admin setting state, an unbound switch as on, and the product flag as the wiring marker', function (): void {
     config()->set('mcp-oauth.mcp_enabled', true);
     config()->set('app.url', 'https://mcp-oauth.test');
-    $unbound = new McpOAuthServer(config(), new DisabledAdminSwitch);
+    $unbound = new McpOAuthServer(config());
 
-    expect($unbound->hasAdminSwitch())->toBeFalse()
-        ->and($unbound->adminSwitchState())->toBe('not bound')
-        ->and($unbound->isEnabled())->toBeFalse()
-        ->and(mutationServer()->hasAdminSwitch())->toBeTrue()
+    expect($unbound->adminSwitchState())->toBe('unbound (on)')
+        ->and($unbound->isEnabled())->toBeTrue()
+        ->and($unbound->hasProductMcpFlag())->toBeTrue()
+        ->and(mutationServer(mcpEnabled: false)->hasProductMcpFlag())->toBeTrue()
+        ->and(mutationServer(mcpEnabled: null)->hasProductMcpFlag())->toBeFalse()
         ->and(mutationServer()->adminSwitchState())->toBe('on')
         ->and(mutationServer(adminEnabled: false)->adminSwitchState())->toBe('off')
         ->and((new McpOAuthServer(config(), new FakeAdminSwitch(true, throwsOnRead: true)))->adminSwitchState())->toBe('unreadable');

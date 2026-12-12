@@ -27,7 +27,7 @@ PHP);
 
 it('refuses to serve beside laravel/mcp OAuth routes restored from the route cache', function (): void {
     cacheRoutesBesideLaravelMcp($this);
-    $this->bindAdminSwitch();
+    $this->wireProduct();
 
     $this->withoutExceptionHandling();
 

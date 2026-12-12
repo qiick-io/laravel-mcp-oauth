@@ -59,6 +59,8 @@ it('normalizes supplied boolean switches and preserves product adapters', functi
         'migrations.client_organisation_trigger' => ['false', false],
     ];
     $productGate = static fn (): bool => true;
+    // A declared product flag wires the package, so boot requires the adapters.
+    $this->bindEveryAdapter();
     config()->set('mcp-oauth.mcp_enabled', $productGate);
     config()->set('mcp-oauth.user_model', TestUser::class);
 

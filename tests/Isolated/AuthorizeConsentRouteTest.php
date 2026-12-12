@@ -155,7 +155,7 @@ it('refuses pending consent for a blocked client even while the replica reports 
 
 it('with OAuth off matches an unregistered /oauth/authorize on every method', function (string $method, string $accept): void {
     config()->set('app.debug', false);
-    $this->unbindAdminSwitch();
+    $this->unwireProduct();
     $server = ['HTTP_ACCEPT' => $accept];
 
     $unregisteredResponse = $this->call($method, '/oauth/authorize?client_id=x', server: $server);

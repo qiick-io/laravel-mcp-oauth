@@ -48,7 +48,6 @@ use Qiick\McpOAuth\Console\Commands\PruneRevokedRecordsCommand;
 use Qiick\McpOAuth\Console\Commands\PruneUnusedClientsCommand;
 use Qiick\McpOAuth\Console\Commands\RevokeCimdClientsCommand;
 use Qiick\McpOAuth\Console\Commands\RotateSigningKeysCommand;
-use Qiick\McpOAuth\Contracts\AdminSwitchContract;
 use Qiick\McpOAuth\Contracts\ApiKeyAuthenticatorContract;
 use Qiick\McpOAuth\Contracts\AuditLoggerContract;
 use Qiick\McpOAuth\Contracts\ClientMetadataDocumentFetcherContract;
@@ -63,7 +62,6 @@ use Qiick\McpOAuth\Http\Controllers\AuthorizeClientController;
 use Qiick\McpOAuth\Internal\BlockedHostCatalog;
 use Qiick\McpOAuth\Internal\BoundedPositiveInt;
 use Qiick\McpOAuth\Internal\ConsumedAuthCodeGrant;
-use Qiick\McpOAuth\Internal\DisabledAdminSwitch;
 use Qiick\McpOAuth\Internal\GrantBindingColumn;
 use Qiick\McpOAuth\Internal\NullAuditLogger;
 use Qiick\McpOAuth\Internal\OutboundClientMetadataDocumentFetcher;
@@ -91,7 +89,7 @@ use Symfony\Component\HttpFoundation\Response;
  * revoke (per-IP via ClientThrottleKey and per-client when known; 429 with
  * Retry-After), and the family-revoking refresh-token repository binding
  * land in `register()` / `boot()`, with the AccessTokenCreated binding. Once
- * the product binds AdminSwitchContract, boot fails closed when ConsentViewContract,
+ * the product sets `mcp_enabled`, boot fails closed when ConsentViewContract,
  * ConsentProviderContract or GrantStoreContract is not bound; until then missing
  * product adapters are allowed so products can install before writing them.
  *
@@ -242,8 +240,6 @@ final class McpOAuthServiceProvider extends ServiceProvider
         $this->app->singleton(McpOAuthServer::class, function (Application $app): McpOAuthServer {
             return new McpOAuthServer(
                 $app->make(ConfigRepository::class),
-                // Unbound, OAuth stays off: the product has not wired its admin setting yet.
-                $app->bound(AdminSwitchContract::class) ? $app->make(AdminSwitchContract::class) : new DisabledAdminSwitch,
                 container: $app,
             );
         });
@@ -257,7 +253,7 @@ final class McpOAuthServiceProvider extends ServiceProvider
      * The retention commands on the product's scheduler (fleet convention
      * F9): on one server and never overlapping, so a fleet of workers runs
      * each once (with a cache store every server shares). Only while
-     * AdminSwitchContract is bound and `mcp-oauth.retention.schedule` is on:
+     * `mcp_enabled` is set and `mcp-oauth.retention.schedule` is on:
      * otherwise it schedules nothing (F3).
      *
      * @throws InvalidMcpOAuthConfigException at boot when the switch is not a boolean (F1)
@@ -460,9 +456,9 @@ final class McpOAuthServiceProvider extends ServiceProvider
     }
 
     /**
-     * Once AdminSwitchContract is bound, the OAuth endpoints
+     * Once the product sets `mcp_enabled`, the OAuth endpoints
      * cannot work without these adapters, so boot fails with a clear message
-     * instead of a 500 on the first request. Unbound, a product may install the
+     * instead of a 500 on the first request. Until then, a product may install the
      * package before writing its adapters.
      *
      * @throws InvalidMcpOAuthConfigException
@@ -491,13 +487,14 @@ final class McpOAuthServiceProvider extends ServiceProvider
     }
 
     /**
-     * Whether the product wired the package by binding AdminSwitchContract,
-     * read when a binding resolves: until then the package changes nothing in
-     * Passport. The admin setting itself is read per request, not here.
+     * Whether the product wired the package by declaring `mcp_enabled`, read
+     * from config when a binding resolves: until then the package changes
+     * nothing in Passport. The admin setting is read per request only, by
+     * McpOAuthServer, never here.
      */
     private function isMcpOAuthEnabled(): bool
     {
-        return $this->app->make(McpOAuthServer::class)->hasAdminSwitch();
+        return $this->app->make(ConfigRepository::class)->get('mcp-oauth.mcp_enabled') !== null;
     }
 
     /**
@@ -535,7 +532,7 @@ final class McpOAuthServiceProvider extends ServiceProvider
     /**
      * Passport hardcodes AuthCodeGrant at PT10M and always enables
      * ClientCredentialsGrant. Patch the live AuthorizationServer: set the
-     * validated auth-code TTL, and, once AdminSwitchContract is bound, drop
+     * validated auth-code TTL, and, once the product sets `mcp_enabled`, drop
      * every grant outside the server's own (client_credentials, whose
      * hard-coded `*` scope must never be issued for MCP, and password or
      * implicit if a product enables them), so the token endpoint's own check

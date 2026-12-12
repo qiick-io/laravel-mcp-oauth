@@ -14,7 +14,7 @@ return [
 
     /*
      * There is no deployment switch: OAuth follows the product admin setting
-     * behind AdminSwitchContract (on while unset) and mcp_enabled below.
+     * behind AdminSwitchContract (on while unset or unbound) and mcp_enabled below.
      */
 
     /*
@@ -139,7 +139,7 @@ return [
 
     /*
      * The package schedules its retention commands itself (fleet convention
-     * F9), on one server and never overlapping, once AdminSwitchContract is bound:
+     * F9), on one server and never overlapping, once mcp_enabled is set:
      * prune-unused-clients hourly, prune-revoked and prune-auth-code-exchanges
      * daily. Set false to schedule them differently in the product.
      */
