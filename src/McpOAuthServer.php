@@ -382,16 +382,46 @@ final class McpOAuthServer
     /** Whether this issuer actually has a handler for a CIMD URL client ID. */
     public function supportsClientIdMetadataDocuments(): bool
     {
-        if (! self::isDeploymentEnabled($this->config->get('mcp-oauth.cimd.enabled', true))
-            || $this->container?->bound(ClientMetadataDocumentFetcherContract::class) !== true) {
-            return false;
+        return $this->clientMetadataDocumentReadinessProblems() === [];
+    }
+
+    /**
+     * The same activation checks gate discovery, credential use and the operator report.
+     *
+     * @return list<string>
+     *
+     * @internal
+     */
+    public function clientMetadataDocumentReadinessProblems(): array
+    {
+        if ($this->container === null) {
+            return ['The product service container is unavailable.'];
+        }
+
+        $problems = [];
+
+        if (! $this->container->bound(ClientMetadataDocumentSwitchContract::class)) {
+            $problems[] = 'Bind ClientMetadataDocumentSwitchContract to the product admin setting.';
+        }
+
+        if ($this->config->get('mcp-oauth.cimd.consent_displays_metadata_document_host') !== true) {
+            $problems[] = 'Declare that the product consent page displays metadataDocumentHost.';
+        }
+
+        if (! $this->container->bound(ClientMetadataDocumentFetcherContract::class)) {
+            $problems[] = 'Bind ClientMetadataDocumentFetcherContract to the guarded fetcher.';
+        }
+
+        if ($problems !== []) {
+            return $problems;
         }
 
         try {
-            return ! $this->container->bound(ClientMetadataDocumentSwitchContract::class)
-                || $this->container->make(ClientMetadataDocumentSwitchContract::class)->isEnabled();
+            return $this->container->make(ClientMetadataDocumentSwitchContract::class)->isEnabled()
+                ? []
+                : ['CIMD is disabled by the product admin setting.'];
         } catch (Throwable) {
-            return false;
+            return ['The product CIMD admin setting could not be read.'];
         }
     }
 

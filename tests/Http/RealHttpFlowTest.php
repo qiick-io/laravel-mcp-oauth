@@ -165,13 +165,14 @@ function httpFlowAuthorizeUrl(string $baseUrl, string $clientId, string $redirec
  * @param  list<string>  $additionalResources
  * @return array{access_token: string, refresh_token: string, client_id: string, scope: string}
  */
-function obtainHttpFlowTokens(string $baseUrl, string $redirectUri = HTTP_FLOW_REDIRECT_URI, ?string $clientId = null, array $additionalResources = []): array
+function obtainHttpFlowTokens(string $baseUrl, string $redirectUri = HTTP_FLOW_REDIRECT_URI, ?string $clientId = null, array $additionalResources = [], ?string $displayedClientHost = null): array
 {
     $client = httpFlowClient($baseUrl);
     $clientId ??= registerHttpFlowClient($client, $redirectUri);
     $authorizeUrl = httpFlowAuthorizeUrl($baseUrl, $clientId, $redirectUri, $additionalResources);
     $displayedResources = $additionalResources === [] ? [] : ["{$baseUrl}/mcp", ...$additionalResources];
-    $approval = $client->post('/oauth/authorize', ['form_params' => prepareHttpFlowConsent($client, $authorizeUrl, $displayedResources)]);
+    $displayedTexts = $displayedClientHost === null ? $displayedResources : [...$displayedResources, $displayedClientHost];
+    $approval = $client->post('/oauth/authorize', ['form_params' => prepareHttpFlowConsent($client, $authorizeUrl, $displayedTexts)]);
     parse_str((string) parse_url($approval->getHeaderLine('Location'), PHP_URL_QUERY), $redirectParameters);
 
     expect($approval->getStatusCode())->toBe(302)
@@ -196,10 +197,10 @@ function obtainHttpFlowTokens(string $baseUrl, string $redirectUri = HTTP_FLOW_R
 }
 
 /**
- * @param  list<string>  $displayedResources
+ * @param  list<string>  $displayedTexts
  * @return array{_token: string, auth_token: string, scopes: list<string>, role: string, resources: list<string>}
  */
-function prepareHttpFlowConsent(HttpClient $client, string $authorizeUrl, array $displayedResources = []): array
+function prepareHttpFlowConsent(HttpClient $client, string $authorizeUrl, array $displayedTexts = []): array
 {
     expect($client->get($authorizeUrl)->getHeaderLine('Location'))->toEndWith('/login');
 
@@ -213,8 +214,8 @@ function prepareHttpFlowConsent(HttpClient $client, string $authorizeUrl, array 
 
     expect($tokens)->toHaveCount(3);
 
-    foreach ($displayedResources as $resource) {
-        expect($consentPage)->toContain($resource);
+    foreach ($displayedTexts as $displayedText) {
+        expect($consentPage)->toContain($displayedText);
     }
 
     return [
@@ -382,7 +383,7 @@ it('runs consent, token exchange, refresh and the bearer check using a CIMD URL 
         expect($discovery->getStatusCode())->toBe(200);
         expect(jsonOf($discovery)['client_id_metadata_document_supported'])->toBeTrue();
 
-        $tokens = obtainHttpFlowTokens($baseUrl, clientId: HttpFlowServiceProvider::CIMD_CLIENT_IDENTIFIER);
+        $tokens = obtainHttpFlowTokens($baseUrl, clientId: HttpFlowServiceProvider::CIMD_CLIENT_IDENTIFIER, displayedClientHost: 'client.example');
         $rotation = refreshHttpFlowTokens($client, $baseUrl, $tokens['client_id'], $tokens['refresh_token']);
 
         expect($rotation->getStatusCode())->toBe(200)

@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Qiick\McpOAuth\Contracts;
 
 /**
- * Optional product adapter for the instance administrator's CIMD setting.
+ * The instance administrator's setting adapter, required for live CIMD.
  * The package reads it at runtime, including for previously fetched clients.
  *
  * @api

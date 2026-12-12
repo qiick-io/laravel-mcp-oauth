@@ -36,7 +36,6 @@ function registerPinnedCompanion(): Client
 
 it('uses shipped public metadata with CIMD fetching disabled and supplies the exact issuer', function (): void {
     $this->enableOAuth();
-    config()->set('mcp-oauth.cimd.enabled', false);
     config()->set('mcp-oauth.companion.enabled', true);
     config()->set('mcp.redirect_domains', ['https://other.example']);
     $this->mock(ClientMetadataDocumentFetcherContract::class)->shouldReceive('fetch')->never();
@@ -108,7 +107,7 @@ it('uses shipped public metadata with CIMD fetching disabled and supplies the ex
 it('reserves a disabled first-party identifier from outbound and DCR', function (array $companionConfig): void {
     $this->enableOAuth();
     config()->set('mcp-oauth.companion', $companionConfig);
-    config()->set('mcp-oauth.cimd.enabled', true);
+    $this->enableClientMetadataDocuments();
     $this->mock(ClientMetadataDocumentFetcherContract::class)->shouldReceive('fetch')->never();
     $client = registerPinnedCompanion();
     McpOAuthRoutes::register();
@@ -128,7 +127,7 @@ it('reserves a disabled first-party identifier from outbound and DCR', function 
 it('does not accept a fetched document claiming the reserved identifier', function (): void {
     $this->enableOAuth();
     config()->set('mcp-oauth.companion.enabled', true);
-    config()->set('mcp-oauth.cimd.enabled', true);
+    $this->enableClientMetadataDocuments();
     $foreignIdentifier = 'https://other.example/client.json';
     $this->mock(ClientMetadataDocumentFetcherContract::class)->shouldReceive('fetch')
         ->once()->with($foreignIdentifier, null)->andReturn(new ClientMetadataDocumentData(
@@ -152,7 +151,7 @@ it('does not accept a fetched document claiming the reserved identifier', functi
 it('refuses outbound re-enrollment for a stored companion whose definition was removed', function (): void {
     $this->enableOAuth();
     config()->set('mcp-oauth.companion.enabled', true);
-    config()->set('mcp-oauth.cimd.enabled', true);
+    $this->enableClientMetadataDocuments();
     $this->mock(ClientMetadataDocumentFetcherContract::class)->shouldReceive('fetch')->never();
     $previousClient = $this->createClient([PINNED_COMPANION_CALLBACK]);
     OAuthClientMetadata::query()->where('client_id', $previousClient->getKey())->update([
@@ -280,7 +279,7 @@ it('replies to denial with the exact issuer and refuses callbacks outside the sh
 
 it('replaces a previously fetched registration with the shipped definition and retires its credentials', function (): void {
     $this->enableOAuth();
-    config()->set('mcp-oauth.cimd.enabled', true);
+    $this->enableClientMetadataDocuments();
     config()->set('mcp-oauth.companion.enabled', true);
     $this->mock(ClientMetadataDocumentFetcherContract::class)->shouldReceive('fetch')->never();
     McpOAuthRoutes::register();

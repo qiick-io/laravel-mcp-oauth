@@ -123,6 +123,42 @@ it('bulk blocks each listed client and ignores unknown or already revoked ones (
     Event::assertDispatchedTimes(McpClientBlockedEvent::class, 2);
 });
 
+it('revokes fetched CIMD clients and all their credentials while CIMD is off', function (): void {
+    Event::fake([McpClientBlockedEvent::class]);
+    ['client' => $firstClient, 'user' => $firstUser] = clientWithCredentials($this);
+    ['client' => $secondClient] = clientWithCredentials($this);
+    ['client' => $dcrClient] = clientWithCredentials($this);
+    ['client' => $companionClient] = clientWithCredentials($this);
+
+    OAuthClientMetadata::query()->whereIn('client_id', [$firstClient->getKey(), $secondClient->getKey()])
+        ->update(['registration_source' => 'cimd']);
+    OAuthClientMetadata::query()->where('client_id', $companionClient->getKey())
+        ->update(['registration_source' => 'companion']);
+
+    $this->artisan('mcp-oauth:revoke-cimd-clients')->expectsOutput('Revoked 2 CIMD clients.')->assertSuccessful();
+    $this->artisan('mcp-oauth:revoke-cimd-clients')->expectsOutput('Revoked 0 CIMD clients.')->assertSuccessful();
+
+    expect(isClientFullyRevoked($firstClient))->toBeTrue()
+        ->and(isClientFullyRevoked($secondClient))->toBeTrue()
+        ->and($this->grantStore()->activeFor((string) $firstClient->getKey(), (string) $firstUser->getKey()))->toBeNull()
+        ->and(GrantBindingsService::query()->where('client_id', $firstClient->getKey())->sole()->revoked_at)->not->toBeNull()
+        ->and(isClientRevoked($dcrClient))->toBeFalse()
+        ->and(isClientRevoked($companionClient))->toBeFalse();
+
+    Event::assertDispatchedTimes(McpClientBlockedEvent::class, 2);
+});
+
+it('keeps a client whose registration changed after the incident sweep selected it', function (): void {
+    Event::fake([McpClientBlockedEvent::class]);
+    ['client' => $client] = clientWithCredentials($this);
+    OAuthClientMetadata::query()->where('client_id', $client->getKey())->update(['registration_source' => 'companion']);
+
+    expect(app(BlockClientAction::class)->execute($client, null, requiredRegistrationSource: 'cimd'))->toBeFalse()
+        ->and(isClientRevoked($client))->toBeFalse();
+
+    Event::assertNotDispatched(McpClientBlockedEvent::class);
+});
+
 it('blocks a host and its subdomains, normalised to ASCII, and blocks the clients that redirect there', function (): void {
     Event::fake([McpRedirectHostBlockedEvent::class, McpClientBlockedEvent::class]);
     $hostClient = $this->createClient(['https://xn--bcher-kva.example/callback']);

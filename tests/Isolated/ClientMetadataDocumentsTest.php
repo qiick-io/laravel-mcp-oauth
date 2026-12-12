@@ -27,6 +27,7 @@ use Qiick\McpOAuth\McpOAuthRoutes;
 use Qiick\McpOAuth\Models\OAuthBlockedRedirectHost;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Qiick\McpOAuth\Services\ClientMetadataRegistryService;
+use Qiick\McpOAuth\Testing\FakeClientMetadataDocumentSwitch;
 use Qiick\McpOAuth\Tests\Support\AuthorizeFlowTestCase;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -74,14 +75,45 @@ function fetchedMetadata(array $documentFields = [], ?int $maxAgeSeconds = null,
 beforeEach(function (): void {
     McpOAuthRoutes::register();
     $this->enableOAuth();
+    $this->enableClientMetadataDocuments();
 });
 
-it('advertises CIMD by default and follows the live product setting', function (): void {
+it('refuses cached CIMD clients without each product readiness requirement', function (bool $hasSwitch, bool $hasConsentHost, bool $hasFetcher, string $reason): void {
+    if (! $hasSwitch) {
+        unset($this->app[ClientMetadataDocumentSwitchContract::class]);
+    }
+
+    config()->set([
+        'mcp-oauth.cimd.consent_displays_metadata_document_host' => $hasConsentHost,
+        'mcp-oauth.cimd.enabled' => true,
+    ]);
+    identifyAsMetadataClient($this->createClient());
+
+    if ($hasFetcher) {
+        $this->mock(ClientMetadataDocumentFetcherContract::class)->shouldNotReceive('fetch');
+    } else {
+        unset($this->app[ClientMetadataDocumentFetcherContract::class]);
+    }
+
+    $this->get('/.well-known/oauth-authorization-server')->assertOk()
+        ->assertJsonMissingPath('client_id_metadata_document_supported');
+    $this->actingAs($this->createUser())->getJson(metadataAuthorizeUrl())
+        ->assertBadRequest()->assertJsonPath('error', 'invalid_client');
+
+    $this->artisan('mcp-oauth:check')->expectsOutput('CIMD: off')->expectsOutput($reason)->assertSuccessful();
+})->with([
+    'missing switch' => [false, true, true, 'Bind ClientMetadataDocumentSwitchContract to the product admin setting.'],
+    'missing consent declaration' => [true, false, true, 'Declare that the product consent page displays metadataDocumentHost.'],
+    'missing fetcher' => [true, true, false, 'Bind ClientMetadataDocumentFetcherContract to the guarded fetcher.'],
+]);
+
+it('advertises CIMD with the prerequisites in place and follows the live product setting', function (): void {
     config()->set('mcp.redirect_domains', ['https://app.example']);
 
     $this->get('/.well-known/oauth-authorization-server')
         ->assertOk()
         ->assertJsonPath('client_id_metadata_document_supported', true);
+    $this->artisan('mcp-oauth:check')->expectsOutput('CIMD: on')->assertSuccessful();
 
     identifyAsMetadataClient($this->createClient());
     $this->mock(ClientMetadataDocumentFetcherContract::class)->shouldNotReceive('fetch');
@@ -108,12 +140,16 @@ it('advertises CIMD by default and follows the live product setting', function (
 });
 
 it('omits CIMD from discovery when the product setting cannot be read', function (): void {
-    $this->mock(ClientMetadataDocumentSwitchContract::class)->shouldReceive('isEnabled')->once()
+    $this->mock(ClientMetadataDocumentSwitchContract::class)->shouldReceive('isEnabled')
         ->andThrow(new RuntimeException('setting unavailable'));
 
     $this->get('/.well-known/oauth-authorization-server')
         ->assertOk()
         ->assertJsonMissingPath('client_id_metadata_document_supported');
+    $this->artisan('mcp-oauth:check')
+        ->expectsOutput('CIMD: off')
+        ->expectsOutput('The product CIMD admin setting could not be read.')
+        ->assertSuccessful();
 });
 
 it('gives consent the CIMD name and document host alongside the selected loopback callback warning', function (): void {
@@ -180,6 +216,11 @@ it('registers the exact URL once and accepts it on authorize, exchange, refresh 
     ];
     $this->post('/oauth/token', $refresh)->assertUnauthorized()->assertJsonPath('error', 'invalid_client');
     $refresh['client_id'] = CIMD_CLIENT_IDENTIFIER;
+    $this->app->instance(ClientMetadataDocumentSwitchContract::class, new FakeClientMetadataDocumentSwitch(isEnabled: false));
+    $this->post('/oauth/token', $refresh)->assertUnauthorized()->assertJsonPath('error', 'invalid_client');
+    expect(Passport::refreshToken()->newQuery()->sole()->getAttribute('revoked'))->toBeFalse();
+
+    $this->enableClientMetadataDocuments();
     $rotated = $this->post('/oauth/token', $refresh)->assertOk();
     // RFC 9068 `client_id` is the identifier the client uses, not the internal UUID.
     expect((new Parser(new JoseEncoder))->parse($tokens->json('access_token'))->claims()->get('client_id'))->toBe(CIMD_CLIENT_IDENTIFIER)
@@ -194,7 +235,6 @@ it('registers the exact URL once and accepts it on authorize, exchange, refresh 
 });
 
 it('refuses mismatched client ids and transport failures locally without registering or redirecting', function (string $status, int $httpStatus, string $error): void {
-    config()->set('mcp-oauth.cimd.enabled', true);
     $fetcher = $this->mock(ClientMetadataDocumentFetcherContract::class);
     $fetcher->shouldReceive('fetch')->once()->with(CIMD_CLIENT_IDENTIFIER, null)->andReturn(
         new ClientMetadataDocumentData(ClientMetadataFetchStatusEnum::from($status), [
@@ -215,7 +255,6 @@ it('refuses mismatched client ids and transport failures locally without registe
 ]);
 
 it('compares the metadata callback literally before handing off to Passport', function (): void {
-    config()->set('mcp-oauth.cimd.enabled', true);
     $this->mock(ClientMetadataDocumentFetcherContract::class)->shouldNotReceive('fetch');
     $client = $this->createClient();
     identifyAsMetadataClient($client);
@@ -228,7 +267,6 @@ it('compares the metadata callback literally before handing off to Passport', fu
 });
 
 it('refuses a metadata client whose Passport model cannot supply a string identifier', function (): void {
-    config()->set('mcp-oauth.cimd.enabled', true);
     $this->mock(ClientMetadataDocumentFetcherContract::class)->shouldNotReceive('fetch');
     identifyAsMetadataClient($this->createClient());
     $clientWithIntegerKey = new class extends Client
@@ -262,7 +300,6 @@ it('refuses a metadata client whose Passport model cannot supply a string identi
 });
 
 it('keeps the last good document on an outage and revalidates expired data with the ETag', function (): void {
-    config()->set('mcp-oauth.cimd.enabled', true);
     $fetcher = $this->mock(ClientMetadataDocumentFetcherContract::class);
     $fetcher->shouldReceive('fetch')->once()->with(CIMD_CLIENT_IDENTIFIER, null)->andReturn(
         new ClientMetadataDocumentData(ClientMetadataFetchStatusEnum::Fetched, [
@@ -297,7 +334,6 @@ it('keeps the last good document on an outage and revalidates expired data with 
 });
 
 it('stops approval when the document changes the callback or becomes unavailable', function (string $fetchStatus, int $httpStatus): void {
-    config()->set('mcp-oauth.cimd.enabled', true);
     $fetcher = $this->mock(ClientMetadataDocumentFetcherContract::class);
     $fetcher->shouldReceive('fetch')->twice()->with(CIMD_CLIENT_IDENTIFIER, null)->andReturn(
         new ClientMetadataDocumentData(ClientMetadataFetchStatusEnum::Fetched, [
@@ -327,7 +363,6 @@ it('stops approval when the document changes the callback or becomes unavailable
 })->with(['callback replaced' => ['fetched', 403], 'fetch temporarily unavailable' => ['unavailable', 503]]);
 
 it('applies the configured callback domains before associating a client', function (): void {
-    config()->set('mcp-oauth.cimd.enabled', true);
     config()->set('mcp.redirect_domains', ['https://other.example']);
     $fetcher = $this->mock(ClientMetadataDocumentFetcherContract::class);
     $fetcher->shouldReceive('fetch')->once()->with(CIMD_CLIENT_IDENTIFIER, null)->andReturn(
@@ -342,7 +377,6 @@ it('applies the configured callback domains before associating a client', functi
 });
 
 it('refuses metadata that does not describe a public authorization code client', function (array $documentFields): void {
-    config()->set('mcp-oauth.cimd.enabled', true);
     $fetcher = $this->mock(ClientMetadataDocumentFetcherContract::class);
     $fetcher->shouldReceive('fetch')->once()->andReturn(fetchedMetadata($documentFields));
 
@@ -365,14 +399,12 @@ it('refuses metadata that does not describe a public authorization code client',
 ]);
 
 it('rejects a dot segment before making an HTTP request', function (string $segment): void {
-    config()->set('mcp-oauth.cimd.enabled', true);
     $this->mock(ClientMetadataDocumentFetcherContract::class)->shouldNotReceive('fetch');
 
     $this->get(metadataAuthorizeUrl('https://client.example/folder/'.$segment.'/client.json'))->assertBadRequest()->assertJsonPath('error', 'invalid_client');
 })->with(['.', '..', '%2e', '.%2E']);
 
 it('uses the minimum fetch interval for a zero freshness lifetime', function (): void {
-    config()->set('mcp-oauth.cimd.enabled', true);
     $this->mock(ClientMetadataDocumentFetcherContract::class)->shouldReceive('fetch')->once()->andReturn(
         new ClientMetadataDocumentData(ClientMetadataFetchStatusEnum::Fetched, [
             'client_id' => CIMD_CLIENT_IDENTIFIER,
@@ -386,7 +418,6 @@ it('uses the minimum fetch interval for a zero freshness lifetime', function ():
 });
 
 it('bounds freshness and retains only permitted metadata on registration', function (int $maxAge, bool $shouldCache, int $retainedSeconds): void {
-    config()->set('mcp-oauth.cimd.enabled', true);
     config()->set('mcp-oauth.cimd.cache_min_seconds', 12);
     config()->set('mcp-oauth.cimd.cache_max_seconds', 30);
     $this->freezeSecond();
@@ -435,7 +466,6 @@ it('bounds freshness and retains only permitted metadata on registration', funct
 ]);
 
 it('applies the admission limit only to new metadata clients', function (): void {
-    config()->set('mcp-oauth.cimd.enabled', true);
     config()->set('mcp-oauth.registrations_global_cap', 1);
     $existing = $this->createClient();
     identifyAsMetadataClient($existing, isExpired: true);
@@ -451,7 +481,6 @@ it('applies the admission limit only to new metadata clients', function (): void
 });
 
 it('does not fetch or resolve a previously disabled CIMD client', function (bool $isPassportRevoked): void {
-    config()->set('mcp-oauth.cimd.enabled', true);
     $client = $this->createClient(isRevoked: $isPassportRevoked);
     $metadata = identifyAsMetadataClient($client, isExpired: true);
 
@@ -467,7 +496,6 @@ it('does not fetch or resolve a previously disabled CIMD client', function (bool
 })->with(['Passport client revoked' => true, 'OAuth metadata revoked' => false]);
 
 it('rechecks a cached client against current host restrictions', function (string $blockedHost, bool $canRevoke): void {
-    config()->set('mcp-oauth.cimd.enabled', true);
     $client = $this->createClient();
     identifyAsMetadataClient($client);
     OAuthBlockedRedirectHost::query()->create(['host' => $blockedHost, 'match_mode' => 'exact']);
@@ -479,7 +507,6 @@ it('rechecks a cached client against current host restrictions', function (strin
 })->with(['metadata host' => ['client.example', false], 'callback host' => ['app.example', true]]);
 
 it('does not recreate a client revoked while its document is fetched', function (): void {
-    config()->set('mcp-oauth.cimd.enabled', true);
     $client = $this->createClient();
     $metadata = identifyAsMetadataClient($client, isExpired: true);
     $this->mock(ClientMetadataDocumentFetcherContract::class)->shouldReceive('fetch')->once()
@@ -497,7 +524,6 @@ it('does not recreate a client revoked while its document is fetched', function 
 });
 
 it('revalidates a cached document exactly at its deadline and preserves its validator on 304', function (int $firstAge, ?int $responseAge, ?string $missingTimestamp, int $remainingSeconds): void {
-    config()->set('mcp-oauth.cimd.enabled', true);
     config()->set('mcp-oauth.cimd.cache_min_seconds', 12);
     $this->freezeSecond();
     $fetcher = $this->mock(ClientMetadataDocumentFetcherContract::class);
@@ -529,7 +555,6 @@ it('revalidates a cached document exactly at its deadline and preserves its vali
 ]);
 
 it('rejects a not-modified response without a complete cached entry', function (string $missingField): void {
-    config()->set('mcp-oauth.cimd.enabled', true);
     $client = $this->createClient();
     $metadata = identifyAsMetadataClient($client, isExpired: true);
     $metadata->update([
@@ -548,7 +573,6 @@ it('rejects a not-modified response without a complete cached entry', function (
 })->with(['metadata_document', 'metadata_document_etag']);
 
 it('retries cached failures at the minimum interval', function (ClientMetadataFetchStatusEnum $failureStatus): void {
-    config()->set('mcp-oauth.cimd.enabled', true);
     config()->set('mcp-oauth.cimd.cache_min_seconds', 12);
     $this->freezeSecond();
     $this->mock(ClientMetadataDocumentFetcherContract::class)->shouldReceive('fetch')->times(2)->with(CIMD_CLIENT_IDENTIFIER, null)
@@ -570,7 +594,6 @@ it('retries cached failures at the minimum interval', function (ClientMetadataFe
 })->with([ClientMetadataFetchStatusEnum::Invalid, ClientMetadataFetchStatusEnum::Unavailable]);
 
 it('reserves each in-flight identifier through the maximum fetch duration', function (): void {
-    config()->set('mcp-oauth.cimd.enabled', true);
     config()->set('mcp-oauth.cimd.cache_min_seconds', 12);
     $this->freezeSecond();
     $fetcher = $this->mock(ClientMetadataDocumentFetcherContract::class);
@@ -598,7 +621,6 @@ it('reserves each in-flight identifier through the maximum fetch duration', func
 });
 
 it('does not reuse outbound metadata when a companion definition claims the identifier during a fetch', function (): void {
-    config()->set('mcp-oauth.cimd.enabled', true);
     $client = $this->createClient();
     $metadata = identifyAsMetadataClient($client, isExpired: true);
     $this->mock(ClientMetadataDocumentFetcherContract::class)->shouldReceive('fetch')->once()
@@ -617,7 +639,6 @@ it('does not reuse outbound metadata when a companion definition claims the iden
 });
 
 it('keeps the registration another request updated during a fetch', function (bool $isWinnerFresh): void {
-    config()->set('mcp-oauth.cimd.enabled', true);
     $client = $this->createClient();
     $metadata = identifyAsMetadataClient($client, isExpired: true);
     $fetcher = $this->mock(ClientMetadataDocumentFetcherContract::class);
@@ -641,7 +662,6 @@ it('keeps the registration another request updated during a fetch', function (bo
 })->with(['updated registration' => true, 'invalidated registration' => false]);
 
 it('reuses the winning registration after a conflicting first insert only while it is fresh', function (?bool $isWinnerFresh): void {
-    config()->set('mcp-oauth.cimd.enabled', true);
     $this->mock(ClientMetadataDocumentFetcherContract::class)->shouldReceive('fetch')->once()->andReturn(fetchedMetadata());
     $collision = new UniqueConstraintViolationException('fixture', 'insert into oauth_client_metadata', [], new RuntimeException('Duplicate registration'));
     $this->mock(ClientRepository::class)->shouldReceive('createAuthorizationCodeGrantClient')->once()->andThrow($collision);
@@ -670,7 +690,6 @@ it('reuses the winning registration after a conflicting first insert only while 
 })->with(['fresh winner' => [true], 'expired winner' => [false], 'no winner' => [null]]);
 
 it('enforces the redirect URI policy on fetched metadata', function (string $redirectUri, array $domains, bool $isAllowed): void {
-    config()->set('mcp-oauth.cimd.enabled', true);
     config()->set('mcp.redirect_domains', $domains);
     config()->set('mcp.custom_schemes', ['cursor']);
     OAuthBlockedRedirectHost::query()->create(['host' => 'blocked.example', 'match_mode' => 'exact']);
@@ -695,7 +714,6 @@ it('enforces the redirect URI policy on fetched metadata', function (string $red
 ]);
 
 it('uses the document host when its supplied display name is unsuitable', function (mixed $clientName, string $expectedName): void {
-    config()->set('mcp-oauth.cimd.enabled', true);
     $this->mock(ClientMetadataDocumentFetcherContract::class)->shouldReceive('fetch')->once()
         ->andReturn(fetchedMetadata(['client_name' => $clientName, 'redirect_uris' => array_fill(0, 10, AuthorizeFlowTestCase::REGISTERED_REDIRECT_URI)]));
 
@@ -712,7 +730,6 @@ it('uses the document host when its supplied display name is unsuitable', functi
 ]);
 
 it('revokes issued tokens when the refreshed callback policy changes or becomes invalid', function (string $fetchStatus): void {
-    config()->set('mcp-oauth.cimd.enabled', true);
     $client = $this->createClient();
     ['code' => $code] = $this->obtainAuthorizationCode($client);
     $tokens = $this->post('/oauth/token', $this->codeExchange($client, $code))->assertOk();
@@ -728,9 +745,9 @@ it('revokes issued tokens when the refreshed callback policy changes or becomes 
     ]));
 
     expect($authenticator->authenticate($bearerRequest))->toBeInstanceOf(GrantRecordData::class);
-    config()->set('mcp-oauth.cimd.enabled', false);
+    $this->app->instance(ClientMetadataDocumentSwitchContract::class, new FakeClientMetadataDocumentSwitch(isEnabled: false));
     expect($authenticator->authenticate($bearerRequest))->toBeInstanceOf(AuthorizationDecisionData::class);
-    config()->set('mcp-oauth.cimd.enabled', true);
+    $this->enableClientMetadataDocuments();
     $metadata->update(['metadata_document_status' => 'invalid']);
     expect($authenticator->authenticate($bearerRequest))->toBeInstanceOf(AuthorizationDecisionData::class);
     $metadata->update(['metadata_document_status' => 'valid']);
@@ -743,7 +760,6 @@ it('revokes issued tokens when the refreshed callback policy changes or becomes 
 })->with(['fetched', 'invalid']);
 
 it('revokes the previous credentials when refreshed metadata removes the refresh grant', function (): void {
-    config()->set('mcp-oauth.cimd.enabled', true);
     $client = $this->createClient();
     ['code' => $code] = $this->obtainAuthorizationCode($client);
     $this->post('/oauth/token', $this->codeExchange($client, $code))->assertOk();
@@ -760,7 +776,6 @@ it('revokes the previous credentials when refreshed metadata removes the refresh
 });
 
 it('refuses client authentication before processing a public metadata client code', function (string $unsupportedParameter): void {
-    config()->set('mcp-oauth.cimd.enabled', true);
     $this->mock(ClientMetadataDocumentFetcherContract::class)->shouldNotReceive('fetch');
     $client = $this->createClient();
     ['code' => $code] = $this->obtainAuthorizationCode($client);
@@ -778,7 +793,6 @@ it('rejects a grant type outside the protocol before checking its resource', fun
 });
 
 it('returns 503 at the token endpoint while a known metadata client is unavailable', function (): void {
-    config()->set('mcp-oauth.cimd.enabled', true);
     $client = $this->createClient();
     identifyAsMetadataClient($client, isExpired: true);
     $this->mock(ClientMetadataDocumentFetcherContract::class)->shouldReceive('fetch')->once()
@@ -793,7 +807,6 @@ it('returns 503 at the token endpoint while a known metadata client is unavailab
 });
 
 it('refuses a code exchange against a callback absent from the current document registration', function (): void {
-    config()->set('mcp-oauth.cimd.enabled', true);
     $this->mock(ClientMetadataDocumentFetcherContract::class)->shouldNotReceive('fetch');
     $client = $this->createClient();
     ['code' => $code] = $this->obtainAuthorizationCode($client);
@@ -807,7 +820,7 @@ it('refuses a code exchange against a callback absent from the current document 
 
 it('limits new metadata registrations per address without charging existing clients', function (): void {
     $this->freezeTime();
-    config(['mcp-oauth.cimd.enabled' => true, 'mcp-oauth.registrations_per_day' => 1]);
+    config()->set('mcp-oauth.registrations_per_day', 1);
     $secondIdentifier = 'https://other.example/oauth-client.json';
     $fetcher = $this->mock(ClientMetadataDocumentFetcherContract::class);
     $fetcher->shouldReceive('fetch')->once()->with(CIMD_CLIENT_IDENTIFIER, null)->andReturn(fetchedMetadata());

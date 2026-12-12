@@ -424,22 +424,32 @@ always `APP_URL`.
 
 ### Client ID Metadata Documents
 
-Client ID Metadata Documents (CIMD) are enabled by default. The authorization
-server advertises `client_id_metadata_document_supported: true` and accepts
-public HTTPS `client_id` URLs at authorize, token and revocation.
+Client ID Metadata Documents (CIMD) are on by default once the product is
+ready. The authorization server then advertises
+`client_id_metadata_document_supported: true` and accepts public HTTPS
+`client_id` URLs at authorize, token and revocation.
 The document's `client_id` must match the URL byte for byte. The URL needs a
 non-root path without dot segments. The package resolves it to a Passport UUID internally and
 requires an exact registered callback for CIMD authorization and code exchange.
 Only public clients using authorization code with PKCE are supported. A
 document may omit its authentication method or declare `none`.
 
-Bind `ClientMetadataDocumentSwitchContract` to an adapter that reads a
-boolean instance setting from the product's admin UI. An unset setting means
-enabled. Disabling it removes the discovery flag and suspends the use of
-fetched clients, including clients with cached metadata. The package checks
-the setting at runtime. The product consent page displays the client name,
-the document hostname, the callback host and a warning for loopback callbacks.
+Bind `ClientMetadataDocumentSwitchContract` to the product's admin UI setting.
+Its default value is enabled. Once the consent page renders
+`client.metadataDocumentHost` alongside the client name, callback host and
+loopback warning, set `cimd.consent_displays_metadata_document_host` to `true`
+in the product configuration. Until both prerequisites are in place, the
+server omits the discovery flag and refuses fetched clients. Run
+`php artisan mcp-oauth:check` to see which prerequisite is missing.
 See the [consent page interface](docs/consent-page.md).
+
+Switching CIMD off suspends fetched clients and their existing credentials.
+An unexpired refresh token can be used again after re-enabling, subject to
+normal validation. To revoke the credentials during an incident, switch CIMD
+off first and run `php artisan mcp-oauth:revoke-cimd-clients` on the instance.
+This revokes fetched CIMD clients, their grants, access tokens, refresh
+tokens and authorization codes. DCR and shipped Companion clients continue
+to work.
 
 Dynamic Client Registration (RFC 7591) is deprecated in
 [MCP 2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization#overview).

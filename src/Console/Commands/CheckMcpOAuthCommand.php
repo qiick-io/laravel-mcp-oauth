@@ -69,6 +69,12 @@ final class CheckMcpOAuthCommand extends Command
         $this->line('Foreign Passport routes: '.($foreignRouteNames === [] ? 'none' : implode(', ', $foreignRouteNames)));
         $this->line('laravel/mcp OAuth routes: '.($laravelMcpRouteNames === [] ? 'none' : implode(', ', $laravelMcpRouteNames)));
         $this->line('Package routes: '.($servingProblems === [] ? 'served at the origin' : implode('; ', $servingProblems)));
+        $cimdProblems = $mcpOAuthServer->clientMetadataDocumentReadinessProblems();
+        $this->line('CIMD: '.($isEnabled && $cimdProblems === [] ? 'on' : 'off'));
+
+        foreach ($cimdProblems as $problem) {
+            $this->warn($problem);
+        }
 
         $this->line('Orphaned client metadata: '.self::orphanedMetadataReport());
         $triggerStatus = self::clientOrganisationTriggerReport();

@@ -95,6 +95,11 @@ English fallback. The keys are `client_id`, `registered_through`, `resource`,
 from `isInstallationPairing` and `client.operatorName`. Product-supplied
 `options.notices` are passed through as supplied.
 
+Set `mcp-oauth.cimd.consent_displays_metadata_document_host` to `true`
+after the product consent page displays `client.metadataDocumentHost`.
+The declaration and the product's CIMD setting adapter are both required
+for fetched clients to reach consent.
+
 What the page must show:
 
 - the client name, `metadataDocumentHost` when present, and `redirectHost`

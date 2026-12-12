@@ -19,15 +19,19 @@ final class HtmlConsentView implements ConsentViewContract
     public function render(array $parameters, ConsentPageData $page): SymfonyResponse
     {
         $resourceRows = '';
+        $metadataDocumentHost = isset($page->client['metadataDocumentHost'])
+            ? '<p>Client metadata host: '.e($page->client['metadataDocumentHost']).'</p>'
+            : '';
 
         foreach ($page->resourceScopes as $identifier => $scope) {
             $resourceRows .= '<li>'.e($identifier).' ('.e($scope).')</li>';
         }
 
         return new Response(sprintf(
-            '<form method="post" action="/oauth/authorize"><input name="_token" value="%s"><input name="auth_token" value="%s"><ul>%s</ul></form>',
+            '<form method="post" action="/oauth/authorize"><input name="_token" value="%s"><input name="auth_token" value="%s">%s<ul>%s</ul></form>',
             e(csrf_token()),
             e($page->authToken),
+            $metadataDocumentHost,
             $resourceRows,
         ));
     }

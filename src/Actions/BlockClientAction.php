@@ -32,13 +32,24 @@ final class BlockClientAction
         private readonly RevokeGrantTokensAction $revokeGrantTokens,
     ) {}
 
-    public function execute(Client $client, ?Authenticatable $actor): void
+    /** A source restriction protects a batch selection against later reclassification. */
+    public function execute(Client $client, ?Authenticatable $actor, ?string $requiredRegistrationSource = null): bool
     {
         /** @var string $clientId Passport client ids are UUID strings */
         $clientId = $client->getKey();
         $actorIdentifier = $actor === null ? null : PassportUserIdentifier::of($actor);
 
-        $client->getConnection()->transaction(function () use ($client, $clientId, $actor, $actorIdentifier): void {
+        /** @var bool $wasBlocked Laravel 12 types transaction() as mixed. */
+        $wasBlocked = $client->getConnection()->transaction(function () use ($client, $clientId, $actor, $actorIdentifier, $requiredRegistrationSource): bool {
+            if ($requiredRegistrationSource !== null && OAuthClientMetadata::query()
+                ->where('client_id', $clientId)
+                ->where('registration_source', $requiredRegistrationSource)
+                ->whereNull('revoked_at')
+                ->lockForUpdate()
+                ->first() === null) {
+                return false;
+            }
+
             $client->forceFill(['revoked' => true])->save();
 
             OAuthClientMetadata::query()
@@ -49,8 +60,14 @@ final class BlockClientAction
             $this->revokeGrantTokens->revokeForClient($clientId, RevocationReasonEnum::Admin);
             $this->grantStore->revokeAllForClient($clientId, $actorIdentifier, RevocationReasonEnum::Admin);
             $this->auditLogger->record('oauth_client_blocked', $actor, null, ['client_id' => $clientId]);
+
+            return true;
         });
 
-        event(new McpClientBlockedEvent($clientId, $actorIdentifier));
+        if ($wasBlocked) {
+            event(new McpClientBlockedEvent($clientId, $actorIdentifier));
+        }
+
+        return $wasBlocked;
     }
 }

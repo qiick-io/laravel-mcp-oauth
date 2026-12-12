@@ -40,8 +40,9 @@ commands are public by name and signature (below), not as PHP classes.
 Products can implement these contracts. `AdminSwitchContract`,
 `AuditLoggerContract`, `ClientMetadataDocumentFetcherContract` and
 `ConsentViewContract` have package defaults the product may replace.
-`ClientMetadataDocumentSwitchContract` is optional and reads the product's
-instance setting. See the deprecation policy for how the contracts may change.
+`ClientMetadataDocumentSwitchContract` reads the product's instance setting
+and is required to serve fetched clients. See the deprecation policy for how
+the contracts may change.
 
 - `AdminSwitchContract` (interface)
 - `ApiKeyAuthenticatorContract` (interface)
@@ -126,6 +127,7 @@ instance setting. See the deprecation policy for how the contracts may change.
 ### `Qiick\McpOAuth\Testing`
 
 - `FakeAdminSwitch` (class)
+- `FakeClientMetadataDocumentSwitch` (class)
 - `FakeApiKeyAuthenticator` (class)
 - `FakeAuditLogger` (class)
 - `FakeConsentProvider` (class)
@@ -164,10 +166,11 @@ defaults to the MCP resource.
 `specRevision()` returns the configured MCP revision stamped on new client
 registrations. `revocationEndpointUrl()` returns the RFC 7009 endpoint while
 enabled and null otherwise. `supportsClientIdMetadataDocuments()` reports
-whether live CIMD discovery is enabled and has a fetcher. A bound
-`ClientMetadataDocumentSwitchContract` reads the administrator's instance
-setting at runtime. A false result or read error disables live CIMD for that
-request. With no adapter, the package uses the deployment configuration.
+whether live CIMD discovery is available. It requires a fetcher, a
+`ClientMetadataDocumentSwitchContract` that enables the feature at runtime,
+and a product declaration that consent renders the metadata document host.
+A failed prerequisite or settings read suspends fetched clients. The
+`mcp-oauth:check` command reports the reason.
 
 ## Access ceilings
 
@@ -314,7 +317,7 @@ A present invalid value stops boot with an error naming the key.
 | `mcp_auth_failures_per_minute` | `MCP_OAUTH_MCP_AUTH_FAILURES_PER_MINUTE` |
 | `host_block_chunk_size` | none |
 | `spec_revision` | `MCP_OAUTH_SPEC_REVISION` |
-| `cimd.enabled` | none. Defaults to true. Use `ClientMetadataDocumentSwitchContract` for the product's instance setting |
+| `cimd.consent_displays_metadata_document_host` | none. Defaults to false. The product declares this once its consent page renders `metadataDocumentHost` |
 | `cimd.max_document_bytes` | `MCP_OAUTH_CIMD_MAX_DOCUMENT_BYTES` |
 | `cimd.timeout_seconds` | `MCP_OAUTH_CIMD_TIMEOUT_SECONDS` |
 | `cimd.cache_min_seconds` | `MCP_OAUTH_CIMD_CACHE_MIN_SECONDS` |
@@ -347,6 +350,8 @@ A present invalid value stops boot with an error naming the key.
 - `mcp-oauth:rotate-keys` rotates a managed signing key. The previous public
   key remains valid for 24 hours. An external key or an active overlap blocks
   the command.
+- `mcp-oauth:revoke-cimd-clients` blocks fetched CIMD clients and revokes their
+  grants and credentials, including when the instance's CIMD setting is off.
 - `mcp-oauth:prune-auth-code-exchanges {--dry-run}`
 - `mcp-oauth:prune-unused-clients {--dry-run}`
 - `mcp-oauth:prune-revoked {--dry-run}`

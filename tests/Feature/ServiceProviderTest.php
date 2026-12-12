@@ -10,6 +10,7 @@ use Qiick\McpOAuth\Contracts\ClientMetadataDocumentFetcherContract;
 use Qiick\McpOAuth\Exceptions\InvalidMcpOAuthConfigException;
 use Qiick\McpOAuth\Internal\OutboundClientMetadataDocumentFetcher;
 use Qiick\McpOAuth\Laravel\McpOAuthServiceProvider;
+use Qiick\McpOAuth\McpOAuthServer;
 
 it('merges the package defaults into the mcp-oauth config', function (): void {
     expect((require __DIR__.'/../../config/mcp-oauth.php')['enabled'])->toBeTrue();
@@ -29,7 +30,7 @@ it('merges the package defaults into the mcp-oauth config', function (): void {
     expect(config('mcp-oauth.unused_client_retention_hours'))->toBe('24');
     expect(config('mcp-oauth.revoked_retention_days'))->toBe('90');
     expect(config('mcp-oauth.spec_revision'))->toBe('2026-07-28');
-    expect(config('mcp-oauth.cimd.enabled'))->toBeTrue();
+    expect(config('mcp-oauth.cimd.consent_displays_metadata_document_host'))->toBeFalse();
     expect(config('mcp-oauth.cimd.max_document_bytes'))->toBe('65536');
     expect(config('mcp-oauth.mcp_auth_failures_per_minute'))->toBe('20');
     expect(config('mcp-oauth.host_block_chunk_size'))->toBe(100);
@@ -38,21 +39,16 @@ it('merges the package defaults into the mcp-oauth config', function (): void {
     expect(config('mcp-oauth.migrations.load'))->toBeTrue();
 });
 
-it('binds the isolated Outbound fetcher only when CIMD is enabled', function (): void {
-    expect(app(ClientMetadataDocumentFetcherContract::class))->toBeInstanceOf(OutboundClientMetadataDocumentFetcher::class);
-
-    unset($this->app[ClientMetadataDocumentFetcherContract::class]);
-    config()->set('mcp-oauth.cimd.enabled', false);
-    (new McpOAuthServiceProvider($this->app))->boot();
-
-    expect(app()->bound(ClientMetadataDocumentFetcherContract::class))->toBeFalse();
+it('provides the isolated Outbound fetcher while leaving CIMD off until the product is ready', function (): void {
+    expect(app(ClientMetadataDocumentFetcherContract::class))->toBeInstanceOf(OutboundClientMetadataDocumentFetcher::class)
+        ->and(app(McpOAuthServer::class)->supportsClientIdMetadataDocuments())->toBeFalse();
 });
 
-it('refuses to boot with an invalid CIMD switch', function (): void {
-    config()->set('mcp-oauth.cimd.enabled', 'invalid');
+it('refuses to boot with an invalid CIMD consent declaration', function (): void {
+    config()->set('mcp-oauth.cimd.consent_displays_metadata_document_host', 'invalid');
 
     expect(fn () => (new McpOAuthServiceProvider($this->app))->boot())
-        ->toThrow(InvalidMcpOAuthConfigException::class, 'cimd.enabled');
+        ->toThrow(InvalidMcpOAuthConfigException::class, 'cimd.consent_displays_metadata_document_host');
 });
 
 it('lets an app publish the config file', function (): void {
