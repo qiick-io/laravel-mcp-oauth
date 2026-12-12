@@ -151,6 +151,30 @@ it('refuses pending consent for a blocked client even while the replica reports 
         ->and(Passport::authCode()->newQuery()->exists())->toBeFalse();
 })->with(['approve' => ['POST'], 'deny' => ['DELETE']]);
 
+it('refuses approval when the client is blocked after the pending request was checked', function (): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    $client = $this->createClient();
+    app()->instance(ConsentProviderContract::class, new FakeConsentProvider(
+        AuthorizeFlowTestCase::defaultConsentOptions(),
+        static function () use ($client): void {
+            // The block commits after the pending client was read and before approval locks it.
+            app(BlockClientAction::class)->execute($client, null);
+        },
+    ));
+    $props = renderConsentPage($this, $this->createUser(), $client);
+
+    $this->post('/oauth/authorize', validApproval($props['authToken']), ['Accept' => 'application/json'])
+        ->assertForbidden()
+        ->assertJsonPath('message', 'There is no pending authorization request for this user.')
+        ->assertHeaderMissing('Location')
+        ->assertSessionMissing(['authToken', 'authRequest']);
+
+    expect($this->grantStore()->replacedDecisions)->toBe([])
+        ->and(OAuthConsentRecord::query()->exists())->toBeFalse()
+        ->and(Passport::authCode()->newQuery()->exists())->toBeFalse();
+});
+
 // --- Off gate --------------------------------------------------
 
 it('with OAuth off matches an unregistered /oauth/authorize on every method', function (string $method, string $accept): void {
