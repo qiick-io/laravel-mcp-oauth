@@ -586,9 +586,10 @@ final class ClientMetadataRegistryService
 
         $name = $document['client_name'] ?? null;
 
-        // The DCR rule as well, so a name of blank letters or marks never renders empty.
+        // The DCR rule as well (it also refuses an all-space name), so a name
+        // of blank letters or marks never renders empty.
         if (! is_string($name) || Str::length($name) > 255 || preg_match('/\A[\p{L}\p{N}\p{P}\p{S}\p{M} ]+\z/u', $name) !== 1
-            || trim($name) === '' || ! ClientName::isDisplayable($name)) {
+            || ! ClientName::isDisplayable($name)) {
             $name = $this->redirectUriGuard->displayHostOf($url);
         }
 
