@@ -11,6 +11,7 @@ use League\OAuth2\Server\AuthorizationServer;
 use League\OAuth2\Server\Grant\AuthCodeGrant;
 use League\OAuth2\Server\Grant\ClientCredentialsGrant;
 use League\OAuth2\Server\Grant\RefreshTokenGrant;
+use Qiick\McpOAuth\Bridge\McpAuthCodeGrant;
 use Qiick\McpOAuth\Contracts\ApiKeyAuthenticatorContract;
 use Qiick\McpOAuth\Contracts\ConsentProviderContract;
 use Qiick\McpOAuth\Contracts\GrantAuthorizerContract;
@@ -146,7 +147,7 @@ it('disables ClientCredentialsGrant with OAuth on so Passport star scope cannot 
     );
 
     expect($grantClasses)->not->toContain(ClientCredentialsGrant::class)
-        ->and($grantClasses)->toContain(AuthCodeGrant::class)
+        ->and($grantClasses)->toContain(McpAuthCodeGrant::class)
         ->and($grantClasses)->toContain(RefreshTokenGrant::class)
         ->and(array_keys($enabledGrantTypes))->not->toContain('client_credentials');
 });

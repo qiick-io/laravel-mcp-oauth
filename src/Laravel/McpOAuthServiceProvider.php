@@ -35,6 +35,7 @@ use Qiick\McpOAuth\Actions\RevokeAuthCodeTokensAction;
 use Qiick\McpOAuth\Actions\RevokeGrantTokensAction;
 use Qiick\McpOAuth\Actions\RevokeTokenAction;
 use Qiick\McpOAuth\Bridge\FamilyRevokingRefreshTokenRepository;
+use Qiick\McpOAuth\Bridge\McpAuthCodeGrant;
 use Qiick\McpOAuth\Bridge\McpResourceServer;
 use Qiick\McpOAuth\Bridge\OneShotAuthCodeRepository;
 use Qiick\McpOAuth\Bridge\ResourceAccessTokenRepository;
@@ -582,8 +583,20 @@ final class McpOAuthServiceProvider extends ServiceProvider
                 continue;
             }
 
-            $authCodeTtlProperty = new ReflectionProperty(AuthCodeGrant::class, 'authCodeTTL');
-            $authCodeTtlProperty->setValue($grant, $authCodeInterval);
+            if ($isMcpOAuthEnabled) {
+                $grant = new McpAuthCodeGrant(
+                    $this->app->make(PassportAuthCodeRepository::class),
+                    $this->app->make(PassportRefreshTokenRepository::class),
+                    $authCodeInterval,
+                    $this->app->make(RedirectUriGuard::class),
+                );
+                $grant->setRefreshTokenTTL(Passport::refreshTokensExpireIn());
+                $authorizationServer->enableGrantType($grant, Passport::tokensExpireIn());
+                $enabledGrantTypes[$grantIdentifier] = $grant;
+            } else {
+                $authCodeTtlProperty = new ReflectionProperty(AuthCodeGrant::class, 'authCodeTTL');
+                $authCodeTtlProperty->setValue($grant, $authCodeInterval);
+            }
 
             if ($hasAdditionalResources) {
                 $grant->setScopeRepository($this->app->make(ResourceScopeRepository::class));

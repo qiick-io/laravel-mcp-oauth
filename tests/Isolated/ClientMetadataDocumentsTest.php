@@ -177,6 +177,49 @@ it('gives consent the CIMD name and document host alongside the selected loopbac
         ->assertJsonPath('props.client.isRedirectLoopback', true);
 });
 
+it('binds the Claude Code exchange to the loopback port selected at authorization', function (string $redirectUri, string $exchangeRedirectUri, int $status): void {
+    $identifier = 'https://claude.ai/oauth/claude-code-client-metadata';
+    // Snapshot of the public document retrieved with the package’s guarded fetcher.
+    $document = json_decode((string) file_get_contents(__DIR__.'/../Fixtures/claude-code-client-metadata.json'), true, flags: JSON_THROW_ON_ERROR);
+    $this->mock(ClientMetadataDocumentFetcherContract::class)->shouldReceive('fetch')->once()
+        ->with($identifier, null)
+        ->andReturn(new ClientMetadataDocumentData(ClientMetadataFetchStatusEnum::Fetched, $document, maxAgeSeconds: 120));
+
+    $consent = $this->actingAs($this->createUser())
+        ->get(metadataAuthorizeUrl($identifier, $redirectUri), ['X-Inertia' => 'true'])
+        ->assertOk()
+        ->assertJsonPath('props.client.name', 'Claude Code')
+        ->assertJsonPath('props.client.isRedirectLoopback', true);
+    $approval = $this->post('/oauth/authorize', [
+        'auth_token' => $consent->json('props.authToken'),
+        'scopes' => ['mcp:read'],
+        'role' => 'editor',
+        'resources' => ['news'],
+    ])->assertRedirect();
+    $location = (string) $approval->headers->get('Location');
+    expect($location)->toStartWith($redirectUri.'?');
+    parse_str((string) parse_url($location, PHP_URL_QUERY), $redirectParameters);
+    $this->app['auth']->forgetGuards();
+    $this->flushSession();
+
+    $exchange = $this->post('/oauth/token', [
+        'client_id' => $identifier,
+        'grant_type' => 'authorization_code',
+        'code' => $redirectParameters['code'],
+        'code_verifier' => AuthorizeFlowTestCase::CODE_VERIFIER,
+        'redirect_uri' => $exchangeRedirectUri,
+        'resource' => AuthorizeFlowTestCase::RESOURCE,
+    ])->assertStatus($status);
+
+    if ($status === 400) {
+        $exchange->assertJsonPath('error', 'invalid_grant');
+    }
+})->with([
+    'localhost' => ['http://localhost:50074/callback', 'http://localhost:50074/callback', 200],
+    'IPv4' => ['http://127.0.0.1:50075/callback', 'http://127.0.0.1:50075/callback', 200],
+    'different port at exchange' => ['http://localhost:50074/callback', 'http://localhost:50075/callback', 400],
+]);
+
 it('registers the exact URL once and accepts it on authorize, exchange, refresh and revoke', function (): void {
     $fetcher = $this->mock(ClientMetadataDocumentFetcherContract::class);
     $fetcher->shouldReceive('fetch')->once()->with(CIMD_CLIENT_IDENTIFIER, null)->andReturn(

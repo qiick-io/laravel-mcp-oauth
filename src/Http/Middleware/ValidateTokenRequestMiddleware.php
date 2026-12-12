@@ -151,7 +151,7 @@ final class ValidateTokenRequestMiddleware
             /** @var list<string> $registeredRedirectUris Passport casts the column to a list */
             $registeredRedirectUris = $client->getAttribute('redirect_uris');
 
-            if ($redirectUri !== null && ! in_array($redirectUri, $registeredRedirectUris, true)) {
+            if ($redirectUri !== null && (! is_string($redirectUri) || ! $this->redirectUriGuard->hasRegisteredRedirectUri($registeredRedirectUris, $redirectUri))) {
                 return $this->tokenErrorResponses->refusal('invalid_grant');
             }
         }
