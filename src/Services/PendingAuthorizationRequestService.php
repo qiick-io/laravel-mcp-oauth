@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Qiick\McpOAuth\Services;
 
+use Illuminate\Contracts\Cache\Repository as CacheRepository;
 use Illuminate\Http\Request;
 use Laravel\Passport\Bridge\Client as BridgeClient;
 use Laravel\Passport\Bridge\Scope as BridgeScope;
@@ -40,7 +41,11 @@ final class PendingAuthorizationRequestService
 {
     public const RENDERED_CONSENT_SESSION_KEY = 'mcpOAuthRenderedConsent';
 
+    /** Laravel's default `session.lifetime`. */
+    private const int DEFAULT_SESSION_LIFETIME_MINUTES = 120;
+
     public function __construct(
+        private readonly CacheRepository $cache,
         private readonly RedirectUriGuard $redirectUriGuard,
         private readonly ClientMetadataRegistryService $metadataClients,
         private readonly ResourceIndicatorsService $resourceIndicators,
@@ -146,12 +151,50 @@ final class PendingAuthorizationRequestService
     }
 
     /**
+     * {@see self::peek()} plus an atomic claim on the pending request, so one
+     * consent page yields one decision. The session cannot do this alone:
+     * Approve and Deny do not lock it, so two parallel posts both read the
+     * pending request before either saves the session. The loser gets the
+     * same 403 as a replay. A claim lasts the session's idle lifetime, so a
+     * stale session written back by a parallel request cannot be replayed.
+     *
+     * @throws AccessDeniedHttpException
+     */
+    public function claim(Request $request): PendingAuthorizationRequestData
+    {
+        $pendingAuthorizationRequest = $this->peek($request);
+        $lifetimeMinutes = config('session.lifetime');
+
+        if (! $this->cache->add(self::claimKey($request), true, now()->addMinutes(is_numeric($lifetimeMinutes) ? (int) $lifetimeMinutes : self::DEFAULT_SESSION_LIFETIME_MINUTES))) {
+            $this->refuse($request);
+        }
+
+        return $pendingAuthorizationRequest;
+    }
+
+    /**
+     * Gives the claim back after a failure that left nothing recorded, so the
+     * user can correct the form and post again.
+     */
+    public function release(Request $request): void
+    {
+        $this->cache->forget(self::claimKey($request));
+    }
+
+    /**
      * Consumes the pending request once the decision is recorded, so the same
      * form cannot be replayed.
      */
     public function forget(Request $request): void
     {
         $request->session()->forget(['authToken', 'authRequest', self::RENDERED_CONSENT_SESSION_KEY]);
+    }
+
+    private static function claimKey(Request $request): string
+    {
+        $authToken = $request->session()->get('authToken');
+
+        return 'mcp-oauth:consent-claim:'.hash('sha256', is_string($authToken) ? $authToken : '');
     }
 
     /**

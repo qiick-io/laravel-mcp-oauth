@@ -10,10 +10,13 @@ use Qiick\McpOAuth\Actions\DenyConsentAction;
 use Qiick\McpOAuth\Services\AuthorizationResponseService;
 use Qiick\McpOAuth\Services\PendingAuthorizationRequestService;
 use Symfony\Component\HttpFoundation\Response;
+use Throwable;
 
 /**
  * `DELETE oauth/authorize` (web, auth, verified; CSRF from the web group):
  * the user denied. The client receives `access_denied` with `state` and `iss`.
+ * The pending request is claimed first, so a parallel Approve or Deny of the
+ * same page is refused.
  *
  * @internal
  */
@@ -27,9 +30,17 @@ final class DenyClientController
 
     public function __invoke(Request $request): Response
     {
-        $pendingAuthorizationRequest = $this->pendingAuthorizationRequests->peek($request);
+        $pendingAuthorizationRequest = $this->pendingAuthorizationRequests->claim($request);
 
-        $this->denyConsent->execute($request, $pendingAuthorizationRequest);
+        try {
+            $this->denyConsent->execute($request, $pendingAuthorizationRequest);
+        } catch (Throwable $failure) {
+            // Nothing was recorded, so the user can deny again.
+            $this->pendingAuthorizationRequests->release($request);
+
+            throw $failure;
+        }
+
         $this->pendingAuthorizationRequests->forget($request);
 
         try {

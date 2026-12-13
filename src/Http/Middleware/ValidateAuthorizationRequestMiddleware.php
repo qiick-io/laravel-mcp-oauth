@@ -20,6 +20,7 @@ use Qiick\McpOAuth\RedirectUriGuard;
 use Qiick\McpOAuth\Services\ClientMetadataRegistryService;
 use Qiick\McpOAuth\Services\ResourceIndicatorsService;
 use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 use Symfony\Component\HttpKernel\Exception\TooManyRequestsHttpException;
 
 /**
@@ -37,8 +38,8 @@ use Symfony\Component\HttpKernel\Exception\TooManyRequestsHttpException;
  *   {@see RedirectUriGuard::hasRegisteredRedirectUri()}, or is omitted while
  *   the client has exactly one.
  *
- * Refusals are local JSON responses: the redirect URI is not
- * trusted yet, and RFC 6749 §4.1.2.1 forbids redirecting to an unvalidated
+ * Refusals are local JSON responses, or the product's error page for a
+ * browser: the redirect URI is not trusted yet, and RFC 6749 §4.1.2.1 forbids redirecting to an unvalidated
  * one. Product scopes go to consent, while Passport receives the wire
  * scopes for the selected audiences (RFC 6749 §3.3 and RFC 8707 §2.1).
  *
@@ -281,21 +282,36 @@ final class ValidateAuthorizationRequestMiddleware
     }
 
     /**
-     * An Inertia visit cannot show a JSON body, so it gets a 409
-     * `X-Inertia-Location` back to this same URL: the browser loads it as a
-     * full page and the user sees the error (RFC 6749 §4.1.2.1). The location
-     * is this request's own path and raw query, never the client's URI.
+     * A browser cannot show a JSON body. A document navigation
+     * (`Sec-Fetch-Dest: document`, Fetch Metadata) gets the same status and
+     * headers as an HTTP exception, which the product renders as its own error
+     * page. An Inertia visit gets a 409 `X-Inertia-Location` to this same URL,
+     * so that error page comes from the browser's full page load. Other
+     * requests keep the JSON body, as does a browser that sends no Fetch
+     * Metadata. None is a redirect to the client (RFC 6749 §4.1.2.1): the
+     * location is this request's own path and raw query.
      */
     private static function forBrowser(Request $request, JsonResponse $refusal): Response
     {
-        if ($request->header('X-Inertia') === null) {
+        if ($request->header('X-Inertia') !== null) {
+            return new Response('', Response::HTTP_CONFLICT, [
+                'X-Inertia-Location' => $request->getRequestUri(),
+                'Cache-Control' => 'no-store',
+            ]);
+        }
+
+        if ($request->header('Sec-Fetch-Dest') !== 'document') {
             return $refusal;
         }
 
-        return new Response('', Response::HTTP_CONFLICT, [
-            'X-Inertia-Location' => $request->getRequestUri(),
-            'Cache-Control' => 'no-store',
-        ]);
+        /** @var array{error: string, error_description: string} $body set by oauthError() */
+        $body = $refusal->getData(true);
+
+        throw new HttpException(
+            $refusal->getStatusCode(),
+            $body['error_description'],
+            headers: array_diff_key($refusal->headers->all(), ['content-type' => true, 'date' => true]),
+        );
     }
 
     /**

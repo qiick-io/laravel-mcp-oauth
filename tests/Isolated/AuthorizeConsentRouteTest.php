@@ -12,9 +12,12 @@ use Illuminate\Support\Facades\Context;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Facades\View;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
+use Inertia\ProvidesInertiaProperties;
+use Inertia\RenderContext;
 use Inertia\ResponseFactory;
 use Inertia\SupportsLiveUpdates;
 use Laravel\Passport\Bridge\ClientRepository as PassportClientRepository;
@@ -570,52 +573,75 @@ it('asks for consent every time, even right after an approval', function (): voi
     renderConsentPage($this, $user, $client);
 });
 
-it('leaves out shared props Inertia would load with a second GET of the authorization endpoint', function (): void {
+it('gives Inertia nothing to load with a second GET of the authorization endpoint', function (array $headers): void {
     $this->enableOAuth();
     McpOAuthRoutes::register();
+    View::addLocation(__DIR__.'/../Fixtures/views');
     // A product registers Inertia's provider, which makes the factory a singleton.
     $this->app->singleton(ResponseFactory::class);
+    $nestedProvider = new class implements ProvidesInertiaProperties
+    {
+        public function toInertiaProperties(RenderContext $context): array
+        {
+            return ['team' => Inertia::defer(static fn (): array => ['name' => 'ops'], 'team')];
+        }
+    };
     // As a product's HandleInertiaRequests middleware shares them on each request.
     Event::listen(RouteMatched::class, static fn () => Inertia::share([
         'locale' => 'en',
         'notifications' => Inertia::defer(static fn (): array => ['unread' => 1]),
         'review' => Inertia::optional(static fn (): array => ['open' => 1]),
         'feed' => Inertia::scroll(static fn (): array => ['data' => []])->defer(),
+        'nested' => ['inbox' => Inertia::defer(static fn (): array => ['unread' => 2], 'inbox')],
+        'later' => static fn () => Inertia::defer(static fn (): array => ['unread' => 3], 'later'),
+        $nestedProvider,
         // Live props arrived after inertia-laravel 3.0, the lowest supported release.
         ...(interface_exists(SupportsLiveUpdates::class)
-            ? ['presence' => Inertia::always(static fn (): array => ['online' => 1])->live('presence.updated')]
+            ? ['presence' => Inertia::always(static fn (): array => ['online' => 1])->live('presence.updated', 'presence')]
             : []),
     ]));
 
     $response = $this->actingAs($this->createUser())
-        ->get($this->authorizeUrl($this->createClient()), INERTIA_HEADERS)
-        ->assertOk()
-        ->assertJsonPath('props.locale', 'en')
-        ->assertJsonMissingPath('props.presence')
-        ->assertJsonMissingPath('props.feed')
-        ->assertJsonMissingPath('mergeProps')
-        ->assertJsonMissingPath('deferredProps')
-        ->assertJsonMissingPath('liveProps');
+        ->get($this->authorizeUrl($this->createClient()), $headers)
+        ->assertOk();
+    $page = $response->json();
 
-    $this->post('/oauth/authorize', validApproval($response->json('props.authToken')))->assertRedirect();
-});
+    expect($page['props']['locale'])->toBe('en')
+        ->and($page)->not->toHaveKeys(['deferredProps', 'liveProps', 'props.notifications', 'props.feed', 'props.later', 'props.team', 'props.nested.inbox']);
 
-it('sends an Inertia visit to a refused authorization request a full page load of the same URL', function (array $overrides): void {
+    $this->post('/oauth/authorize', validApproval($page['props']['authToken']))->assertRedirect();
+})->with([
+    'Inertia visit' => [INERTIA_HEADERS],
+    'first page load' => [[]],
+]);
+
+it('shows a browser the product error page for a refused authorization request, never JSON', function (array $overrides): void {
+    $this->withExceptionHandling();
     $this->enableOAuth();
     McpOAuthRoutes::register();
     $url = $this->authorizeUrl($this->createClient(), $overrides);
+    $navigation = ['Sec-Fetch-Dest' => 'document', 'Sec-Fetch-Mode' => 'navigate'];
 
+    // An Inertia visit, or the reload a page's deferred props send, is sent
+    // to a full page load of the same URL.
     $this->actingAs($this->createUser())
         ->get($url, INERTIA_HEADERS)
         ->assertStatus(409)
         ->assertHeader('X-Inertia-Location', $url)
-        ->assertHeaderMissing('Location')
-        ->assertNoContent(409);
-
+        ->assertHeaderMissing('Location');
     $this->get('/oauth/authorize', INERTIA_HEADERS + ['X-Inertia-Partial-Data' => 'notifications'])
         ->assertStatus(409)
         ->assertHeader('X-Inertia-Location', '/oauth/authorize');
-    $this->get($url)->assertStatus(400)->assertJsonStructure(['error', 'error_description']);
+
+    // That page load is a document navigation.
+    $this->get($url, $navigation)
+        ->assertStatus(400)
+        ->assertHeader('Content-Type', 'text/html; charset=utf-8')
+        ->assertHeader('Cache-Control', 'no-store, private')
+        ->assertHeaderMissing('Location');
+
+    // Anything else keeps the RFC 6749 §5.2-shaped body.
+    $this->get($url, ['Sec-Fetch-Dest' => 'empty'])->assertStatus(400)->assertJsonStructure(['error', 'error_description']);
 })->with([
     'response type' => [['response_type' => 'token']],
     'scope' => [['scope' => ['mcp', 'mcp']]],
@@ -1062,6 +1088,36 @@ it('consumes the pending request so an approval cannot be replayed', function ()
 
     $this->post('/oauth/authorize', validApproval($props['authToken']))->assertRedirect();
     $this->post('/oauth/authorize', validApproval($props['authToken']))->assertStatus(403);
+
+    expect(DB::table('oauth_auth_codes')->count())->toBe(1);
+});
+
+it('lets only one of two parallel decisions on one consent page through', function (string $method): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    $user = $this->createUser();
+    $props = renderConsentPage($this, $user, $this->createClient());
+    // The other post has passed the pending check and has not saved the session yet.
+    $inFlight = Request::create('/oauth/authorize', 'POST', ['auth_token' => $props['authToken']]);
+    $inFlight->setLaravelSession(app('session')->driver());
+    $inFlight->setUserResolver(static fn (): TestUser => $user);
+    app(PendingAuthorizationRequestService::class)->claim($inFlight);
+
+    $this->call($method, '/oauth/authorize', validApproval($props['authToken']))->assertStatus(403);
+
+    expect(DB::table('oauth_auth_codes')->count())->toBe(0)
+        ->and(OAuthConsentRecord::query()->count())->toBe(0)
+        ->and($this->grantStore()->replacedDecisions)->toBe([]);
+})->with(['approve' => 'POST', 'deny' => 'DELETE']);
+
+it('keeps the consent page decidable once after a refused choice', function (): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    $props = renderConsentPage($this, $this->createUser(), $this->createClient());
+
+    $this->postJson('/oauth/authorize', validApproval($props['authToken'], ['scopes' => ['admin']]))->assertStatus(422);
+    $this->post('/oauth/authorize', validApproval($props['authToken']))->assertRedirect();
+    $this->delete('/oauth/authorize', ['auth_token' => $props['authToken']])->assertStatus(403);
 
     expect(DB::table('oauth_auth_codes')->count())->toBe(1);
 });

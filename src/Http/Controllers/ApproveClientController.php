@@ -11,11 +11,13 @@ use Qiick\McpOAuth\Services\AuthorizationResponseService;
 use Qiick\McpOAuth\Services\PendingAuthorizationRequestService;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
+use Throwable;
 
 /**
  * `POST oauth/authorize` (web, auth, verified; CSRF from the web group): the
- * user approved. The pending request is consumed only after the approval is
- * recorded, so a validation error leaves the form usable.
+ * user approved. The pending request is claimed first, so a parallel Approve
+ * or Deny of the same page is refused, and consumed only after the approval
+ * is recorded, so a validation error leaves the form usable.
  *
  * @internal
  */
@@ -29,7 +31,7 @@ final class ApproveClientController
 
     public function __invoke(Request $request): Response
     {
-        $pendingAuthorizationRequest = $this->pendingAuthorizationRequests->peek($request);
+        $pendingAuthorizationRequest = $this->pendingAuthorizationRequests->claim($request);
 
         try {
             $response = $this->approveConsent->execute($request, $pendingAuthorizationRequest);
@@ -40,7 +42,14 @@ final class ApproveClientController
             throw $consentTextChanged;
         } catch (OAuthServerException $issuanceFailure) {
             // The approval has rolled back. The pending form can still be retried.
+            $this->pendingAuthorizationRequests->release($request);
+
             return $this->authorizationResponses->forError($request, $issuanceFailure);
+        } catch (Throwable $failure) {
+            // A validation error or a failed write recorded nothing.
+            $this->pendingAuthorizationRequests->release($request);
+
+            throw $failure;
         }
 
         $this->pendingAuthorizationRequests->forget($request);
