@@ -41,9 +41,6 @@ final class PendingAuthorizationRequestService
 {
     public const RENDERED_CONSENT_SESSION_KEY = 'mcpOAuthRenderedConsent';
 
-    /** Laravel's default `session.lifetime`. */
-    private const int DEFAULT_SESSION_LIFETIME_MINUTES = 120;
-
     public function __construct(
         private readonly CacheRepository $cache,
         private readonly RedirectUriGuard $redirectUriGuard,
@@ -163,9 +160,8 @@ final class PendingAuthorizationRequestService
     public function claim(Request $request): PendingAuthorizationRequestData
     {
         $pendingAuthorizationRequest = $this->peek($request);
-        $lifetimeMinutes = config('session.lifetime');
 
-        if (! $this->cache->add(self::claimKey($request), true, now()->addMinutes(is_numeric($lifetimeMinutes) ? (int) $lifetimeMinutes : self::DEFAULT_SESSION_LIFETIME_MINUTES))) {
+        if (! $this->cache->add(self::claimKey($request), true, now()->addMinutes(config()->integer('session.lifetime')))) {
             $this->refuse($request);
         }
 
@@ -190,11 +186,10 @@ final class PendingAuthorizationRequestService
         $request->session()->forget(['authToken', 'authRequest', self::RENDERED_CONSENT_SESSION_KEY]);
     }
 
+    /** The posted `auth_token`, which peek() matched with the session's. */
     private static function claimKey(Request $request): string
     {
-        $authToken = $request->session()->get('authToken');
-
-        return 'mcp-oauth:consent-claim:'.hash('sha256', is_string($authToken) ? $authToken : '');
+        return 'mcp-oauth:consent-claim:'.hash('sha256', $request->string('auth_token')->value());
     }
 
     /**

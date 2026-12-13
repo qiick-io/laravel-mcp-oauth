@@ -8,6 +8,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Events\RouteMatched;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Context;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
@@ -1117,6 +1118,21 @@ it('lets only one of two parallel decisions on one consent page through', functi
         ->and(OAuthConsentRecord::query()->count())->toBe(0)
         ->and($this->grantStore()->replacedDecisions)->toBe([]);
 })->with(['approve' => 'POST', 'deny' => 'DELETE']);
+
+it('keeps a decided consent page claimed for the session lifetime', function (): void {
+    $this->freezeTime();
+    config(['session.lifetime' => 5]);
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    $props = renderConsentPage($this, $this->createUser(), $this->createClient());
+    $claimKey = 'mcp-oauth:consent-claim:'.hash('sha256', $props['authToken']);
+
+    $this->post('/oauth/authorize', validApproval($props['authToken']))->assertRedirect();
+    $this->travel(299)->seconds();
+    expect(Cache::has($claimKey))->toBeTrue();
+    $this->travel(2)->seconds();
+    expect(Cache::has($claimKey))->toBeFalse();
+});
 
 it('keeps the consent page decidable once after a refused choice or a failed issuance', function (): void {
     $this->enableOAuth();
