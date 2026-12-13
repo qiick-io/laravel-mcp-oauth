@@ -42,7 +42,7 @@ final class McpOAuthEraser
 
     public const string ANONYMISE = 'anonymise';
 
-    public function __construct(private readonly ConfigRepository $config, private readonly Dispatcher $events, private readonly CacheRepository $cache) {}
+    public function __construct(private readonly ConfigRepository $config, private readonly Dispatcher $events, private readonly CacheRepository $cache, private readonly PendingAuthorizationRequestService $pendingRequests) {}
 
     /**
      * The product locks out the subject and revokes its grants before invoking
@@ -110,7 +110,8 @@ final class McpOAuthEraser
 
                 if (! $dryRun) {
                     if ($isPendingErased) {
-                        $connection->afterCommit(fn (): bool => $this->cache->forget($pendingKey));
+                        // Under the user's lock, so a page update already in flight cannot write it back.
+                        $connection->afterCommit(fn () => $this->pendingRequests->forgetFor($userId));
                     }
 
                     $connection->afterCommit(fn () => $this->events->dispatch(new SubjectErasedEvent($report)));

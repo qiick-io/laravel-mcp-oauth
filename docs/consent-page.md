@@ -195,14 +195,17 @@ Errors come back as normal Laravel validation errors (422, or the Inertia
 error bag) on those field names; the pending request stays in place, so
 the user can correct and post again. The session holds only Passport's
 `authToken`. The serialized request and the record of the rendered page live
-in the application cache, encrypted with the application key, under a key
-derived from the user, for the session lifetime, so a `cookie` session driver
-stays within the browser's 4,096-byte cookie limit. A user has one pending
-request: a newer consent page, in any browser, replaces it, and logout and
-erasure forget it. Every web replica must use the same cache store (database
-or Redis, with atomic `add`, written only by the application); the `array`
-store and per-replica `file` stores lose the pending request between requests
-and refuse the decision with 403. The product's `ConsentProviderContract::validate()`
+in the application cache under `mcp-oauth:v1:pending-authorization:` and a
+hash of the user identifier, encrypted with the application key, one entry per
+consent page keyed by a hash of its `authToken`, for the session lifetime. A
+`cookie` session driver thus stays within the browser's 4,096-byte cookie
+limit. A user keeps the newest ten pending pages across browsers; a decision,
+a refusal or logout forgets its own page, and erasure forgets all of them.
+Every write and the erasure take a per-user cache lock. Every web replica must
+use the same private cache store with atomic `add` and locks (database or
+Redis), written only by the application; the `array` store and per-replica
+`file` stores lose the pending request between requests and refuse the
+decision with 403. The product's `ConsentProviderContract::validate()`
 runs after these checks and may add its own field errors. The pending scope
 request is read from the cached record for this page. In-flight consent
 pages rendered before this field was recorded must be opened again.

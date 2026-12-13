@@ -6,6 +6,8 @@ namespace Qiick\McpOAuth\Services;
 
 use Closure;
 use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Contracts\Cache\LockProvider;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Contracts\Cache\Repository as CacheRepository;
 use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Contracts\Encryption\StringEncrypter;
@@ -19,6 +21,7 @@ use Laravel\Passport\Client;
 use Laravel\Passport\Passport;
 use League\OAuth2\Server\RequestTypes\AuthorizationRequest;
 use League\OAuth2\Server\RequestTypes\AuthorizationRequestInterface;
+use LogicException;
 use Qiick\McpOAuth\Data\GrantInstallationData;
 use Qiick\McpOAuth\Data\PendingAuthorizationRequestData;
 use Qiick\McpOAuth\Erasure\McpOAuthEraser;
@@ -37,7 +40,7 @@ use Symfony\Component\HttpKernel\Exception\ServiceUnavailableHttpException;
  * far below the 4,096-byte browser cookie limit (RFC 6265 §6.1) that the
  * serialized request exceeds; a dropped cookie silently lost the request.
  *
- * One cache entry per user holds that user's pending requests, each under a
+ * One cache entry per user holds that user's pending requests (the newest ten pages across browsers), each under a
  * hash of its `authToken` (never the token itself), so erasure forgets them
  * all and a decision or logout forgets its own. The value is encrypted and
  * authenticated with the application key, so a cache backend, its SQL
@@ -91,9 +94,9 @@ final class PendingAuthorizationRequestService
     }
 
     /** Forgets all of the user's pending requests, on erasure. */
-    public function forgetFor(string $userIdentifier): bool
+    public function forgetFor(string $userIdentifier): void
     {
-        return $this->cache->forget(self::pendingKey($userIdentifier));
+        $this->withUserLock($userIdentifier, fn (): bool => $this->cache->forget(self::pendingKey($userIdentifier)));
     }
 
     /** Forgets the pending request of one consent page, on a decision, a refusal or logout. */
@@ -298,30 +301,47 @@ final class PendingAuthorizationRequestService
     }
 
     /**
-     * Rewrites the user's entry.
-     *
-     * shortcut: no lock. Two pages of one user rendered in the same instant can lose one (its Connect
-     * is refused, the user starts again), and a decision racing a render can keep a page no session
-     * holds until it expires; add a cache lock if either shows up.
+     * Rewrites the user's entry under the user's lock, so no page is lost to a parallel update.
      *
      * @param  Closure(array<string, array{expiresAt: int, authRequest: string, renderedConsent: array<mixed>}>): array<string, array{expiresAt: int, authRequest: ?string, renderedConsent: array<mixed>}>  $change
      */
     private function updatePending(string $userIdentifier, Closure $change): void
     {
-        $key = self::pendingKey($userIdentifier);
-        $pending = $change($this->pending($userIdentifier));
+        $this->withUserLock($userIdentifier, function () use ($userIdentifier, $change): void {
+            $key = self::pendingKey($userIdentifier);
+            $pending = $change($this->pending($userIdentifier));
 
-        if ($pending === []) {
-            $this->cache->forget($key);
+            if ($pending === []) {
+                $this->cache->forget($key);
 
-            return;
+                return;
+            }
+
+            $this->cache->put(
+                $key,
+                $this->encrypter->encryptString(json_encode($pending, JSON_THROW_ON_ERROR)),
+                Date::createFromTimestamp(max(array_map(static fn (array $entry): int => $entry['expiresAt'], $pending))),
+            );
+        });
+    }
+
+    /**
+     * Every write of a user's entry and its erasure hold the same lock: an update that read the
+     * entry before an erasure cannot write it back afterwards.
+     *
+     * @throws LockTimeoutException when another request holds the lock for longer than it lasts
+     */
+    private function withUserLock(string $userIdentifier, Closure $callback): void
+    {
+        $store = $this->cache->getStore();
+
+        if (! $store instanceof LockProvider) {
+            throw new LogicException('MCP OAuth needs a cache store with atomic locks for pending consent requests.');
         }
 
-        $this->cache->put(
-            $key,
-            $this->encrypter->encryptString(json_encode($pending, JSON_THROW_ON_ERROR)),
-            Date::createFromTimestamp(max(array_map(static fn (array $entry): int => $entry['expiresAt'], $pending))),
-        );
+        // Long enough for one read and write of the entry; a lock left by a dead process expires with it.
+        $lockSeconds = 10;
+        $store->lock(self::pendingKey($userIdentifier).':lock', $lockSeconds)->block($lockSeconds, $callback);
     }
 
     private static function signedInUser(Request $request): ?Authenticatable

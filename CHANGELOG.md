@@ -28,8 +28,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   record of the rendered page are cached per user, encrypted with the
   application key, under a hash of that token, for the session lifetime. A
   decision, a refusal or logout forgets its page; `McpOAuthEraser` forgets all
-  of the person's (`cache:pending-authorization`). The cache store must be
-  shared by every web replica. A parallel decision
+  of the person's (`cache:pending-authorization`). Every write and the erasure take a
+  per-user cache lock, so an update in flight cannot write an erased entry
+  back. The cache store must be shared by every web replica and support locks.
+  A parallel decision
   that loses the claim no longer deletes the pending request the claimant may
   still release.
 

@@ -3,8 +3,16 @@
 declare(strict_types=1);
 
 use GuzzleHttp\Psr7\ServerRequest;
+use Illuminate\Cache\ApcStore;
+use Illuminate\Cache\ApcWrapper;
+use Illuminate\Cache\ArrayStore;
 use Illuminate\Cache\Events\KeyWritten;
 use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Cache\Repository;
+use Illuminate\Contracts\Cache\LockTimeoutException;
+use Illuminate\Contracts\Cache\Repository as CacheRepository;
+use Illuminate\Database\QueryException;
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Http\Middleware\ValidateCsrfToken;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -16,7 +24,9 @@ use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\View;
+use Illuminate\Support\Sleep;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
@@ -42,6 +52,7 @@ use Qiick\McpOAuth\Data\ConsentDecisionData;
 use Qiick\McpOAuth\Data\ConsentOptionData;
 use Qiick\McpOAuth\Data\ConsentOptionsData;
 use Qiick\McpOAuth\Data\GrantRecordData;
+use Qiick\McpOAuth\Erasure\McpOAuthEraser;
 use Qiick\McpOAuth\Events\McpConsentApprovedEvent;
 use Qiick\McpOAuth\Events\McpConsentDeniedEvent;
 use Qiick\McpOAuth\Exceptions\InvalidMcpOAuthConfigException;
@@ -870,6 +881,106 @@ it('expires each pending consent page after the session lifetime, not with the n
     // The cache entry lives as long as its newest page.
     session()->put('authToken', $secondToken);
     $this->post('/oauth/authorize', validApproval($secondToken))->assertRedirect();
+});
+
+it('keeps an erasure from being undone by a page update already in flight', function (): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    $user = $this->createUser();
+    $client = $this->createClient();
+    // An array store that can run the eraser right after a page update has read the entry.
+    $store = new class extends ArrayStore
+    {
+        public ?Closure $afterRead = null;
+
+        public function get($key): mixed
+        {
+            $value = parent::get($key);
+
+            if ($this->afterRead !== null) {
+                ($this->afterRead)($key);
+            }
+
+            return $value;
+        }
+    };
+    $cache = new Repository($store);
+    app()->instance('cache.store', $cache);
+    $pendingKey = PendingAuthorizationRequestService::pendingKey((string) $user->getKey());
+    renderConsentPage($this, $user, $client);
+    $authToken = renderConsentPage($this, $user, $client)['authToken'];
+
+    $this->freezeTime();
+    Sleep::fake();
+    Sleep::syncWithCarbon();
+    $reads = 0;
+    $isErasedInFlight = false;
+    $waitedMilliseconds = null;
+    // Approval reads the entry twice: to check the page, then to forget it after the decision.
+    $store->afterRead = function (string $key) use ($store, $pendingKey, $user, &$reads, &$isErasedInFlight, &$waitedMilliseconds): void {
+        if ($key !== $pendingKey || ++$reads < 2) {
+            return;
+        }
+
+        $store->afterRead = null;
+        $startedAt = now();
+
+        try {
+            app(McpOAuthEraser::class)->erase((string) $user->getKey(), (string) Str::uuid(), McpOAuthEraser::DELETE);
+            $isErasedInFlight = true;
+        } catch (LockTimeoutException) {
+            $waitedMilliseconds = (int) $startedAt->diffInMilliseconds(now());
+        }
+    };
+
+    $this->post('/oauth/authorize', validApproval($authToken))->assertRedirect();
+
+    // An erasure inside the update's read and write would let the update write the other page back.
+    expect($isErasedInFlight)->toBeFalse()
+        // It waits for the user's lock (10 seconds, polled every 250 ms) instead.
+        ->and($waitedMilliseconds)->toBe(9_750)
+        ->and($cache->has($pendingKey))->toBeTrue();
+
+    app(PendingAuthorizationRequestService::class)->forgetFor((string) $user->getKey());
+
+    expect($cache->has($pendingKey))->toBeFalse();
+});
+
+it('refuses a cache store without locks for pending requests', function (): void {
+    app()->instance('cache.store', new Repository(new ApcStore(new ApcWrapper)));
+
+    expect(fn () => app(PendingAuthorizationRequestService::class)->forgetFor('42'))
+        ->toThrow(LogicException::class, 'MCP OAuth needs a cache store with atomic locks for pending consent requests.');
+});
+
+it('reports a failed cache write with ciphertext only', function (): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    // The database store sends the value as an SQL binding, which the QueryException message shows.
+    Schema::create('failing_cache', static function (Blueprint $table): void {
+        $table->string('key')->primary();
+        $table->integer('expiration');
+    });
+    Schema::create('failing_cache_locks', static function (Blueprint $table): void {
+        $table->string('key')->primary();
+        $table->string('owner');
+        $table->integer('expiration');
+    });
+    config(['cache.stores.failing' => ['driver' => 'database', 'table' => 'failing_cache', 'lock_table' => 'failing_cache_locks', 'connection' => null]]);
+    app()->when(PendingAuthorizationRequestService::class)->needs(CacheRepository::class)->give(static fn () => Cache::store('failing'));
+    $this->withoutExceptionHandling();
+
+    try {
+        $this->actingAs($this->createUser())->get(authorizeUrlFor($this, $this->createClient()), INERTIA_HEADERS);
+        $this->fail('The cache write should have failed.');
+    } catch (QueryException $exception) {
+        expect($exception->getMessage())->toContain('failing_cache')
+            ->toContain('eyJpdiI6')
+            ->not->toContain('state-1234')
+            ->not->toContain(AuthorizeFlowTestCase::CODE_CHALLENGE)
+            ->not->toContain(AuthorizeFlowTestCase::REGISTERED_REDIRECT_URI)
+            ->not->toContain((string) session('authToken'));
+    }
 });
 
 it('forgets the pending request when the user logs out', function (): void {
