@@ -192,10 +192,13 @@ Approve, `POST /oauth/authorize`:
 | `organisation` | string | required with two or more organisations; must be offered and grantable |
 
 Errors come back as normal Laravel validation errors (422, or the Inertia
-error bag) on those field names; the pending request stays in the session, so
-the user can correct and post again. The product's `ConsentProviderContract::validate()`
+error bag) on those field names; the pending request stays in place, so
+the user can correct and post again. The session holds only Passport's
+`authToken`; the serialized request and the record of the rendered page live
+in the application cache under a hash of that token, for the session lifetime,
+so a `cookie` session driver stays within the browser's 4,096-byte cookie limit. The product's `ConsentProviderContract::validate()`
 runs after these checks and may add its own field errors. The pending scope
-request is read from the session record for this page. In-flight consent
+request is read from the cached record for this page. In-flight consent
 pages rendered before this field was recorded must be opened again.
 
 Deny, `DELETE /oauth/authorize` with `auth_token` only.

@@ -23,12 +23,13 @@ use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 use Symfony\Component\HttpKernel\Exception\ServiceUnavailableHttpException;
 
 /**
- * The authorization request the consent page was rendered for, as Passport
- * left it in the session (`authToken`, `authRequest`)
- *.
- *
- * The consent page also stores what it showed under
- * {@see self::RENDERED_CONSENT_SESSION_KEY}, tied to the same `authToken`.
+ * The authorization request the consent page was rendered for. Passport
+ * leaves `authToken` and the serialized `authRequest` in the session; the
+ * consent page moves `authRequest`, with the record of what it showed, to
+ * the application cache under a hash of `authToken` ({@see self::remember()}).
+ * The session keeps only the token, so a cookie session stays far below the
+ * 4,096-byte browser cookie limit (RFC 6265 §6.1) that the serialized request
+ * alone exceeds; a dropped cookie silently lost the pending request.
  *
  * Approve and deny accept it only when the posted `auth_token` matches the
  * session one and the page's record, the request belongs to the signed-in user, and its client is
@@ -39,8 +40,6 @@ use Symfony\Component\HttpKernel\Exception\ServiceUnavailableHttpException;
  */
 final class PendingAuthorizationRequestService
 {
-    public const RENDERED_CONSENT_SESSION_KEY = 'mcpOAuthRenderedConsent';
-
     private const string DECIDED_ATTRIBUTE = 'mcpOAuthConsentDecided';
 
     public function __construct(
@@ -49,6 +48,25 @@ final class PendingAuthorizationRequestService
         private readonly ClientMetadataRegistryService $metadataClients,
         private readonly ResourceIndicatorsService $resourceIndicators,
     ) {}
+
+    /**
+     * Called while the consent page renders, after Passport stored the request.
+     *
+     * @param  array{authToken: string, consentVersion: ?string, locale: string, resource: string, requestedProductScopes: list<string>, resourceScopes?: array<string, string>, installation?: array{installId: string, keyThumbprint: string}}  $renderedConsent
+     */
+    public function remember(Request $request, array $renderedConsent): void
+    {
+        $this->cache->put(self::pendingKey($renderedConsent['authToken']), [
+            'authRequest' => $request->session()->pull('authRequest'),
+            'renderedConsent' => $renderedConsent,
+        ], now()->addMinutes(config()->integer('session.lifetime')));
+    }
+
+    /** The cache key of the pending request a consent page with this `authToken` was rendered for. */
+    public static function pendingKey(string $authToken): string
+    {
+        return 'mcp-oauth:v1:pending-authorization:'.hash('sha256', $authToken);
+    }
 
     /**
      * Reads the pending request without consuming it, so a validation error
@@ -66,14 +84,15 @@ final class PendingAuthorizationRequestService
             $this->refuse($request);
         }
 
-        $renderedConsent = $session->get(self::RENDERED_CONSENT_SESSION_KEY);
+        $pending = $this->cache->get(self::pendingKey($sessionAuthToken));
+        $renderedConsent = is_array($pending) ? ($pending['renderedConsent'] ?? null) : null;
 
         if (! is_array($renderedConsent) || ($renderedConsent['authToken'] ?? null) !== $sessionAuthToken
             || ! isset($renderedConsent['requestedProductScopes'])) {
             $this->refuse($request);
         }
 
-        $serializedAuthorizationRequest = $session->get('authRequest');
+        $serializedAuthorizationRequest = $pending['authRequest'] ?? null;
         $authorizationRequest = is_string($serializedAuthorizationRequest)
             ? unserialize($serializedAuthorizationRequest, ['allowed_classes' => [
                 AuthorizationRequest::class,
@@ -200,7 +219,13 @@ final class PendingAuthorizationRequestService
      */
     public function forget(Request $request): void
     {
-        $request->session()->forget(['authToken', 'authRequest', self::RENDERED_CONSENT_SESSION_KEY]);
+        $authToken = $request->session()->pull('authToken');
+
+        if (is_string($authToken)) {
+            $this->cache->forget(self::pendingKey($authToken));
+        }
+
+        $request->session()->forget('authRequest');
     }
 
     /** The posted `auth_token`, which peek() matched with the session's. */

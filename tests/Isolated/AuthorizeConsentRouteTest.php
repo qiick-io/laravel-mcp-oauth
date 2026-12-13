@@ -198,6 +198,8 @@ it('refuses approval when the client is blocked after the pending request was ch
         ->assertHeaderMissing('Location')
         ->assertSessionMissing(['authToken', 'authRequest']);
 
+    expect($this->hasPendingAuthorization($props['authToken']))->toBeFalse();
+
     expect($this->grantStore()->replacedDecisions)->toBe([])
         ->and(OAuthConsentRecord::query()->exists())->toBeFalse()
         ->and(Passport::authCode()->newQuery()->exists())->toBeFalse();
@@ -448,9 +450,9 @@ it('keeps product scopes out of Passport and allows the default wire scope', fun
     McpOAuthRoutes::register();
     $client = $this->createClient();
 
-    renderConsentPage($this, $this->createUser(), $client, ['scope' => $scope]);
+    $props = renderConsentPage($this, $this->createUser(), $client, ['scope' => $scope]);
 
-    $pendingRequest = unserialize((string) session('authRequest'));
+    $pendingRequest = unserialize((string) Cache::get(PendingAuthorizationRequestService::pendingKey($props['authToken']))['authRequest']);
     $scopeIdentifiers = array_map(
         static fn ($bridgeScope): string => $bridgeScope->getIdentifier(),
         $pendingRequest->getScopes(),
@@ -500,7 +502,7 @@ it('refuses ambiguous scope parameters before showing consent', function (string
         ->assertJsonPath('error', 'invalid_scope')
         ->assertHeaderMissing('Location');
 
-    expect(session()->has(PendingAuthorizationRequestService::RENDERED_CONSENT_SESSION_KEY))->toBeFalse();
+    expect(session()->has('authToken'))->toBeFalse();
 })->with([
     'repeated scope field' => ['&scope=mcp%3Ause&scope=mcp%3Aread'],
     'array scope field' => ['&scope%5B%5D=mcp%3Aread'],
@@ -774,6 +776,26 @@ it('refuses approval scopes outside the pending request or the current grantable
         ->and(OAuthConsentRecord::query()->exists())->toBeFalse();
 })->with(['mcp:write', 'admin', 'unknown:read']);
 
+it('keeps a cookie session within the browser cookie limit while consent is pending', function (): void {
+    config(['session.driver' => 'cookie']);
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    $client = $this->createClient();
+
+    $response = $this->actingAs($this->createUser())->get(authorizeUrlFor($this, $client), INERTIA_HEADERS)->assertOk();
+    $sessionCookies = array_filter(
+        $response->headers->getCookies(),
+        static fn ($cookie): bool => $cookie->getName() === config('session.cookie'),
+    );
+    $sessionCookie = array_values($sessionCookies)[0];
+
+    // RFC 6265 §6.1: browsers need not store a cookie whose name and value exceed 4,096 bytes; Chrome drops it.
+    expect(strlen($sessionCookie->getName()) + strlen((string) $sessionCookie->getValue()))->toBeLessThanOrEqual(4096)
+        ->and(session()->has('authRequest'))->toBeFalse()
+        ->and($this->hasPendingAuthorization($response->json('props.authToken')))->toBeTrue();
+    $this->post('/oauth/authorize', validApproval($response->json('props.authToken')))->assertRedirect();
+});
+
 it('approves: narrowed grant, consent record, event, then the code with state and iss', function (): void {
     Event::fake([McpConsentApprovedEvent::class]);
     $this->enableOAuth();
@@ -795,7 +817,7 @@ it('approves: narrowed grant, consent record, event, then the code with state an
         ->and($parameters['code'])->not->toBe('')
         ->and($parameters['state'])->toBe('state-1234')
         ->and($parameters['iss'])->toBe('https://mcp-oauth.test')
-        ->and(session()->has('authRequest'))->toBeFalse()
+        ->and($this->hasPendingAuthorization($props['authToken']))->toBeFalse()
         ->and(session()->has('authToken'))->toBeFalse();
 
     $decision = $this->grantStore()->replacedDecisions[0];
@@ -887,7 +909,7 @@ it('refuses an approval without the pending request it was rendered for', functi
     $authToken = $props['authToken'];
 
     if ($case === 'no pending request') {
-        session()->forget(['authToken', 'authRequest']);
+        Cache::forget(PendingAuthorizationRequestService::pendingKey($authToken));
     }
 
     if ($case === 'wrong auth token') {
@@ -911,7 +933,7 @@ it('refuses an approval without the pending request it was rendered for', functi
     }
 
     if ($case === 'corrupt pending request') {
-        session()->put('authRequest', serialize(new ArrayObject));
+        $this->tamperPendingAuthorization($authToken, static fn (array $pending): array => [...$pending, 'authRequest' => serialize(new ArrayObject)]);
     }
 
     if ($case === 'pending request of a class outside the allowlist') {
@@ -920,18 +942,18 @@ it('refuses an approval without the pending request it was rendered for', functi
         $foreignRequest->setUser(new User((string) $user->getKey()));
         $foreignRequest->setClient(new Laravel\Passport\Bridge\Client((string) $client->getKey(), 'Cursor', [AuthorizeFlowTestCase::REGISTERED_REDIRECT_URI]));
         $foreignRequest->setGrantTypeId('authorization_code');
-        session()->put('authRequest', serialize($foreignRequest));
+        $this->tamperPendingAuthorization($authToken, static fn (array $pending): array => [...$pending, 'authRequest' => serialize($foreignRequest)]);
     }
 
     if ($case === 'pending request without a user') {
-        session()->put('authRequest', serialize(new AuthorizationRequest));
+        $this->tamperPendingAuthorization($authToken, static fn (array $pending): array => [...$pending, 'authRequest' => serialize(new AuthorizationRequest)]);
     }
 
     $this->post('/oauth/authorize', validApproval((string) $authToken))
         ->assertStatus(403)
         ->assertHeaderMissing('Location');
 
-    expect(session()->has('authRequest'))->toBeFalse()
+    expect($this->hasPendingAuthorization($props['authToken']))->toBeFalse()
         ->and(session()->has('authToken'))->toBeFalse()
         ->and($this->grantStore()->replacedDecisions)->toBe([])
         ->and(OAuthConsentRecord::query()->count())->toBe(0)
@@ -1208,7 +1230,7 @@ it('judges the posted choices against the offered options, never the form', func
     expect($this->grantStore()->replacedDecisions)->toBe([])
         ->and($consentProvider->validatedDecisions)->toBe([])
         ->and(OAuthConsentRecord::query()->count())->toBe(0)
-        ->and(session()->has('authRequest'))->toBeTrue();
+        ->and($this->hasPendingAuthorization($props['authToken']))->toBeTrue();
 })->with([
     'scope not grantable' => [['scopes' => ['admin']], 'scopes.0'],
     'scope not offered' => [['scopes' => ['mcp:read', 'billing']], 'scopes.1'],
@@ -1462,7 +1484,7 @@ it('denies: access_denied with state and iss, a denied record kept 90 days, noth
         ->and($parameters)->not->toHaveKey('code')
         ->and($this->grantStore()->replacedDecisions)->toBe([])
         ->and(DB::table('oauth_auth_codes')->count())->toBe(0)
-        ->and(session()->has('authRequest'))->toBeFalse();
+        ->and($this->hasPendingAuthorization($props['authToken']))->toBeFalse();
 
     $consentRecord = OAuthConsentRecord::query()->sole();
 

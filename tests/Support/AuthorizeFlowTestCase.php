@@ -7,6 +7,7 @@ namespace Qiick\McpOAuth\Tests\Support;
 use Closure;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Application;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
@@ -26,6 +27,7 @@ use Qiick\McpOAuth\Data\ConsentOptionsData;
 use Qiick\McpOAuth\McpOAuthServer;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Qiick\McpOAuth\RedirectUriGuard;
+use Qiick\McpOAuth\Services\PendingAuthorizationRequestService;
 use Qiick\McpOAuth\Testing\FakeAdminSwitch;
 use Qiick\McpOAuth\Testing\FakeApiKeyAuthenticator;
 use Qiick\McpOAuth\Testing\FakeClientMetadataDocumentSwitch;
@@ -117,6 +119,21 @@ class AuthorizeFlowTestCase extends PassportBootedTestCase
         app()->instance(GrantAuthorizerContract::class, new FakeGrantAuthorizer);
 
         return $consentProvider;
+    }
+
+    /** Whether the consent page rendered with this token still has its pending request. */
+    public function hasPendingAuthorization(string $authToken): bool
+    {
+        return Cache::has(PendingAuthorizationRequestService::pendingKey($authToken));
+    }
+
+    /**
+     * @param  Closure(array{authRequest: mixed, renderedConsent: array<string, mixed>}): array<string, mixed>  $change
+     */
+    public function tamperPendingAuthorization(string $authToken, Closure $change): void
+    {
+        $key = PendingAuthorizationRequestService::pendingKey($authToken);
+        Cache::put($key, $change(Cache::get($key)));
     }
 
     public function grantStore(): FakeGrantStore

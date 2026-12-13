@@ -97,7 +97,7 @@ final class ConsentPageService
             $renderedConsent['installation'] = ['installId' => $installation->installId, 'keyThumbprint' => $installation->keyThumbprint];
         }
 
-        $request->session()->put(PendingAuthorizationRequestService::RENDERED_CONSENT_SESSION_KEY, $renderedConsent);
+        $this->container->make(PendingAuthorizationRequestService::class)->remember($request, $renderedConsent);
 
         $consentPage = new ConsentPageData(
             client: [
