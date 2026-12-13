@@ -45,7 +45,7 @@ Published betas used disposable schemas and pre-release contracts. Follow
   exporter interprets stock Passport date columns in the host's PHP time
   zone, then renders those instants in UTC.
 - One application cache store shared by every web replica, with atomic
-  locks (database or Redis), written only by the application. Pending consent
+  `add` (database or Redis), written only by the application. Pending consent
   requests, consent claims and client metadata live there; the `array` store
   and per-replica `file` stores refuse consent decisions with 403. Any session
   driver works, `cookie` included: the session holds only Passport's form token.

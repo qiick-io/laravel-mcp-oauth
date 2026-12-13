@@ -29,7 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   application key, under a hash of that token, for the session lifetime. A
   decision, a refusal or logout forgets its page; `McpOAuthEraser` forgets all
   of the person's (`cache:pending-authorization`). The cache store must be
-  shared by every web replica and support atomic locks. A parallel decision
+  shared by every web replica. A parallel decision
   that loses the claim no longer deletes the pending request the claimant may
   still release.
 

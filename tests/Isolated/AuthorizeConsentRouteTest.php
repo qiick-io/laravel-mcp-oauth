@@ -8,7 +8,6 @@ use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Events\RouteMatched;
-use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Context;
@@ -808,6 +807,41 @@ it('writes only ciphertext of the pending request and its form token to the cach
         ->and(base64_decode((string) json_decode($decrypted, true)[hash('sha256', $props['authToken'])]['authRequest']))->toContain('state-1234');
 });
 
+it('keys the pending requests by a hash of the user identifier', function (): void {
+    expect(PendingAuthorizationRequestService::pendingKey('42'))->toBe('mcp-oauth:v1:pending-authorization:'.hash('sha256', '42'));
+});
+
+it('keeps the newest ten pending consent pages of a user', function (): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    $user = $this->createUser();
+    $client = $this->createClient();
+    $authTokens = array_map(fn (): string => renderConsentPage($this, $user, $client)['authToken'], range(1, 11));
+
+    expect(array_keys($this->pendingAuthorizations()))
+        ->toBe(array_map(static fn (string $authToken): string => hash('sha256', $authToken), array_slice($authTokens, 1)));
+});
+
+it('expires each pending consent page after the session lifetime, not with the newest', function (): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    $user = $this->createUser();
+    $client = $this->createClient();
+    $this->freezeSecond();
+    $firstToken = renderConsentPage($this, $user, $client)['authToken'];
+    $this->travel(1)->minutes();
+    $secondToken = renderConsentPage($this, $user, $client)['authToken'];
+    $this->travel(config()->integer('session.lifetime') - 1)->minutes();
+
+    // The first page, in its own browser, is exactly one session lifetime old.
+    session()->put('authToken', $firstToken);
+    $this->post('/oauth/authorize', validApproval($firstToken))->assertStatus(403);
+
+    // The cache entry lives as long as its newest page.
+    session()->put('authToken', $secondToken);
+    $this->post('/oauth/authorize', validApproval($secondToken))->assertRedirect();
+});
+
 it('forgets the pending request when the user logs out', function (): void {
     $this->enableOAuth();
     McpOAuthRoutes::register();
@@ -959,7 +993,7 @@ it('refuses an approval without the pending request it was rendered for', functi
     }
 
     if ($case === 'corrupt pending request') {
-        $this->tamperPendingAuthorization(static fn (array $pending, string $page): array => Arr::set($pending, "{$page}.authRequest", base64_encode(serialize(new ArrayObject))));
+        $this->tamperPendingAuthorization(static fn (array $pending, string $page): array => array_replace($pending, [$page => [...$pending[$page], 'authRequest' => base64_encode(serialize(new ArrayObject))]]));
     }
 
     if ($case === 'pending request of a class outside the allowlist') {
@@ -968,11 +1002,11 @@ it('refuses an approval without the pending request it was rendered for', functi
         $foreignRequest->setUser(new User((string) $user->getKey()));
         $foreignRequest->setClient(new Laravel\Passport\Bridge\Client((string) $client->getKey(), 'Cursor', [AuthorizeFlowTestCase::REGISTERED_REDIRECT_URI]));
         $foreignRequest->setGrantTypeId('authorization_code');
-        $this->tamperPendingAuthorization(static fn (array $pending, string $page): array => Arr::set($pending, "{$page}.authRequest", base64_encode(serialize($foreignRequest))));
+        $this->tamperPendingAuthorization(static fn (array $pending, string $page): array => array_replace($pending, [$page => [...$pending[$page], 'authRequest' => base64_encode(serialize($foreignRequest))]]));
     }
 
     if ($case === 'pending request without a user') {
-        $this->tamperPendingAuthorization(static fn (array $pending, string $page): array => Arr::set($pending, "{$page}.authRequest", base64_encode(serialize(new AuthorizationRequest))));
+        $this->tamperPendingAuthorization(static fn (array $pending, string $page): array => array_replace($pending, [$page => [...$pending[$page], 'authRequest' => base64_encode(serialize(new AuthorizationRequest))]]));
     }
 
     $this->post('/oauth/authorize', validApproval((string) $authToken))

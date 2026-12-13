@@ -122,10 +122,10 @@ class AuthorizeFlowTestCase extends PassportBootedTestCase
         return $consentProvider;
     }
 
-    /** Whether the consent page rendered with this token can still be decided in this session. */
+    /** Whether the signed-in user's cache still holds the consent page rendered with this token. */
     public function hasPendingAuthorization(string $authToken): bool
     {
-        return session('authToken') === $authToken && array_key_exists(hash('sha256', $authToken), $this->pendingAuthorizations());
+        return array_key_exists(hash('sha256', $authToken), $this->pendingAuthorizations());
     }
 
     /**
@@ -153,8 +153,12 @@ class AuthorizeFlowTestCase extends PassportBootedTestCase
         );
     }
 
-    /** @return array<string, array<string, mixed>> */
-    private function pendingAuthorizations(): array
+    /**
+     * The signed-in user's cached pending requests by token hash, decrypted.
+     *
+     * @return array<string, array<string, mixed>>
+     */
+    public function pendingAuthorizations(): array
     {
         $user = auth()->user();
         $cached = $user === null ? null : Cache::get(PendingAuthorizationRequestService::pendingKey((string) $user->getAuthIdentifier()));

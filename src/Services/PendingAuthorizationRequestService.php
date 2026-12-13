@@ -6,8 +6,6 @@ namespace Qiick\McpOAuth\Services;
 
 use Closure;
 use Illuminate\Contracts\Auth\Authenticatable;
-use Illuminate\Contracts\Cache\LockProvider;
-use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Contracts\Cache\Repository as CacheRepository;
 use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Contracts\Encryption\StringEncrypter;
@@ -21,7 +19,6 @@ use Laravel\Passport\Client;
 use Laravel\Passport\Passport;
 use League\OAuth2\Server\RequestTypes\AuthorizationRequest;
 use League\OAuth2\Server\RequestTypes\AuthorizationRequestInterface;
-use LogicException;
 use Qiick\McpOAuth\Data\GrantInstallationData;
 use Qiick\McpOAuth\Data\PendingAuthorizationRequestData;
 use Qiick\McpOAuth\Erasure\McpOAuthEraser;
@@ -58,11 +55,6 @@ final class PendingAuthorizationRequestService
 {
     private const string DECIDED_ATTRIBUTE = 'mcpOAuthConsentDecided';
 
-    /** shortcut: the newest pending consent pages a user keeps across browsers; raise it if users run more in parallel. */
-    private const int MAX_PENDING_PER_USER = 10;
-
-    private const int LOCK_SECONDS = 10;
-
     public function __construct(
         private readonly CacheRepository $cache,
         private readonly StringEncrypter $encrypter,
@@ -84,13 +76,14 @@ final class PendingAuthorizationRequestService
         $entry = [
             'expiresAt' => now()->addMinutes(config()->integer('session.lifetime'))->getTimestamp(),
             // Base64: a client-controlled `state` need not be valid UTF-8.
-            'authRequest' => base64_encode(is_string($authRequest) ? $authRequest : ''),
+            'authRequest' => is_string($authRequest) ? base64_encode($authRequest) : null,
             'renderedConsent' => $renderedConsent,
         ];
 
+        // shortcut: keeps the newest 10 pending consent pages of a user across browsers; raise it if users run more in parallel.
         $this->updatePending(PassportUserIdentifier::of($user), static fn (array $pending): array => array_slice(
             [...$pending, $tokenHash => $entry],
-            -self::MAX_PENDING_PER_USER,
+            -10,
             preserve_keys: true,
         ));
     }
@@ -111,7 +104,11 @@ final class PendingAuthorizationRequestService
     public function forgetPage(string $userIdentifier, string $authToken): void
     {
         $tokenHash = hash('sha256', $authToken);
-        $this->updatePending($userIdentifier, static fn (array $pending): array => array_diff_key($pending, [$tokenHash => true]));
+        $this->updatePending($userIdentifier, static function (array $pending) use ($tokenHash): array {
+            unset($pending[$tokenHash]);
+
+            return $pending;
+        });
     }
 
     /**
@@ -130,8 +127,7 @@ final class PendingAuthorizationRequestService
             $this->refuse($request);
         }
 
-        $guard = config('passport.guard');
-        $signedInUser = $request->user(is_string($guard) && $guard !== '' ? $guard : null);
+        $signedInUser = self::signedInUser($request);
         $pending = $signedInUser === null ? [] : $this->pending(PassportUserIdentifier::of($signedInUser));
         $entry = $pending[hash('sha256', $sessionAuthToken)] ?? null;
         $renderedConsent = is_array($entry) ? ($entry['renderedConsent'] ?? null) : null;
@@ -140,15 +136,12 @@ final class PendingAuthorizationRequestService
             $this->refuse($request);
         }
 
-        $serializedAuthorizationRequest = is_string($entry['authRequest'] ?? null) ? base64_decode($entry['authRequest'], true) : false;
-        $authorizationRequest = is_string($serializedAuthorizationRequest)
-            ? unserialize($serializedAuthorizationRequest, ['allowed_classes' => [
-                AuthorizationRequest::class,
-                BridgeClient::class,
-                BridgeScope::class,
-                BridgeUser::class,
-            ]])
-            : null;
+        $authorizationRequest = unserialize(base64_decode($entry['authRequest']), ['allowed_classes' => [
+            AuthorizationRequest::class,
+            BridgeClient::class,
+            BridgeScope::class,
+            BridgeUser::class,
+        ]]);
 
         if (! $authorizationRequest instanceof AuthorizationRequestInterface) {
             $this->refuse($request);
@@ -267,9 +260,7 @@ final class PendingAuthorizationRequestService
     public function forget(Request $request): void
     {
         $authToken = $request->session()->pull('authToken');
-        $request->session()->forget('authRequest');
-        $guard = config('passport.guard');
-        $user = $request->user(is_string($guard) && $guard !== '' ? $guard : null);
+        $user = self::signedInUser($request);
 
         if ($user !== null && is_string($authToken)) {
             $this->forgetPage(PassportUserIdentifier::of($user), $authToken);
@@ -279,7 +270,7 @@ final class PendingAuthorizationRequestService
     /**
      * The user's unexpired pending requests by token hash; empty when the entry is missing, forged or unreadable.
      *
-     * @return array<string, array{expiresAt: int, authRequest?: mixed, renderedConsent?: mixed}>
+     * @return array<string, array{expiresAt: int, authRequest: string, renderedConsent: mixed}>
      */
     private function pending(string $userIdentifier): array
     {
@@ -295,10 +286,11 @@ final class PendingAuthorizationRequestService
         $unexpired = [];
 
         foreach (is_array($pending) ? $pending : [] as $tokenHash => $entry) {
-            if (is_string($tokenHash) && is_array($entry) && is_int($entry['expiresAt'] ?? null) && $entry['expiresAt'] > $now) {
+            if (is_string($tokenHash) && is_array($entry) && is_int($entry['expiresAt'] ?? null) && $entry['expiresAt'] > $now
+                && is_string($entry['authRequest'] ?? null)) {
                 $unexpired[$tokenHash] = [
                     'expiresAt' => $entry['expiresAt'],
-                    'authRequest' => $entry['authRequest'] ?? null,
+                    'authRequest' => $entry['authRequest'],
                     'renderedConsent' => $entry['renderedConsent'] ?? null,
                 ];
             }
@@ -308,36 +300,37 @@ final class PendingAuthorizationRequestService
     }
 
     /**
-     * Rewrites the user's entry under a lock, so parallel consent pages in two browsers both stay pending.
+     * Rewrites the user's entry.
      *
-     * @param  Closure(array<string, array{expiresAt: int, authRequest?: mixed, renderedConsent?: mixed}>): array<string, array{expiresAt: int, authRequest?: mixed, renderedConsent?: mixed}>  $change
+     * shortcut: no lock. Two pages of one user rendered in the same instant can lose one (its Connect
+     * is refused, the user starts again), and a decision racing a render can keep a page no session
+     * holds until it expires; add a cache lock if either shows up.
      *
-     * @throws LockTimeoutException when another request holds the lock for longer than its lifetime
+     * @param  Closure(array<string, array{expiresAt: int, authRequest: string, renderedConsent: mixed}>): array<string, array{expiresAt: int, authRequest: ?string, renderedConsent: mixed}>  $change
      */
     private function updatePending(string $userIdentifier, Closure $change): void
     {
-        $store = $this->cache->getStore();
+        $key = self::pendingKey($userIdentifier);
+        $pending = $change($this->pending($userIdentifier));
 
-        if (! $store instanceof LockProvider) {
-            throw new LogicException('MCP OAuth needs a cache store with atomic locks for pending consent requests.');
+        if ($pending === []) {
+            $this->cache->forget($key);
+
+            return;
         }
 
-        $key = self::pendingKey($userIdentifier);
-        $store->lock($key.':lock', self::LOCK_SECONDS)->block(self::LOCK_SECONDS, function () use ($key, $userIdentifier, $change): void {
-            $pending = $change($this->pending($userIdentifier));
+        $this->cache->put(
+            $key,
+            $this->encrypter->encryptString(json_encode($pending, JSON_THROW_ON_ERROR)),
+            Date::createFromTimestamp(max(array_map(static fn (array $entry): int => $entry['expiresAt'], $pending))),
+        );
+    }
 
-            if ($pending === []) {
-                $this->cache->forget($key);
+    private static function signedInUser(Request $request): ?Authenticatable
+    {
+        $guard = config('passport.guard');
 
-                return;
-            }
-
-            $this->cache->put(
-                $key,
-                $this->encrypter->encryptString(json_encode($pending, JSON_THROW_ON_ERROR)),
-                Date::createFromTimestamp(max(array_map(static fn (array $entry): int => $entry['expiresAt'], $pending))),
-            );
-        });
+        return $request->user(is_string($guard) && $guard !== '' ? $guard : null);
     }
 
     /** The posted `auth_token`, which peek() matched with the session's. */
