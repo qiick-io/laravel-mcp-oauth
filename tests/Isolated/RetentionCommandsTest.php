@@ -11,6 +11,7 @@ use Illuminate\Foundation\Auth\User;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
@@ -27,6 +28,7 @@ use Qiick\McpOAuth\Erasure\McpOAuthEraser;
 use Qiick\McpOAuth\Events\McpRevokedRecordsPurgedEvent;
 use Qiick\McpOAuth\Events\McpUnusedClientsPrunedEvent;
 use Qiick\McpOAuth\Export\McpOAuthExporter;
+use Qiick\McpOAuth\Laravel\McpOAuthServiceProvider;
 use Qiick\McpOAuth\McpOAuthReadiness;
 use Qiick\McpOAuth\McpOAuthRoutes;
 use Qiick\McpOAuth\McpOAuthServer;
@@ -850,23 +852,57 @@ it('reports the admin setting as off, unreadable or on without asking for a bind
     'on' => [new FakeAdminSwitch(isEnabled: true), 'on', 'on'],
 ]);
 
-it('warns about the removed deployment switch and keeps following the admin setting', function (mixed $legacyValue): void {
+it('fails the check and keeps OAuth off while the removed deployment switch is left off', function (): void {
     $this->enableOAuth();
     McpOAuthRoutes::register();
-    config()->set('mcp-oauth.enabled', $legacyValue);
+    config()->set('mcp-oauth.enabled', false);
+
+    $this->artisan('mcp-oauth:check')
+        ->expectsOutput('OAuth: off')
+        ->expectsOutput(McpOAuthServer::LEGACY_SWITCH_PROBLEM)
+        ->assertFailed();
+});
+
+it('warns about the removed deployment switch left on and keeps following the admin setting', function (): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    config()->set('mcp-oauth.enabled', true);
 
     $this->artisan('mcp-oauth:check')
         ->expectsOutput('OAuth: on')
-        ->expectsOutput('Remove the legacy mcp-oauth.enabled key (MCP_OAUTH_ENABLED) from config/mcp-oauth.php: it is ignored. Use the product admin setting to turn OAuth off.')
+        ->expectsOutput('Remove the legacy mcp-oauth.enabled key (MCP_OAUTH_ENABLED) from .env and config/mcp-oauth.php: it is ignored. Use the product admin setting to turn OAuth off.')
+        ->doesntExpectOutput(McpOAuthServer::LEGACY_SWITCH_PROBLEM)
         ->assertSuccessful();
-})->with(['legacy kill switch' => false, 'legacy on' => true, 'legacy null' => null]);
+});
 
-it('does not warn about the removed deployment switch when the published config omits it', function (): void {
+it('logs a leftover removed switch at console boot once the product is wired', function (bool $isWired): void {
+    $this->enableOAuth();
+
+    if (! $isWired) {
+        config()->set('mcp-oauth.mcp_enabled', null);
+    }
+
+    config()->set('mcp-oauth.enabled', 'off');
+    config()->set('mcp-oauth.cimd.enabled', false);
+    Log::spy();
+
+    app()->register(McpOAuthServiceProvider::class, force: true);
+
+    if ($isWired) {
+        Log::shouldHaveReceived('warning')->with(McpOAuthServer::LEGACY_SWITCH_PROBLEM)->once();
+        Log::shouldHaveReceived('warning')->with(McpOAuthServer::LEGACY_CIMD_SWITCH_PROBLEM)->once();
+    } else {
+        Log::shouldNotHaveReceived('warning');
+    }
+})->with(['wired' => true, 'not wired' => false]);
+
+it('does not warn about the removed deployment switch when it is unset', function (): void {
     $this->enableOAuth();
     McpOAuthRoutes::register();
 
     $this->artisan('mcp-oauth:check')
-        ->doesntExpectOutput('Remove the legacy mcp-oauth.enabled key (MCP_OAUTH_ENABLED) from config/mcp-oauth.php: it is ignored. Use the product admin setting to turn OAuth off.')
+        ->doesntExpectOutput('Remove the legacy mcp-oauth.enabled key (MCP_OAUTH_ENABLED) from .env and config/mcp-oauth.php: it is ignored. Use the product admin setting to turn OAuth off.')
+        ->doesntExpectOutput(McpOAuthServer::LEGACY_SWITCH_PROBLEM)
         ->assertSuccessful();
 });
 

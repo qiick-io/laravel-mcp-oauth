@@ -16,6 +16,7 @@ use Qiick\McpOAuth\Exceptions\McpOAuthCannotBeEnabledException;
 use Qiick\McpOAuth\Internal\PassportUserIdentifier;
 use Qiick\McpOAuth\McpOAuthRoutes;
 use Qiick\McpOAuth\McpOAuthServer;
+use Qiick\McpOAuth\Services\OAuthSchemaService;
 
 /**
  * An admin flips the product's OAuth switch. The product owns
@@ -23,11 +24,15 @@ use Qiick\McpOAuth\McpOAuthServer;
  * package owns the rules around it:
  *
  * - switching on is refused, with a reason to show, while OAuth could not
- *   serve: Passport keys missing or not one usable pair, APP_URL not a
+ *   serve: a leftover MCP_OAUTH_ENABLED off still set, the product MCP flag
+ *   off, Passport keys missing or not one usable pair, APP_URL not a
  *   valid issuer, or the OAuth routes not served by the package alone at
- *   the origin ({@see McpOAuthRoutes::servingProblems()});
+ *   the origin ({@see McpOAuthRoutes::servingProblems()}), or the schema
+ *   check failing;
  * - switching off is always allowed and leaves grants, clients and blocked
- *   hosts in place;
+ *   hosts in place: it suspends, it does not revoke, so tokens work again
+ *   once switched back on (block a client or run mcp-oauth:revoke-cimd-clients
+ *   to end them);
  * - either way the audit entry is recorded first, then the store written,
  *   in one transaction ({@see AuditLoggerContract}: a failing sink leaves the store
  *   untouched), and {@see McpOAuthEnabledEvent} or {@see McpOAuthDisabledEvent} is
@@ -42,6 +47,7 @@ final class SwitchMcpOAuthAction
         private readonly Dispatcher $events,
         private readonly AuditLoggerContract $auditLogger,
         private readonly ConnectionInterface $database,
+        private readonly OAuthSchemaService $schema,
     ) {}
 
     /**
@@ -69,6 +75,14 @@ final class SwitchMcpOAuthAction
      */
     private function assertCanServe(): void
     {
+        if ($this->mcpOAuthServer->hasLegacyOffSwitch('enabled')) {
+            throw new McpOAuthCannotBeEnabledException(McpOAuthServer::LEGACY_SWITCH_PROBLEM);
+        }
+
+        if (! $this->mcpOAuthServer->isProductMcpEnabled()) {
+            throw new McpOAuthCannotBeEnabledException('OAuth cannot be switched on while the product MCP flag (mcp-oauth.mcp_enabled) is off.');
+        }
+
         if (! $this->mcpOAuthServer->hasAbsoluteIssuer()) {
             throw new McpOAuthCannotBeEnabledException('APP_URL must be an HTTPS origin. HTTP is allowed only on localhost, 127.0.0.1 or [::1].');
         }
@@ -86,6 +100,11 @@ final class SwitchMcpOAuthAction
 
         if ($servingProblems !== []) {
             throw new McpOAuthCannotBeEnabledException('OAuth cannot be switched on until McpOAuthRoutes::register() alone serves the OAuth routes at the origin: '.implode('; ', $servingProblems).'.');
+        }
+
+        // The schema check mcp-oauth:check reports, so switching on never leads to a 500.
+        if ($this->schema->problems(true, null) !== []) {
+            throw new McpOAuthCannotBeEnabledException('OAuth cannot be switched on until the OAuth schema check passes: run the package migrations and mcp-oauth:check.');
         }
     }
 }

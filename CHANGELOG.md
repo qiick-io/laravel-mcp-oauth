@@ -19,6 +19,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A leftover `MCP_OAUTH_ENABLED` or `MCP_OAUTH_CIMD_ENABLED` set to anything
+  but true keeps OAuth or CIMD off (fail-safe) until it is removed, instead of
+  being ignored; `mcp-oauth:check` fails, console boots log a warning and the
+  admin switch refuses to turn on.
+- `mcp_enabled` is parsed as a boolean: `off`, `no` and `false` are off.
+- A refused CIMD refetch (any non-200, wrong media type, invalid document)
+  suspends the client instead of revoking every user's grant. A refetched
+  document that changes its callbacks or grant types revokes through the
+  grant store and the audit log (`cause` on `oauth_cimd_credentials_revoked`),
+  and so does one naming another `client_id` (CIMD draft §6.1). An outage
+  never lifts the suspension; only a valid document does.
+- CIMD client names follow the DCR name rule, so a blank-looking name falls
+  back to the document host. Consent records keep the shown `client_name` and
+  `metadata_document_host`.
+- A CIMD client can revoke its own tokens while CIMD is switched off.
+- Switching OAuth on is refused while the product flag is off or the schema
+  check fails; the readiness probe reports `issuer`. `mcp-oauth:check` warns
+  when the CIMD fetcher is not the package's guarded one.
+- Blocking a client, reassigning its organisation and the CIMD credential
+  sweep call `GrantStoreContract::revokeAllForClient()` right after the
+  client's metadata lock, before any Passport row is written. A product that
+  locks its grant rows and then deletes Passport rows (an account erasure) now
+  takes the shared rows in the same order, so the two can no longer deadlock.
+  A grant store that commits on its own can leave grants revoked when a later
+  step fails; the action is idempotent and a retry completes it.
 - The two hand-built 429s, the `/mcp` failure brake and the CIMD registration
   quota, send `RateLimit-Policy` and `RateLimit`
   (draft-ietf-httpapi-ratelimit-headers-12; policies `"mcp-auth-failures"` and
@@ -45,6 +70,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   checks the host schema even when OAuth is disabled.
 - Authorization, consent, token exchange, refresh and revocation read client
   and credential state from the primary so replica lag cannot serve stale state.
+
+### Deprecated
+
+- `RedirectUriGuard::areExactlyEqual()` and `clientHasExactRedirectUri()`: they
+  do not model the loopback port rule the package enforces. Removed before 1.0.
 
 ### Added
 
