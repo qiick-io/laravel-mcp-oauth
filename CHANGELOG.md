@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Root `llms.txt` (llmstxt.org v2.1) and a README "what / who / not for" section so agents, GitHub and Packagist share one description (fleet F55; Team Leader item 261).
+
 ### Changed
 
 - `MCP_OAUTH_COMPANION_ENABLED` and `MCP_OAUTH_REVOCATION_ENABLED` are removed.

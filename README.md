@@ -14,10 +14,15 @@ PHPStan at `max` and the existing CI checks cover PHP. CodeQL covers GitHub Acti
 
 > **Pre-release.** These instructions target `1.0.0-rc.1`.
 
-OAuth authorization server for `laravel/mcp` endpoints in qiick Laravel
-products. Consent plumbing, governed dynamic client registration, redirect URI
-rules, refresh-token family revocation, RFC 6750 errors, fail-closed Passport
-keys, and the `/mcp` Bearer authentication — built on Passport and `laravel/mcp`.
+OAuth authorization server for laravel/mcp endpoints in qiick Laravel products.
+
+## What it is / who it is for / not for
+
+**What it is.** An OAuth authorization server for `laravel/mcp` endpoints: consent, governed dynamic client registration, redirect URI rules, refresh-token family revocation, RFC 6750 errors, fail-closed Passport keys, and `/mcp` Bearer authentication — built on Passport and `laravel/mcp`.
+
+**Who it is for.** qiick Laravel products that expose MCP tools and need OAuth in front of those endpoints.
+
+**Who it is not for.** Not a general-purpose OpenID Connect provider (that is Signaculum). Not the MCP protocol itself, and not an OIDC *client* (that is `qiick/laravel-oidc`).
 
 See the [public API](docs/public-api.md) and [security checklist](docs/security-checklist.md) for the package contracts.
 
