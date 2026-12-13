@@ -7,6 +7,7 @@ namespace Qiick\McpOAuth\Http\Middleware;
 use Closure;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Str;
 use Laravel\Passport\Client;
 use Laravel\Passport\Passport;
@@ -310,7 +311,7 @@ final class ValidateAuthorizationRequestMiddleware
         throw new HttpException(
             $refusal->getStatusCode(),
             $body['error_description'],
-            headers: array_diff_key($refusal->headers->all(), ['content-type' => true, 'date' => true]),
+            headers: Arr::except($refusal->headers->all(), 'content-type'),
         );
     }
 

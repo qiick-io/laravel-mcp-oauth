@@ -633,9 +633,10 @@ it('shows a browser the product error page for a refused authorization request, 
     // to a full page load of the same URL.
     $this->actingAs($this->createUser())
         ->get($url, INERTIA_HEADERS)
-        ->assertStatus(409)
         ->assertHeader('X-Inertia-Location', $url)
-        ->assertHeaderMissing('Location');
+        ->assertHeader('Cache-Control', 'no-store, private')
+        ->assertHeaderMissing('Location')
+        ->assertNoContent(409);
     $this->get('/oauth/authorize', INERTIA_HEADERS + ['X-Inertia-Partial-Data' => 'notifications'])
         ->assertStatus(409)
         ->assertHeader('X-Inertia-Location', '/oauth/authorize');

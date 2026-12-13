@@ -79,12 +79,10 @@ final class InertiaConsentView implements ConsentViewContract
             return $response->setData($page);
         }
 
-        $view = $response instanceof IlluminateResponse ? $response->getOriginalContent() : null;
-
-        if (! $view instanceof View) {
-            return $response;
-        }
-
+        // Otherwise Inertia rendered its root view.
+        /** @var IlluminateResponse $response */
+        /** @var View $view */
+        $view = $response->getOriginalContent();
         /** @var array<string, mixed> $page the Inertia page object */
         $page = $view->getData()['page'];
         unset($page['deferredProps'], $page['liveProps']);
