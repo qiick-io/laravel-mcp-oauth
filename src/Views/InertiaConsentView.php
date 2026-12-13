@@ -9,6 +9,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response as IlluminateResponse;
 use Inertia\ResponseFactory;
+use Inertia\Ssr\SsrState;
 use Qiick\McpOAuth\Contracts\ConsentViewContract;
 use Qiick\McpOAuth\Data\ConsentPageData;
 use Symfony\Component\HttpFoundation\Response;
@@ -65,25 +66,30 @@ final class InertiaConsentView implements ConsentViewContract
 
     /**
      * Removes the metadata that makes the Inertia client request the page
-     * again: the Inertia JSON page, or the page in the root view's data.
+     * again: from the Inertia JSON page, or from the page the root view reads
+     * through `@inertia` (its data) or `<x-inertia::app>` (the SSR state).
      */
     private static function withoutReloads(Response $response): Response
     {
-        $original = $response instanceof IlluminateResponse || $response instanceof JsonResponse ? $response->getOriginalContent() : null;
-        $page = $original instanceof View ? $original->getData()['page'] ?? null : $original;
-
-        if (! is_array($page) || (! isset($page['deferredProps']) && ! isset($page['liveProps']))) {
-            return $response;
-        }
-
-        unset($page['deferredProps'], $page['liveProps']);
-
         if ($response instanceof JsonResponse) {
+            /** @var array<string, mixed> $page the Inertia page object */
+            $page = $response->getOriginalContent();
+            unset($page['deferredProps'], $page['liveProps']);
+
             return $response->setData($page);
         }
 
-        assert($original instanceof View && $response instanceof IlluminateResponse);
+        $view = $response instanceof IlluminateResponse ? $response->getOriginalContent() : null;
 
-        return $response->setContent($original->with('page', $page));
+        if (! $view instanceof View) {
+            return $response;
+        }
+
+        /** @var array<string, mixed> $page the Inertia page object */
+        $page = $view->getData()['page'];
+        unset($page['deferredProps'], $page['liveProps']);
+        app(SsrState::class)->setPage($page);
+
+        return $response->setContent($view->with('page', $page));
     }
 }

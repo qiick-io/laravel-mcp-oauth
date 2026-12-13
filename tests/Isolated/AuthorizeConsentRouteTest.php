@@ -19,6 +19,7 @@ use Inertia\Inertia;
 use Inertia\ProvidesInertiaProperties;
 use Inertia\RenderContext;
 use Inertia\ResponseFactory;
+use Inertia\Ssr\SsrState;
 use Inertia\SupportsLiveUpdates;
 use Laravel\Passport\Bridge\ClientRepository as PassportClientRepository;
 use Laravel\Passport\Bridge\User;
@@ -577,8 +578,9 @@ it('gives Inertia nothing to load with a second GET of the authorization endpoin
     $this->enableOAuth();
     McpOAuthRoutes::register();
     View::addLocation(__DIR__.'/../Fixtures/views');
-    // A product registers Inertia's provider, which makes the factory a singleton.
+    // A product registers Inertia's provider, which makes these singletons.
     $this->app->singleton(ResponseFactory::class);
+    $this->app->singleton(SsrState::class);
     $nestedProvider = new class implements ProvidesInertiaProperties
     {
         public function toInertiaProperties(RenderContext $context): array
@@ -605,6 +607,11 @@ it('gives Inertia nothing to load with a second GET of the authorization endpoin
         ->get($this->authorizeUrl($this->createClient()), $headers)
         ->assertOk();
     $page = $response->json();
+
+    if ($headers === []) {
+        expect($page['state'])->toBe($page['view']);
+        $page = $page['view'];
+    }
 
     expect($page['props']['locale'])->toBe('en')
         ->and($page)->not->toHaveKeys(['deferredProps', 'liveProps', 'props.notifications', 'props.feed', 'props.later', 'props.team', 'props.nested.inbox']);
@@ -1110,12 +1117,21 @@ it('lets only one of two parallel decisions on one consent page through', functi
         ->and($this->grantStore()->replacedDecisions)->toBe([]);
 })->with(['approve' => 'POST', 'deny' => 'DELETE']);
 
-it('keeps the consent page decidable once after a refused choice', function (): void {
+it('keeps the consent page decidable once after a refused choice or a failed issuance', function (): void {
     $this->enableOAuth();
     McpOAuthRoutes::register();
     $props = renderConsentPage($this, $this->createUser(), $this->createClient());
+    $isIssuanceFailing = true;
+    Event::listen('eloquent.created: '.Passport::authCode()::class, static function () use (&$isIssuanceFailing): void {
+        if ($isIssuanceFailing) {
+            $isIssuanceFailing = false;
+
+            throw OAuthServerException::serverError('Authorization code issuance failed.');
+        }
+    });
 
     $this->postJson('/oauth/authorize', validApproval($props['authToken'], ['scopes' => ['admin']]))->assertStatus(422);
+    $this->post('/oauth/authorize', validApproval($props['authToken']))->assertStatus(500);
     $this->post('/oauth/authorize', validApproval($props['authToken']))->assertRedirect();
     $this->delete('/oauth/authorize', ['auth_token' => $props['authToken']])->assertStatus(403);
 

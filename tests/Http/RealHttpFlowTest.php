@@ -561,6 +561,45 @@ it('preserves the prior grant and tokens when re-consent cannot issue a code', f
         ->and(listMcpTools($baseUrl, $tokens['access_token'])->getStatusCode())->toBe(401);
 });
 
+it('records one decision when one consent form is submitted twice in parallel', function (string $secondMethod) use (&$httpFlowServer): void {
+    $baseUrl = $httpFlowServer['baseUrl'];
+    $storage = $httpFlowServer['storage'];
+    $cookieJar = new CookieJar;
+    $browser = httpFlowClient($baseUrl, $cookieJar);
+    $consentForm = prepareHttpFlowConsent($browser, httpFlowAuthorizeUrl($baseUrl, registerHttpFlowClient($browser), HTTP_FLOW_REDIRECT_URI));
+    // The cookie session holds the pending request, so each post carries it.
+    $cookieHeader = $cookieJar->withCookieHeader(new HttpRequest('POST', $baseUrl.'/oauth/authorize'))->getHeaderLine('Cookie');
+
+    withHttpFlowFlags($storage, [HttpFlowServiceProvider::CONSENT_DOUBLE_SUBMIT_FLAG], static function () use ($httpFlowServer, $storage, $browser, $consentForm, $cookieHeader, $secondMethod): void {
+        foreach (['first', 'second'] as $participant) {
+            if (is_file($storage.'/consent-arrived-'.$participant)) {
+                unlink($storage.'/consent-arrived-'.$participant);
+            }
+        }
+
+        $submissions = [
+            'first' => [$httpFlowServer['baseUrl'], 'POST'],
+            'second' => [$httpFlowServer['secondBaseUrl'], $secondMethod],
+        ];
+        // Both workers pass the pending check before either one decides.
+        $responses = Utils::unwrap(array_map(
+            static fn (array $submission, string $participant) => $browser->postAsync($submission[0].'/oauth/authorize', [
+                'cookies' => false,
+                'headers' => ['Cookie' => $cookieHeader, 'X-Consent-Race' => $participant],
+                'form_params' => [...$consentForm, '_method' => $submission[1]],
+            ]),
+            $submissions,
+            array_keys($submissions),
+        ));
+        $statuses = array_map(static fn (ResponseInterface $response): int => $response->getStatusCode(), $responses);
+        sort($statuses);
+
+        expect(is_file($storage.'/consent-arrived-first'))->toBeTrue()
+            ->and(is_file($storage.'/consent-arrived-second'))->toBeTrue()
+            ->and($statuses)->toBe([302, 403]);
+    });
+})->with(['approve twice' => 'POST', 'approve and deny' => 'DELETE']);
+
 it('races two installation approvals on independent database connections', function (string $secondInstallId, int $expectedActive) use (&$httpFlowServer): void {
     $baseUrl = $httpFlowServer['baseUrl'];
     $storage = $httpFlowServer['storage'];
