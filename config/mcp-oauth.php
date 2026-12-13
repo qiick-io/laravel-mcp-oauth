@@ -15,7 +15,10 @@ return [
     /*
      * There is no deployment switch: OAuth follows the product admin setting
      * behind AdminSwitchContract (on while unset or unbound) and mcp_enabled below.
+     * The removed MCP_OAUTH_ENABLED is read only to fail safe: a leftover off
+     * keeps OAuth off, and mcp-oauth:check and boot say to remove it.
      */
+    'enabled' => env('MCP_OAUTH_ENABLED'),
 
     /*
      * Product MCP flag. Config key string or closure bound by the
@@ -110,6 +113,8 @@ return [
      * document host. The administrator's setting controls live discovery.
      */
     'cimd' => [
+        // Removed switch, read only to fail safe like MCP_OAUTH_ENABLED above.
+        'enabled' => env('MCP_OAUTH_CIMD_ENABLED'),
         'consent_displays_metadata_document_host' => false,
         'max_document_bytes' => env('MCP_OAUTH_CIMD_MAX_DOCUMENT_BYTES', '65536'),
         'timeout_seconds' => env('MCP_OAUTH_CIMD_TIMEOUT_SECONDS', '5'),

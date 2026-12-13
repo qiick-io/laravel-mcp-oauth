@@ -100,6 +100,10 @@ final class RedirectUriGuard
      * Exact match of two redirect URIs under the same canonical parse as
      * registration (scheme and host case-folded / normalised, port / path /
      * query compared as parsed). Unparsable either side is not equal.
+     *
+     * @deprecated Not the rule the package enforces: it does not allow the
+     *             ephemeral HTTP loopback port of RFC 8252 §7.3, so it cannot
+     *             predict acceptance. Removed before 1.0.
      */
     public function areExactlyEqual(string $left, string $right): bool
     {
@@ -120,6 +124,8 @@ final class RedirectUriGuard
     /**
      * Whether any of the client's stored redirect_uris matches $redirectUri
      * under {@see areExactlyEqual()}.
+     *
+     * @deprecated See {@see areExactlyEqual()}. Removed before 1.0.
      */
     public function clientHasExactRedirectUri(Client $client, string $redirectUri): bool
     {

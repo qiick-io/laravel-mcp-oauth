@@ -15,6 +15,7 @@ use Laravel\Passport\Passport;
 use Qiick\McpOAuth\ClientMetadataUriGuard;
 use Qiick\McpOAuth\Events\McpClientRegisteredEvent;
 use Qiick\McpOAuth\Internal\BoundedPositiveInt;
+use Qiick\McpOAuth\Internal\ClientName;
 use Qiick\McpOAuth\McpOAuthServer;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Qiick\McpOAuth\RedirectUriGuard;
@@ -319,12 +320,7 @@ final class RegisterClientController extends OAuthRegisterController
         return strlen($request->getContent()) > $maxBodyBytes;
     }
 
-    /**
-     * The client name is shown on the consent screen as the client's own
-     * claim, so nothing in it may reorder, hide or break the text around it.
-     * Fails closed: invalid UTF-8 (reachable through a form-encoded body)
-     * makes the `/u` pattern fail, and any PCRE error counts as disallowed.
-     */
+    /** Invalid UTF-8 is reachable through a form-encoded body; {@see ClientName} refuses it. */
     private function clientNameContainsDisallowedCharacters(Request $request): bool
     {
         // resolveClientName() falls back to `name`, so both keys are checked.
@@ -335,18 +331,7 @@ final class RegisterClientController extends OAuthRegisterController
                 continue;
             }
 
-            // Refused: C0/C1 controls (Cc), line and paragraph separators
-            // (Zl, Zp), Hangul fillers (blank letters, class Lo) and format
-            // characters (Cf) except ZWNJ (U+200C, Persian) and ZWJ (U+200D,
-            // emoji sequences). preg_match false (an error) is not 0: refused.
-            if (preg_match('/[\p{Cc}\p{Zl}\p{Zp}\x{115F}\x{1160}\x{3164}\x{FFA0}]|(?![\x{200C}\x{200D}])\p{Cf}/u', $nameValue) !== 0) {
-                return true;
-            }
-
-            // A name made only of spaces, combining marks (variation
-            // selectors, CGJ included), joiners or the blank braille pattern
-            // would render as nothing next to "wants access".
-            if (preg_match('/[^\p{Z}\p{M}\x{200C}\x{200D}\x{2800}]/u', $nameValue) !== 1) {
+            if (! ClientName::isDisplayable($nameValue)) {
                 return true;
             }
         }

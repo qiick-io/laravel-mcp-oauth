@@ -6,7 +6,8 @@ namespace Qiick\McpOAuth;
 
 /**
  * Readiness probe values products plug into their own /up endpoint.
- * Empty while OAuth is off; reports passport_keys only while enabled.
+ * Empty while OAuth is off; reports the issuer (APP_URL) and passport_keys
+ * only while enabled, so an invalid APP_URL does not hide behind ok keys.
  *
  * @api
  */
@@ -26,6 +27,7 @@ final class McpOAuthReadiness
         }
 
         return [
+            'issuer' => $this->server->hasAbsoluteIssuer() ? 'ok' : 'fail',
             'passport_keys' => $this->server->hasPassportKeys() ? 'ok' : 'fail',
         ];
     }

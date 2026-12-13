@@ -30,14 +30,48 @@ it('freezes the wire grant and challenge constants', function (): void {
         ->and(array_keys(mutationServer()->scopeDescriptions()))->toBe(['mcp:use']);
 });
 
-it('ignores a legacy mcp-oauth.enabled key: the admin setting alone switches OAuth', function (mixed $legacyValue): void {
+it('keeps OAuth off while a removed MCP_OAUTH_ENABLED is left at anything but true, whatever the admin setting says', function (mixed $legacyValue): void {
+    config()->set('mcp-oauth.enabled', $legacyValue);
+    config()->set('mcp-oauth.mcp_enabled', true);
+    config()->set('app.url', 'https://mcp-oauth.test');
+
+    expect((new McpOAuthServer(config(), new FakeAdminSwitch(true)))->isEnabled())->toBeFalse()
+        ->and((new McpOAuthServer(config()))->isEnabled())->toBeFalse()
+        ->and((new McpOAuthServer(config()))->hasLegacyOffSwitch('enabled'))->toBeTrue();
+})->with([false, '0', 'false', 'off', 'no', '', 'typo', 0]);
+
+it('ignores a removed MCP_OAUTH_ENABLED left at true or unset: the admin setting alone switches OAuth', function (mixed $legacyValue): void {
     config()->set('mcp-oauth.enabled', $legacyValue);
     config()->set('mcp-oauth.mcp_enabled', true);
     config()->set('app.url', 'https://mcp-oauth.test');
 
     expect((new McpOAuthServer(config(), new FakeAdminSwitch(true)))->isEnabled())->toBeTrue()
-        ->and((new McpOAuthServer(config(), new FakeAdminSwitch(false)))->isEnabled())->toBeFalse();
-})->with([false, '0', 'false', true]);
+        ->and((new McpOAuthServer(config(), new FakeAdminSwitch(false)))->isEnabled())->toBeFalse()
+        ->and((new McpOAuthServer(config()))->hasLegacyOffSwitch('enabled'))->toBeFalse();
+})->with([true, 'true', 'on', '1', null]);
+
+it('parses the product flag instead of casting it: off, no and false strings are off', function (mixed $flagValue, bool $isEnabled): void {
+    config()->set('product.mcp', $flagValue);
+    config()->set('app.url', 'https://mcp-oauth.test');
+    config()->set('mcp-oauth.mcp_enabled', 'product.mcp');
+    $fromKey = (new McpOAuthServer(config(), new FakeAdminSwitch(true)))->isEnabled();
+    config()->set('mcp-oauth.mcp_enabled', static fn (): mixed => $flagValue);
+
+    expect($fromKey)->toBe($isEnabled)
+        ->and((new McpOAuthServer(config(), new FakeAdminSwitch(true)))->isEnabled())->toBe($isEnabled);
+})->with([
+    'off' => ['off', false],
+    'no' => ['no', false],
+    'false string' => ['false', false],
+    'zero string' => ['0', false],
+    'typo' => ['enabled', false],
+    'array' => [['on'], false],
+    'on' => ['on', true],
+    'yes' => ['yes', true],
+    'true string' => ['true', true],
+    'one' => [1, true],
+    'true' => [true, true],
+]);
 
 it('reports the admin setting state, an unbound switch as on, and the product flag as the wiring marker', function (): void {
     config()->set('mcp-oauth.mcp_enabled', true);

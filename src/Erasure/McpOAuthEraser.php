@@ -152,6 +152,9 @@ final class McpOAuthEraser
             'principal_id' => null,
             'redirect_uri' => null,
             'redirect_host' => null,
+            // A DCR client name can carry a person's name ("Ana's laptop").
+            'client_name' => null,
+            'metadata_document_host' => null,
             'resource' => null,
             'resource_scopes' => null,
             'requested_scopes' => '[]',
