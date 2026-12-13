@@ -850,6 +850,7 @@ it('writes only ciphertext of the pending request and its form token to the cach
 
 it('keys the pending requests by a hash of the user identifier', function (): void {
     expect(PendingAuthorizationRequestService::pendingKey('42'))->toBe('mcp-oauth:v1:pending-authorization:'.hash('sha256', '42'));
+    expect(PendingAuthorizationRequestService::pendingLockKey('42'))->toBe('mcp-oauth:v1:pending-authorization-lock:'.hash('sha256', '42'));
 });
 
 it('keeps the newest ten pending consent pages of a user', function (): void {

@@ -84,13 +84,19 @@ final class PendingAuthorizationRequestService
         ];
 
         // shortcut: keeps the newest 10 pending consent pages of a user across browsers; raise it if users run more in parallel.
-        $this->updatePending(PassportUserIdentifier::of($user), static fn (array $pending): array => array_slice([...$pending, $tokenHash => $entry], -10, preserve_keys: true));
+        $this->updatePending(PassportUserIdentifier::of($user), static fn (array $pending): array => array_slice([...$pending, $tokenHash => $entry], -10));
     }
 
     /** The cache key of a user's pending requests: {@see McpOAuthEraser} forgets it. */
     public static function pendingKey(string $userIdentifier): string
     {
         return 'mcp-oauth:v1:pending-authorization:'.hash('sha256', $userIdentifier);
+    }
+
+    /** The lock every write of a user's pending requests and their erasure hold. */
+    public static function pendingLockKey(string $userIdentifier): string
+    {
+        return 'mcp-oauth:v1:pending-authorization-lock:'.hash('sha256', $userIdentifier);
     }
 
     /** Forgets all of the user's pending requests, on erasure. */
@@ -270,7 +276,7 @@ final class PendingAuthorizationRequestService
     /**
      * The user's unexpired pending requests by token hash; empty when the entry is missing, forged or unreadable.
      *
-     * @return array<string, array{expiresAt: int, authRequest: string, renderedConsent: array<mixed>}>
+     * @return array<array-key, array{expiresAt: int, authRequest: string, renderedConsent: array<mixed>}>
      */
     private function pending(string $userIdentifier): array
     {
@@ -289,7 +295,7 @@ final class PendingAuthorizationRequestService
             // A page needs its deadline, its request and the record of what it showed.
             if (is_array($entry) && is_int($entry['expiresAt'] ?? null) && $entry['expiresAt'] > $now && is_string($entry['authRequest'] ?? null)
                 && is_array($entry['renderedConsent'] ?? null) && isset($entry['renderedConsent']['requestedProductScopes'])) {
-                $unexpired[(string) $tokenHash] = [
+                $unexpired[$tokenHash] = [
                     'expiresAt' => $entry['expiresAt'],
                     'authRequest' => $entry['authRequest'],
                     'renderedConsent' => $entry['renderedConsent'],
@@ -303,7 +309,7 @@ final class PendingAuthorizationRequestService
     /**
      * Rewrites the user's entry under the user's lock, so no page is lost to a parallel update.
      *
-     * @param  Closure(array<string, array{expiresAt: int, authRequest: string, renderedConsent: array<mixed>}>): array<string, array{expiresAt: int, authRequest: ?string, renderedConsent: array<mixed>}>  $change
+     * @param  Closure(array<array-key, array{expiresAt: int, authRequest: string, renderedConsent: array<mixed>}>): array<array-key, array{expiresAt: int, authRequest: ?string, renderedConsent: array<mixed>}>  $change
      */
     private function updatePending(string $userIdentifier, Closure $change): void
     {
@@ -341,7 +347,7 @@ final class PendingAuthorizationRequestService
 
         // Long enough for one read and write of the entry; a lock left by a dead process expires with it.
         $lockSeconds = 10;
-        $store->lock(self::pendingKey($userIdentifier).':lock', $lockSeconds)->block($lockSeconds, $callback);
+        $store->lock(self::pendingLockKey($userIdentifier), $lockSeconds)->block($lockSeconds, $callback);
     }
 
     private static function signedInUser(Request $request): ?Authenticatable
