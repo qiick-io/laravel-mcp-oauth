@@ -46,11 +46,12 @@ interface GrantStoreContract
      * the shared rows in the same order and never deadlocks with it. A store
      * on that connection rolls back with the rest, and the revoke can simply
      * be retried. One that commits on its own keeps the grant revoked when a
-     * later step fails: the package revokes the tokens, completes the bindings
-     * and the audit entry forward once in a new transaction and reports the
-     * failure; if that fails too, the exception surfaces and the grant stays
-     * revoked without its entry (fails closed). A revoked grant is never
-     * un-revoked. The same connection keeps all of it in one commit.
+     * later step fails: the package revokes the tokens at once and completes
+     * the bindings and the audit entry from the operation row it committed
+     * before the call (`oauth_pending_revocations`), in a new transaction and,
+     * should that fail too, in mcp-oauth:complete-revocations. A revoked grant
+     * is never un-revoked and never left without its entry. The same
+     * connection keeps all of it in one commit.
      *
      * RFC 7009 and refresh-token or code reuse still call it after their
      * token changes; their order is not yet aligned.

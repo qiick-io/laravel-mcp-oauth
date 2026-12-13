@@ -44,6 +44,7 @@ use Qiick\McpOAuth\Bridge\ResourceScopeRepository;
 use Qiick\McpOAuth\ClientMetadataUriGuard;
 use Qiick\McpOAuth\ClientThrottleKey;
 use Qiick\McpOAuth\Console\Commands\CheckMcpOAuthCommand;
+use Qiick\McpOAuth\Console\Commands\CompleteRevocationsCommand;
 use Qiick\McpOAuth\Console\Commands\PruneAuthCodeExchangesCommand;
 use Qiick\McpOAuth\Console\Commands\PruneRevokedRecordsCommand;
 use Qiick\McpOAuth\Console\Commands\PruneUnusedClientsCommand;
@@ -272,6 +273,7 @@ final class McpOAuthServiceProvider extends ServiceProvider
             $schedule->command(PruneUnusedClientsCommand::class)->hourly()->onOneServer()->withoutOverlapping();
             $schedule->command(PruneRevokedRecordsCommand::class)->daily()->onOneServer()->withoutOverlapping();
             $schedule->command(PruneAuthCodeExchangesCommand::class)->daily()->onOneServer()->withoutOverlapping();
+            $schedule->command(CompleteRevocationsCommand::class)->everyFiveMinutes()->onOneServer()->withoutOverlapping();
         });
     }
 
@@ -376,6 +378,7 @@ final class McpOAuthServiceProvider extends ServiceProvider
             CheckMcpOAuthCommand::class,
             RotateSigningKeysCommand::class,
             RevokeCimdClientsCommand::class,
+            CompleteRevocationsCommand::class,
         ]);
 
         $this->publishes([

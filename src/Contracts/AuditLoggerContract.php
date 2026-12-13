@@ -24,11 +24,15 @@ use Illuminate\Contracts\Auth\Authenticatable;
  *   file) keeps an entry written before a later rollback; it should defer
  *   its write to the commit when that matters.
  *
- * A grant revoke writes the product's GrantStoreContract last, after its entry, so
- * a failing sink leaves the grant active even in a store that commits on its
- * own (GrantStoreContract::revoke()); should Passport's commit fail after such a
- * store committed, the tokens and the entry are written again so the revoke
- * completes; two concurrent revokes of one grant record one entry.
+ * A Connected apps revoke writes the product's GrantStoreContract first and
+ * its entry after the token changes. A sink failure rolls back a store on
+ * Passport's connection with the rest. A store that commits on its own keeps
+ * the grant revoked; the package committed an operation row
+ * (`oauth_pending_revocations`) before the grant write, completes the revoke
+ * from it at once and, should that fail too, in mcp-oauth:complete-revocations,
+ * so the revoked grant still gets exactly one entry, with the operation's
+ * `operation_id`. Two concurrent revokes of one grant record one entry. RFC 7009
+ * still writes the grant last, after its entry.
  *
  * The admin switch writes the product's store through a closure; its entry
  * is recorded before that closure runs, in a transaction on the default

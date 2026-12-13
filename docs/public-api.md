@@ -405,7 +405,7 @@ product's group, under `mcp-oauth-clients` with names `mcp-oauth.admin.*`:
 
 The package's migrations create `oauth_client_metadata`,
 `oauth_blocked_redirect_hosts`, `oauth_consent_records`,
-`oauth_auth_code_exchanges`, `oauth_grant_bindings` and `oauth_signing_keys`, with the columns in
+`oauth_auth_code_exchanges`, `oauth_grant_bindings`, `oauth_pending_revocations` and `oauth_signing_keys`, with the columns in
 `docs/reference-schema.md`.
 Passport's own tables stay as Passport publishes them, plus the product's grant
 binding column on `oauth_access_tokens` (`grant_binding_column`).

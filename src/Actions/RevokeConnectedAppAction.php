@@ -6,6 +6,8 @@ namespace Qiick\McpOAuth\Actions;
 
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Debug\ExceptionHandler;
+use Illuminate\Database\ConnectionInterface;
+use Illuminate\Support\Facades\Auth;
 use Laravel\Passport\Passport;
 use Qiick\McpOAuth\Contracts\AuditLoggerContract;
 use Qiick\McpOAuth\Contracts\GrantStoreContract;
@@ -14,7 +16,7 @@ use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Events\McpGrantRevokedEvent;
 use Qiick\McpOAuth\Internal\PassportUserIdentifier;
 use Qiick\McpOAuth\Models\OAuthConsentRecord;
-use Qiick\McpOAuth\Services\GrantBindingsService;
+use Qiick\McpOAuth\Services\PendingRevocationsService;
 use Throwable;
 
 /**
@@ -51,59 +53,126 @@ final class RevokeConnectedAppAction
     private function revoke(GrantRecordData $grant, ?Authenticatable $user, RevocationReasonEnum $reason): void
     {
         $actorIdentifier = $user === null ? null : PassportUserIdentifier::of($user);
-
-        // One transaction on Passport's connection, holding the client's row
-        // lock shared with approval and other revokes. Of two revokes, the
-        // second finds it no longer active and changes and records nothing.
-        // The grant is written first, before any binding, token, code or audit
-        // write: a product that locks its grant rows and then deletes Passport
-        // rows (an account erasure) takes the shared rows in the same order, so
-        // the two never deadlock. A GrantStoreContract that commits on its own
-        // keeps the grant revoked if a later write fails; the catch below then
-        // revokes the tokens and retries the bookkeeping once. The event follows
-        // the commit, so listeners never hear of a revoke that rolled back.
+        $connection = Passport::token()->getConnection();
+        // Committed first: should a GrantStoreContract that commits on its own keep the grant revoked
+        // while the rest rolls back, this row survives and the revoke is completed from it, once.
+        $operationId = PendingRevocationsService::open($grant, $reason);
         $isGrantWriteStarted = false;
 
-        $connection = Passport::token()->getConnection();
-
         try {
-            $isRevoked = $connection->transaction(function () use ($grant, $user, $actorIdentifier, $reason, &$isGrantWriteStarted): bool {
-                GrantBindingsService::lockClientForRevocation($grant->clientId);
+            // One transaction on Passport's connection, holding the client's lock shared with approval
+            // and other revokes; of two revokes, the second finds the grant inactive and records nothing.
+            // The grant is written first, before any binding, token, code or audit write: a product that
+            // locks its grant rows and then deletes Passport rows (an account erasure) takes the shared
+            // rows in the same order, so the two never deadlock. The operation row is deleted last, in
+            // the same commit as the entry. The event follows the commit.
+            $isRevoked = $connection->transaction(function () use ($grant, $user, $actorIdentifier, $reason, $operationId, &$isGrantWriteStarted): bool {
+                PendingRevocationsService::lockClient($grant->clientId);
 
                 if (! $this->hasActiveGrant($grant)) {
+                    PendingRevocationsService::close($operationId);
+
                     return false;
                 }
 
                 $isGrantWriteStarted = true;
                 $this->grantStore->revoke($grant->id, $actorIdentifier, $reason);
-                $this->revokeCredentialsAndRecord($grant, $user, $reason);
+                $this->revokeCredentialsAndRecord($grant, $user, $reason, $operationId);
+                PendingRevocationsService::close($operationId);
 
                 return true;
             });
         } catch (Throwable $transactionFailure) {
-            // A failed binding, audit or grant write rolls back the first
-            // transaction. Commit the Passport revocation independently so
-            // the credentials cannot be used while bookkeeping is retried.
+            // Commit the Passport revocation on its own so the credentials cannot be used meanwhile.
             $connection->transaction(fn () => $this->revokeGrantTokens->revokePassportTokens($grant));
 
-            // A GrantStoreContract on a connection of its own committed the revoke,
-            // then Passport's transaction failed (its commit): finish the
-            // remaining bookkeeping and record its one audit entry.
+            // The grant is still active: nothing was revoked, and a retry starts over.
             if (! $isGrantWriteStarted || $this->hasActiveGrant($grant)) {
+                // Never masks the failure; a row left behind is closed by mcp-oauth:complete-revocations.
+                rescue(static fn () => PendingRevocationsService::close($operationId), report: false);
+
                 throw $transactionFailure;
             }
 
+            // A store on a connection of its own committed the revoke. Complete it now; should that
+            // fail too, the operation row stays for mcp-oauth:complete-revocations.
             app(ExceptionHandler::class)->report($transactionFailure);
-            $connection->transaction(function () use ($grant, $user, $reason): void {
-                GrantBindingsService::lockClientForRevocation($grant->clientId);
-                $this->revokeCredentialsAndRecord($grant, $user, $reason);
-            });
-            $isRevoked = true;
+            $isRevoked = $this->completeWithin($connection, $operationId, $grant, $user, $reason);
         }
 
         if ($isRevoked) {
-            event(new McpGrantRevokedEvent($grant->id, $grant->clientId, $grant->userIdentifier, $actorIdentifier, $reason, $grant->installation?->installId));
+            $this->announce($grant, $actorIdentifier, $reason);
         }
+    }
+
+    /**
+     * Completes an operation whose revoke failed after its grant was revoked: retires the binding,
+     * revokes the tokens and codes, records the one entry and announces the revoke. An operation
+     * whose grant is still active (it failed before the grant write) or gone (erased) is closed
+     * without an entry. Run by mcp-oauth:complete-revocations; idempotent.
+     *
+     * @return bool whether this call completed it
+     */
+    public function complete(string $operationId, string $grantId, RevocationReasonEnum $reason): bool
+    {
+        $grant = $this->grantStore->find($grantId);
+
+        if ($grant === null || ! $grant->isRevoked) {
+            Passport::token()->getConnection()->transaction(function () use ($operationId, $grant): void {
+                if ($grant !== null) {
+                    PendingRevocationsService::lockClient($grant->clientId);
+                }
+
+                // Re-read under the lock: a revoke may have revoked it meanwhile and completed itself.
+                if ($grant === null || $this->hasActiveGrant($grant)) {
+                    PendingRevocationsService::close($operationId);
+                }
+            });
+
+            return false;
+        }
+
+        // Connected apps revokes the user's own grant, so for that reason the actor is its user.
+        $user = $reason === RevocationReasonEnum::User ? $this->userOf($grant) : null;
+
+        if (! $this->completeWithin(Passport::token()->getConnection(), $operationId, $grant, $user, $reason)) {
+            return false;
+        }
+
+        $this->announce($grant, $reason === RevocationReasonEnum::User ? $grant->userIdentifier : null, $reason);
+
+        return true;
+    }
+
+    private function completeWithin(ConnectionInterface $connection, string $operationId, GrantRecordData $grant, ?Authenticatable $user, RevocationReasonEnum $reason): bool
+    {
+        return $connection->transaction(function () use ($operationId, $grant, $user, $reason): bool {
+            PendingRevocationsService::lockClient($grant->clientId);
+
+            // Another completion of the same operation went first.
+            if (! PendingRevocationsService::isOpen($operationId)) {
+                return false;
+            }
+
+            $this->revokeCredentialsAndRecord($grant, $user, $reason, $operationId);
+            PendingRevocationsService::close($operationId);
+
+            return true;
+        });
+    }
+
+    private function announce(GrantRecordData $grant, ?string $actorIdentifier, RevocationReasonEnum $reason): void
+    {
+        event(new McpGrantRevokedEvent($grant->id, $grant->clientId, $grant->userIdentifier, $actorIdentifier, $reason, $grant->installation?->installId));
+    }
+
+    /** The audit causer of a completion in a later request: the grant's user, from Passport's user provider. */
+    private function userOf(GrantRecordData $grant): ?Authenticatable
+    {
+        $guard = config('passport.guard');
+        $provider = is_string($guard) ? config("auth.guards.{$guard}.provider") : null;
+
+        return is_string($provider) ? Auth::createUserProvider($provider)?->retrieveById($grant->userIdentifier) : null;
     }
 
     private function hasActiveGrant(GrantRecordData $grant): bool
@@ -115,7 +184,7 @@ final class RevokeConnectedAppAction
      * The grant's tokens and unexchanged codes, and its audit entry: every
      * write of the revoke except the grant's own.
      */
-    private function revokeCredentialsAndRecord(GrantRecordData $grant, ?Authenticatable $user, RevocationReasonEnum $reason): void
+    private function revokeCredentialsAndRecord(GrantRecordData $grant, ?Authenticatable $user, RevocationReasonEnum $reason, string $operationId): void
     {
         $this->revokeGrantTokens->execute($grant, $reason);
 
@@ -123,6 +192,7 @@ final class RevokeConnectedAppAction
             'client_id' => $grant->clientId,
             'redirect_host' => OAuthConsentRecord::redirectHostOfGrant($grant->id),
             'reason' => $reason->value,
+            'operation_id' => $operationId,
             ...($grant->installation === null ? [] : ['install_id' => $grant->installation->installId]),
         ]);
     }

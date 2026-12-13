@@ -213,6 +213,29 @@ that the trigger is absent or not visible.
 | `metadata` | json | yes | null | Reserved for structured binding metadata |
 | `revocation_reason` | string(32) | yes | null | Reason when known |
 
+## `oauth_pending_revocations` (package)
+
+On `passport.connection`. A Connected apps revoke commits an operation row
+before it writes the product's grant and deletes it in the commit that records
+the revoke, so a row outlives only a revoke that failed. When a
+`GrantStoreContract` that commits on its own kept the grant revoked,
+`mcp-oauth:complete-revocations` completes the revoke from the row and records
+its one audit entry; it deletes the rows of grants still active or gone. A row
+without `grant_id` and `user_identifier` is a client's revocation lock: a
+revoke of a client without metadata locks it instead of the `oauth_clients`
+row, which an account erasure reads with shared locks after it locked the
+product grant. Erasure and export cover the operation rows of the person's
+grants, in the binding's tenant when scoped.
+
+| Column | Type | Null | Default | Index |
+| --- | --- | --- | --- | --- |
+| `id` | uuid | no | — | PK: the operation id (UUIDv7), or the client id for a lock row |
+| `client_id` | uuid | no | — | |
+| `grant_id` | uuid | yes | null | index; null for a lock row |
+| `user_identifier` | string(64), binary collation | yes | null | index; the grant's user, null for a lock row |
+| `reason` | string(32) | yes | null | `user` or `expired`; null for a lock row |
+| `created_at` | dateTime | no | — | index, UTC |
+
 ## `oauth_signing_keys` (package)
 
 One issuer-wide row on `passport.connection`. Laravel's encrypter protects the

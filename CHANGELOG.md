@@ -20,10 +20,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Revoking a Connected app (by the user or on installation expiry) calls
   `GrantStoreContract::revoke()` right after the client's lock and the
   active-grant check, before any binding, token, code or audit write, in the
-  same order as account erasure. A grant store that commits on its own keeps
-  the grant revoked when a later step fails; the package then revokes the
-  tokens and completes the bookkeeping forward once, and if that also fails
-  the grant stays revoked without its audit entry.
+  same order as account erasure. It first commits an operation row in the new
+  `oauth_pending_revocations` table (run the migration). Should a grant store
+  that commits on its own keep the grant revoked while a later step fails, the
+  package revokes the tokens at once and completes the revoke from that row,
+  then or in the new `mcp-oauth:complete-revocations` command (scheduled every
+  five minutes), so the grant still gets exactly one audit entry and event.
+  The entry gains `operation_id`. A client without metadata is now locked
+  through its lock row in that table instead of its `oauth_clients` row, which
+  account erasure reads with shared locks after locking the product grant.
 - The two hand-built 429s, the `/mcp` failure brake and the CIMD registration
   quota, send `RateLimit-Policy` and `RateLimit`
   (draft-ietf-httpapi-ratelimit-headers-12; policies `"mcp-auth-failures"` and

@@ -16,14 +16,22 @@ before the change's event:
   (a denial leaves no evidence row, an unblock leaves the host blocked);
 - a sink on another connection or outside the database should defer its
   write to the commit if an entry for a rolled-back change matters;
-- a grant revoke writes the product's `GrantStoreContract` last, after the token
-  changes and the entry, holding the client's row lock: a failing sink
-  leaves the grant active even in a store that commits on its own, and two
-  concurrent revokes of one grant record one entry and one event. If
-  Passport's transaction fails after such a store committed (its commit),
-  the tokens and the entry are written again in a new transaction and the
-  failure is reported: the revoke completes forward. A `GrantStoreContract` on
-  Passport's connection keeps all of it in one commit.
+- a Connected apps revoke (the user or the installation deadline) first
+  commits an operation row in `oauth_pending_revocations`, then, holding the
+  client's lock, writes the product's `GrantStoreContract`, the binding, token
+  and code changes and the entry, and deletes the operation row in the same
+  commit. A `GrantStoreContract` on Passport's connection rolls back with a
+  failing sink, so the grant stays active and a retry starts over. A store
+  that commits on its own keeps the grant revoked: the package revokes the
+  tokens at once and completes the revoke from the operation row in a new
+  transaction; if that fails too, `mcp-oauth:complete-revocations` (scheduled
+  every five minutes) completes it once the sink is back. The revoked grant
+  gets exactly one entry and one event either way, and two concurrent revokes
+  of one grant record one entry and one event;
+- an RFC 7009 revoke still writes the product's grant last, after the token
+  changes and the entry. If Passport's transaction fails after a store that
+  commits on its own committed, the tokens and the entry are written again in
+  a new transaction and the failure is reported.
 
 | Change | Transaction on | Then dispatched |
 | --- | --- | --- |
@@ -46,7 +54,7 @@ callback URL, authorization header or request body. The causer is the
 | --- | --- | --- | --- |
 | `oauth_consent_approved` | the user | the new grant | `client_id`, `redirect_host`, `scopes`, `resources` |
 | `oauth_consent_denied` | the user | null | `client_id`, `redirect_host` |
-| `oauth_grant_revoked` | the user (Connected apps) or null (RFC 7009 or expiry) | the grant | `client_id`, `redirect_host` (from the approval's consent record; null once purged), `reason` (`user`, `client` or `expired`) |
+| `oauth_grant_revoked` | the user (Connected apps) or null (RFC 7009 or expiry) | the grant | `client_id`, `redirect_host` (from the approval's consent record; null once purged), `reason` (`user`, `client` or `expired`); from Connected apps and expiry also `operation_id`, the operation row's id |
 | `oauth_client_blocked` | the admin | null | `client_id` |
 | `oauth_cimd_credentials_revoked` | null (the operator command) | null | `client_id` |
 | `oauth_client_organisation_reassigned` | the actor when supplied, otherwise null | null | `client_id`, `previous_organisation_id`, `organisation_id` (null denotes global ownership) |
