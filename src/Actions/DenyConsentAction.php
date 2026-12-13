@@ -12,6 +12,7 @@ use Qiick\McpOAuth\Events\McpConsentDeniedEvent;
 use Qiick\McpOAuth\Internal\PassportUserIdentifier;
 use Qiick\McpOAuth\Models\OAuthConsentRecord;
 use Qiick\McpOAuth\Services\ConsentPageService;
+use Qiick\McpOAuth\Services\PendingAuthorizationRequestService;
 
 /**
  * The signed-in user denied the client: no grant
@@ -29,6 +30,7 @@ final class DenyConsentAction
         private readonly RecordConsentDecisionAction $recordConsentDecision,
         private readonly Dispatcher $events,
         private readonly AuditLoggerContract $auditLogger,
+        private readonly PendingAuthorizationRequestService $pendingAuthorizationRequests,
     ) {}
 
     public function execute(Request $request, PendingAuthorizationRequestData $pendingAuthorizationRequest): void
@@ -48,6 +50,7 @@ final class DenyConsentAction
                 ...($pendingAuthorizationRequest->installation === null ? [] : ['install_id' => $pendingAuthorizationRequest->installation->installId]),
             ]);
         });
+        $this->pendingAuthorizationRequests->consume($request);
 
         $this->events->dispatch(new McpConsentDeniedEvent(
             clientId: $clientInfo->id,

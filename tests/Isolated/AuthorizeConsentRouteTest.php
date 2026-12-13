@@ -1119,6 +1119,26 @@ it('lets only one of two parallel decisions on one consent page through', functi
         ->and($this->grantStore()->replacedDecisions)->toBe([]);
 })->with(['approve' => 'POST', 'deny' => 'DELETE']);
 
+it('keeps a committed decision consumed when a consent listener throws', function (string $method, string $event): void {
+    $this->withExceptionHandling();
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    $props = renderConsentPage($this, $this->createUser(), $this->createClient());
+    Event::listen($event, static function (): never {
+        throw new RuntimeException('A product listener failed.');
+    });
+
+    $this->call($method, '/oauth/authorize', validApproval($props['authToken']))->assertStatus(500);
+    $this->post('/oauth/authorize', validApproval($props['authToken']))->assertStatus(403);
+    $this->delete('/oauth/authorize', ['auth_token' => $props['authToken']])->assertStatus(403);
+
+    expect(OAuthConsentRecord::query()->count())->toBe(1)
+        ->and(Cache::has('mcp-oauth:consent-claim:'.hash('sha256', $props['authToken'])))->toBeTrue();
+})->with([
+    'approve' => ['POST', McpConsentApprovedEvent::class],
+    'deny' => ['DELETE', McpConsentDeniedEvent::class],
+]);
+
 it('keeps a decided consent page claimed for the session lifetime', function (): void {
     $this->freezeTime();
     config(['session.lifetime' => 5]);

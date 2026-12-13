@@ -41,6 +41,8 @@ final class PendingAuthorizationRequestService
 {
     public const RENDERED_CONSENT_SESSION_KEY = 'mcpOAuthRenderedConsent';
 
+    private const string DECIDED_ATTRIBUTE = 'mcpOAuthConsentDecided';
+
     public function __construct(
         private readonly CacheRepository $cache,
         private readonly RedirectUriGuard $redirectUriGuard,
@@ -174,7 +176,22 @@ final class PendingAuthorizationRequestService
      */
     public function release(Request $request): void
     {
+        if ($request->attributes->get(self::DECIDED_ATTRIBUTE) === true) {
+            return;
+        }
+
         $this->cache->forget(self::claimKey($request));
+    }
+
+    /**
+     * Called once the decision has committed: the pending request is used up,
+     * and a later failure (a throwing event listener) no longer releases the
+     * claim, so the form cannot record a second decision.
+     */
+    public function consume(Request $request): void
+    {
+        $request->attributes->set(self::DECIDED_ATTRIBUTE, true);
+        $this->forget($request);
     }
 
     /**

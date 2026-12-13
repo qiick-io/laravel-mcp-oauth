@@ -35,13 +35,12 @@ final class DenyClientController
         try {
             $this->denyConsent->execute($request, $pendingAuthorizationRequest);
         } catch (Throwable $failure) {
-            // Nothing was recorded, so the user can deny again.
+            // Nothing was recorded, so the user can deny again; after the
+            // commit (a throwing listener) the claim stays consumed.
             $this->pendingAuthorizationRequests->release($request);
 
             throw $failure;
         }
-
-        $this->pendingAuthorizationRequests->forget($request);
 
         try {
             return $this->authorizationResponses->complete($request, $pendingAuthorizationRequest->authorizationRequest);

@@ -123,6 +123,7 @@ final class ApproveConsentAction
             return [$grant, $response];
         });
         [$grant, $response] = $approval;
+        $this->pendingAuthorizationRequests->consume($request);
 
         $this->events->dispatch(new McpConsentApprovedEvent(
             clientId: $decision->clientId,

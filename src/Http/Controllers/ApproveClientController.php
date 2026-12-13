@@ -46,13 +46,12 @@ final class ApproveClientController
 
             return $this->authorizationResponses->forError($request, $issuanceFailure);
         } catch (Throwable $failure) {
-            // A validation error or a failed write recorded nothing.
+            // A validation error or a failed write recorded nothing; after the
+            // commit (a throwing listener) the claim stays consumed.
             $this->pendingAuthorizationRequests->release($request);
 
             throw $failure;
         }
-
-        $this->pendingAuthorizationRequests->forget($request);
 
         return $response;
     }

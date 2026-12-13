@@ -204,7 +204,8 @@ One consent page yields one decision. Approve and Deny claim the pending
 request atomically in the default cache store before they act; a second post
 for the same `authToken`, parallel or later, is a 403. A validation error or
 a failure that recorded nothing gives the claim back, so the user can post
-again.
+again. Once the decision has committed the claim stays used, even if a
+listener of `McpConsentApprovedEvent` or `McpConsentDeniedEvent` throws.
 
 Both answer with a redirect to the client: the code (approve) or
 `error=access_denied` (deny), with `state` and `iss`. An Inertia visit gets a
