@@ -215,6 +215,35 @@ that the trigger is absent or not visible.
 | `metadata` | json | yes | null | Reserved for structured binding metadata |
 | `revocation_reason` | string(32) | yes | null | Reason when known |
 
+## `oauth_pending_revocations` (package)
+
+On `passport.connection`. A Connected apps revoke claims its grant's operation
+(one per grant, under the client's lock, only while the grant is active, with
+a five-minute lease) before it writes the product's grant, and deletes it in
+the commit that records the revoke, so a row outlives only a revoke that
+failed or stopped. Every claim gives the row a new `id`. Once the lease ran
+out, `mcp-oauth:complete-revocations` claims it and completes the revoke,
+recording the one audit entry for a grant revoked with the row's `reason`
+(only Connected apps revokes with `user` or `expired`), revoking a grant still
+active, and recording nothing for one revoked for another reason or gone.
+`mcp-oauth:prune-revoked` keeps every product grant revoked since the oldest
+row's `created_at`. A row
+without `grant_id` and `user_identifier` is a client's revocation lock: a
+revoke of a client without metadata locks it instead of the `oauth_clients`
+row, which an account erasure reads with shared locks after it locked the
+product grant. Erasure and export cover the operation rows of the person's
+grants, in the binding's tenant when scoped.
+
+| Column | Type | Null | Default | Index |
+| --- | --- | --- | --- | --- |
+| `id` | uuid | no | — | PK: the current claim (UUIDv7), or the client id for a lock row |
+| `client_id` | uuid | no | — | |
+| `grant_id` | uuid | yes | null | unique: one operation per grant; null for a lock row |
+| `user_identifier` | string(64), binary collation | yes | null | index; the grant's user, null for a lock row |
+| `reason` | string(32) | yes | null | `user` or `expired`; null for a lock row |
+| `leased_until` | dateTime | yes | null | index, UTC; the claim's lease; null for a lock row |
+| `created_at` | dateTime | no | — | index, UTC; kept through every claim |
+
 ## `oauth_signing_keys` (package)
 
 One issuer-wide row on `passport.connection`. Laravel's encrypter protects the

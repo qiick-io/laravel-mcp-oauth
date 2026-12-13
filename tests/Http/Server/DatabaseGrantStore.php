@@ -90,12 +90,12 @@ final class DatabaseGrantStore implements InstallationGrantStoreContract
         return $this->find($grantId) ?? throw new LogicException('The grant just written is missing.');
     }
 
-    public function revoke(string $grantId, ?string $actorIdentifier, RevocationReasonEnum $reason): void
+    public function revoke(string $grantId, ?string $actorIdentifier, RevocationReasonEnum $reason): bool
     {
-        DB::table(self::TABLE)
+        return DB::table(self::TABLE)
             ->where('id', $grantId)
             ->where('revoked', false)
-            ->update(['revoked' => true, 'revocation_reason' => $reason->value, 'revoked_at' => now()]);
+            ->update(['revoked' => true, 'revocation_reason' => $reason->value, 'revoked_at' => now()]) === 1;
     }
 
     public function revokeAllForClient(string $clientId, ?string $actorIdentifier, RevocationReasonEnum $reason): void

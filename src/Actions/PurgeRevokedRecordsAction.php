@@ -17,6 +17,7 @@ use Qiick\McpOAuth\Internal\BoundedPositiveInt;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Qiick\McpOAuth\Models\OAuthConsentRecord;
 use Qiick\McpOAuth\Services\GrantBindingsService;
+use Qiick\McpOAuth\Services\PendingRevocationsService;
 
 /**
  * Retention (decisions of 2026-11-22): what was revoked
@@ -62,7 +63,11 @@ final class PurgeRevokedRecordsAction
             return new RevokedRecordsPurgeData($clientCount, null, $consentRecordCount, $cutoff->toDateTimeImmutable(), $bindingCount);
         }
 
-        $grantCount = $this->grantStore->purgeRevokedBefore($cutoff->toDateTimeImmutable());
+        // Never a grant a Connected apps revoke still has to record: each was revoked after its
+        // operation opened, so the oldest open operation bounds the cutoff.
+        $oldestOperation = PendingRevocationsService::oldestOpenedAt();
+        $grantCutoff = $oldestOperation === null ? $cutoff->toDateTimeImmutable() : min($cutoff->toDateTimeImmutable(), $oldestOperation);
+        $grantCount = $this->grantStore->purgeRevokedBefore($grantCutoff);
 
         $this->events->dispatch(new McpRevokedRecordsPurgedEvent(
             clientCount: $clientCount,

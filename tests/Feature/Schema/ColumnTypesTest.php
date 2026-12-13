@@ -20,7 +20,7 @@ use Qiick\McpOAuth\Models\OAuthConsentRecord;
  * compare byte for byte on every engine of the matrix.
  */
 
-const PACKAGE_TABLES = ['oauth_client_metadata', 'oauth_blocked_redirect_hosts', 'oauth_consent_records', 'oauth_auth_code_exchanges', 'oauth_grant_bindings', 'oauth_signing_keys'];
+const PACKAGE_TABLES = ['oauth_client_metadata', 'oauth_blocked_redirect_hosts', 'oauth_consent_records', 'oauth_auth_code_exchanges', 'oauth_grant_bindings', 'oauth_signing_keys', 'oauth_pending_revocations'];
 
 it('declares no TIMESTAMP column or database clock default in a package migration', function (): void {
     foreach (glob(dirname(__DIR__, 3).'/database/migrations/*.php') as $migration) {
@@ -54,7 +54,7 @@ it('stores every package date as DATETIME, never TIMESTAMP, on this engine', fun
         }
     }
 
-    expect($dateTimeColumnCount)->toBe(20);
+    expect($dateTimeColumnCount)->toBe(22);
 });
 
 it('writes created_at in UTC from PHP whatever the PHP time zone is', function (): void {

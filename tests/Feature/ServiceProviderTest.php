@@ -81,6 +81,7 @@ it('lets an app publish all create migrations under mcp-oauth-migrations', funct
             'create_oauth_consent_records_table.php',
             'create_oauth_grant_bindings_table.php',
             'create_oauth_signing_keys_table.php',
+            'create_oauth_pending_revocations_table.php',
         ]);
     } finally {
         $this->app->useDatabasePath($previousDatabasePath);

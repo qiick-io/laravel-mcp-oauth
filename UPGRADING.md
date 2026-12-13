@@ -11,6 +11,27 @@ The release candidate needs stable `qiick/laravel-outbound:^1.0`.
 If the host pins an Outbound beta, update its Composer constraint before
 installing the release candidate.
 
+### `GrantStoreContract::revoke()` returns whether it revoked
+
+`revoke(string $grantId, ?string $actorIdentifier, RevocationReasonEnum $reason)`
+now returns `bool`: `true` only when this call moved the grant from active to
+revoked, `false` when it was already revoked or is missing. Decide it in the
+write itself, for example from a conditional update's row count, never from an
+earlier read:
+
+```php
+public function revoke(string $grantId, ?string $actorIdentifier, RevocationReasonEnum $reason): bool
+{
+    return Grant::query()->whereKey($grantId)->whereNull('revoked_at')
+        ->update(['revoked_at' => now(), 'revocation_reason' => $reason->value]) === 1;
+}
+```
+
+A Connected apps revoke records its audit entry only when this returns `true`,
+so a revoke on another path or an erasure that wins between its read and its
+write gets no second entry. An implementation declaring `: void` no longer
+satisfies the interface; `FakeGrantStore` returns the outcome.
+
 ### Companion and revocation switches: admin settings, not env
 
 `MCP_OAUTH_COMPANION_ENABLED` and `MCP_OAUTH_REVOCATION_ENABLED` are removed.

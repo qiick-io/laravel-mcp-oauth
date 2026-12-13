@@ -124,7 +124,7 @@ final class FakeGrantStore implements InstallationGrantStoreContract
         return $grant;
     }
 
-    public function revoke(string $grantId, ?string $actorIdentifier, RevocationReasonEnum $reason): void
+    public function revoke(string $grantId, ?string $actorIdentifier, RevocationReasonEnum $reason): bool
     {
         $this->revocations[] = [
             'grantId' => $grantId,
@@ -135,7 +135,7 @@ final class FakeGrantStore implements InstallationGrantStoreContract
         $existingGrant = $this->grantsById[$grantId] ?? null;
 
         if ($existingGrant === null || $existingGrant->isRevoked) {
-            return;
+            return false;
         }
 
         $revokedAt = Date::now('UTC')->toDateTimeImmutable();
@@ -156,6 +156,8 @@ final class FakeGrantStore implements InstallationGrantStoreContract
             resourceScopes: $existingGrant->resourceScopes,
             installation: $existingGrant->installation,
         );
+
+        return true;
     }
 
     public function purgeRevokedBefore(DateTimeImmutable $cutoff): int
