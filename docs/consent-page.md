@@ -192,10 +192,27 @@ Approve, `POST /oauth/authorize`:
 | `organisation` | string | required with two or more organisations; must be offered and grantable |
 
 Errors come back as normal Laravel validation errors (422, or the Inertia
-error bag) on those field names; the pending request stays in the session, so
-the user can correct and post again. The product's `ConsentProviderContract::validate()`
+error bag) on those field names; the pending request stays in place, so
+the user can correct and post again. The session holds only Passport's
+`authToken`. The serialized request and the record of the rendered page live
+in the application cache under `mcp-oauth:v1:pending-authorization:` and a
+hash of the user identifier, encrypted with the application key, one entry per
+consent page keyed by a hash of its `authToken`, for ten minutes (an
+authorization request's lifetime, not the session's). A
+`cookie` session driver thus stays within the browser's 4,096-byte cookie
+limit. A user keeps the newest ten pending pages across browsers; a decision,
+a refusal or logout forgets its own page, and erasure forgets all of them.
+Every write and the erasure take a per-user cache lock. Residual after
+erasure: a write already in flight (a page that was rendering, or a writer whose
+lock lease ran out) can still store one entry after the eraser returns. It is
+ciphertext under the application key, no read uses it once the product has
+deleted the user, and it expires within ten minutes. Every web replica must
+use the same private cache store with atomic `add` and locks (database or
+Redis), written only by the application; the `array` store and per-replica
+`file` stores lose the pending request between requests and refuse the
+decision with 403. The product's `ConsentProviderContract::validate()`
 runs after these checks and may add its own field errors. The pending scope
-request is read from the session record for this page. In-flight consent
+request is read from the cached record for this page. In-flight consent
 pages rendered before this field was recorded must be opened again.
 
 Deny, `DELETE /oauth/authorize` with `auth_token` only.
@@ -219,8 +236,8 @@ text before it is recorded as accepted.
 ## Evidence
 
 Every decision writes one row in `oauth_consent_records`, with the consent
-version, locale and resource of the page the user saw (stored in the session
-when it was rendered): `approved` with the new grant id, or `denied` with `retention_until` set 90 days ahead
+version, locale and resource of the page the user saw (cached with the pending
+request when it was rendered): `approved` with the new grant id, or `denied` with `retention_until` set 90 days ahead
 (`revoked_retention_days`). Approve also dispatches `McpConsentApprovedEvent`, deny
 `McpConsentDeniedEvent`. The record includes explicit requested product scopes
 alongside the wire scopes in `requested_scopes` and the approved product

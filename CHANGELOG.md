@@ -20,6 +20,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The pending authorization request no longer lives in the session. With the
+  `cookie` session driver, the serialized request made the encrypted session
+  cookie larger than the 4,096-byte browser limit (RFC 6265 §6.1), so the
+  browser kept the previous cookie and the consent preview and Connect answered
+  403. The session now holds only Passport's `authToken`. The request and the
+  record of the rendered page are cached per user, encrypted with the
+  application key, under a hash of that token, for ten minutes. A
+  decision, a refusal or logout forgets its page; `McpOAuthEraser` forgets all
+  of the person's (`cache:pending-authorization`). Every write and the erasure take a
+  per-user cache lock, so an update in flight cannot write an erased entry
+  back. A write already in flight when the eraser returns can still store one
+  encrypted entry; no read uses it once the user row is deleted, and it expires
+  within ten minutes. The cache store must be shared by every web replica and
+  support locks.
+  A parallel decision
+  that loses the claim no longer deletes the pending request the claimant may
+  still release.
+
 - Every `oauth/*` route also answers 404 to Laravel 13's `QUERY` method while OAuth
   (or, for `oauth/revoke`, revocation) is off, instead of a 405 that revealed the
   disabled endpoint. With it on, `QUERY` gets the same 405 as the other methods.

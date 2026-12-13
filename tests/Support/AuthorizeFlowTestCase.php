@@ -7,6 +7,8 @@ namespace Qiick\McpOAuth\Tests\Support;
 use Closure;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Application;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
@@ -26,6 +28,7 @@ use Qiick\McpOAuth\Data\ConsentOptionsData;
 use Qiick\McpOAuth\McpOAuthServer;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Qiick\McpOAuth\RedirectUriGuard;
+use Qiick\McpOAuth\Services\PendingAuthorizationRequestService;
 use Qiick\McpOAuth\Testing\FakeAdminSwitch;
 use Qiick\McpOAuth\Testing\FakeApiKeyAuthenticator;
 use Qiick\McpOAuth\Testing\FakeClientMetadataDocumentSwitch;
@@ -117,6 +120,50 @@ class AuthorizeFlowTestCase extends PassportBootedTestCase
         app()->instance(GrantAuthorizerContract::class, new FakeGrantAuthorizer);
 
         return $consentProvider;
+    }
+
+    /** Whether the signed-in user's cache still holds the consent page rendered with this token. */
+    public function hasPendingAuthorization(string $authToken): bool
+    {
+        return array_key_exists(hash('sha256', $authToken), $this->pendingAuthorizations());
+    }
+
+    /**
+     * The signed-in user's cached pending request for the session's consent page, decrypted.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function pendingAuthorizationRecord(): ?array
+    {
+        return $this->pendingAuthorizations()[hash('sha256', (string) session('authToken'))] ?? null;
+    }
+
+    /**
+     * Rewrites the signed-in user's cached pending requests, as a party with write access to the cache could.
+     *
+     * @param  Closure(array<string, array<string, mixed>>, string): array<string, mixed>  $change  receives them and the session page's token hash
+     */
+    public function tamperPendingAuthorization(Closure $change): void
+    {
+        $user = auth()->user();
+        assert($user !== null);
+        Cache::put(
+            PendingAuthorizationRequestService::pendingKey((string) $user->getAuthIdentifier()),
+            Crypt::encryptString(json_encode($change($this->pendingAuthorizations(), hash('sha256', (string) session('authToken'))), JSON_THROW_ON_ERROR)),
+        );
+    }
+
+    /**
+     * The signed-in user's cached pending requests by token hash, decrypted.
+     *
+     * @return array<string, array<string, mixed>>
+     */
+    public function pendingAuthorizations(): array
+    {
+        $user = auth()->user();
+        $cached = $user === null ? null : Cache::get(PendingAuthorizationRequestService::pendingKey((string) $user->getAuthIdentifier()));
+
+        return is_string($cached) ? json_decode(Crypt::decryptString($cached), true, flags: JSON_THROW_ON_ERROR) : [];
     }
 
     public function grantStore(): FakeGrantStore

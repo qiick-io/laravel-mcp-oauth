@@ -3,7 +3,17 @@
 declare(strict_types=1);
 
 use GuzzleHttp\Psr7\ServerRequest;
+use Illuminate\Cache\ApcStore;
+use Illuminate\Cache\ApcWrapper;
+use Illuminate\Cache\ArrayStore;
+use Illuminate\Cache\Events\KeyWritten;
 use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Cache\Repository;
+use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Contracts\Cache\LockTimeoutException;
+use Illuminate\Contracts\Cache\Repository as CacheRepository;
+use Illuminate\Database\QueryException;
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Http\Middleware\ValidateCsrfToken;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -11,10 +21,13 @@ use Illuminate\Routing\Events\RouteMatched;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Context;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\View;
+use Illuminate\Support\Sleep;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
@@ -40,6 +53,7 @@ use Qiick\McpOAuth\Data\ConsentDecisionData;
 use Qiick\McpOAuth\Data\ConsentOptionData;
 use Qiick\McpOAuth\Data\ConsentOptionsData;
 use Qiick\McpOAuth\Data\GrantRecordData;
+use Qiick\McpOAuth\Erasure\McpOAuthEraser;
 use Qiick\McpOAuth\Events\McpConsentApprovedEvent;
 use Qiick\McpOAuth\Events\McpConsentDeniedEvent;
 use Qiick\McpOAuth\Exceptions\InvalidMcpOAuthConfigException;
@@ -198,6 +212,8 @@ it('refuses approval when the client is blocked after the pending request was ch
         ->assertJsonPath('message', 'There is no pending authorization request for this user.')
         ->assertHeaderMissing('Location')
         ->assertSessionMissing(['authToken', 'authRequest']);
+
+    expect($this->hasPendingAuthorization($props['authToken']))->toBeFalse();
 
     expect($this->grantStore()->replacedDecisions)->toBe([])
         ->and(OAuthConsentRecord::query()->exists())->toBeFalse()
@@ -478,9 +494,9 @@ it('keeps product scopes out of Passport and allows the default wire scope', fun
     McpOAuthRoutes::register();
     $client = $this->createClient();
 
-    renderConsentPage($this, $this->createUser(), $client, ['scope' => $scope]);
+    $props = renderConsentPage($this, $this->createUser(), $client, ['scope' => $scope]);
 
-    $pendingRequest = unserialize((string) session('authRequest'));
+    $pendingRequest = unserialize((string) base64_decode((string) $this->pendingAuthorizationRecord()['authRequest']));
     $scopeIdentifiers = array_map(
         static fn ($bridgeScope): string => $bridgeScope->getIdentifier(),
         $pendingRequest->getScopes(),
@@ -530,7 +546,7 @@ it('refuses ambiguous scope parameters before showing consent', function (string
         ->assertJsonPath('error', 'invalid_scope')
         ->assertHeaderMissing('Location');
 
-    expect(session()->has(PendingAuthorizationRequestService::RENDERED_CONSENT_SESSION_KEY))->toBeFalse();
+    expect(session()->has('authToken'))->toBeFalse();
 })->with([
     'repeated scope field' => ['&scope=mcp%3Ause&scope=mcp%3Aread'],
     'array scope field' => ['&scope%5B%5D=mcp%3Aread'],
@@ -804,6 +820,270 @@ it('refuses approval scopes outside the pending request or the current grantable
         ->and(OAuthConsentRecord::query()->exists())->toBeFalse();
 })->with(['mcp:write', 'admin', 'unknown:read']);
 
+it('writes only ciphertext of the pending request and its form token to the cache', function (): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    $user = $this->createUser();
+    $pendingKey = PendingAuthorizationRequestService::pendingKey((string) $user->getKey());
+    // A backend sees the written value: SQL bindings (in a failed write's error report) and cache events carry it.
+    $writtenValues = [];
+    Event::listen(KeyWritten::class, static function (KeyWritten $event) use ($pendingKey, &$writtenValues): void {
+        if ($event->key === $pendingKey) {
+            $writtenValues[] = $event->value;
+        }
+    });
+
+    $props = renderConsentPage($this, $user, $this->createClient());
+
+    expect($writtenValues)->toHaveCount(1)->and($writtenValues[0])->toBeString();
+    $decrypted = Crypt::decryptString($writtenValues[0]);
+
+    foreach (['state-1234', AuthorizeFlowTestCase::CODE_CHALLENGE, AuthorizeFlowTestCase::REGISTERED_REDIRECT_URI, $props['authToken']] as $sensitive) {
+        expect($writtenValues[0])->not->toContain($sensitive)
+            ->and($writtenValues[0])->not->toContain(base64_encode($sensitive));
+    }
+
+    // The form token is stored only as its hash; the request itself only inside the ciphertext.
+    expect($decrypted)->not->toContain($props['authToken'])
+        ->toContain(hash('sha256', $props['authToken']))
+        ->and(base64_decode((string) json_decode($decrypted, true)[hash('sha256', $props['authToken'])]['authRequest']))->toContain('state-1234');
+});
+
+it('keys the pending requests by a hash of the user identifier', function (): void {
+    expect(PendingAuthorizationRequestService::pendingKey('42'))->toBe('mcp-oauth:v1:pending-authorization:'.hash('sha256', '42'));
+    expect(PendingAuthorizationRequestService::pendingLockKey('42'))->toBe('mcp-oauth:v1:pending-authorization-lock:'.hash('sha256', '42'));
+});
+
+it('keeps the newest ten pending consent pages of a user', function (): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    $user = $this->createUser();
+    $client = $this->createClient();
+    $authTokens = array_map(fn (): string => renderConsentPage($this, $user, $client)['authToken'], range(1, 11));
+
+    expect(array_keys($this->pendingAuthorizations()))
+        ->toBe(array_map(static fn (string $authToken): string => hash('sha256', $authToken), array_slice($authTokens, 1)));
+});
+
+it('expires each pending consent page ten minutes after it rendered, not with the newest', function (): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    $user = $this->createUser();
+    $client = $this->createClient();
+    $this->freezeSecond();
+    $firstToken = renderConsentPage($this, $user, $client)['authToken'];
+    $this->travel(1)->minutes();
+    $secondToken = renderConsentPage($this, $user, $client)['authToken'];
+    $this->travel(9)->minutes();
+
+    // The first page, in its own browser, is exactly ten minutes old.
+    session()->put('authToken', $firstToken);
+    $this->post('/oauth/authorize', validApproval($firstToken))->assertStatus(403);
+
+    // The cache entry lives as long as its newest page.
+    session()->put('authToken', $secondToken);
+    $this->post('/oauth/authorize', validApproval($secondToken))->assertRedirect();
+});
+
+it('keeps an erasure from being undone by a page update already in flight', function (): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    $user = $this->createUser();
+    $client = $this->createClient();
+    // An array store that can run the eraser right after a page update has read the entry.
+    $store = new class extends ArrayStore
+    {
+        public ?Closure $afterRead = null;
+
+        public function get($key): mixed
+        {
+            $value = parent::get($key);
+
+            if ($this->afterRead !== null) {
+                ($this->afterRead)($key);
+            }
+
+            return $value;
+        }
+    };
+    $cache = new Repository($store);
+    app()->instance('cache.store', $cache);
+    $pendingKey = PendingAuthorizationRequestService::pendingKey((string) $user->getKey());
+    renderConsentPage($this, $user, $client);
+    $authToken = renderConsentPage($this, $user, $client)['authToken'];
+
+    $this->freezeTime();
+    Sleep::fake();
+    Sleep::syncWithCarbon();
+    $reads = 0;
+    $isErasedInFlight = false;
+    $waitedMilliseconds = null;
+    // Approval reads the entry twice: to check the page, then to forget it after the decision.
+    $store->afterRead = function (string $key) use ($store, $pendingKey, $user, &$reads, &$isErasedInFlight, &$waitedMilliseconds): void {
+        if ($key !== $pendingKey || ++$reads < 2) {
+            return;
+        }
+
+        $store->afterRead = null;
+        $startedAt = now();
+
+        try {
+            app(McpOAuthEraser::class)->erase((string) $user->getKey(), (string) Str::uuid(), McpOAuthEraser::DELETE);
+            $isErasedInFlight = true;
+        } catch (LockTimeoutException) {
+            $waitedMilliseconds = (int) $startedAt->diffInMilliseconds(now());
+        }
+    };
+
+    $this->post('/oauth/authorize', validApproval($authToken))->assertRedirect();
+
+    // An erasure inside the update's read and write would let the update write the other page back.
+    expect($isErasedInFlight)->toBeFalse()
+        // It waits for the user's lock (10 seconds, polled every 250 ms) instead.
+        ->and($waitedMilliseconds)->toBe(9_750)
+        ->and($cache->has($pendingKey))->toBeTrue();
+
+    app(PendingAuthorizationRequestService::class)->forgetFor((string) $user->getKey());
+
+    expect($cache->has($pendingKey))->toBeFalse();
+});
+
+it('leaves a render that writes after the erasure only an unusable entry that expires within ten minutes', function (): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    $user = $this->createUser();
+    $client = $this->createClient();
+    $provider = app(ConsentProviderContract::class);
+    // The erasure runs while the render resolves its options, after its user was authenticated.
+    app()->instance(ConsentProviderContract::class, new class($provider, $user) implements ConsentProviderContract
+    {
+        public function __construct(private readonly ConsentProviderContract $provider, private readonly TestUser $user) {}
+
+        public function options(Request $request, Authenticatable $user, ClientInfoData $client): ConsentOptionsData
+        {
+            app(McpOAuthEraser::class)->erase((string) $this->user->getKey(), (string) Str::uuid(), McpOAuthEraser::DELETE);
+
+            return $this->provider->options($request, $user, $client);
+        }
+
+        public function validate(Request $request, Authenticatable $user, ConsentDecisionData $decision): void
+        {
+            $this->provider->validate($request, $user, $decision);
+        }
+    });
+    $this->freezeSecond();
+    $pendingKey = PendingAuthorizationRequestService::pendingKey((string) $user->getKey());
+    $authToken = renderConsentPage($this, $user, $client)['authToken'];
+    // The product deletes the user after the eraser returns.
+    TestUser::query()->whereKey($user->getKey())->delete();
+
+    $this->post('/oauth/authorize', validApproval($authToken))->assertForbidden();
+    $this->travel(10)->minutes();
+
+    expect(Cache::has($pendingKey))->toBeFalse();
+});
+
+it('leaves a page written back by an update whose lock lease ran out unusable and expiring within ten minutes', function (): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    $user = $this->createUser();
+    $client = $this->createClient();
+    $store = new class extends ArrayStore
+    {
+        public ?Closure $afterRead = null;
+
+        public function get($key): mixed
+        {
+            $value = parent::get($key);
+
+            if ($this->afterRead !== null) {
+                ($this->afterRead)($key);
+            }
+
+            return $value;
+        }
+    };
+    $cache = new Repository($store);
+    app()->instance('cache.store', $cache);
+    $this->freezeSecond();
+    $pendingKey = PendingAuthorizationRequestService::pendingKey((string) $user->getKey());
+    $firstToken = renderConsentPage($this, $user, $client)['authToken'];
+    $secondToken = renderConsentPage($this, $user, $client)['authToken'];
+    $reads = 0;
+    // The approval's forget step has read both pages; its lease then expires and the erasure completes.
+    $store->afterRead = function (string $key) use ($store, $pendingKey, $user, &$reads): void {
+        if ($key !== $pendingKey || ++$reads < 2) {
+            return;
+        }
+
+        $store->afterRead = null;
+        $store->locks = [];
+        app(McpOAuthEraser::class)->erase((string) $user->getKey(), (string) Str::uuid(), McpOAuthEraser::DELETE);
+    };
+
+    $this->post('/oauth/authorize', validApproval($secondToken))->assertRedirect();
+    TestUser::query()->whereKey($user->getKey())->delete();
+
+    // The stale writer put the first page back as ciphertext; no read uses it once the user is gone.
+    expect($cache->has($pendingKey))->toBeTrue();
+    session()->put('authToken', $firstToken);
+    $this->post('/oauth/authorize', validApproval($firstToken))->assertForbidden();
+    $this->travel(10)->minutes();
+
+    expect($cache->has($pendingKey))->toBeFalse();
+});
+
+it('refuses a cache store without locks for pending requests', function (): void {
+    app()->instance('cache.store', new Repository(new ApcStore(new ApcWrapper)));
+
+    expect(fn () => app(PendingAuthorizationRequestService::class)->forgetFor('42'))
+        ->toThrow(LogicException::class, 'MCP OAuth needs a cache store with atomic locks for pending consent requests.');
+});
+
+it('reports a failed cache write with ciphertext only', function (): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    // The database store sends the value as an SQL binding, which the QueryException message shows.
+    Schema::create('failing_cache', static function (Blueprint $table): void {
+        $table->string('key')->primary();
+        $table->integer('expiration');
+    });
+    Schema::create('failing_cache_locks', static function (Blueprint $table): void {
+        $table->string('key')->primary();
+        $table->string('owner');
+        $table->integer('expiration');
+    });
+    config(['cache.stores.failing' => ['driver' => 'database', 'table' => 'failing_cache', 'lock_table' => 'failing_cache_locks', 'connection' => null]]);
+    app()->when(PendingAuthorizationRequestService::class)->needs(CacheRepository::class)->give(static fn () => Cache::store('failing'));
+    $this->withoutExceptionHandling();
+
+    try {
+        $this->actingAs($this->createUser())->get(authorizeUrlFor($this, $this->createClient()), INERTIA_HEADERS);
+        $this->fail('The cache write should have failed.');
+    } catch (QueryException $exception) {
+        expect($exception->getMessage())->toContain('failing_cache')
+            ->toContain('eyJpdiI6')
+            ->not->toContain('state-1234')
+            ->not->toContain(AuthorizeFlowTestCase::CODE_CHALLENGE)
+            ->not->toContain(AuthorizeFlowTestCase::REGISTERED_REDIRECT_URI)
+            ->not->toContain((string) session('authToken'));
+    }
+});
+
+it('forgets the pending request when the user logs out', function (): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    $user = $this->createUser();
+    renderConsentPage($this, $user, $this->createClient());
+    $pendingKey = PendingAuthorizationRequestService::pendingKey((string) $user->getKey());
+
+    expect(Cache::has($pendingKey))->toBeTrue();
+
+    auth()->guard('web')->logout();
+
+    expect(Cache::has($pendingKey))->toBeFalse();
+});
+
 it('approves: narrowed grant, consent record, event, then the code with state and iss', function (): void {
     Event::fake([McpConsentApprovedEvent::class]);
     $this->enableOAuth();
@@ -825,7 +1105,7 @@ it('approves: narrowed grant, consent record, event, then the code with state an
         ->and($parameters['code'])->not->toBe('')
         ->and($parameters['state'])->toBe('state-1234')
         ->and($parameters['iss'])->toBe('https://mcp-oauth.test')
-        ->and(session()->has('authRequest'))->toBeFalse()
+        ->and($this->hasPendingAuthorization($props['authToken']))->toBeFalse()
         ->and(session()->has('authToken'))->toBeFalse();
 
     $decision = $this->grantStore()->replacedDecisions[0];
@@ -917,7 +1197,7 @@ it('refuses an approval without the pending request it was rendered for', functi
     $authToken = $props['authToken'];
 
     if ($case === 'no pending request') {
-        session()->forget(['authToken', 'authRequest']);
+        Cache::forget(PendingAuthorizationRequestService::pendingKey((string) $user->getKey()));
     }
 
     if ($case === 'wrong auth token') {
@@ -941,7 +1221,7 @@ it('refuses an approval without the pending request it was rendered for', functi
     }
 
     if ($case === 'corrupt pending request') {
-        session()->put('authRequest', serialize(new ArrayObject));
+        $this->tamperPendingAuthorization(static fn (array $pending, string $page): array => array_replace($pending, [$page => [...$pending[$page], 'authRequest' => base64_encode(serialize(new ArrayObject))]]));
     }
 
     if ($case === 'pending request of a class outside the allowlist') {
@@ -950,18 +1230,18 @@ it('refuses an approval without the pending request it was rendered for', functi
         $foreignRequest->setUser(new User((string) $user->getKey()));
         $foreignRequest->setClient(new Laravel\Passport\Bridge\Client((string) $client->getKey(), 'Cursor', [AuthorizeFlowTestCase::REGISTERED_REDIRECT_URI]));
         $foreignRequest->setGrantTypeId('authorization_code');
-        session()->put('authRequest', serialize($foreignRequest));
+        $this->tamperPendingAuthorization(static fn (array $pending, string $page): array => array_replace($pending, [$page => [...$pending[$page], 'authRequest' => base64_encode(serialize($foreignRequest))]]));
     }
 
     if ($case === 'pending request without a user') {
-        session()->put('authRequest', serialize(new AuthorizationRequest));
+        $this->tamperPendingAuthorization(static fn (array $pending, string $page): array => array_replace($pending, [$page => [...$pending[$page], 'authRequest' => base64_encode(serialize(new AuthorizationRequest))]]));
     }
 
     $this->post('/oauth/authorize', validApproval((string) $authToken))
         ->assertStatus(403)
         ->assertHeaderMissing('Location');
 
-    expect(session()->has('authRequest'))->toBeFalse()
+    expect($this->hasPendingAuthorization($props['authToken']))->toBeFalse()
         ->and(session()->has('authToken'))->toBeFalse()
         ->and($this->grantStore()->replacedDecisions)->toBe([])
         ->and(OAuthConsentRecord::query()->count())->toBe(0)
@@ -1149,6 +1429,24 @@ it('lets only one of two parallel decisions on one consent page through', functi
         ->and($this->grantStore()->replacedDecisions)->toBe([]);
 })->with(['approve' => 'POST', 'deny' => 'DELETE']);
 
+it('keeps the pending request for a claimant that rolls back after a parallel decision lost', function (): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    $user = $this->createUser();
+    $props = renderConsentPage($this, $user, $this->createClient());
+    $inFlight = Request::create('/oauth/authorize', 'POST', ['auth_token' => $props['authToken']]);
+    $inFlight->setLaravelSession(app('session')->driver());
+    $inFlight->setUserResolver(static fn (): TestUser => $user);
+    app(PendingAuthorizationRequestService::class)->claim($inFlight);
+
+    $this->post('/oauth/authorize', validApproval($props['authToken']))->assertStatus(403);
+    // The claimant fails before recording anything and gives its claim back.
+    app(PendingAuthorizationRequestService::class)->release($inFlight);
+
+    $this->post('/oauth/authorize', validApproval($props['authToken']))->assertRedirect();
+    expect(OAuthConsentRecord::query()->count())->toBe(1);
+});
+
 it('keeps a committed decision consumed when a consent listener throws', function (string $method, string $event): void {
     $this->withExceptionHandling();
     $this->enableOAuth();
@@ -1238,7 +1536,7 @@ it('judges the posted choices against the offered options, never the form', func
     expect($this->grantStore()->replacedDecisions)->toBe([])
         ->and($consentProvider->validatedDecisions)->toBe([])
         ->and(OAuthConsentRecord::query()->count())->toBe(0)
-        ->and(session()->has('authRequest'))->toBeTrue();
+        ->and($this->hasPendingAuthorization($props['authToken']))->toBeTrue();
 })->with([
     'scope not grantable' => [['scopes' => ['admin']], 'scopes.0'],
     'scope not offered' => [['scopes' => ['mcp:read', 'billing']], 'scopes.1'],
@@ -1492,7 +1790,7 @@ it('denies: access_denied with state and iss, a denied record kept 90 days, noth
         ->and($parameters)->not->toHaveKey('code')
         ->and($this->grantStore()->replacedDecisions)->toBe([])
         ->and(DB::table('oauth_auth_codes')->count())->toBe(0)
-        ->and(session()->has('authRequest'))->toBeFalse();
+        ->and($this->hasPendingAuthorization($props['authToken']))->toBeFalse();
 
     $consentRecord = OAuthConsentRecord::query()->sole();
 

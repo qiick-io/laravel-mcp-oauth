@@ -191,7 +191,7 @@ final class HttpFlowServiceProvider extends ServiceProvider
             });
         }
 
-        McpOAuthRoutes::register();
+        McpOAuthRoutes::register(ConsentPreviewController::class);
 
         Route::middleware('web')->group(static function (): void {
             // The CSRF token a login form would carry.

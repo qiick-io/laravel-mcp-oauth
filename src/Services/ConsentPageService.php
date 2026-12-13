@@ -31,9 +31,9 @@ use Symfony\Component\HttpFoundation\Response;
  * ConsentProviderContract and ConsentViewContract are resolved per render, so a product that
  * has not bound them yet still boots while OAuth is off.
  *
- * What the page shows (consent text version, locale, resource) is stored in
- * the session beside Passport's `authToken`, so approve and deny record the
- * page the user saw (PendingAuthorizationRequestService).
+ * What the page shows (consent text version, locale, resource) is stored with
+ * the pending request in the application cache, tied to Passport's `authToken`,
+ * so approve and deny record the page the user saw (PendingAuthorizationRequestService).
  *
  * @internal
  */
@@ -97,7 +97,7 @@ final class ConsentPageService
             $renderedConsent['installation'] = ['installId' => $installation->installId, 'keyThumbprint' => $installation->keyThumbprint];
         }
 
-        $request->session()->put(PendingAuthorizationRequestService::RENDERED_CONSENT_SESSION_KEY, $renderedConsent);
+        $this->container->make(PendingAuthorizationRequestService::class)->remember($request, $parameters['user'], $renderedConsent);
 
         $consentPage = new ConsentPageData(
             client: [

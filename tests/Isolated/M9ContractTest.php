@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Str;
 use Qiick\McpOAuth\Contracts\ClientMetadataDocumentFetcherContract;
@@ -14,7 +15,6 @@ use Qiick\McpOAuth\Events\McpConsentApprovedEvent;
 use Qiick\McpOAuth\McpOAuthRoutes;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Qiick\McpOAuth\Models\OAuthConsentRecord;
-use Qiick\McpOAuth\Services\PendingAuthorizationRequestService;
 use Qiick\McpOAuth\Testing\FakeConsentProvider;
 use Qiick\McpOAuth\Testing\FakeGrantStore;
 use Qiick\McpOAuth\Tests\Support\AuthorizeFlowTestCase;
@@ -176,7 +176,7 @@ it('refuses an approval once the consent text changed after the page was shown',
 
     expect($this->grantStore()->replacedDecisions)->toBe([])
         ->and(OAuthConsentRecord::query()->count())->toBe(0)
-        ->and(session()->has('authRequest'))->toBeFalse();
+        ->and($this->hasPendingAuthorization($page->json('props.authToken')))->toBeFalse();
 });
 
 it('records the version and locale of the page the user saw on a denial', function (): void {
@@ -223,16 +223,19 @@ it('refuses a decision without the record of the rendered page, or with one for 
     $this->enableOAuth();
     $client = $this->createClient();
     $page = $this->actingAs($this->createUser())->get($this->authorizeUrl($client), ['X-Inertia' => 'true'])->assertOk();
-    $tamper();
+    $authToken = $page->json('props.authToken');
+    $this->tamperPendingAuthorization($tamper);
 
-    $this->delete('/oauth/authorize', ['auth_token' => $page->json('props.authToken')])->assertForbidden();
+    $this->delete('/oauth/authorize', ['auth_token' => $authToken])->assertForbidden();
 
     expect(OAuthConsentRecord::query()->count())->toBe(0)
-        ->and(session()->has('authRequest'))->toBeFalse();
+        ->and($this->hasPendingAuthorization($authToken))->toBeFalse();
 })->with([
-    'no record' => [static fn () => session()->forget(PendingAuthorizationRequestService::RENDERED_CONSENT_SESSION_KEY)],
-    'a record from before product scopes were recorded' => [static fn () => session()->forget(PendingAuthorizationRequestService::RENDERED_CONSENT_SESSION_KEY.'.requestedProductScopes')],
-    'a record for another page' => [static fn () => session()->put(PendingAuthorizationRequestService::RENDERED_CONSENT_SESSION_KEY.'.authToken', 'another-page')],
+    'no record' => [static fn (array $pending, string $page): array => Arr::except($pending, "{$page}.renderedConsent")],
+    'a record from before product scopes were recorded' => [static fn (array $pending, string $page): array => Arr::except($pending, "{$page}.renderedConsent.requestedProductScopes")],
+    'a page without its request' => [static fn (array $pending, string $page): array => Arr::except($pending, "{$page}.authRequest")],
+    'a page without a deadline' => [static fn (array $pending, string $page): array => Arr::except($pending, "{$page}.expiresAt")],
+    'a record for another page' => [static fn (array $pending, string $page): array => [hash('sha256', 'another-page') => $pending[$page]]],
 ]);
 
 it('forgets the rendered page once the decision is recorded', function (): void {
@@ -242,5 +245,5 @@ it('forgets the rendered page once the decision is recorded', function (): void 
 
     $this->delete('/oauth/authorize', ['auth_token' => $page->json('props.authToken')])->assertRedirect();
 
-    expect(session()->has(PendingAuthorizationRequestService::RENDERED_CONSENT_SESSION_KEY))->toBeFalse();
+    expect($this->hasPendingAuthorization($page->json('props.authToken')))->toBeFalse();
 });

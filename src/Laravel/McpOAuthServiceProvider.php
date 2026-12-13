@@ -6,6 +6,7 @@ namespace Qiick\McpOAuth\Laravel;
 
 use Carbon\CarbonInterval;
 use Closure;
+use Illuminate\Auth\Events\Logout;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Contracts\Auth\Authenticatable;
@@ -76,6 +77,7 @@ use Qiick\McpOAuth\RedirectUriGuard;
 use Qiick\McpOAuth\Services\ConsentPageService;
 use Qiick\McpOAuth\Services\GrantBindingsService;
 use Qiick\McpOAuth\Services\InstallationGrantLifetimeService;
+use Qiick\McpOAuth\Services\PendingAuthorizationRequestService;
 use Qiick\McpOAuth\Services\ResourceIndicatorsService;
 use Qiick\McpOAuth\Views\InertiaConsentView;
 use ReflectionProperty;
@@ -332,6 +334,7 @@ final class McpOAuthServiceProvider extends ServiceProvider
         $this->app->bindIf(ClientMetadataDocumentFetcherContract::class, OutboundClientMetadataDocumentFetcher::class);
 
         $this->bindAccessTokensOnCreation();
+        $this->forgetPendingAuthorizationOnLogout();
         $this->assertAdaptersBoundWhileEnabled();
         $this->checkServedRoutesOnce();
         $this->scheduleRetentionCommands();
@@ -480,6 +483,19 @@ final class McpOAuthServiceProvider extends ServiceProvider
             }
 
             $this->app->make(BindAccessTokenAction::class)->execute($event->tokenId, $event->userId, $event->clientId);
+        });
+    }
+
+    /** A pending consent outlives no sign-in: the cache keeps it beyond the session the logout ends. */
+    private function forgetPendingAuthorizationOnLogout(): void
+    {
+        $this->app->make(Dispatcher::class)->listen(Logout::class, function (Logout $event): void {
+            $request = $this->app->make('request');
+            $authToken = $request instanceof Request && $request->hasSession() ? $request->session()->get('authToken') : null;
+
+            if ($event->user !== null && is_string($authToken)) {
+                $this->app->make(PendingAuthorizationRequestService::class)->forgetPage($event->user, $authToken);
+            }
         });
     }
 
