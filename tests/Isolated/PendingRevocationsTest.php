@@ -7,7 +7,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Str;
-use Qiick\McpOAuth\Console\Commands\CompleteRevocationsCommand;
+use Qiick\McpOAuth\Actions\RevokeConnectedAppAction;
 use Qiick\McpOAuth\Contracts\AuditLoggerContract;
 use Qiick\McpOAuth\Data\GrantRecordData;
 use Qiick\McpOAuth\Enums\RevocationReasonEnum;
@@ -15,6 +15,7 @@ use Qiick\McpOAuth\Events\McpGrantRevokedEvent;
 use Qiick\McpOAuth\Services\PendingRevocationsService;
 use Qiick\McpOAuth\Testing\FakeAuditLogger;
 use Qiick\McpOAuth\Tests\Support\AuthorizeFlowTestCase;
+use Qiick\McpOAuth\Tests\Support\TestUser;
 
 uses(AuthorizeFlowTestCase::class);
 
@@ -25,7 +26,7 @@ uses(AuthorizeFlowTestCase::class);
 function pendingGrant(AuthorizeFlowTestCase $testCase, bool $isRevoked = false): GrantRecordData
 {
     $client = $testCase->createClient();
-    $grant = new GrantRecordData((string) Str::uuid7(), (string) $client->getKey(), (string) Str::uuid7(), $isRevoked, ['mcp:read'], new DateTimeImmutable, null);
+    $grant = new GrantRecordData((string) Str::uuid7(), (string) $client->getKey(), (string) (fn (): TestUser => $this->createUser())->call($testCase)->getKey(), $isRevoked, ['mcp:read'], new DateTimeImmutable, null);
     $testCase->grantStore()->seed($grant);
 
     return $grant;
@@ -56,13 +57,15 @@ it('opens one operation row per revoke and one lock row per client', function ()
 
 it('lists only operations opened before the cutoff, oldest first', function (): void {
     $grant = pendingGrant($this);
-    $this->travelTo(now()->subMinutes(10));
+    // Whole seconds: DATETIME columns keep none of the fraction.
+    $cutoff = now()->startOfSecond();
+    $this->travelTo($cutoff->copy()->subMinutes(10));
     $oldest = PendingRevocationsService::open($grant, RevocationReasonEnum::User);
-    $this->travelTo(now()->addMinute());
+    $this->travelTo($cutoff->copy()->subMinutes(9));
     $older = PendingRevocationsService::open($grant, RevocationReasonEnum::Expired);
-    $this->travelBack();
-    $cutoff = now();
+    $this->travelTo($cutoff->copy()->addSecond());
     PendingRevocationsService::open($grant, RevocationReasonEnum::User);
+    $this->travelBack();
     DB::table('oauth_pending_revocations')->insert(['id' => (string) Str::uuid7(), 'client_id' => $grant->clientId, 'grant_id' => $grant->id, 'reason' => 'user', 'created_at' => $cutoff]);
 
     expect(array_map(static fn (object $operation): array => (array) $operation, PendingRevocationsService::openedBefore($cutoff)))->toBe([
@@ -72,16 +75,18 @@ it('lists only operations opened before the cutoff, oldest first', function (): 
 });
 
 it('closes, without an entry, operations whose grant is still active or gone, and leaves recent ones', function (): void {
+    $this->freezeSecond();
     Event::fake([McpGrantRevokedEvent::class]);
     $auditLogger = new FakeAuditLogger;
     app()->instance(AuditLoggerContract::class, $auditLogger);
     $active = pendingGrant($this);
-    $gone = new GrantRecordData((string) Str::uuid7(), $active->clientId, (string) Str::uuid7(), false, [], null, null);
-    $this->travelTo(now()->subSeconds(CompleteRevocationsCommand::MINIMUM_AGE_SECONDS + 1));
+    $gone = new GrantRecordData((string) Str::uuid7(), $active->clientId, $active->userIdentifier, false, [], null, null);
+    $this->travelTo(now()->subSeconds(301));
     PendingRevocationsService::open($active, RevocationReasonEnum::User);
     PendingRevocationsService::open($gone, RevocationReasonEnum::User);
     $this->travelBack();
-    $this->travelTo(now()->subSeconds(CompleteRevocationsCommand::MINIMUM_AGE_SECONDS - 1));
+    // Exactly the minimum age: still left alone.
+    $this->travelTo(now()->subSeconds(300));
     $recent = PendingRevocationsService::open($active, RevocationReasonEnum::User);
     $this->travelBack();
 
@@ -112,7 +117,7 @@ it('keeps completing the other operations when one fails again, and reports it',
             $this->recorded->record($event, $causer, $grantId, $properties);
         }
     });
-    $this->travelTo(now()->subSeconds(CompleteRevocationsCommand::MINIMUM_AGE_SECONDS + 1));
+    $this->travelTo(now()->subSeconds(301));
     $failingOperation = PendingRevocationsService::open($failing, RevocationReasonEnum::Expired);
     PendingRevocationsService::open($completing, RevocationReasonEnum::Expired);
     $this->travelBack();
@@ -126,4 +131,36 @@ it('keeps completing the other operations when one fails again, and reports it',
         ->and(DB::table('oauth_pending_revocations')->whereNotNull('grant_id')->pluck('id')->all())->toBe([$failingOperation]);
     Event::assertDispatchedTimes(McpGrantRevokedEvent::class, 1);
     Exceptions::assertReported(static fn (RuntimeException $exception): bool => $exception->getMessage() === 'The audit sink rejects this entry.');
+});
+
+it('records a completed user revoke without a causer when Passport names no user provider it can build', function (): void {
+    Event::fake([McpGrantRevokedEvent::class]);
+    $auditLogger = new FakeAuditLogger;
+    app()->instance(AuditLoggerContract::class, $auditLogger);
+    config(['passport.guard' => 'web', 'auth.guards.web.provider' => 'missing']);
+    $grant = pendingGrant($this, isRevoked: true);
+    $this->travelTo(now()->subSeconds(301));
+    PendingRevocationsService::open($grant, RevocationReasonEnum::User);
+    $this->travelBack();
+
+    $this->artisan('mcp-oauth:complete-revocations')->expectsOutput('Completed 1 revocations.')->assertSuccessful();
+
+    expect($auditLogger->entries)->toHaveCount(1)
+        ->and($auditLogger->entries[0]['causer'])->toBeNull()
+        ->and($auditLogger->entries[0]['properties']['reason'])->toBe('user');
+    Event::assertDispatched(McpGrantRevokedEvent::class, static fn (McpGrantRevokedEvent $event): bool => $event->actorIdentifier === $grant->userIdentifier);
+});
+
+it('completes an operation once when two completions run it', function (): void {
+    Event::fake([McpGrantRevokedEvent::class]);
+    $auditLogger = new FakeAuditLogger;
+    app()->instance(AuditLoggerContract::class, $auditLogger);
+    $grant = pendingGrant($this, isRevoked: true);
+    $operationId = PendingRevocationsService::open($grant, RevocationReasonEnum::Expired);
+    $revokeConnectedApp = app(RevokeConnectedAppAction::class);
+
+    expect($revokeConnectedApp->complete($operationId, $grant->id, RevocationReasonEnum::Expired))->toBeTrue()
+        ->and($revokeConnectedApp->complete($operationId, $grant->id, RevocationReasonEnum::Expired))->toBeFalse()
+        ->and(array_column($auditLogger->entries, 'event'))->toBe(['oauth_grant_revoked']);
+    Event::assertDispatchedTimes(McpGrantRevokedEvent::class, 1);
 });

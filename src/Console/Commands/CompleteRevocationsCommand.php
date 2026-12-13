@@ -22,7 +22,10 @@ use Throwable;
 final class CompleteRevocationsCommand extends Command
 {
     /** Leaves revokes still running alone: one opened this recently may not have reached its grant yet. */
-    public const int MINIMUM_AGE_SECONDS = 300;
+    public static function minimumAgeSeconds(): int
+    {
+        return 300;
+    }
 
     protected $signature = 'mcp-oauth:complete-revocations';
 
@@ -33,9 +36,11 @@ final class CompleteRevocationsCommand extends Command
         $completedCount = 0;
         $failedCount = 0;
 
-        foreach (PendingRevocationsService::openedBefore(Date::now('UTC')->subSeconds(self::MINIMUM_AGE_SECONDS)) as $operation) {
+        foreach (PendingRevocationsService::openedBefore(Date::now('UTC')->subSeconds(self::minimumAgeSeconds())) as $operation) {
             try {
-                $completedCount += (int) $revokeConnectedApp->complete($operation->id, $operation->grant_id, RevocationReasonEnum::from($operation->reason));
+                if ($revokeConnectedApp->complete($operation->id, $operation->grant_id, RevocationReasonEnum::from($operation->reason))) {
+                    $completedCount++;
+                }
             } catch (Throwable $exception) {
                 $exceptions->report($exception);
                 $failedCount++;

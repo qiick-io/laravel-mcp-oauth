@@ -89,7 +89,7 @@ final class RevokeConnectedAppAction
             // The grant is still active: nothing was revoked, and a retry starts over.
             if (! $isGrantWriteStarted || $this->hasActiveGrant($grant)) {
                 // Never masks the failure; a row left behind is closed by mcp-oauth:complete-revocations.
-                rescue(static fn () => PendingRevocationsService::close($operationId), report: false);
+                rescue(static fn () => PendingRevocationsService::close($operationId));
 
                 throw $transactionFailure;
             }
@@ -117,17 +117,10 @@ final class RevokeConnectedAppAction
     {
         $grant = $this->grantStore->find($grantId);
 
+        // This operation never revoked an active grant, and an erased one needs no entry. A revoke
+        // that revokes it from now on opens an operation of its own.
         if ($grant === null || ! $grant->isRevoked) {
-            Passport::token()->getConnection()->transaction(function () use ($operationId, $grant): void {
-                if ($grant !== null) {
-                    PendingRevocationsService::lockClient($grant->clientId);
-                }
-
-                // Re-read under the lock: a revoke may have revoked it meanwhile and completed itself.
-                if ($grant === null || $this->hasActiveGrant($grant)) {
-                    PendingRevocationsService::close($operationId);
-                }
-            });
+            PendingRevocationsService::close($operationId);
 
             return false;
         }

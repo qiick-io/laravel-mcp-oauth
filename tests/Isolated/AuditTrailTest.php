@@ -18,7 +18,6 @@ use Qiick\McpOAuth\Actions\RevokeConnectedAppAction;
 use Qiick\McpOAuth\Actions\RevokeTokenAction;
 use Qiick\McpOAuth\Actions\SwitchMcpOAuthAction;
 use Qiick\McpOAuth\Actions\UnblockRedirectHostAction;
-use Qiick\McpOAuth\Console\Commands\CompleteRevocationsCommand;
 use Qiick\McpOAuth\Contracts\AuditLoggerContract;
 use Qiick\McpOAuth\Contracts\GrantStoreContract;
 use Qiick\McpOAuth\Data\GrantRecordData;
@@ -303,7 +302,7 @@ it('completes a Connected apps revoke in a later run with exactly one entry once
     Event::assertNotDispatched(McpGrantRevokedEvent::class);
 
     // A run while the sink is still down, and one before the operation is old enough, change nothing.
-    $this->travel(CompleteRevocationsCommand::MINIMUM_AGE_SECONDS + 1)->seconds();
+    $this->travel(301)->seconds();
     $this->artisan('mcp-oauth:complete-revocations')->assertFailed();
     $auditLogger->isDown = false;
     // A new request finds no active grant and records nothing.
@@ -312,8 +311,17 @@ it('completes a Connected apps revoke in a later run with exactly one entry once
     $this->artisan('mcp-oauth:complete-revocations')->expectsOutput('Completed 0 revocations.')->assertSuccessful();
     expect(array_column($this->auditLogger->entries, 'event'))->toBe(['oauth_consent_approved']);
 
-    $this->travel(CompleteRevocationsCommand::MINIMUM_AGE_SECONDS + 1)->seconds();
+    $this->travel(301)->seconds();
+    $connection = Passport::token()->getConnection();
+    $statementsInTransaction = [];
+    $connection->listen(static function (QueryExecuted $query) use (&$statementsInTransaction, $connection): void {
+        if ($connection->transactionLevel() > 0) {
+            $statementsInTransaction[] = $query->sql;
+        }
+    });
     $this->artisan('mcp-oauth:complete-revocations')->expectsOutput('Completed 1 revocations.')->assertSuccessful();
+    // The completion serializes on the client's lock before it reads or writes anything else.
+    expect($statementsInTransaction[0] ?? '')->toContain('oauth_client_metadata');
     $this->artisan('mcp-oauth:complete-revocations')->expectsOutput('Completed 0 revocations.')->assertSuccessful();
 
     $revoked = $this->auditLogger->entries[1] ?? [];
@@ -325,6 +333,8 @@ it('completes a Connected apps revoke in a later run with exactly one entry once
         ->and(DB::table('oauth_pending_revocations')->whereNotNull('grant_id')->exists())->toBeFalse()
         ->and(GrantBindingsService::query()->where('grant_id', $grant->id)->whereNull('revoked_at')->exists())->toBeFalse();
     Event::assertDispatchedTimes(McpGrantRevokedEvent::class, 1);
+    Event::assertDispatched(McpGrantRevokedEvent::class, static fn (McpGrantRevokedEvent $event): bool => $event->grantId === $grant->id
+        && $event->actorIdentifier === ($how === 'user' ? $userIdentifier : null) && $event->reason->value === ($how === 'user' ? 'user' : 'expired'));
 })->with(['user', 'expiry']);
 
 it('completes a Connected apps revoke forward with one entry when the audit sink fails once on a store that commits on its own', function (): void {
@@ -555,7 +565,9 @@ it('rethrows, with the grant still active, when the store fails before writing',
     expect($this->grantStore()->activeFor((string) $client->getKey(), $userIdentifier)?->id)->toBe($grant?->id)
         ->and(Passport::token()->newQuery()->where('revoked', true)->count())->toBe($path === 'Connected apps' ? 1 : 0)
         ->and(Passport::refreshToken()->newQuery()->where('revoked', true)->count())->toBe($path === 'Connected apps' ? 1 : 0)
-        ->and(Passport::refreshToken()->newQuery()->count())->toBe(1);
+        ->and(Passport::refreshToken()->newQuery()->count())->toBe(1)
+        // Nothing was revoked, so no operation is left to complete.
+        ->and(DB::table('oauth_pending_revocations')->whereNotNull('grant_id')->exists())->toBeFalse();
 })->with(['Connected apps', 'RFC 7009']);
 
 // --- Mapping to the activity log ----------------
