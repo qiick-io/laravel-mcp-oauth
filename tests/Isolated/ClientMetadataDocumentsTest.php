@@ -1013,12 +1013,18 @@ it('limits new metadata registrations per address without charging existing clie
     expect(RateLimiter::attempts($quotaKey))->toBe(1)
         ->and(RateLimiter::availableIn($quotaKey))->toBe(86_400);
 
-    $this->get(metadataAuthorizeUrl($secondIdentifier), ['X-Inertia' => 'true'])
+    $this->get(metadataAuthorizeUrl($secondIdentifier))
         ->assertTooManyRequests()
         ->assertHeader('Retry-After', '86400')
         ->assertHeader('RateLimit-Policy', '"mcp-oauth-cimd-registration";q=1;w=86400')
         ->assertHeader('RateLimit', '"mcp-oauth-cimd-registration";a=0;w=86400')
         ->assertJsonPath('error', 'temporarily_unavailable');
+    // A browser sees the product's error page with the same limit headers.
+    $this->withExceptionHandling()->get(metadataAuthorizeUrl($secondIdentifier), ['Sec-Fetch-Dest' => 'document'])
+        ->assertTooManyRequests()
+        ->assertHeader('Content-Type', 'text/html; charset=utf-8')
+        ->assertHeader('Retry-After', '86400')
+        ->assertHeader('RateLimit', '"mcp-oauth-cimd-registration";a=0;w=86400');
 
     $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.10'])
         ->get(metadataAuthorizeUrl($secondIdentifier), ['X-Inertia' => 'true'])->assertOk();
