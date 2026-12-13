@@ -103,7 +103,8 @@ final class McpOAuthRoutes
      */
     private static function registerRevocationRoutes(): void
     {
-        Route::match(['GET', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'], 'oauth/revoke', static function (): never {
+        // QUERY too (Laravel 13 routes it): without a route it would answer 405 and reveal the disabled endpoint.
+        Route::match(['GET', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'QUERY'], 'oauth/revoke', static function (): never {
             throw new MethodNotAllowedHttpException(['POST']);
         })->middleware(EnsureRevocationEnabledMiddleware::class);
 

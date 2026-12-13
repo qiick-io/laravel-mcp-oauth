@@ -20,6 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `oauth/revoke` also answers 404 to Laravel 13's `QUERY` method while revocation is
+  off, instead of a 405 that revealed the disabled endpoint.
 - The admin, CIMD, Companion and revocation switches are resolved from the
   current request's container, so a scoped product binding is honoured in a
   long-lived worker (Octane) instead of the container the server was built in.
