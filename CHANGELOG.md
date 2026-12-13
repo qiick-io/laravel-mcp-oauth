@@ -33,6 +33,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that loses the claim no longer deletes the pending request the claimant may
   still release.
 
+- Every `oauth/*` route also answers 404 to Laravel 13's `QUERY` method while OAuth
+  (or, for `oauth/revoke`, revocation) is off, instead of a 405 that revealed the
+  disabled endpoint. With it on, `QUERY` gets the same 405 as the other methods.
+- The optional consent preview (`oauth/authorize/effective-access`) answers 404 to
+  every method while OAuth is off, like the other `oauth/*` routes. Before, the
+  router answered `QUERY` with 405 and synthesized an `OPTIONS` response with
+  `Allow`, both before the off-gate. With OAuth on, methods other than GET and
+  HEAD get 405.
 - Connect on the default Inertia consent page works when the product shares
   deferred props. Inertia loaded them with a second `GET /oauth/authorize`,
   which started a new pending request, so the approval was refused with 403.

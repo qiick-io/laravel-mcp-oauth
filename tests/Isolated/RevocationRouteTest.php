@@ -91,7 +91,20 @@ it('with OAuth off matches an unregistered /oauth/revoke on every method', funct
     expect($gatedResponse->getStatusCode())->toBe(404)
         ->and($gatedResponse->headers->get('Allow'))->toBe($unregisteredResponse->headers->get('Allow'))
         ->and($gatedResponse->getContent())->toBe($unregisteredResponse->getContent());
-})->with(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']);
+})->with(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'QUERY']);
+
+it('with OAuth off matches an unregistered /oauth/jwks on QUERY, which Laravel 13 routes', function (): void {
+    config()->set('app.debug', false);
+    $this->unwireProduct();
+    $unregisteredResponse = $this->call('QUERY', '/oauth/jwks', server: ['HTTP_ACCEPT' => 'application/json']);
+
+    McpOAuthRoutes::register();
+
+    $gatedResponse = $this->call('QUERY', '/oauth/jwks', server: ['HTTP_ACCEPT' => 'application/json']);
+
+    expect($gatedResponse->getStatusCode())->toBe(404)
+        ->and($gatedResponse->getContent())->toBe($unregisteredResponse->getContent());
+});
 
 it('answers 405 with Allow: POST on other methods when OAuth is on', function (string $method): void {
     $this->enableOAuth();

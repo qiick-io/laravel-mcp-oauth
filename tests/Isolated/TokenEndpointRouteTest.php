@@ -153,7 +153,7 @@ it('with OAuth off matches an unregistered /oauth/token on every method', functi
     if ($method !== 'HEAD') {
         expect($gatedResponse->getContent())->toBe($unregisteredResponse->getContent());
     }
-})->with(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'])
+})->with(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'QUERY'])
     ->with(['application/json', 'text/html']);
 
 it('answers 405 with Allow: POST on other methods when OAuth is on', function (string $method): void {

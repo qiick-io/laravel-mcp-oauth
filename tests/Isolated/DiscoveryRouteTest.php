@@ -207,10 +207,12 @@ it('follows the product revocation setting on every request, with no env switch'
     $this->postJson('/oauth/revoke', ['token' => 'anything'])->assertNotFound();
     $this->postJson('/oauth/revoke', ['token' => 'anything'])->assertNotFound();
     $this->getJson('/oauth/revoke')->assertNotFound();
+    $this->call('QUERY', '/oauth/revoke')->assertNotFound();
     RateLimiter::for('mcp-oauth-revoke', static fn (): Limit => Limit::none());
 
     $setting->isOn = true;
     $this->getJson('/oauth/revoke')->assertMethodNotAllowed();
+    $this->call('QUERY', '/oauth/revoke')->assertMethodNotAllowed();
     $this->getJson('/.well-known/oauth-authorization-server')->assertOk()
         ->assertJsonPath('revocation_endpoint', 'https://mcp-oauth.test/oauth/revoke');
     $this->postJson('/oauth/revoke', ['token' => 'anything'])->assertBadRequest(); // reaches RFC 7009 client authentication
