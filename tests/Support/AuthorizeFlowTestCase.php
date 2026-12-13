@@ -8,6 +8,7 @@ use Closure;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Application;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
@@ -121,19 +122,44 @@ class AuthorizeFlowTestCase extends PassportBootedTestCase
         return $consentProvider;
     }
 
-    /** Whether the consent page rendered with this token still has its pending request. */
+    /** Whether the consent page rendered with this token can still be decided in this session. */
     public function hasPendingAuthorization(string $authToken): bool
     {
-        return Cache::has(PendingAuthorizationRequestService::pendingKey($authToken));
+        return session('authToken') === $authToken && array_key_exists(hash('sha256', $authToken), $this->pendingAuthorizations());
     }
 
     /**
-     * @param  Closure(array{authRequest: mixed, renderedConsent: array<string, mixed>}): array<string, mixed>  $change
+     * The signed-in user's cached pending request for the session's consent page, decrypted.
+     *
+     * @return array<string, mixed>|null
      */
-    public function tamperPendingAuthorization(string $authToken, Closure $change): void
+    public function pendingAuthorizationRecord(): ?array
     {
-        $key = PendingAuthorizationRequestService::pendingKey($authToken);
-        Cache::put($key, $change(Cache::get($key)));
+        return $this->pendingAuthorizations()[hash('sha256', (string) session('authToken'))] ?? null;
+    }
+
+    /**
+     * Rewrites the signed-in user's cached pending requests, as a party with write access to the cache could.
+     *
+     * @param  Closure(array<string, array<string, mixed>>, string): array<string, mixed>  $change  receives them and the session page's token hash
+     */
+    public function tamperPendingAuthorization(Closure $change): void
+    {
+        $user = auth()->user();
+        assert($user !== null);
+        Cache::put(
+            PendingAuthorizationRequestService::pendingKey((string) $user->getAuthIdentifier()),
+            Crypt::encryptString(json_encode($change($this->pendingAuthorizations(), hash('sha256', (string) session('authToken'))), JSON_THROW_ON_ERROR)),
+        );
+    }
+
+    /** @return array<string, array<string, mixed>> */
+    private function pendingAuthorizations(): array
+    {
+        $user = auth()->user();
+        $cached = $user === null ? null : Cache::get(PendingAuthorizationRequestService::pendingKey((string) $user->getAuthIdentifier()));
+
+        return is_string($cached) ? json_decode(Crypt::decryptString($cached), true, flags: JSON_THROW_ON_ERROR) : [];
     }
 
     public function grantStore(): FakeGrantStore

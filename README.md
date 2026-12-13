@@ -44,6 +44,11 @@ Published betas used disposable schemas and pre-release contracts. Follow
 - Package dates are persisted in UTC regardless of `app.timezone`. The
   exporter interprets stock Passport date columns in the host's PHP time
   zone, then renders those instants in UTC.
+- One application cache store shared by every web replica, with atomic
+  locks (database or Redis), written only by the application. Pending consent
+  requests, consent claims and client metadata live there; the `array` store
+  and per-replica `file` stores refuse consent decisions with 403. Any session
+  driver works, `cookie` included: the session holds only Passport's form token.
 - Optional: `inertiajs/inertia-laravel ^3.0` (default `ConsentViewContract`)
 
 ## Install
@@ -257,7 +262,9 @@ and replay records can still be found. Pass `McpOAuthEraser::DELETE` or
 `McpOAuthEraser::ANONYMISE` for `$mode`.
 
 Both modes remove the person's code exchanges and all of their Passport auth
-codes, access tokens and refresh tokens of existing clients, one statement
+codes, access tokens and refresh tokens of existing clients, forget their
+pending consent requests in the cache after commit (`cache:pending-authorization`;
+an organisation-scoped run keeps them as `outside_organisation_scope`), one statement
 per table, registered by the package or not (a client whose
 `oauth_client_metadata` row was lost looks exactly like the product's own).
 They unlink the author of each affected redirect-host block and erase its

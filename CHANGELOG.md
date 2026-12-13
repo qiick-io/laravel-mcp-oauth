@@ -24,10 +24,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `cookie` session driver, the serialized request made the encrypted session
   cookie larger than the 4,096-byte browser limit (RFC 6265 §6.1), so the
   browser kept the previous cookie and the consent preview and Connect answered
-  403. The session now holds only Passport's `authToken`; the request and the
-  record of the rendered page are stored in the application cache under a hash
-  of that token for the session lifetime. The cache must be shared by every web
-  replica, as it already is for consent claims and client metadata.
+  403. The session now holds only Passport's `authToken`. The request and the
+  record of the rendered page are cached per user, encrypted with the
+  application key, under a hash of that token, for the session lifetime. A
+  decision, a refusal or logout forgets its page; `McpOAuthEraser` forgets all
+  of the person's (`cache:pending-authorization`). The cache store must be
+  shared by every web replica and support atomic locks. A parallel decision
+  that loses the claim no longer deletes the pending request the claimant may
+  still release.
 
 - Connect on the default Inertia consent page works when the product shares
   deferred props. Inertia loaded them with a second `GET /oauth/authorize`,

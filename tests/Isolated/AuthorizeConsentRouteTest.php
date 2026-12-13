@@ -3,13 +3,16 @@
 declare(strict_types=1);
 
 use GuzzleHttp\Psr7\ServerRequest;
+use Illuminate\Cache\Events\KeyWritten;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Events\RouteMatched;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Context;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\RateLimiter;
@@ -452,7 +455,7 @@ it('keeps product scopes out of Passport and allows the default wire scope', fun
 
     $props = renderConsentPage($this, $this->createUser(), $client, ['scope' => $scope]);
 
-    $pendingRequest = unserialize((string) Cache::get(PendingAuthorizationRequestService::pendingKey($props['authToken']))['authRequest']);
+    $pendingRequest = unserialize((string) base64_decode((string) $this->pendingAuthorizationRecord()['authRequest']));
     $scopeIdentifiers = array_map(
         static fn ($bridgeScope): string => $bridgeScope->getIdentifier(),
         $pendingRequest->getScopes(),
@@ -776,24 +779,47 @@ it('refuses approval scopes outside the pending request or the current grantable
         ->and(OAuthConsentRecord::query()->exists())->toBeFalse();
 })->with(['mcp:write', 'admin', 'unknown:read']);
 
-it('keeps a cookie session within the browser cookie limit while consent is pending', function (): void {
-    config(['session.driver' => 'cookie']);
+it('writes only ciphertext of the pending request and its form token to the cache', function (): void {
     $this->enableOAuth();
     McpOAuthRoutes::register();
-    $client = $this->createClient();
+    $user = $this->createUser();
+    $pendingKey = PendingAuthorizationRequestService::pendingKey((string) $user->getKey());
+    // A backend sees the written value: SQL bindings (in a failed write's error report) and cache events carry it.
+    $writtenValues = [];
+    Event::listen(KeyWritten::class, static function (KeyWritten $event) use ($pendingKey, &$writtenValues): void {
+        if ($event->key === $pendingKey) {
+            $writtenValues[] = $event->value;
+        }
+    });
 
-    $response = $this->actingAs($this->createUser())->get(authorizeUrlFor($this, $client), INERTIA_HEADERS)->assertOk();
-    $sessionCookies = array_filter(
-        $response->headers->getCookies(),
-        static fn ($cookie): bool => $cookie->getName() === config('session.cookie'),
-    );
-    $sessionCookie = array_values($sessionCookies)[0];
+    $props = renderConsentPage($this, $user, $this->createClient());
 
-    // RFC 6265 §6.1: browsers need not store a cookie whose name and value exceed 4,096 bytes; Chrome drops it.
-    expect(strlen($sessionCookie->getName()) + strlen((string) $sessionCookie->getValue()))->toBeLessThanOrEqual(4096)
-        ->and(session()->has('authRequest'))->toBeFalse()
-        ->and($this->hasPendingAuthorization($response->json('props.authToken')))->toBeTrue();
-    $this->post('/oauth/authorize', validApproval($response->json('props.authToken')))->assertRedirect();
+    expect($writtenValues)->toHaveCount(1)->and($writtenValues[0])->toBeString();
+    $decrypted = Crypt::decryptString($writtenValues[0]);
+
+    foreach (['state-1234', AuthorizeFlowTestCase::CODE_CHALLENGE, AuthorizeFlowTestCase::REGISTERED_REDIRECT_URI, $props['authToken']] as $sensitive) {
+        expect($writtenValues[0])->not->toContain($sensitive)
+            ->and($writtenValues[0])->not->toContain(base64_encode($sensitive));
+    }
+
+    // The form token is stored only as its hash; the request itself only inside the ciphertext.
+    expect($decrypted)->not->toContain($props['authToken'])
+        ->toContain(hash('sha256', $props['authToken']))
+        ->and(base64_decode((string) json_decode($decrypted, true)[hash('sha256', $props['authToken'])]['authRequest']))->toContain('state-1234');
+});
+
+it('forgets the pending request when the user logs out', function (): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    $user = $this->createUser();
+    renderConsentPage($this, $user, $this->createClient());
+    $pendingKey = PendingAuthorizationRequestService::pendingKey((string) $user->getKey());
+
+    expect(Cache::has($pendingKey))->toBeTrue();
+
+    auth()->guard('web')->logout();
+
+    expect(Cache::has($pendingKey))->toBeFalse();
 });
 
 it('approves: narrowed grant, consent record, event, then the code with state and iss', function (): void {
@@ -909,7 +935,7 @@ it('refuses an approval without the pending request it was rendered for', functi
     $authToken = $props['authToken'];
 
     if ($case === 'no pending request') {
-        Cache::forget(PendingAuthorizationRequestService::pendingKey($authToken));
+        Cache::forget(PendingAuthorizationRequestService::pendingKey((string) $user->getKey()));
     }
 
     if ($case === 'wrong auth token') {
@@ -933,7 +959,7 @@ it('refuses an approval without the pending request it was rendered for', functi
     }
 
     if ($case === 'corrupt pending request') {
-        $this->tamperPendingAuthorization($authToken, static fn (array $pending): array => [...$pending, 'authRequest' => serialize(new ArrayObject)]);
+        $this->tamperPendingAuthorization(static fn (array $pending, string $page): array => Arr::set($pending, "{$page}.authRequest", base64_encode(serialize(new ArrayObject))));
     }
 
     if ($case === 'pending request of a class outside the allowlist') {
@@ -942,11 +968,11 @@ it('refuses an approval without the pending request it was rendered for', functi
         $foreignRequest->setUser(new User((string) $user->getKey()));
         $foreignRequest->setClient(new Laravel\Passport\Bridge\Client((string) $client->getKey(), 'Cursor', [AuthorizeFlowTestCase::REGISTERED_REDIRECT_URI]));
         $foreignRequest->setGrantTypeId('authorization_code');
-        $this->tamperPendingAuthorization($authToken, static fn (array $pending): array => [...$pending, 'authRequest' => serialize($foreignRequest)]);
+        $this->tamperPendingAuthorization(static fn (array $pending, string $page): array => Arr::set($pending, "{$page}.authRequest", base64_encode(serialize($foreignRequest))));
     }
 
     if ($case === 'pending request without a user') {
-        $this->tamperPendingAuthorization($authToken, static fn (array $pending): array => [...$pending, 'authRequest' => serialize(new AuthorizationRequest)]);
+        $this->tamperPendingAuthorization(static fn (array $pending, string $page): array => Arr::set($pending, "{$page}.authRequest", base64_encode(serialize(new AuthorizationRequest))));
     }
 
     $this->post('/oauth/authorize', validApproval((string) $authToken))
@@ -1140,6 +1166,24 @@ it('lets only one of two parallel decisions on one consent page through', functi
         ->and(OAuthConsentRecord::query()->count())->toBe(0)
         ->and($this->grantStore()->replacedDecisions)->toBe([]);
 })->with(['approve' => 'POST', 'deny' => 'DELETE']);
+
+it('keeps the pending request for a claimant that rolls back after a parallel decision lost', function (): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    $user = $this->createUser();
+    $props = renderConsentPage($this, $user, $this->createClient());
+    $inFlight = Request::create('/oauth/authorize', 'POST', ['auth_token' => $props['authToken']]);
+    $inFlight->setLaravelSession(app('session')->driver());
+    $inFlight->setUserResolver(static fn (): TestUser => $user);
+    app(PendingAuthorizationRequestService::class)->claim($inFlight);
+
+    $this->post('/oauth/authorize', validApproval($props['authToken']))->assertStatus(403);
+    // The claimant fails before recording anything and gives its claim back.
+    app(PendingAuthorizationRequestService::class)->release($inFlight);
+
+    $this->post('/oauth/authorize', validApproval($props['authToken']))->assertRedirect();
+    expect(OAuthConsentRecord::query()->count())->toBe(1);
+});
 
 it('keeps a committed decision consumed when a consent listener throws', function (string $method, string $event): void {
     $this->withExceptionHandling();

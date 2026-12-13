@@ -224,16 +224,16 @@ it('refuses a decision without the record of the rendered page, or with one for 
     $client = $this->createClient();
     $page = $this->actingAs($this->createUser())->get($this->authorizeUrl($client), ['X-Inertia' => 'true'])->assertOk();
     $authToken = $page->json('props.authToken');
-    $this->tamperPendingAuthorization($authToken, $tamper);
+    $this->tamperPendingAuthorization($tamper);
 
     $this->delete('/oauth/authorize', ['auth_token' => $authToken])->assertForbidden();
 
     expect(OAuthConsentRecord::query()->count())->toBe(0)
         ->and($this->hasPendingAuthorization($authToken))->toBeFalse();
 })->with([
-    'no record' => [static fn (array $pending): array => Arr::except($pending, 'renderedConsent')],
-    'a record from before product scopes were recorded' => [static fn (array $pending): array => Arr::except($pending, 'renderedConsent.requestedProductScopes')],
-    'a record for another page' => [static fn (array $pending): array => Arr::set($pending, 'renderedConsent.authToken', 'another-page')],
+    'no record' => [static fn (array $pending, string $page): array => Arr::except($pending, "{$page}.renderedConsent")],
+    'a record from before product scopes were recorded' => [static fn (array $pending, string $page): array => Arr::except($pending, "{$page}.renderedConsent.requestedProductScopes")],
+    'a record for another page' => [static fn (array $pending, string $page): array => [hash('sha256', 'another-page') => $pending[$page]]],
 ]);
 
 it('forgets the rendered page once the decision is recorded', function (): void {

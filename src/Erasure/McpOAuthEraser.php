@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Qiick\McpOAuth\Erasure;
 
+use Illuminate\Contracts\Cache\Repository as CacheRepository;
 use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Database\Query\Builder;
@@ -17,6 +18,7 @@ use Qiick\McpOAuth\Exceptions\AmbiguousSubjectAttributionException;
 use Qiick\McpOAuth\Internal\BoundedPositiveInt;
 use Qiick\McpOAuth\Internal\SubjectStores;
 use Qiick\McpOAuth\Models\OAuthConsentRecord;
+use Qiick\McpOAuth\Services\PendingAuthorizationRequestService;
 use RuntimeException;
 use SensitiveParameter;
 
@@ -25,7 +27,8 @@ use SensitiveParameter;
  * keeping a host block in force after its author has been unlinked.
  *
  * It deletes all of the person's Passport codes, access tokens and refresh
- * tokens of existing clients, registered by the package or not, one
+ * tokens of existing clients, forgets their cached pending consent request
+ * after commit, registered by the package or not, one
  * statement per table. It refuses before touching anything when the Passport
  * setup does not tie a user key to one person (SubjectAttribution). A
  * credential whose client row is gone names no one and is left to
@@ -39,7 +42,7 @@ final class McpOAuthEraser
 
     public const string ANONYMISE = 'anonymise';
 
-    public function __construct(private readonly ConfigRepository $config, private readonly Dispatcher $events) {}
+    public function __construct(private readonly ConfigRepository $config, private readonly Dispatcher $events, private readonly CacheRepository $cache) {}
 
     /**
      * The product locks out the subject and revokes its grants before invoking
@@ -95,9 +98,21 @@ final class McpOAuthEraser
                 ]));
                 $scrubbedConsent = $this->scrubConsent($subjectConsent, $dryRun);
                 $stores[$subjectStores->consentRecordsTable] = self::counts(anonymised: $scrubbedConsent, kept: $scrubbedConsent);
+                // The pending consent request, cached under a key derived from the user. It
+                // belongs to no organisation, so an organisation-scoped run leaves it.
+                $pendingKey = PendingAuthorizationRequestService::pendingKey($userId);
+                $pendingCount = $this->cache->has($pendingKey) ? 1 : 0;
+                $isPendingErased = $organisationId === null;
+                $stores['cache:pending-authorization'] = $isPendingErased
+                    ? self::counts(deleted: $pendingCount)
+                    : ['deleted' => 0, 'anonymised' => 0, 'kept' => $pendingCount, 'reason' => 'outside_organisation_scope'];
                 $report = new ErasureReport('qiick/laravel-mcp-oauth', $mode, $dryRun, $stores);
 
                 if (! $dryRun) {
+                    if ($isPendingErased) {
+                        $connection->afterCommit(fn (): bool => $this->cache->forget($pendingKey));
+                    }
+
                     $connection->afterCommit(fn () => $this->events->dispatch(new SubjectErasedEvent($report)));
                 }
 

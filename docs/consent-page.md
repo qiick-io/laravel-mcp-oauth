@@ -194,9 +194,15 @@ Approve, `POST /oauth/authorize`:
 Errors come back as normal Laravel validation errors (422, or the Inertia
 error bag) on those field names; the pending request stays in place, so
 the user can correct and post again. The session holds only Passport's
-`authToken`; the serialized request and the record of the rendered page live
-in the application cache under a hash of that token, for the session lifetime,
-so a `cookie` session driver stays within the browser's 4,096-byte cookie limit. The product's `ConsentProviderContract::validate()`
+`authToken`. The serialized request and the record of the rendered page live
+in the application cache, encrypted with the application key, under a key
+derived from the user, for the session lifetime, so a `cookie` session driver
+stays within the browser's 4,096-byte cookie limit. A user has one pending
+request: a newer consent page, in any browser, replaces it, and logout and
+erasure forget it. Every web replica must use the same cache store (database
+or Redis, with atomic `add`, written only by the application); the `array`
+store and per-replica `file` stores lose the pending request between requests
+and refuse the decision with 403. The product's `ConsentProviderContract::validate()`
 runs after these checks and may add its own field errors. The pending scope
 request is read from the cached record for this page. In-flight consent
 pages rendered before this field was recorded must be opened again.
@@ -222,8 +228,8 @@ text before it is recorded as accepted.
 ## Evidence
 
 Every decision writes one row in `oauth_consent_records`, with the consent
-version, locale and resource of the page the user saw (stored in the session
-when it was rendered): `approved` with the new grant id, or `denied` with `retention_until` set 90 days ahead
+version, locale and resource of the page the user saw (cached with the pending
+request when it was rendered): `approved` with the new grant id, or `denied` with `retention_until` set 90 days ahead
 (`revoked_retention_days`). Approve also dispatches `McpConsentApprovedEvent`, deny
 `McpConsentDeniedEvent`. The record includes explicit requested product scopes
 alongside the wire scopes in `requested_scopes` and the approved product

@@ -2,9 +2,12 @@
 
 declare(strict_types=1);
 
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Qiick\McpOAuth\Erasure\McpOAuthEraser;
+use Qiick\McpOAuth\Services\PendingAuthorizationRequestService;
 use Qiick\McpOAuth\Tests\Support\TestGrantCeiling;
 use Qiick\McpOAuth\Tests\Support\TestUser;
 use Qiick\Standards\Erasure\Support\ErasureFixture;
@@ -205,6 +208,8 @@ return new class implements ErasureFixture
             'access_token_id' => $accessTokenId,
             'revoked' => false,
         ]);
+        // A pending consent request, encrypted as the consent page caches it.
+        Cache::add(PendingAuthorizationRequestService::pendingKey($person->userId), Crypt::encryptString('{}'), 3600);
     }
 
     public function retainedCleartextColumns(): array
@@ -234,7 +239,7 @@ return new class implements ErasureFixture
 
     public function cacheKeys(ErasurePerson $person): array
     {
-        return [];
+        return [(string) config('cache.default') => [PendingAuthorizationRequestService::pendingKey($person->userId)]];
     }
 
     public function call(Closure $erase): object

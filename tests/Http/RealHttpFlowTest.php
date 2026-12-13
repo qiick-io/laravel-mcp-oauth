@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use GuzzleHttp\Client as HttpClient;
 use GuzzleHttp\Cookie\CookieJar;
+use GuzzleHttp\Cookie\SetCookie;
 use GuzzleHttp\Promise\Utils;
 use GuzzleHttp\Psr7\Request as HttpRequest;
 use Psr\Http\Message\ResponseInterface;
@@ -277,6 +278,55 @@ it('runs consent, code, token and tools/list end to end (step 3)', function () u
 
     expect($unauthenticated->getStatusCode())->toBe(401)
         ->and($unauthenticated->getHeaderLine('WWW-Authenticate'))->toContain("resource_metadata=\"{$baseUrl}/.well-known/oauth-protected-resource/mcp\"");
+});
+
+/** Stores only what a browser stores: RFC 6265 §6.1 lets it drop a cookie over 4,096 bytes, and Chrome does. */
+final class BrowserLimitedCookieJar extends CookieJar
+{
+    public function setCookie(SetCookie $cookie): bool
+    {
+        if (strlen($cookie->getName()) + strlen((string) $cookie->getValue()) > 4096) {
+            return false;
+        }
+
+        return parent::setCookie($cookie);
+    }
+}
+
+/** The bytes a browser stores for the jar's largest cookie: with the cookie driver, the session payload. */
+function largestCookieBytes(CookieJar $cookieJar): int
+{
+    return max(array_map(static fn (SetCookie $cookie): int => strlen($cookie->getName()) + strlen((string) $cookie->getValue()), iterator_to_array($cookieJar)));
+}
+
+it('keeps the cookie session small through consent, preview and Connect', function () use (&$httpFlowServer): void {
+    $baseUrl = $httpFlowServer['baseUrl'];
+    $cookieJar = new BrowserLimitedCookieJar;
+    $client = httpFlowClient($baseUrl, $cookieJar);
+    $authorizeUrl = httpFlowAuthorizeUrl($baseUrl, registerHttpFlowClient($client), HTTP_FLOW_REDIRECT_URI);
+
+    expect($client->get($authorizeUrl)->getHeaderLine('Location'))->toEndWith('/login');
+    $loginCsrfToken = preg_replace('/^.*name="_token" value="([^"]+)".*$/s', '$1', (string) $client->get('/login')->getBody());
+    $login = $client->post('/login', ['form_params' => ['_token' => $loginCsrfToken, 'user_id' => 1]]);
+    $signedInBytes = largestCookieBytes($cookieJar);
+    $consentPage = (string) $client->get($login->getHeaderLine('Location'))->getBody();
+    preg_match('/name="_token" value="([^"]+)".*name="auth_token" value="([^"]+)"/s', $consentPage, $tokens);
+
+    // The session gains Passport's auth token and Laravel's previous URL (the authorize URL), about 600 bytes
+    // encrypted; with the serialized request in the session it grew by about 3,000 and a product's own session
+    // data then pushed it past the 4,096-byte limit.
+    expect($tokens)->toHaveCount(3)
+        ->and(largestCookieBytes($cookieJar) - $signedInBytes)->toBeLessThan(1024);
+
+    $preview = $client->get('/oauth/authorize/effective-access?'.http_build_query(['scopes' => ['mcp:read'], 'role' => 'editor', 'resources' => ['news']]));
+    expect($preview->getStatusCode())->toBe(200)
+        ->and(jsonOf($preview)['scopes'])->toBe(['mcp:read']);
+
+    $approval = $client->post('/oauth/authorize', ['form_params' => ['_token' => $tokens[1], 'auth_token' => $tokens[2], 'scopes' => ['mcp:read'], 'role' => 'editor', 'resources' => ['news']]]);
+    parse_str((string) parse_url($approval->getHeaderLine('Location'), PHP_URL_QUERY), $redirectParameters);
+
+    expect($approval->getStatusCode())->toBe(302)
+        ->and($redirectParameters)->toHaveKey('code');
 });
 
 it('preserves managed signing keys for another replica and a newly started HTTP server', function () use (&$httpFlowServer): void {
