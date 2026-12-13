@@ -8,7 +8,8 @@ The page component itself belongs to the app-ui registry (decision
 ## How the page is rendered
 
 1. `ValidateAuthorizationRequestMiddleware` has already checked PKCE `S256`,
-   `resource`, the client, the blocked hosts and the exact `redirect_uri`.
+   `resource`, the client, the blocked hosts and the `redirect_uri` (exactly as
+   registered, except the port of an HTTP loopback callback, RFC 8252 §7.3).
    Every refusal before this point is a JSON 400, never a redirect.
 2. A guest is sent to the `login` route; the full authorize URL is kept as the
    intended URL, so the user comes back here after password or passkey login.
