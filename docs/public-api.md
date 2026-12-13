@@ -391,9 +391,11 @@ every `GET`; `{mcp_path}` is `mcp-oauth.mcp_path`):
 | `GET` | `/.well-known/oauth-protected-resource` and `/.well-known/oauth-protected-resource/{mcp_path}` | `mcp-oauth.protected-resource`, `mcp-oauth.protected-resource.mcp` |
 | `POST` | `/oauth/register` | `mcp-oauth.register` |
 | `GET`, `POST`, `DELETE` | `/oauth/authorize` | `passport.authorizations.authorize`, `.approve`, `.deny` |
-| `PUT`, `PATCH`, `OPTIONS` | `/oauth/authorize` (answers 405) | `passport.authorizations.unsupported-method` |
+| `PUT`, `PATCH`, `OPTIONS`, `QUERY` | `/oauth/authorize` (answers 405) | `passport.authorizations.unsupported-method` |
+| `GET` | `/oauth/authorize/effective-access` (only when `register()` gets a consent preview controller) | `passport.authorizations.effective-access` |
+| `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS`, `QUERY` | `/oauth/authorize/effective-access` (with the preview; answers 405) | `passport.authorizations.effective-access-unsupported-method` |
 | `POST` | `/oauth/token` | `passport.token` |
-| `POST` | `/oauth/revoke` (when `revocation_enabled`) | `mcp-oauth.revoke` |
+| `POST` | `/oauth/revoke` (always registered; 404 for every method while revocation is off) | `mcp-oauth.revoke` |
 | `GET` | `/oauth/jwks` (managed signing keys only, advertised as `jwks_uri`) | `mcp-oauth.jwks` |
 
 `McpOAuthAdminRoutes::register($permissionMiddleware)` mounts, inside the

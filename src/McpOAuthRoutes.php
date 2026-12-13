@@ -170,6 +170,13 @@ final class McpOAuthRoutes
                     throw new MethodNotAllowedHttpException(['GET', 'HEAD', 'POST', 'DELETE']);
                 })->name('passport.authorizations.unsupported-method');
 
+                if ($consentPreviewController !== null) {
+                    // Every other method, so the router cannot answer 405 or a synthesized OPTIONS before the off-gate.
+                    Route::match(['POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'QUERY'], 'oauth/authorize/effective-access', static function (): never {
+                        throw new MethodNotAllowedHttpException(['GET', 'HEAD']);
+                    })->name('passport.authorizations.effective-access-unsupported-method');
+                }
+
                 Route::get('oauth/authorize', [AuthorizeClientController::class, 'authorize'])
                     ->middleware([UsePrimaryPassportConnectionMiddleware::class, ValidateAuthorizationRequestMiddleware::class])
                     ->name('passport.authorizations.authorize');
@@ -316,6 +323,7 @@ final class McpOAuthRoutes
             'passport.authorizations.approve',
             'passport.authorizations.deny',
             'passport.authorizations.effective-access',
+            'passport.authorizations.effective-access-unsupported-method',
             'passport.authorizations.unsupported-method',
         ];
         $foreignRouteNames = [];

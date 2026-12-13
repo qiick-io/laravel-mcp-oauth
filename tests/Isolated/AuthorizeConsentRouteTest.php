@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use GuzzleHttp\Psr7\ServerRequest;
 use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Foundation\Http\Middleware\ValidateCsrfToken;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Events\RouteMatched;
@@ -228,6 +229,35 @@ it('with OAuth off matches an unregistered /oauth/authorize on every method', fu
     }
 })->with(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'QUERY'])
     ->with(['application/json', 'text/html']);
+
+it('with OAuth off matches an unregistered consent preview on every method', function (string $method): void {
+    config()->set('app.debug', false);
+    $this->unwireProduct();
+    $server = ['HTTP_ACCEPT' => 'application/json'];
+
+    $unregisteredResponse = $this->call($method, '/oauth/authorize/effective-access', server: $server);
+
+    McpOAuthRoutes::register(ConsentTestPreviewController::class);
+
+    $gatedResponse = $this->call($method, '/oauth/authorize/effective-access', server: $server);
+
+    expect($gatedResponse->getStatusCode())->toBe(404)
+        ->and($gatedResponse->headers->get('Allow'))->toBe($unregisteredResponse->headers->get('Allow'));
+
+    if ($method !== 'HEAD') {
+        expect($gatedResponse->getContent())->toBe($unregisteredResponse->getContent());
+    }
+})->with(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'QUERY']);
+
+it('answers 405 with Allow: GET, HEAD on the consent preview for other methods when OAuth is on', function (string $method): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register(ConsentTestPreviewController::class);
+
+    $this->withoutMiddleware(ValidateCsrfToken::class)
+        ->call($method, '/oauth/authorize/effective-access')
+        ->assertMethodNotAllowed()
+        ->assertHeader('Allow', 'GET, HEAD');
+})->with(['POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'QUERY']);
 
 it('answers 405 with the allowed methods when OAuth is on', function (string $method): void {
     $this->enableOAuth();
