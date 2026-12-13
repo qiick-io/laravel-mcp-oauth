@@ -13,6 +13,7 @@ use Laravel\Passport\Client;
 use Laravel\Passport\Passport;
 use Qiick\McpOAuth\AccessTokenAuthenticator;
 use Qiick\McpOAuth\Actions\RevokeConnectedAppAction;
+use Qiick\McpOAuth\Contracts\AuditLoggerContract;
 use Qiick\McpOAuth\Contracts\GrantStoreContract;
 use Qiick\McpOAuth\Data\AuthorizationDecisionData;
 use Qiick\McpOAuth\Data\GrantRecordData;
@@ -21,6 +22,7 @@ use Qiick\McpOAuth\Events\McpGrantRevokedEvent;
 use Qiick\McpOAuth\McpOAuthRoutes;
 use Qiick\McpOAuth\McpOAuthSettingsRoutes;
 use Qiick\McpOAuth\Services\GrantBindingsService;
+use Qiick\McpOAuth\Testing\FakeAuditLogger;
 use Qiick\McpOAuth\Tests\Support\AuthorizeFlowTestCase;
 use Qiick\McpOAuth\Tests\Support\HookedGrantStore;
 use Qiick\McpOAuth\Tests\Support\TestUser;
@@ -284,11 +286,10 @@ it('keeps credentials revoked when a beta binding schema rejects retirement', fu
     expect(fn () => DB::table('oauth_client_metadata')->where('client_id', $client->getKey())->update(['organisation_id' => (string) Str::uuid()]))
         ->toThrow(QueryException::class, 'Retire OAuth credentials before changing the client organisation.');
 
-    $this->actingAs($user)->deleteJson($disconnectUrl)->assertNoContent();
-    $retiredBinding = GrantBindingsService::query()->sole();
-    expect($retiredBinding->principal_id)->toBeNull()
-        ->and($retiredBinding->ceiling_principal_id)->toBeNull()
-        ->and($retiredBinding->revoked_at)->not->toBeNull();
+    // The grant was written first and this store commits on its own, so it
+    // stayed revoked: the user has nothing left to disconnect.
+    expect($this->grantStore()->find($binding->grant_id)?->isRevoked)->toBeTrue();
+    $this->actingAs($user)->deleteJson($disconnectUrl)->assertNotFound();
     $this->post('/oauth/token', [
         'grant_type' => 'refresh_token',
         'client_id' => $client->getKey(),
@@ -296,3 +297,30 @@ it('keeps credentials revoked when a beta binding schema rejects retirement', fu
         'resource' => AuthorizeFlowTestCase::RESOURCE,
     ])->assertStatus(400)->assertJsonPath('error', 'invalid_grant');
 });
+
+it('revokes the product grant before it writes any binding, token, code or audit entry', function (string $how): void {
+    $user = $this->createUser();
+    ['grant' => $grant, 'client' => $client, 'accessTokenId' => $accessTokenId] = connectedApp($this, $user);
+    $code = unexchangedCode($client, (string) $user->getKey(), grantId: $grant->id);
+    $auditLogger = new FakeAuditLogger;
+    app()->instance(AuditLoggerContract::class, $auditLogger);
+    $hookedGrantStore = new HookedGrantStore($this->grantStore());
+    $writtenBeforeRevoke = [];
+    $hookedGrantStore->beforeRevoke = static function () use (&$writtenBeforeRevoke, $auditLogger): void {
+        $writtenBeforeRevoke[] = DB::table('oauth_access_tokens')->where('revoked', true)->exists()
+            || DB::table('oauth_refresh_tokens')->where('revoked', true)->exists()
+            || DB::table('oauth_auth_codes')->where('revoked', true)->exists()
+            || GrantBindingsService::query()->whereNotNull('revoked_at')->exists()
+            || $auditLogger->entries !== [];
+    };
+    app()->instance(GrantStoreContract::class, $hookedGrantStore);
+
+    $how === 'user'
+        ? app(RevokeConnectedAppAction::class)->execute($grant, $user)
+        : app(RevokeConnectedAppAction::class)->expire($grant);
+
+    expect($writtenBeforeRevoke)->toBe([false])
+        ->and(DB::table('oauth_access_tokens')->where('id', $accessTokenId)->value('revoked'))->toBeTruthy()
+        ->and(DB::table('oauth_auth_codes')->where('id', $code)->value('revoked'))->toBeTruthy()
+        ->and(array_column($auditLogger->entries, 'event'))->toBe(['oauth_grant_revoked']);
+})->with(['user', 'expiry']);

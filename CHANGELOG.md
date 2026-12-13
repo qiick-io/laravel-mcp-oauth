@@ -17,6 +17,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   takes the shared rows in the same order, so the two can no longer deadlock.
   A grant store that commits on its own can leave grants revoked when a later
   step fails; the action is idempotent and a retry completes it.
+- Revoking a Connected app (by the user or on installation expiry) calls
+  `GrantStoreContract::revoke()` right after the client's lock and the
+  active-grant check, before any binding, token, code or audit write, in the
+  same order as account erasure. A grant store that commits on its own keeps
+  the grant revoked when a later step fails; the package then revokes the
+  tokens and completes the bookkeeping forward once, and if that also fails
+  the grant stays revoked without its audit entry.
 - The two hand-built 429s, the `/mcp` failure brake and the CIMD registration
   quota, send `RateLimit-Policy` and `RateLimit`
   (draft-ietf-httpapi-ratelimit-headers-12; policies `"mcp-auth-failures"` and

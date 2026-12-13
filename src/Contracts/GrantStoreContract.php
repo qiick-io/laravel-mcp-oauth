@@ -39,15 +39,21 @@ interface GrantStoreContract
     /**
      * Idempotent: revoking a revoked grant changes nothing.
      *
-     * The package calls it last in a transaction on Passport's connection,
-     * after the token changes and the audit entry, holding the client's row
-     * lock (Connected apps, RFC 7009). A store on that connection rolls back
-     * with them; one that commits on its own is written only once everything
-     * before it succeeded, so a failed audit never leaves a revoked grant
-     * without its entry. If Passport's transaction then fails (its commit),
-     * the package writes the tokens and the entry again in a new one and
-     * reports the failure: a revoked grant is never un-revoked, the revoke
-     * completes forward. The same connection keeps all of it in one commit.
+     * Connected apps calls it first in a transaction on Passport's connection,
+     * right after the client's row lock and the active-grant check, before it
+     * writes any binding, token, code or audit entry. So a product that locks
+     * its grant rows and then deletes Passport rows (an account erasure) takes
+     * the shared rows in the same order and never deadlocks with it. A store
+     * on that connection rolls back with the rest, and the revoke can simply
+     * be retried. One that commits on its own keeps the grant revoked when a
+     * later step fails: the package revokes the tokens, completes the bindings
+     * and the audit entry forward once in a new transaction and reports the
+     * failure; if that fails too, the exception surfaces and the grant stays
+     * revoked without its entry (fails closed). A revoked grant is never
+     * un-revoked. The same connection keeps all of it in one commit.
+     *
+     * RFC 7009 and refresh-token or code reuse still call it after their
+     * token changes; their order is not yet aligned.
      */
     public function revoke(string $grantId, ?string $actorIdentifier, RevocationReasonEnum $reason): void;
 
