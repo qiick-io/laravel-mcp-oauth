@@ -74,14 +74,15 @@ final class RevokeCimdClientsAction
 
     /**
      * Revokes every token, code, binding and product grant of one client and
-     * records why. The caller holds the client's metadata row lock.
+     * records why. The caller holds the client's metadata row lock; the
+     * product's grant rows go next, before any Passport row (see BlockClientAction).
      *
      * @param  'operator'|'metadata_document_changed'|'companion_definition_changed'  $cause
      */
     public function revokeLockedClient(string $clientId, string $cause): void
     {
+        $this->grantStore->revokeAllForClient($clientId, null, RevocationReasonEnum::Security);
         $this->revokeGrantTokens->revokeForClient($clientId, RevocationReasonEnum::Security);
         $this->auditLogger->record('oauth_cimd_credentials_revoked', null, null, ['client_id' => $clientId, 'cause' => $cause]);
-        $this->grantStore->revokeAllForClient($clientId, null, RevocationReasonEnum::Security);
     }
 }
