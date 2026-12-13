@@ -278,3 +278,46 @@ it('records a completed user revoke without a causer when Passport names no user
         ->and($auditLogger->entries[0]['properties']['reason'])->toBe('user');
     Event::assertDispatched(McpGrantRevokedEvent::class, static fn (McpGrantRevokedEvent $event): bool => $event->actorIdentifier === $grant->userIdentifier);
 });
+
+it('records nothing when another path revokes the grant between the active read and the write', function (RevocationReasonEnum $otherPath): void {
+    Event::fake([McpGrantRevokedEvent::class]);
+    $auditLogger = recordingAuditLogger();
+    $grant = pendingGrant($this);
+    $hookedGrantStore = new HookedGrantStore($this->grantStore());
+    // Authorization code reuse or RFC 7009 wins without the Connected apps lock.
+    $hookedGrantStore->beforeRevoke = fn (string $grantId): bool => $this->grantStore()->revoke($grantId, null, $otherPath);
+    app()->instance(GrantStoreContract::class, $hookedGrantStore);
+
+    app(RevokeConnectedAppAction::class)->execute($grant, TestUser::query()->findOrFail($grant->userIdentifier));
+
+    expect($auditLogger->entries)->toBe([])
+        ->and($this->grantStore()->find($grant->id)?->revocationReason)->toBe($otherPath)
+        ->and($this->grantStore()->revoke($grant->id, null, RevocationReasonEnum::User))->toBeFalse()
+        ->and($this->grantStore()->revoke((string) Str::uuid7(), null, RevocationReasonEnum::User))->toBeFalse()
+        ->and(DB::table('oauth_pending_revocations')->whereNotNull('grant_id')->exists())->toBeFalse();
+    Event::assertNotDispatched(McpGrantRevokedEvent::class);
+})->with(['code reuse' => RevocationReasonEnum::Reuse, 'RFC 7009' => RevocationReasonEnum::Client]);
+
+it('rolls the entry back when an erasure deletes the claim before the completion commits', function (): void {
+    Event::fake([McpGrantRevokedEvent::class]);
+    $grant = pendingGrant($this);
+    $recorded = new FakeAuditLogger;
+    // A sink on Passport's connection: its entry commits or rolls back with the revoke.
+    app()->instance(AuditLoggerContract::class, new class($recorded) implements AuditLoggerContract
+    {
+        public function __construct(private readonly FakeAuditLogger $recorded) {}
+
+        public function record(string $event, ?Authenticatable $causer, ?string $grantId, array $properties): void
+        {
+            Passport::token()->getConnection()->afterCommit(fn () => $this->recorded->record($event, $causer, $grantId, $properties));
+        }
+    });
+    $hookedGrantStore = new HookedGrantStore($this->grantStore());
+    $hookedGrantStore->afterNextRevoke = static fn (string $grantId): int => DB::table('oauth_pending_revocations')->where('grant_id', $grantId)->delete();
+    app()->instance(GrantStoreContract::class, $hookedGrantStore);
+
+    app(RevokeConnectedAppAction::class)->expire($grant);
+
+    expect($recorded->entries)->toBe([]);
+    Event::assertNotDispatched(McpGrantRevokedEvent::class);
+});

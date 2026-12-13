@@ -14,6 +14,7 @@ use Qiick\McpOAuth\Data\GrantRecordData;
 use Qiick\McpOAuth\Data\PendingRevocationData;
 use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Events\McpGrantRevokedEvent;
+use Qiick\McpOAuth\Exceptions\RevocationClaimLostException;
 use Qiick\McpOAuth\Models\OAuthConsentRecord;
 use Qiick\McpOAuth\Services\PendingRevocationsService;
 use Throwable;
@@ -107,6 +108,15 @@ final class RevokeConnectedAppAction
      */
     public function complete(PendingRevocationData $operation, ?Authenticatable $user = null): ?GrantRecordData
     {
+        try {
+            return $this->completeClaimed($operation, $user);
+        } catch (RevocationClaimLostException) {
+            return null;
+        }
+    }
+
+    private function completeClaimed(PendingRevocationData $operation, ?Authenticatable $user): ?GrantRecordData
+    {
         /** @var GrantRecordData|null $revokedGrant Laravel 12 types transaction() as mixed */
         $revokedGrant = Passport::token()->getConnection()->transaction(function () use ($operation, $user): ?GrantRecordData {
             PendingRevocationsService::lockClient($operation->clientId);
@@ -117,9 +127,13 @@ final class RevokeConnectedAppAction
 
             $grant = $this->grantStore->find($operation->grantId);
 
-            if ($grant !== null && ! $grant->isRevoked) {
-                $this->grantStore->revoke($grant->id, $this->actorOf($grant, $operation->reason), $operation->reason);
-            } elseif ($grant === null || $grant->revocationReason !== $operation->reason) {
+            // A grant read active is recorded only if this write moved it: a revoke on another path or
+            // an erasure may win between the read and the write.
+            $isRevokedHere = $grant !== null && (! $grant->isRevoked
+                ? $this->grantStore->revoke($grant->id, $this->actorOf($grant, $operation->reason), $operation->reason)
+                : $grant->revocationReason === $operation->reason);
+
+            if (! $isRevokedHere) {
                 PendingRevocationsService::close($operation->id);
 
                 return null;
@@ -128,7 +142,11 @@ final class RevokeConnectedAppAction
             // Connected apps revokes the user's own grant, so for that reason the actor is its user.
             $causer = $user ?? ($operation->reason === RevocationReasonEnum::User ? $this->userOf($grant) : null);
             $this->revokeCredentialsAndRecord($grant, $causer, $operation->reason, $operation->id);
-            PendingRevocationsService::close($operation->id);
+
+            // An erasure may have deleted the claim meanwhile: roll the entry back with the rest.
+            if (! PendingRevocationsService::close($operation->id)) {
+                throw new RevocationClaimLostException;
+            }
 
             return $grant;
         });

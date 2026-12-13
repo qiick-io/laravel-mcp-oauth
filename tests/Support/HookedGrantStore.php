@@ -77,13 +77,13 @@ final class HookedGrantStore implements GrantStoreContract
         return $this->grantStore->replace($decision);
     }
 
-    public function revoke(string $grantId, ?string $actorIdentifier, RevocationReasonEnum $reason): void
+    public function revoke(string $grantId, ?string $actorIdentifier, RevocationReasonEnum $reason): bool
     {
         if ($this->beforeRevoke !== null) {
             ($this->beforeRevoke)($grantId);
         }
 
-        $this->grantStore->revoke($grantId, $actorIdentifier, $reason);
+        $isTransitioned = $this->grantStore->revoke($grantId, $actorIdentifier, $reason);
 
         // Once, after the write: a store on its own connection has committed,
         // then the caller's transaction fails (its commit, say).
@@ -92,6 +92,8 @@ final class HookedGrantStore implements GrantStoreContract
             $this->afterNextRevoke = null;
             $afterNextRevoke($grantId);
         }
+
+        return $isTransitioned;
     }
 
     public function purgeRevokedBefore(\DateTimeImmutable $cutoff): int

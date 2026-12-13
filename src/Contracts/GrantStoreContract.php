@@ -41,7 +41,12 @@ interface GrantStoreContract
     public function replace(ConsentDecisionData $decision): GrantRecordData;
 
     /**
-     * Idempotent: revoking a revoked grant changes nothing.
+     * Idempotent: revoking a revoked or missing grant changes nothing and
+     * returns false. Returns true only when this call moved the grant from
+     * active to revoked, decided atomically by the write itself (a
+     * conditional update's row count, say), never by an earlier read: Connected
+     * apps records its entry only for a transition it made, so a concurrent
+     * revoke or erasure that won gets no second entry.
      *
      * Connected apps calls it first in a transaction on Passport's connection,
      * right after the client's lock and the check of its claim on the grant's
@@ -59,7 +64,7 @@ interface GrantStoreContract
      * RFC 7009 and refresh-token or code reuse still call it after their
      * token changes; their order is not yet aligned.
      */
-    public function revoke(string $grantId, ?string $actorIdentifier, RevocationReasonEnum $reason): void;
+    public function revoke(string $grantId, ?string $actorIdentifier, RevocationReasonEnum $reason): bool;
 
     /**
      * Revoke every active grant of the client, with the reason the package

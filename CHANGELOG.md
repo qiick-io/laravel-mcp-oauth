@@ -77,6 +77,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `GrantStoreContract::revoke()` returns `bool`: whether this call moved the
+  grant from active to revoked, decided by the write itself. Implementations
+  declaring `: void` must change (see UPGRADING). A Connected apps revoke records
+  its entry only for a transition it made, and rolls the entry back when an
+  erasure deleted its operation before the commit.
 - MCP access tokens follow RFC 9068: header `typ` `at+jwt`, `iss`, `aud` set to
   the selected resource, a pseudonymous `sub`, `client_id` and `scope`, in
   every signing key mode. `AccessTokenAuthenticator` refuses a token whose

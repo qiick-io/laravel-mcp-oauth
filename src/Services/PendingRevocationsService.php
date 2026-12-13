@@ -121,9 +121,10 @@ final class PendingRevocationsService
         return self::query()->where('id', $claimId)->whereNotNull('grant_id')->exists();
     }
 
-    public static function close(string $claimId): void
+    /** @return bool whether the claim was still there to delete */
+    public static function close(string $claimId): bool
     {
-        self::query()->where('id', $claimId)->whereNotNull('grant_id')->delete();
+        return self::query()->where('id', $claimId)->whereNotNull('grant_id')->delete() === 1;
     }
 
     /**
