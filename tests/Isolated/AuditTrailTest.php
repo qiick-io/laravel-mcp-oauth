@@ -5,6 +5,7 @@ declare(strict_types=1);
 use GuzzleHttp\Psr7\ServerRequest;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Str;
@@ -35,8 +36,8 @@ use Qiick\McpOAuth\Models\OAuthAuthCodeExchange;
 use Qiick\McpOAuth\Models\OAuthBlockedRedirectHost;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Qiick\McpOAuth\Models\OAuthConsentRecord;
+use Qiick\McpOAuth\Services\GrantBindingsService;
 use Qiick\McpOAuth\Testing\FakeAuditLogger;
-use Qiick\McpOAuth\Testing\FakeGrantStore;
 use Qiick\McpOAuth\Tests\Support\AuthorizeFlowTestCase;
 use Qiick\McpOAuth\Tests\Support\HookedGrantStore;
 use Qiick\McpOAuth\Tests\Support\TestUser;
@@ -110,10 +111,14 @@ it('records a revoke from Connected apps', function (): void {
     $this->grantStore()->seed($grant);
 
     app(RevokeConnectedAppAction::class)->execute($grant, $user);
+    $operationId = $this->auditLogger->entries[0]['properties']['operation_id'] ?? null;
 
     expect($this->auditLogger->entries)->toBe([
-        ['event' => 'oauth_grant_revoked', 'causer' => (string) $user->getKey(), 'grantId' => $grant->id, 'properties' => ['client_id' => (string) $client->getKey(), 'redirect_host' => null, 'reason' => 'user']],
-    ]);
+        ['event' => 'oauth_grant_revoked', 'causer' => (string) $user->getKey(), 'grantId' => $grant->id, 'properties' => ['client_id' => (string) $client->getKey(), 'redirect_host' => null, 'reason' => 'user', 'operation_id' => $operationId]],
+    ])
+        ->and(Str::isUuid($operationId))->toBeTrue()
+        // The operation row is gone with the commit that recorded the entry.
+        ->and(DB::table('oauth_pending_revocations')->whereNotNull('grant_id')->exists())->toBeFalse();
 });
 
 it('writes to a no-op logger when the product binds none', function (): void {
@@ -276,7 +281,7 @@ it('leaves an RFC 7009 grant revoke unwritten when it cannot be audited, even wi
     Event::assertDispatched(McpTokenRevokedEvent::class);
 });
 
-it('keeps Connected apps tokens revoked while the audit sink recovers and records the retry once', function (): void {
+it('completes a Connected apps revoke in a later run with exactly one entry once the audit sink recovers, on a store that commits on its own', function (string $how): void {
     Event::fake([McpGrantRevokedEvent::class]);
     $client = $this->createClient();
     ['user_id' => $userIdentifier] = auditedTokensFor($this, $client);
@@ -284,19 +289,87 @@ it('keeps Connected apps tokens revoked while the audit sink recovers and record
     $user = TestUser::query()->findOrFail($userIdentifier);
     $auditLogger = throwingAuditLogger($this->auditLogger);
     app()->instance(AuditLoggerContract::class, $auditLogger);
+    Exceptions::fake();
 
-    expect(fn () => app(RevokeConnectedAppAction::class)->execute($grant, $user))->toThrow(RuntimeException::class, 'The audit sink is down.');
-    expect($this->grantStore()->find($grant->id)?->isRevoked)->toBeFalse()
-        ->and(Passport::token()->newQuery()->where('revoked', true)->count())->toBe(1)
-        ->and(Passport::refreshToken()->newQuery()->where('revoked', true)->count())->toBe(1);
+    // The in-memory store keeps the grant revoked; the forward completion fails on the same sink.
+    expect(fn () => $how === 'user'
+        ? app(RevokeConnectedAppAction::class)->execute($grant, $user)
+        : app(RevokeConnectedAppAction::class)->expire($grant))->toThrow(RuntimeException::class, 'The audit sink is down.');
+    expect($this->grantStore()->find($grant->id)?->isRevoked)->toBeTrue()
+        ->and(Passport::token()->newQuery()->where('revoked', false)->count())->toBe(0)
+        ->and(Passport::refreshToken()->newQuery()->where('revoked', false)->count())->toBe(0)
+        ->and(DB::table('oauth_pending_revocations')->whereNotNull('grant_id')->count())->toBe(1);
     Event::assertNotDispatched(McpGrantRevokedEvent::class);
 
+    // While the request's lease runs, the command leaves the operation alone.
+    $this->artisan('mcp-oauth:complete-revocations')->expectsOutput('Completed 0 revocations.')->assertSuccessful();
+    // Once it ran out, a run while the sink is still down claims it, fails and renews the lease.
+    $this->travel(301)->seconds();
+    $this->artisan('mcp-oauth:complete-revocations')->assertFailed();
     $auditLogger->isDown = false;
+    // A new request finds the claim held and records nothing; a run within the renewed lease neither.
     app(RevokeConnectedAppAction::class)->execute($grant, $user);
+    $this->artisan('mcp-oauth:complete-revocations')->expectsOutput('Completed 0 revocations.')->assertSuccessful();
+    expect(array_column($this->auditLogger->entries, 'event'))->toBe(['oauth_consent_approved']);
+
+    $this->travel(301)->seconds();
+    $connection = Passport::token()->getConnection();
+    $statementsInTransaction = [];
+    $connection->listen(static function (QueryExecuted $query) use (&$statementsInTransaction, $connection): void {
+        if ($connection->transactionLevel() > 0) {
+            $statementsInTransaction[] = $query->sql;
+        }
+    });
+    $this->artisan('mcp-oauth:complete-revocations')->expectsOutput('Completed 1 revocations.')->assertSuccessful();
+    // The completion serializes on the client's lock before it reads or writes anything else.
+    expect($statementsInTransaction[0] ?? '')->toContain('oauth_client_metadata');
+    $this->artisan('mcp-oauth:complete-revocations')->expectsOutput('Completed 0 revocations.')->assertSuccessful();
+
+    $revoked = $this->auditLogger->entries[1] ?? [];
+    expect(array_column($this->auditLogger->entries, 'event'))->toBe(['oauth_consent_approved', 'oauth_grant_revoked'])
+        ->and($revoked)->toHaveKey('causer')
+        ->and($revoked['causer'] ?? null)->toBe($how === 'user' ? $userIdentifier : null)
+        ->and($revoked['properties']['reason'] ?? null)->toBe($how === 'user' ? 'user' : 'expired')
+        ->and(Str::isUuid($revoked['properties']['operation_id'] ?? null))->toBeTrue()
+        ->and(DB::table('oauth_pending_revocations')->whereNotNull('grant_id')->exists())->toBeFalse()
+        ->and(GrantBindingsService::query()->where('grant_id', $grant->id)->whereNull('revoked_at')->exists())->toBeFalse();
+    Event::assertDispatchedTimes(McpGrantRevokedEvent::class, 1);
+    Event::assertDispatched(McpGrantRevokedEvent::class, static fn (McpGrantRevokedEvent $event): bool => $event->grantId === $grant->id
+        && $event->actorIdentifier === ($how === 'user' ? $userIdentifier : null) && $event->reason->value === ($how === 'user' ? 'user' : 'expired'));
+})->with(['user', 'expiry']);
+
+it('completes a Connected apps revoke forward with one entry when the audit sink fails once on a store that commits on its own', function (): void {
+    Event::fake([McpGrantRevokedEvent::class]);
+    $client = $this->createClient();
+    ['user_id' => $userIdentifier] = auditedTokensFor($this, $client);
+    $grant = $this->grantStore()->activeFor((string) $client->getKey(), $userIdentifier);
+    $recorded = $this->auditLogger;
+    app()->instance(AuditLoggerContract::class, new class($recorded) implements AuditLoggerContract
+    {
+        private bool $hasFailed = false;
+
+        public function __construct(private readonly FakeAuditLogger $recorded) {}
+
+        public function record(string $event, ?Authenticatable $causer, ?string $grantId, array $properties): void
+        {
+            if (! $this->hasFailed) {
+                $this->hasFailed = true;
+
+                throw new RuntimeException('The audit sink is down.');
+            }
+
+            $this->recorded->record($event, $causer, $grantId, $properties);
+        }
+    });
+    Exceptions::fake();
+
+    app(RevokeConnectedAppAction::class)->execute($grant, TestUser::query()->findOrFail($userIdentifier));
 
     expect($this->grantStore()->find($grant->id)?->isRevoked)->toBeTrue()
+        ->and(Passport::token()->newQuery()->where('revoked', false)->count())->toBe(0)
         ->and(array_column($this->auditLogger->entries, 'event'))->toBe(['oauth_consent_approved', 'oauth_grant_revoked']);
     Event::assertDispatchedTimes(McpGrantRevokedEvent::class, 1);
+    Exceptions::assertReported(static fn (RuntimeException $exception): bool => $exception->getMessage() === 'The audit sink is down.');
 });
 
 it('records a grant revoke once when two Connected apps requests revoke the same grant', function (): void {
@@ -386,7 +459,11 @@ it('takes the approval lock before revoking a grant', function (string $path, bo
 
     if (! $hasMetadata) {
         $fallbackLock = $statementsInTransaction[0] ?? '';
-        expect($fallbackLock)->toMatch('/^select \\* from .?oauth_clients.? where .?oauth_clients.?\\..?id.? = \\?/');
+        // Connected apps locks the client's lock row, never the oauth_clients row an account erasure
+        // reads after it locked the product grant; RFC 7009 still locks the client row.
+        expect($fallbackLock)->toMatch($path === 'Connected apps'
+            ? '/^select \\* from .?oauth_pending_revocations.? where .?id.? = \\? and .?grant_id.? is null/'
+            : '/^select \\* from .?oauth_clients.? where .?oauth_clients.?\\..?id.? = \\?/');
 
         if (! $isSqlite) {
             expect($fallbackLock)->toEndWith('for update');
@@ -455,27 +532,17 @@ it('never completes forward a revoke that failed before its grant write, even on
     ['user' => $user] = $this->obtainAuthorizationCode($client);
     $grant = $this->grantStore()->activeFor((string) $client->getKey(), (string) $user->getKey());
     $grantStore = $this->grantStore();
-    // The sink fails while another request revokes the same grant.
-    app()->instance(AuditLoggerContract::class, new class($grantStore, $grant) implements AuditLoggerContract
-    {
-        public function __construct(private readonly FakeGrantStore $grantStore, private readonly GrantRecordData $grant) {}
+    $hookedGrantStore = new HookedGrantStore($grantStore);
+    // The active-grant read fails while another request revokes the same grant.
+    $hookedGrantStore->afterNextFind = static function () use ($grantStore, $grant): never {
+        $grantStore->revoke($grant->id, null, RevocationReasonEnum::User);
 
-        private bool $hasFailed = false;
+        throw new RuntimeException('The grant store is down.');
+    };
+    app()->instance(GrantStoreContract::class, $hookedGrantStore);
 
-        public function record(string $event, ?Authenticatable $causer, ?string $grantId, array $properties): void
-        {
-            // Once: a forward completion would then succeed, and must not run.
-            if (! $this->hasFailed) {
-                $this->hasFailed = true;
-                $this->grantStore->revoke($this->grant->id, null, RevocationReasonEnum::User);
-
-                throw new RuntimeException('The audit sink is down.');
-            }
-        }
-    });
-
-    expect(fn () => app(RevokeConnectedAppAction::class)->execute($grant, $user))->toThrow(RuntimeException::class, 'The audit sink is down.');
-    expect(Passport::token()->newQuery()->where('revoked', true)->count())->toBe(0);
+    expect(fn () => app(RevokeConnectedAppAction::class)->execute($grant, $user))->toThrow(RuntimeException::class, 'The grant store is down.');
+    expect(array_column($this->auditLogger->entries, 'event'))->toBe(['oauth_consent_approved']);
 });
 
 it('rethrows, with the grant still active, when the store fails before writing', function (string $path): void {
@@ -499,7 +566,9 @@ it('rethrows, with the grant still active, when the store fails before writing',
     expect($this->grantStore()->activeFor((string) $client->getKey(), $userIdentifier)?->id)->toBe($grant?->id)
         ->and(Passport::token()->newQuery()->where('revoked', true)->count())->toBe($path === 'Connected apps' ? 1 : 0)
         ->and(Passport::refreshToken()->newQuery()->where('revoked', true)->count())->toBe($path === 'Connected apps' ? 1 : 0)
-        ->and(Passport::refreshToken()->newQuery()->count())->toBe(1);
+        ->and(Passport::refreshToken()->newQuery()->count())->toBe(1)
+        // Nothing was revoked, so no operation is left to complete.
+        ->and(DB::table('oauth_pending_revocations')->whereNotNull('grant_id')->exists())->toBeFalse();
 })->with(['Connected apps', 'RFC 7009']);
 
 // --- Mapping to the activity log ----------------

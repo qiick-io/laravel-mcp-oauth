@@ -228,8 +228,16 @@ DynamoDB); with a local store each server runs the jobs.
   gone. It reads Passport's tables past any global scope on their models and
   deletes by subquery, whatever the number of rows.
 - `mcp-oauth:prune-auth-code-exchanges` walks the exchange rows one at a time.
+- `mcp-oauth:complete-revocations` completes the Connected apps revokes whose
+  request failed or stopped (an audit sink down, say), once the operation's
+  five-minute lease ran out: it claims the operation, revokes the grant if it
+  is still active, retires the binding, revokes the tokens and codes, records
+  the one audit entry and dispatches the event. A grant another path revoked
+  or erased gets no entry. It exits 1 while one still fails, and
+  `mcp-oauth:prune-revoked` keeps every grant revoked since the oldest open
+  operation.
 
-Every command takes `--dry-run`.
+Every prune command takes `--dry-run`.
 `mcp-oauth:check` reports whether OAuth is on and ready and exits 1 when it is
 on but not ready. The schedule the package registers:
 
@@ -237,6 +245,7 @@ on but not ready. The schedule the package registers:
 Schedule::command('mcp-oauth:prune-unused-clients')->hourly()->onOneServer()->withoutOverlapping();
 Schedule::command('mcp-oauth:prune-revoked')->daily()->onOneServer()->withoutOverlapping();
 Schedule::command('mcp-oauth:prune-auth-code-exchanges')->daily()->onOneServer()->withoutOverlapping();
+Schedule::command('mcp-oauth:complete-revocations')->everyFiveMinutes()->onOneServer()->withoutOverlapping();
 ```
 
 To schedule them differently, set `MCP_OAUTH_RETENTION_SCHEDULE=false` (then

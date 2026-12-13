@@ -111,7 +111,7 @@ final class McpOAuthExporter
      * A method, not a class constant: pcov never covers a constant, so
      * mutation testing could not reach these lists.
      *
-     * @return array<'exchanges'|'refresh_tokens'|'auth_codes'|'access_tokens'|'bindings'|'blocked_hosts'|'consent_records', array{basis: 'provided'|'observed', columns: list<string>, booleans: list<string>, instants: list<string>, reference?: string}> store role => projection
+     * @return array<'exchanges'|'refresh_tokens'|'auth_codes'|'access_tokens'|'pending_revocations'|'bindings'|'blocked_hosts'|'consent_records', array{basis: 'provided'|'observed', columns: list<string>, booleans: list<string>, instants: list<string>, reference?: string}> store role => projection
      */
     private static function stores(): array
     {
@@ -144,6 +144,12 @@ final class McpOAuthExporter
                 'basis' => 'observed',
                 'reference' => 'created',
                 'columns' => ['public_id', 'created_at'],
+                'booleans' => [],
+                'instants' => ['created_at'],
+            ],
+            'pending_revocations' => [
+                'basis' => 'observed',
+                'columns' => ['grant_id', 'client_id', 'reason', 'created_at'],
                 'booleans' => [],
                 'instants' => ['created_at'],
             ],

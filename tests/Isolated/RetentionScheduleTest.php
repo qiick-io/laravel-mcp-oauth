@@ -39,7 +39,8 @@ it('schedules every retention command on one server, without overlapping', funct
 
     $scheduledCommands = scheduledRetentionCommands();
 
-    expect(array_keys($scheduledCommands))->toBe(['mcp-oauth:prune-auth-code-exchanges', 'mcp-oauth:prune-revoked', 'mcp-oauth:prune-unused-clients'])
+    expect(array_keys($scheduledCommands))->toBe(['mcp-oauth:complete-revocations', 'mcp-oauth:prune-auth-code-exchanges', 'mcp-oauth:prune-revoked', 'mcp-oauth:prune-unused-clients'])
+        ->and($scheduledCommands['mcp-oauth:complete-revocations']->expression)->toBe('*/5 * * * *')
         ->and($scheduledCommands['mcp-oauth:prune-auth-code-exchanges']->expression)->toBe('0 0 * * *')
         ->and($scheduledCommands['mcp-oauth:prune-revoked']->expression)->toBe('0 0 * * *')
         ->and($scheduledCommands['mcp-oauth:prune-unused-clients']->expression)->toBe('0 * * * *');
@@ -56,7 +57,7 @@ it('schedules them from a config published before the retention key existed (F1)
     unset($publishedConfig['retention']);
     config()->set('mcp-oauth', $publishedConfig);
 
-    expect(scheduledRetentionCommands())->toHaveCount(3);
+    expect(scheduledRetentionCommands())->toHaveCount(4);
 });
 
 it('schedules nothing while the product has not set mcp_enabled (F3) or schedules them itself', function (bool $isProductWired, bool $shouldSchedule): void {
@@ -97,7 +98,7 @@ it('boots with every spelling of the switch Laravel reads as a boolean', functio
 
     (new McpOAuthServiceProvider($this->app))->boot();
 
-    expect(scheduledRetentionCommands())->toHaveCount($shouldSchedule ? 3 : 0);
+    expect(scheduledRetentionCommands())->toHaveCount($shouldSchedule ? 4 : 0);
 })->with([
     'true' => [true, true],
     'false' => [false, false],

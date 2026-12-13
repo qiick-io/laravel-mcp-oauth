@@ -26,6 +26,22 @@ $tables = [
         'unique' => [],
         'indexes' => [],
     ],
+    'oauth_pending_revocations' => [
+        'required' => [
+            'id' => 'uuid',
+            'client_id' => 'uuid',
+            'created_at' => 'datetime',
+        ],
+        'nullable' => [
+            'grant_id' => 'uuid',
+            'user_identifier' => 'varchar(64)',
+            'reason' => 'varchar(32)',
+            'leased_until' => 'datetime',
+        ],
+        'primary' => ['id'],
+        'unique' => [['grant_id']],
+        'indexes' => [['user_identifier'], ['leased_until'], ['created_at']],
+    ],
     'oauth_client_metadata' => [
         'required' => [
             'id' => 'uuid',

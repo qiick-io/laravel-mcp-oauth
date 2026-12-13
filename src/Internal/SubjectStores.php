@@ -18,6 +18,7 @@ use Qiick\McpOAuth\Models\OAuthBlockedRedirectHost;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Qiick\McpOAuth\Models\OAuthConsentRecord;
 use Qiick\McpOAuth\Services\GrantBindingsService;
+use Qiick\McpOAuth\Services\PendingRevocationsService;
 use SensitiveParameter;
 
 /**
@@ -38,7 +39,7 @@ final readonly class SubjectStores
 {
     /**
      * @param  array<string, Builder>  $credentials  table => query, in safe delete order
-     * @param  array{exchanges: string, refresh_tokens: string, auth_codes: string, access_tokens: string, bindings: string, blocked_hosts: string, consent_records: string}  $tables  store role => configured table (Passport models may rename theirs)
+     * @param  array{exchanges: string, refresh_tokens: string, auth_codes: string, access_tokens: string, pending_revocations: string, bindings: string, blocked_hosts: string, consent_records: string}  $tables  store role => configured table (Passport models may rename theirs)
      */
     private function __construct(
         public Connection $connection,
@@ -131,6 +132,7 @@ final readonly class SubjectStores
                         ->orWhereIn('grant_id', $publicIds)));
             });
         $subjectBindings = GrantBindingsService::query()->where('user_identifier', $userId);
+        $subjectPendingRevocations = PendingRevocationsService::query()->where('user_identifier', $userId);
 
         if ($organisationId !== null) {
             $subjectConsent->where('organisation_id', $organisationId);
@@ -139,6 +141,8 @@ final readonly class SubjectStores
             $subjectExchanges = $connection->table($exchange->getTable())->useWritePdo()
                 ->where('organisation_id', $organisationId)->where('user_identifier', $userId);
             $subjectBindings->where('organisation_id', $organisationId);
+            // A revoke in flight has the tenant of its grant's binding.
+            $subjectPendingRevocations->whereIn('grant_id', (clone $subjectBindings)->select('grant_id'));
             // Only package credentials with a verified tenant snapshot qualify.
             // There is no tenant attribution on unrelated Passport credentials,
             // detached refresh tokens or the instance-wide blocklist.
@@ -169,10 +173,16 @@ final readonly class SubjectStores
             'refresh_tokens' => $refreshToken->getTable(),
             'auth_codes' => $authCode->getTable(),
             'access_tokens' => $accessToken->getTable(),
+            'pending_revocations' => PendingRevocationsService::TABLE,
             'bindings' => GrantBindingData::TABLE,
             'blocked_hosts' => $blockedHost->getTable(),
             'consent_records' => $consent->getTable(),
-        ], $credentials + [GrantBindingData::TABLE => $subjectBindings], $detachedRefreshTokens, $clientMetadata->getTable(), $blockedHost->getTable(), $subjectBlocks, $consent->getTable(), $subjectConsent);
+        ], $credentials + [
+            // Before the bindings that name their grants. A revoke deletes its row after its Passport
+            // writes, as this does, and a client's lock row (no grant) is never read here.
+            PendingRevocationsService::TABLE => $subjectPendingRevocations,
+            GrantBindingData::TABLE => $subjectBindings,
+        ], $detachedRefreshTokens, $clientMetadata->getTable(), $blockedHost->getTable(), $subjectBlocks, $consent->getTable(), $subjectConsent);
     }
 
     /**

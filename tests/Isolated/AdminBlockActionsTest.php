@@ -545,9 +545,9 @@ final class PassportStateRecordingGrantStore implements GrantStoreContract
         return $this->inner->replace($decision);
     }
 
-    public function revoke(string $grantId, ?string $actorIdentifier, RevocationReasonEnum $reason): void
+    public function revoke(string $grantId, ?string $actorIdentifier, RevocationReasonEnum $reason): bool
     {
-        $this->inner->revoke($grantId, $actorIdentifier, $reason);
+        return $this->inner->revoke($grantId, $actorIdentifier, $reason);
     }
 
     public function purgeRevokedBefore(DateTimeImmutable $cutoff): int

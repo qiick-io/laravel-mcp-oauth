@@ -88,6 +88,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   takes the shared rows in the same order, so the two can no longer deadlock.
   A grant store that commits on its own can leave grants revoked when a later
   step fails; the action is idempotent and a retry completes it.
+- Revoking a Connected app (by the user or on installation expiry) calls
+  `GrantStoreContract::revoke()` right after the client's lock, before any
+  binding, token, code or audit write, in the same order as account erasure.
+  It first claims the grant's operation in the new `oauth_pending_revocations`
+  table (run the migration): one per grant, under the client's lock, only
+  while the grant is active, with a five-minute lease. Should a grant store that
+  commits on its own keep the grant revoked while a later step fails, the
+  package completes the revoke from the claim at once or, once the lease ran
+  out, in the new `mcp-oauth:complete-revocations` command (scheduled every five
+  minutes). A grant revoked with the operation's reason gets exactly one audit
+  entry for a sink on Passport's connection; one revoked for another reason or
+  gone gets none. `find()` must return the reason a revoked grant was given.
+  `mcp-oauth:prune-revoked` keeps the grants revoked since the oldest open
+  operation. The entry gains `operation_id`. A client without metadata is now
+  locked through its lock row in that table instead of its `oauth_clients` row,
+  which account erasure reads with shared locks after locking the product grant.
 - The two hand-built 429s, the `/mcp` failure brake and the CIMD registration
   quota, send `RateLimit-Policy` and `RateLimit`
   (draft-ietf-httpapi-ratelimit-headers-12; policies `"mcp-auth-failures"` and
@@ -137,6 +153,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `GrantStoreContract::revoke()` returns `bool`: whether this call moved the
+  grant from active to revoked, decided by the write itself. Implementations
+  declaring `: void` must change (see UPGRADING). A Connected apps revoke records
+  its entry only for a transition it made, and rolls the entry back when an
+  erasure deleted its operation before the commit.
 - MCP access tokens follow RFC 9068: header `typ` `at+jwt`, `iss`, `aud` set to
   the selected resource, a pseudonymous `sub`, `client_id` and `scope`, in
   every signing key mode. `AccessTokenAuthenticator` refuses a token whose

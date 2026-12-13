@@ -47,6 +47,11 @@ return new class implements ErasureFixture
             // SHA-256 digests only, never the user key: the run turns the person's row into a
             // tombstone under another digest, which refuses late pending consent writes.
             'oauth_pending_authorization_subjects' => array_fill_keys(['subject_digest', 'created_at'], 'other'),
+            // A revoke in flight, or one a later run completes. A row without a grant is a client's lock.
+            'oauth_pending_revocations' => [
+                ...array_fill_keys(['id', 'client_id', 'reason', 'leased_until', 'created_at'], 'other'),
+                ...array_fill_keys(['grant_id', 'user_identifier'], 'personal'),
+            ],
             'oauth_grant_bindings' => [
                 ...array_fill_keys(['client_id', 'organisation_id', 'ceiling_version', 'created_at', 'updated_at', 'schema_version', 'revocation_reason', 'revoked_at', 'expires_at', 'principal_id', 'ceiling_principal_id', 'metadata'], 'other'),
                 ...array_fill_keys(['grant_id', 'user_identifier', 'passport_binding_key'], 'personal'),
@@ -206,6 +211,15 @@ return new class implements ErasureFixture
             'ceiling_principal_id' => $ceilingPrincipalId,
             'created_at' => now('UTC'),
         ]);
+        DB::table('oauth_pending_revocations')->insert([
+            'id' => (string) Str::uuid7(),
+            'client_id' => $clientId,
+            'grant_id' => $grantId,
+            'user_identifier' => $person->userId,
+            'reason' => 'user',
+            'leased_until' => now('UTC'),
+            'created_at' => now('UTC'),
+        ]);
         DB::table('oauth_refresh_tokens')->insert([
             'id' => Str::random(80),
             'access_token_id' => $accessTokenId,
@@ -239,7 +253,7 @@ return new class implements ErasureFixture
 
     public function organisationScopedTables(): array
     {
-        return ['oauth_consent_records', 'oauth_auth_code_exchanges', 'oauth_grant_bindings', 'oauth_auth_codes', 'oauth_access_tokens', 'oauth_refresh_tokens'];
+        return ['oauth_consent_records', 'oauth_auth_code_exchanges', 'oauth_grant_bindings', 'oauth_pending_revocations', 'oauth_auth_codes', 'oauth_access_tokens', 'oauth_refresh_tokens'];
     }
 
     public function cacheKeys(ErasurePerson $person): array
