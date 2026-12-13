@@ -5,12 +5,14 @@ declare(strict_types=1);
 use Illuminate\Routing\RouteCollection;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Facades\Schema;
 use Laravel\Passport\Passport;
 use Qiick\McpOAuth\Actions\SwitchMcpOAuthAction;
 use Qiick\McpOAuth\Events\McpOAuthDisabledEvent;
 use Qiick\McpOAuth\Events\McpOAuthEnabledEvent;
 use Qiick\McpOAuth\Exceptions\McpOAuthCannotBeEnabledException;
 use Qiick\McpOAuth\McpOAuthRoutes;
+use Qiick\McpOAuth\McpOAuthServer;
 use Qiick\McpOAuth\Tests\Support\AuthorizeFlowTestCase;
 
 uses(AuthorizeFlowTestCase::class);
@@ -188,4 +190,29 @@ it('refuses to switch on while APP_URL is not a usable issuer', function (string
     'a fragment' => ['https://app.example#top'],
     'userinfo' => ['https://admin@app.example'],
     'another scheme' => ['ftp://app.example'],
+]);
+
+it('refuses to switch on while a removed MCP_OAUTH_ENABLED is left off, and still switches off', function (): void {
+    config()->set('mcp-oauth.enabled', 'false');
+    $store = switchStore();
+
+    expect(fn () => app(SwitchMcpOAuthAction::class)->execute(true, null, $store->persist))
+        ->toThrow(McpOAuthCannotBeEnabledException::class, McpOAuthServer::LEGACY_SWITCH_PROBLEM);
+
+    app(SwitchMcpOAuthAction::class)->execute(false, null, $store->persist);
+
+    expect($store->writes)->toBe([false]);
+});
+
+it('refuses to switch on while the product MCP flag is off or the schema check fails', function (Closure $breakState, string $reason): void {
+    $breakState();
+    $store = switchStore();
+
+    expect(fn () => app(SwitchMcpOAuthAction::class)->execute(true, null, $store->persist))
+        ->toThrow(McpOAuthCannotBeEnabledException::class, $reason);
+
+    expect($store->writes)->toBe([]);
+})->with([
+    'product flag off' => [static fn () => config()->set('mcp-oauth.mcp_enabled', 'off'), 'product MCP flag'],
+    'schema broken' => [static fn () => Schema::drop('oauth_consent_records'), 'schema check'],
 ]);

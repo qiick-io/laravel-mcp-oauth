@@ -124,6 +124,8 @@ no `updated_at`.
 | `decision` | string(16) | no | — | — |
 | `redirect_uri` | text | yes | null | — |
 | `redirect_host` | string | yes | null | — |
+| `client_name` | string | yes | null | — (the client name the consent page showed) |
+| `metadata_document_host` | string | yes | null | — (the CIMD document host the consent page showed; null for other clients) |
 | `resource` | string(512) | yes | null | — |
 | `resource_scopes` | json | yes | null | Complete resource-to-scope map shown at approval or denial for a registered resource |
 | `requested_scopes` | json | no | — | — |

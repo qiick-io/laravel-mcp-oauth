@@ -26,7 +26,7 @@ on SQLite, PostgreSQL 17, MySQL 8.4, and MariaDB 10.11 and 11.4.
 | # | Property | Covering test | Status |
 | --- | --- | --- | --- |
 | S1 | Any gate off: every OAuth and discovery route 404 | `Isolated/DiscoveryRouteTest` "with OAuth off answers every discovery document like a missing route"; the "with OAuth off matches an unregistered …" tests in `Isolated/DcrRegisterRouteTest`, `TokenEndpointRouteTest`, `RevocationRouteTest`, `AuthorizeConsentRouteTest`; `Unit/Http/EnsureMcpOAuthEnabledMiddlewareTest` | Covered |
-| S2 | Admin switch off, unreadable or throwing: 404; unbound counts as on; a legacy `enabled` key changes nothing | `Unit/McpOAuthServerTest` "is off unless the admin switch and product MCP flag are both true", "is on by default when the product has not bound an admin switch", "follows the bound switch on every read, without a server reset", "treats a throwing switch factory as off and unreadable, never a 500", "treats a throwing admin switch as off (S11)"; `Isolated/DiscoveryRouteTest` "follows the admin setting between requests in the same worker, with no reset", "answers a missing route, not a 500, when the admin switch factory throws"; `Unit/McpOAuthServerMutationTest` "ignores a legacy mcp-oauth.enabled key"; `Isolated/RetentionCommandsTest` "warns about the removed deployment switch"; `Http/RealHttpFlowTest` step 6 | Covered |
+| S2 | Admin switch off, unreadable or throwing: 404; unbound counts as on; a removed `MCP_OAUTH_ENABLED` left at anything but true keeps OAuth off (fail-safe), fails `mcp-oauth:check`, is logged at console boot and refuses switch-on; left at true it changes nothing; the product flag is parsed (`off`, `no`, `false` are off) | `Unit/McpOAuthServerTest` "is off unless the admin switch and product MCP flag are both true", "is on by default when the product has not bound an admin switch", "follows the bound switch on every read, without a server reset", "treats a throwing switch factory as off and unreadable, never a 500", "treats a throwing admin switch as off (S11)"; `Isolated/DiscoveryRouteTest` "follows the admin setting between requests in the same worker, with no reset", "answers a missing route, not a 500, when the admin switch factory throws"; `Unit/McpOAuthServerMutationTest` "keeps OAuth off while a removed MCP_OAUTH_ENABLED is left at anything but true", "ignores a removed MCP_OAUTH_ENABLED left at true or unset", "parses the product flag instead of casting it"; `Isolated/RetentionCommandsTest` "fails the check and keeps OAuth off while the removed deployment switch is left off", "warns about the removed deployment switch left on", "logs a leftover removed switch at console boot"; `Isolated/SwitchMcpOAuthTest` "refuses to switch on while a removed MCP_OAUTH_ENABLED is left off"; `Http/RealHttpFlowTest` step 6 | Covered |
 | S3 | MCP off with OAuth on: OAuth routes and `/mcp` 404 | OAuth routes: `Unit/McpOAuthServerTest` (product MCP flag gate). `/mcp` is the product's route | Partial |
 | S4 | Passport's own routes never registered | `Feature/PassportBootTest` "always ignores Passport routes"; `Isolated/PassportRoutesAbsentTest` | Covered |
 | S5 | Off: `/mcp` challenge unchanged, no metadata link | `Isolated/McpDoorRouteTest` "with OAuth off keeps the plain challenge and the API-key authenticator"; `Isolated/DiscoveryRouteTest` "leaves the /mcp challenge of laravel/mcp as if the package were absent" | Covered |
@@ -35,8 +35,8 @@ on SQLite, PostgreSQL 17, MySQL 8.4, and MariaDB 10.11 and 11.4.
 | S8 | Keys missing: non-key Bearer 503 on `/mcp`; API key still works | `Isolated/McpDoorRouteTest` "answers 503 for an OAuth token while the keys are missing"; `Http/RealHttpFlowTest` step 7 | Covered |
 | S9 | Half-set env key pair counts as missing | `Unit/McpOAuthServerTest` "treats a half-set env key pair as missing"; `Unit/McpOAuthServerMutationTest`; `Isolated/RetentionCommandsTest` "reports an incomplete env key pair" | Covered |
 | S10 | World-readable key file counts as missing (503) | `Unit/McpOAuthServerTest` "treats world-readable key files as missing"; `Unit/McpOAuthServerMutationTest` mode tests | Covered |
-| S11 | Switch refuses to turn on without keys; unreadable store is off | `Isolated/SwitchMcpOAuthTest`; `Unit/McpOAuthServerTest` "treats an unreadable admin switch store as off", "treats a throwing admin switch as off" | Covered |
-| S12 | Readiness reports `passport_keys` only while enabled | `Unit/McpOAuthServerTest` "reports passport_keys only while OAuth is enabled" | Covered |
+| S11 | Switch refuses to turn on without keys, with the product flag off or a failing schema check; unreadable store is off | `Isolated/SwitchMcpOAuthTest`; `Unit/McpOAuthServerTest` "treats an unreadable admin switch store as off", "treats a throwing admin switch as off" | Covered |
+| S12 | Readiness reports `issuer` and `passport_keys` only while enabled | `Unit/McpOAuthServerTest` "reports the issuer and passport_keys only while OAuth is enabled" | Covered |
 | S13 | Issuer, resource and endpoints from `APP_URL`; `mcp.authorization_server` pinned | `Isolated/DiscoveryRouteTest` "builds every URL from APP_URL, never from the Host header"; `Http/RealHttpFlowTest` step 1; `Feature/ServiceProviderTest` "pins laravel/mcp's authorization server to the issuer, unless the product set one" | Covered |
 | S14 | Root and nested discovery shadow laravel/mcp's | `Isolated/DiscoveryRouteTest` "publishes … root and nested", "serves the nested authorization server document only for the MCP path" | Covered |
 | S15 | Metadata advertises only `mcp:use`, `code`, the two grants, `S256` | `Isolated/DiscoveryRouteTest` (exact JSON); `Unit/McpOAuthServerTest` "builds the RFC 8414 and RFC 9728 documents" | Covered |
@@ -130,6 +130,20 @@ with a deterministic outbound transport fixture.
 `Isolated/AdminBlockActionsTest` covers incident revocation of CIMD grants,
 tokens and codes while CIMD is off, client reauthorization after re-enabling,
 and refusal to run the sweep while CIMD is on.
+A refused refetch (any non-200, a wrong media type, an invalid document)
+only suspends the client: its tokens and grants stay, `/mcp` refuses them
+until the next valid fetch. A refetched document that changes its callbacks
+or grant types revokes through the grant store and the audit log
+(`oauth_cimd_credentials_revoked`, cause `metadata_document_changed`).
+A refetched document that names another `client_id` revokes the same way
+(cause `metadata_document_client_id_mismatch`, CIMD draft §6.1). An outage
+after a refused fetch keeps the client suspended: only a valid document
+clears `invalid`.
+A client can revoke its own tokens while CIMD is switched off. CIMD names
+follow the DCR rule (a blank name falls back to the document host), and the
+consent record keeps the name and document host the page showed: a later
+rename needs no new consent, because the name is a self-asserted label and
+the identity the user approved is the document URL, which cannot change.
 
 ## Additional protected resources (Companion CMP3 and CMP4)
 

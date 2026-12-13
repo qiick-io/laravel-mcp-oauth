@@ -7,6 +7,8 @@ namespace Qiick\McpOAuth\Console\Commands;
 use Illuminate\Console\Command;
 use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Database\QueryException;
+use Qiick\McpOAuth\Contracts\ClientMetadataDocumentFetcherContract;
+use Qiick\McpOAuth\Internal\OutboundClientMetadataDocumentFetcher;
 use Qiick\McpOAuth\Internal\SubjectAttribution;
 use Qiick\McpOAuth\McpOAuthReadiness;
 use Qiick\McpOAuth\McpOAuthRoutes;
@@ -66,8 +68,10 @@ final class CheckMcpOAuthCommand extends Command
             $this->warn('Bind AdminSwitchContract to the product admin setting so an administrator can turn OAuth off.');
         }
 
-        if ($config->has('mcp-oauth.enabled')) {
-            $this->warn('Remove the legacy mcp-oauth.enabled key (MCP_OAUTH_ENABLED) from config/mcp-oauth.php: it is ignored. Use the product admin setting to turn OAuth off.');
+        if ($mcpOAuthServer->hasLegacyOffSwitch('enabled')) {
+            $this->error(McpOAuthServer::LEGACY_SWITCH_PROBLEM);
+        } elseif ($config->get('mcp-oauth.enabled') !== null) {
+            $this->warn('Remove the legacy mcp-oauth.enabled key (MCP_OAUTH_ENABLED) from .env and config/mcp-oauth.php: it is ignored. Use the product admin setting to turn OAuth off.');
         }
 
         $this->line('Issuer: '.$mcpOAuthServer->issuer());
@@ -87,8 +91,13 @@ final class CheckMcpOAuthCommand extends Command
             $this->warn($problem);
         }
 
-        if ($config->has('mcp-oauth.cimd.enabled')) {
-            $this->warn('Remove the legacy mcp-oauth.cimd.enabled key from config/mcp-oauth.php. Use the product admin setting for CIMD.');
+        if (app()->bound(ClientMetadataDocumentFetcherContract::class)
+            && ! app(ClientMetadataDocumentFetcherContract::class) instanceof OutboundClientMetadataDocumentFetcher) {
+            $this->warn('ClientMetadataDocumentFetcherContract is bound to a product fetcher, not the package\'s guarded one: it must apply the qiick/laravel-outbound SSRF guard itself.');
+        }
+
+        if ($config->get('mcp-oauth.cimd.enabled') !== null && ! $mcpOAuthServer->hasLegacyOffSwitch('cimd.enabled')) {
+            $this->warn('Remove the legacy mcp-oauth.cimd.enabled key (MCP_OAUTH_CIMD_ENABLED) from .env and config/mcp-oauth.php: it is ignored. Use the product admin setting for CIMD.');
         }
 
         $this->line('Orphaned client metadata: '.self::orphanedMetadataReport());
@@ -114,7 +123,9 @@ final class CheckMcpOAuthCommand extends Command
             $this->warn($problem);
         }
 
-        $isHealthy = $foreignRouteNames === [] && $laravelMcpRouteNames === [] && $companionProblems === [] && $schemaProblems === []
+        // A leftover removed switch keeps a feature off until the operator removes it.
+        $hasLegacyOffSwitch = $mcpOAuthServer->hasLegacyOffSwitch('enabled') || $mcpOAuthServer->hasLegacyOffSwitch('cimd.enabled');
+        $isHealthy = ! $hasLegacyOffSwitch && $foreignRouteNames === [] && $laravelMcpRouteNames === [] && $companionProblems === [] && $schemaProblems === []
             && (! $isEnabled || ($hasUsableKeys && $hasValidIssuer && $servingProblems === []));
 
         return $isHealthy ? self::SUCCESS : self::FAILURE;

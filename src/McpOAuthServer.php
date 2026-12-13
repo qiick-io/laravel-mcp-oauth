@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Qiick\McpOAuth;
 
 use DateInterval;
+use Illuminate\Container\Container as ContainerInstance;
 use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Contracts\Container\Container;
 use InvalidArgumentException;
@@ -14,6 +15,8 @@ use League\Uri\UriString;
 use Qiick\McpOAuth\Contracts\AdminSwitchContract;
 use Qiick\McpOAuth\Contracts\ClientMetadataDocumentFetcherContract;
 use Qiick\McpOAuth\Contracts\ClientMetadataDocumentSwitchContract;
+use Qiick\McpOAuth\Contracts\CompanionSwitchContract;
+use Qiick\McpOAuth\Contracts\RevocationSwitchContract;
 use Qiick\McpOAuth\Data\CompanionClientDefinitionData;
 use Qiick\McpOAuth\Data\ProtectedResourceDefinitionData;
 use Qiick\McpOAuth\Exceptions\InvalidMcpOAuthConfigException;
@@ -30,6 +33,12 @@ use Throwable;
 final class McpOAuthServer
 {
     public const string WIRE_SCOPE = Registrar::OAUTH_SCOPE;
+
+    /** @internal */
+    public const string LEGACY_SWITCH_PROBLEM = 'MCP_OAUTH_ENABLED (mcp-oauth.enabled) was removed and is still set to off, so OAuth stays off. Remove it from .env and config/mcp-oauth.php, then use the product admin setting (UPGRADING.md).';
+
+    /** @internal */
+    public const string LEGACY_CIMD_SWITCH_PROBLEM = 'MCP_OAUTH_CIMD_ENABLED (mcp-oauth.cimd.enabled) was removed and is still set to off, so CIMD stays off. Remove it from .env and config/mcp-oauth.php, then use the product admin setting (UPGRADING.md).';
 
     /** @var array<string, ProtectedResourceDefinitionData> Product resources registered during bootstrap */
     private array $registeredResources = [];
@@ -66,7 +75,36 @@ final class McpOAuthServer
     /** @internal Applies only to first-party Companion identities. */
     public function isCompanionClientEnabled(): bool
     {
-        return filter_var($this->config->get('mcp-oauth.companion.enabled', false), FILTER_VALIDATE_BOOLEAN);
+        return $this->productSwitch(CompanionSwitchContract::class, 'mcp-oauth.companion.enabled', false);
+    }
+
+    /** @internal RFC 7009 revocation: the product setting, else `revocation_enabled`. */
+    public function isRevocationEnabled(): bool
+    {
+        return $this->productSwitch(RevocationSwitchContract::class, 'mcp-oauth.revocation_enabled', true);
+    }
+
+    /**
+     * The product's bound admin setting, resolved on every read; unbound, the config default.
+     * A binding that throws reads as `$default`, the safe state of that switch.
+     *
+     * @param  class-string<CompanionSwitchContract|RevocationSwitchContract>  $contract
+     */
+    private function productSwitch(string $contract, string $configKey, bool $default): bool
+    {
+        $container = $this->currentContainer();
+
+        if ($container === null || ! $container->bound($contract)) {
+            return filter_var($this->config->get($configKey, $default), FILTER_VALIDATE_BOOLEAN);
+        }
+
+        try {
+            $switch = $container->make($contract);
+
+            return $switch instanceof $contract ? $switch->isEnabled() : $default;
+        } catch (Throwable) {
+            return $default;
+        }
     }
 
     /**
@@ -90,6 +128,11 @@ final class McpOAuthServer
     }
 
     /**
+     * Resolve the server from the container: the constructor is not part of
+     * the public API, and its test-only parameters may change.
+     *
+     * @internal
+     *
      * @param  ?AdminSwitchContract  $adminSwitch  a fixed switch for tests; null (the
      *                                             provider's choice) resolves the product binding on every read
      */
@@ -145,11 +188,23 @@ final class McpOAuthServer
             return $this->adminSwitch;
         }
 
-        if ($this->container === null || ! $this->container->bound(AdminSwitchContract::class)) {
+        $container = $this->currentContainer();
+
+        if ($container === null || ! $container->bound(AdminSwitchContract::class)) {
             return null;
         }
 
-        return $this->container->make(AdminSwitchContract::class);
+        return $container->make(AdminSwitchContract::class);
+    }
+
+    /**
+     * The container of the current request. This server is a singleton built at boot, and a
+     * long-lived worker (Octane) runs each request in its own container, so the switches are
+     * resolved from the current instance, never from the boot container kept here.
+     */
+    private function currentContainer(): ?Container
+    {
+        return $this->container === null ? null : ContainerInstance::getInstance();
     }
 
     public function isEnabled(): bool
@@ -160,8 +215,13 @@ final class McpOAuthServer
     /** Whether the administrator and the product have allowed OAuth, independent of issuer readiness. */
     public function isConfiguredEnabled(): bool
     {
-        // On by default: only an explicit off, or a switch that cannot be
-        // resolved or read, turns OAuth off. Never a 500.
+        // On by default: only an explicit off, a leftover MCP_OAUTH_ENABLED
+        // off, or a switch that cannot be resolved or read, turns OAuth off.
+        // Never a 500.
+        if ($this->hasLegacyOffSwitch('enabled')) {
+            return false;
+        }
+
         try {
             if ($this->adminSwitch()?->isEnabled() === false) {
                 return false;
@@ -170,7 +230,7 @@ final class McpOAuthServer
             return false;
         }
 
-        return $this->productMcpEnabled();
+        return $this->isProductMcpEnabled();
     }
 
     public function hasPassportKeys(): bool
@@ -407,15 +467,13 @@ final class McpOAuthServer
     }
 
     /**
-     * RFC 7009 endpoint, or null when `revocation_enabled` reads as false:
-     * then McpOAuthRoutes registers no `oauth/revoke` and the metadata does
-     * not advertise it. A boolean, read like PHP's FILTER_VALIDATE_BOOLEAN:
-     * `true`, `1`, `on` and `yes` are on. The provider validates the switch at
-     * boot. A config file without the key keeps revocation on.
+     * RFC 7009 endpoint, or null when revocation is off ({@see isRevocationEnabled()}):
+     * then `oauth/revoke` answers 404 and the metadata does not advertise it.
+     * Read per request, so an administrator's change applies without a deploy.
      */
     public function revocationEndpointUrl(): ?string
     {
-        if (! filter_var($this->config->get('mcp-oauth.revocation_enabled', true), FILTER_VALIDATE_BOOLEAN)) {
+        if (! $this->isRevocationEnabled()) {
             return null;
         }
 
@@ -455,12 +513,16 @@ final class McpOAuthServer
             $problems[] = 'Bind ClientMetadataDocumentFetcherContract to the guarded fetcher.';
         }
 
+        if ($this->hasLegacyOffSwitch('cimd.enabled')) {
+            $problems[] = self::LEGACY_CIMD_SWITCH_PROBLEM;
+        }
+
         if ($problems !== []) {
             return $problems;
         }
 
         try {
-            return $this->container->make(ClientMetadataDocumentSwitchContract::class)->isEnabled()
+            return ContainerInstance::getInstance()->make(ClientMetadataDocumentSwitchContract::class)->isEnabled()
                 ? []
                 : ['CIMD is disabled by the product admin setting.'];
         } catch (Throwable) {
@@ -599,25 +661,54 @@ final class McpOAuthServer
         ) ?? $uri;
     }
 
-    private function productMcpEnabled(): bool
+    /**
+     * The product's own MCP flag, parsed (gate 3).
+     *
+     * @internal
+     */
+    public function isProductMcpEnabled(): bool
     {
         $mcpEnabled = $this->config->get('mcp-oauth.mcp_enabled');
 
         if ($mcpEnabled instanceof \Closure) {
-            return (bool) $mcpEnabled();
+            return self::isExplicitlyTrue($mcpEnabled());
         }
 
         // An empty key names no config entry, so it reads the `false` default.
         if (is_string($mcpEnabled)) {
-            return (bool) $this->config->get($mcpEnabled, false);
-        }
-
-        if (is_bool($mcpEnabled)) {
-            return $mcpEnabled;
+            return self::isExplicitlyTrue($this->config->get($mcpEnabled, false));
         }
 
         // Null / unset: gate 3 fails closed (OAuth cannot be on).
-        return false;
+        return $mcpEnabled === true;
+    }
+
+    /**
+     * Parsed, never cast: `(bool) 'off'` is true. Only a recognised true value
+     * (true, 1, '1', 'true', 'on', 'yes') counts; anything else is off.
+     */
+    private static function isExplicitlyTrue(mixed $value): bool
+    {
+        return (is_bool($value) || is_int($value) || is_string($value))
+            && filter_var($value, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE) === true;
+    }
+
+    /**
+     * Whether a removed deployment switch (`mcp-oauth.enabled`, or
+     * `mcp-oauth.cimd.enabled`) is still set to anything but a recognised true.
+     * Such a leftover keeps the feature off, fail-safe, until the operator
+     * removes it: the admin setting cannot tell "never set" from "on", so a
+     * stale `false` would otherwise switch a staged rollout on at upgrade.
+     *
+     * @param  'enabled'|'cimd.enabled'  $key
+     *
+     * @internal
+     */
+    public function hasLegacyOffSwitch(string $key): bool
+    {
+        $value = $this->config->get('mcp-oauth.'.$key);
+
+        return $value !== null && ! self::isExplicitlyTrue($value);
     }
 
     /**

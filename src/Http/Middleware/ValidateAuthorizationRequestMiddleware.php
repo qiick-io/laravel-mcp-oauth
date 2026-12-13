@@ -7,6 +7,7 @@ namespace Qiick\McpOAuth\Http\Middleware;
 use Closure;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Str;
 use Laravel\Passport\Client;
 use Laravel\Passport\Passport;
@@ -20,6 +21,7 @@ use Qiick\McpOAuth\RedirectUriGuard;
 use Qiick\McpOAuth\Services\ClientMetadataRegistryService;
 use Qiick\McpOAuth\Services\ResourceIndicatorsService;
 use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 use Symfony\Component\HttpKernel\Exception\TooManyRequestsHttpException;
 
 /**
@@ -37,8 +39,8 @@ use Symfony\Component\HttpKernel\Exception\TooManyRequestsHttpException;
  *   {@see RedirectUriGuard::hasRegisteredRedirectUri()}, or is omitted while
  *   the client has exactly one.
  *
- * Refusals are local JSON responses: the redirect URI is not
- * trusted yet, and RFC 6749 §4.1.2.1 forbids redirecting to an unvalidated
+ * Refusals are local JSON responses, or the product's error page for a
+ * browser: the redirect URI is not trusted yet, and RFC 6749 §4.1.2.1 forbids redirecting to an unvalidated
  * one. Product scopes go to consent, while Passport receives the wire
  * scopes for the selected audiences (RFC 6749 §3.3 and RFC 8707 §2.1).
  *
@@ -61,7 +63,7 @@ final class ValidateAuthorizationRequestMiddleware
         $refusal = $this->refusalFor($request);
 
         if ($refusal !== null) {
-            return $refusal;
+            return self::forBrowser($request, $refusal);
         }
 
         /** @var array<string, string>|null $resourceScopes set by registeredResourceRefusal for the additional resources */
@@ -74,7 +76,7 @@ final class ValidateAuthorizationRequestMiddleware
         );
 
         if ($requestedScopes === null || count($requestedScopes) > 1) {
-            return self::oauthError('invalid_scope', 'Send a single space-delimited scope parameter.');
+            return self::forBrowser($request, self::oauthError('invalid_scope', 'Send a single space-delimited scope parameter.'));
         }
 
         $requestedScopes = explode(' ', $requestedScopes[0] ?? '');
@@ -82,7 +84,7 @@ final class ValidateAuthorizationRequestMiddleware
         $requestedWireScopes = array_intersect($requestedScopes, $wireScopes);
 
         if (array_diff($requestedWireScopes, $resourceScopes ?? [McpOAuthServer::WIRE_SCOPE]) !== []) {
-            return self::oauthError('invalid_scope', 'A requested scope is outside the selected resources.');
+            return self::forBrowser($request, self::oauthError('invalid_scope', 'A requested scope is outside the selected resources.'));
         }
 
         $request->attributes->set(
@@ -278,6 +280,39 @@ final class ValidateAuthorizationRequestMiddleware
         }
 
         return is_string($redirectUri) && $this->redirectUriGuard->hasRegisteredRedirectUri($registeredRedirectUris, $redirectUri);
+    }
+
+    /**
+     * A browser cannot show a JSON body. A document navigation
+     * (`Sec-Fetch-Dest: document`, Fetch Metadata) gets the same status and
+     * headers as an HTTP exception, which the product renders as its own error
+     * page. An Inertia visit gets a 409 `X-Inertia-Location` to this same URL,
+     * so that error page comes from the browser's full page load. Other
+     * requests keep the JSON body, as does a browser that sends no Fetch
+     * Metadata. None is a redirect to the client (RFC 6749 §4.1.2.1): the
+     * location is this request's own path and raw query.
+     */
+    private static function forBrowser(Request $request, JsonResponse $refusal): Response
+    {
+        if ($request->header('X-Inertia') !== null) {
+            return new Response('', Response::HTTP_CONFLICT, [
+                'X-Inertia-Location' => $request->getRequestUri(),
+                'Cache-Control' => 'no-store',
+            ]);
+        }
+
+        if ($request->header('Sec-Fetch-Dest') !== 'document') {
+            return $refusal;
+        }
+
+        /** @var array{error: string, error_description: string} $body set by oauthError() */
+        $body = $refusal->getData(true);
+
+        throw new HttpException(
+            $refusal->getStatusCode(),
+            $body['error_description'],
+            headers: Arr::except($refusal->headers->all(), 'content-type'),
+        );
     }
 
     /**

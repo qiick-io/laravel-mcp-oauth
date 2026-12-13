@@ -8,8 +8,15 @@ The page component itself belongs to the app-ui registry (decision
 ## How the page is rendered
 
 1. `ValidateAuthorizationRequestMiddleware` has already checked PKCE `S256`,
-   `resource`, the client, the blocked hosts and the exact `redirect_uri`.
-   Every refusal before this point is a JSON 400, never a redirect.
+   `resource`, the client, the blocked hosts and the `redirect_uri` (exactly as
+   registered, except the port of an HTTP loopback callback, RFC 8252 §7.3).
+   Every refusal before this point is a JSON 400, never a redirect. A
+   browser document navigation (`Sec-Fetch-Dest: document`) gets the same
+   status and headers as an `HttpException` instead, which the product's
+   exception handler renders as its own error page. An Inertia visit
+   (`X-Inertia`) gets a 409 `X-Inertia-Location` to the same URL, so the
+   browser loads that error page as a full page. A browser that sends no
+   Fetch Metadata sees the JSON.
 2. A guest is sent to the `login` route; the full authorize URL is kept as the
    intended URL, so the user comes back here after password or passkey login.
 3. `ConsentPageService` asks the product's `ConsentProviderContract::options()` what
@@ -18,6 +25,11 @@ The page component itself belongs to the app-ui registry (decision
 4. With `inertiajs/inertia-laravel` installed the default view is
    `InertiaConsentView`, which renders the Inertia page **`oauth/authorize`**.
    A product without Inertia binds its own `ConsentViewContract`.
+   The page carries no `deferredProps` or `liveProps` metadata, wherever the
+   product's deferred or live props sit: Inertia would reload them with a
+   second `GET /oauth/authorize`, which starts a new pending request and
+   voids the form's `authToken`. Deferred props are left out of the page and
+   live props are sent without listeners.
 
 The page is shown on every authorization: a grant narrows scopes, role and
 resources, and only the user can choose that again. It is served with
@@ -187,6 +199,13 @@ request is read from the session record for this page. In-flight consent
 pages rendered before this field was recorded must be opened again.
 
 Deny, `DELETE /oauth/authorize` with `auth_token` only.
+
+One consent page yields one decision. Approve and Deny claim the pending
+request atomically in the default cache store before they act; a second post
+for the same `authToken`, parallel or later, is a 403. A validation error or
+a failure that recorded nothing gives the claim back, so the user can post
+again. Once the decision has committed the claim stays used, even if a
+listener of `McpConsentApprovedEvent` or `McpConsentDeniedEvent` throws.
 
 Both answer with a redirect to the client: the code (approve) or
 `error=access_denied` (deny), with `state` and `iss`. An Inertia visit gets a

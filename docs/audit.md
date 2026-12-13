@@ -52,7 +52,7 @@ before the change's event:
 | Consent denied | the package's connection | `McpConsentDeniedEvent` |
 | Grant revoked from Connected apps, at the installation deadline, or by the client (RFC 7009 refresh token) | Passport's | `McpGrantRevokedEvent`, `McpTokenRevokedEvent` |
 | Client blocked | Passport's | `McpClientBlockedEvent` |
-| CIMD credentials revoked by the incident sweep | Passport's | none |
+| CIMD credentials revoked by the incident sweep or a changed document | Passport's | none |
 | Client organisation reassigned | Passport's | `McpClientOrganisationReassignedEvent` |
 | Redirect host blocked, unblocked | the package's | `McpRedirectHostBlockedEvent`, `McpRedirectHostUnblockedEvent` |
 | OAuth switched on or off | the default connection; the entry is written before the product's store | `McpOAuthEnabledEvent`, `McpOAuthDisabledEvent` |
@@ -69,7 +69,7 @@ callback URL, authorization header or request body. The causer is the
 | `oauth_consent_denied` | the user | null | `client_id`, `redirect_host` |
 | `oauth_grant_revoked` | the user (Connected apps) or null (RFC 7009 or expiry) | the grant | `client_id`, `redirect_host` (from the approval's consent record; null once purged), `reason` (`user`, `client` or `expired`); from Connected apps and expiry also `operation_id`, the operation row's id |
 | `oauth_client_blocked` | the admin | null | `client_id` |
-| `oauth_cimd_credentials_revoked` | null (the operator command) | null | `client_id` |
+| `oauth_cimd_credentials_revoked` | null (the operator command or a refetch) | null | `client_id`, `cause` (`operator`, `metadata_document_changed` when a refetched document changes its callbacks or grant types, `metadata_document_client_id_mismatch` when a refetched document names another `client_id` (CIMD draft §6.1), `companion_definition_changed` when a shipped Companion definition changes) |
 | `oauth_client_organisation_reassigned` | the actor when supplied, otherwise null | null | `client_id`, `previous_organisation_id`, `organisation_id` (null denotes global ownership) |
 | `oauth_redirect_host_blocked` | the admin | null | `host`, `match_mode` |
 | `oauth_redirect_host_unblocked` | the admin | null | `host` |

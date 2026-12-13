@@ -20,6 +20,7 @@ use Qiick\McpOAuth\Http\Controllers\ProtectedResourceMetadataController;
 use Qiick\McpOAuth\Http\Controllers\RegisterClientController;
 use Qiick\McpOAuth\Http\Controllers\RevokeTokenController;
 use Qiick\McpOAuth\Http\Middleware\EnsureMcpOAuthEnabledMiddleware;
+use Qiick\McpOAuth\Http\Middleware\EnsureRevocationEnabledMiddleware;
 use Qiick\McpOAuth\Http\Middleware\UsePrimaryPassportConnectionMiddleware;
 use Qiick\McpOAuth\Http\Middleware\ValidateAuthorizationRequestMiddleware;
 use Qiick\McpOAuth\Http\Middleware\ValidateTokenRequestMiddleware;
@@ -49,9 +50,10 @@ final class McpOAuthRoutes
         Route::middleware([EnsureMcpOAuthEnabledMiddleware::class])->group(static function () use ($consentPreviewController): void {
             // Non-POST methods share the off-gate. When OAuth is on they 405;
             // when off the middleware already answered the router's 404.
-            // The router adds HEAD to every GET route.
+            // The router adds HEAD to every GET route. QUERY is listed because Laravel 13
+            // routes it; unlisted, it would answer 405 and reveal a path that is off.
             Route::match(
-                ['GET', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+                ['GET', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'QUERY'],
                 'oauth/register',
                 static function (): never {
                     throw new MethodNotAllowedHttpException(['POST']);
@@ -64,15 +66,14 @@ final class McpOAuthRoutes
 
             self::registerTokenRoutes();
 
-            if (app(McpOAuthServer::class)->revocationEndpointUrl() !== null) {
-                self::registerRevocationRoutes();
-            }
+            // Always registered: the controller answers 404 while the product setting has revocation off.
+            self::registerRevocationRoutes();
 
             self::registerAuthorizationRoutes($consentPreviewController);
             self::registerDiscoveryRoutes();
 
             Route::get('oauth/jwks', AuthorizationServerJwksController::class)->name('mcp-oauth.jwks');
-            Route::match(['POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'], 'oauth/jwks', static function (): never {
+            Route::match(['POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'QUERY'], 'oauth/jwks', static function (): never {
                 throw new MethodNotAllowedHttpException(['GET', 'HEAD']);
             });
         });
@@ -88,7 +89,7 @@ final class McpOAuthRoutes
      */
     private static function registerTokenRoutes(): void
     {
-        Route::match(['GET', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'], 'oauth/token', static function (): never {
+        Route::match(['GET', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'QUERY'], 'oauth/token', static function (): never {
             throw new MethodNotAllowedHttpException(['POST']);
         });
 
@@ -103,12 +104,12 @@ final class McpOAuthRoutes
      */
     private static function registerRevocationRoutes(): void
     {
-        Route::match(['GET', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'], 'oauth/revoke', static function (): never {
+        Route::match(['GET', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'QUERY'], 'oauth/revoke', static function (): never {
             throw new MethodNotAllowedHttpException(['POST']);
-        });
+        })->middleware(EnsureRevocationEnabledMiddleware::class);
 
         Route::post('oauth/revoke', RevokeTokenController::class)
-            ->middleware(['throttle:mcp-oauth-revoke', UsePrimaryPassportConnectionMiddleware::class])
+            ->middleware([EnsureRevocationEnabledMiddleware::class, 'throttle:mcp-oauth-revoke', UsePrimaryPassportConnectionMiddleware::class])
             ->name('mcp-oauth.revoke');
     }
 
@@ -165,9 +166,16 @@ final class McpOAuthRoutes
         Route::middleware([AddAuthorizationFramingHeaders::class, 'web', 'throttle:mcp-oauth-authorize'])
             ->group(static function () use ($consentPreviewController): void {
                 // Named under passport.authorizations.* so the framing middleware covers it.
-                Route::match(['PUT', 'PATCH', 'OPTIONS'], 'oauth/authorize', static function (): never {
+                Route::match(['PUT', 'PATCH', 'OPTIONS', 'QUERY'], 'oauth/authorize', static function (): never {
                     throw new MethodNotAllowedHttpException(['GET', 'HEAD', 'POST', 'DELETE']);
                 })->name('passport.authorizations.unsupported-method');
+
+                if ($consentPreviewController !== null) {
+                    // Every other method, so the router cannot answer 405 or a synthesized OPTIONS before the off-gate.
+                    Route::match(['POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'QUERY'], 'oauth/authorize/effective-access', static function (): never {
+                        throw new MethodNotAllowedHttpException(['GET', 'HEAD']);
+                    })->name('passport.authorizations.effective-access-unsupported-method');
+                }
 
                 Route::get('oauth/authorize', [AuthorizeClientController::class, 'authorize'])
                     ->middleware([UsePrimaryPassportConnectionMiddleware::class, ValidateAuthorizationRequestMiddleware::class])
@@ -315,6 +323,7 @@ final class McpOAuthRoutes
             'passport.authorizations.approve',
             'passport.authorizations.deny',
             'passport.authorizations.effective-access',
+            'passport.authorizations.effective-access-unsupported-method',
             'passport.authorizations.unsupported-method',
         ];
         $foreignRouteNames = [];

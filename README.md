@@ -444,7 +444,9 @@ ready. The authorization server then advertises
 `client_id` URLs at authorize, token and revocation.
 The document's `client_id` must match the URL byte for byte. The URL needs a
 non-root path without dot segments. The package resolves it to a Passport UUID internally and
-requires an exact registered callback for CIMD authorization and code exchange.
+requires an exact registered callback for CIMD authorization and code exchange,
+except that an HTTP loopback callback may use any port at authorization
+(RFC 8252 §7.3); the code exchange stays bound to the exact URI, port included.
 Only public clients using authorization code with PKCE are supported. A
 document may omit its authentication method or declare `none`.
 
@@ -510,8 +512,8 @@ app(McpOAuthServer::class)->registerCompanionClient(new CompanionClientDefinitio
 ));
 ```
 
-Bind an `InstallationGrantStoreContract` and set
-`MCP_OAUTH_COMPANION_ENABLED=true` to enable the client. The reservation holds
+Bind an `InstallationGrantStoreContract`, and bind `CompanionSwitchContract` to an
+audited admin setting (unbound, `companion.enabled` stays off) to enable the client. The reservation holds
 regardless of this setting or the live CIMD switch. The definition validates
 the identifier and HTTPS callback list when constructed. The shipped list
 authorizes exact callbacks for this identity, subject to the instance's host

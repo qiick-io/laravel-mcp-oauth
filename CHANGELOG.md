@@ -8,8 +8,59 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `MCP_OAUTH_COMPANION_ENABLED` and `MCP_OAUTH_REVOCATION_ENABLED` are removed.
+  Products bind the new `CompanionSwitchContract` and `RevocationSwitchContract`
+  to audited admin settings. Unbound, the config defaults apply (Companion off,
+  revocation on). `oauth/revoke` is always registered and answers 404 for every
+  method, before the rate limiter, while revocation is off. Rebuild the config
+  and route caches when upgrading. See
+  [UPGRADING](./UPGRADING.md#companion-and-revocation-switches-admin-settings-not-env).
+
 ### Fixed
 
+- Every `oauth/*` route also answers 404 to Laravel 13's `QUERY` method while OAuth
+  (or, for `oauth/revoke`, revocation) is off, instead of a 405 that revealed the
+  disabled endpoint. With it on, `QUERY` gets the same 405 as the other methods.
+- The optional consent preview (`oauth/authorize/effective-access`) answers 404 to
+  every method while OAuth is off, like the other `oauth/*` routes. Before, the
+  router answered `QUERY` with 405 and synthesized an `OPTIONS` response with
+  `Allow`, both before the off-gate. With OAuth on, methods other than GET and
+  HEAD get 405.
+- Connect on the default Inertia consent page works when the product shares
+  deferred props. Inertia loaded them with a second `GET /oauth/authorize`,
+  which started a new pending request, so the approval was refused with 403.
+  The consent page now carries no deferred or live reload metadata, wherever
+  those props sit.
+- A browser navigation (`Sec-Fetch-Dest: document`) to a refused
+  authorization request gets the product's error page instead of a JSON body,
+  and an Inertia visit gets a full page load of it. Other clients keep the
+  JSON error.
+- Approve and Deny claim the pending request atomically, so two parallel
+  posts of one consent page cannot both record a decision. Once the decision
+  has committed the claim stays used, even if a consent event listener throws.
+- The admin, CIMD, Companion and revocation switches are resolved from the
+  current request's container, so a scoped product binding is honoured in a
+  long-lived worker (Octane) instead of the container the server was built in.
+- A leftover `MCP_OAUTH_ENABLED` or `MCP_OAUTH_CIMD_ENABLED` set to anything
+  but true keeps OAuth or CIMD off (fail-safe) until it is removed, instead of
+  being ignored; `mcp-oauth:check` fails, console boots log a warning and the
+  admin switch refuses to turn on.
+- `mcp_enabled` is parsed as a boolean: `off`, `no` and `false` are off.
+- A refused CIMD refetch (any non-200, wrong media type, invalid document)
+  suspends the client instead of revoking every user's grant. A refetched
+  document that changes its callbacks or grant types revokes through the
+  grant store and the audit log (`cause` on `oauth_cimd_credentials_revoked`),
+  and so does one naming another `client_id` (CIMD draft §6.1). An outage
+  never lifts the suspension; only a valid document does.
+- CIMD client names follow the DCR name rule, so a blank-looking name falls
+  back to the document host. Consent records keep the shown `client_name` and
+  `metadata_document_host`.
+- A CIMD client can revoke its own tokens while CIMD is switched off.
+- Switching OAuth on is refused while the product flag is off or the schema
+  check fails; the readiness probe reports `issuer`. `mcp-oauth:check` warns
+  when the CIMD fetcher is not the package's guarded one.
 - Blocking a client, reassigning its organisation and the CIMD credential
   sweep call `GrantStoreContract::revokeAllForClient()` right after the
   client's metadata lock, before any Passport row is written. A product that
@@ -59,6 +110,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   checks the host schema even when OAuth is disabled.
 - Authorization, consent, token exchange, refresh and revocation read client
   and credential state from the primary so replica lag cannot serve stale state.
+
+### Deprecated
+
+- `RedirectUriGuard::areExactlyEqual()` and `clientHasExactRedirectUri()`: they
+  do not model the loopback port rule the package enforces. Removed before 1.0.
 
 ### Added
 

@@ -12,6 +12,7 @@ use Qiick\McpOAuth\Events\McpConsentDeniedEvent;
 use Qiick\McpOAuth\Internal\PassportUserIdentifier;
 use Qiick\McpOAuth\Models\OAuthConsentRecord;
 use Qiick\McpOAuth\Services\ConsentPageService;
+use Qiick\McpOAuth\Services\PendingAuthorizationRequestService;
 
 /**
  * The signed-in user denied the client: no grant
@@ -29,6 +30,7 @@ final class DenyConsentAction
         private readonly RecordConsentDecisionAction $recordConsentDecision,
         private readonly Dispatcher $events,
         private readonly AuditLoggerContract $auditLogger,
+        private readonly PendingAuthorizationRequestService $pendingAuthorizationRequests,
     ) {}
 
     public function execute(Request $request, PendingAuthorizationRequestData $pendingAuthorizationRequest): void
@@ -41,13 +43,14 @@ final class DenyConsentAction
         // row, and the pending request (consumed only on success) can be
         // denied again without a second one.
         OAuthConsentRecord::query()->getConnection()->transaction(function () use ($request, $pendingAuthorizationRequest, $redirectUri, $clientInfo): void {
-            $this->recordConsentDecision->execute($request, $pendingAuthorizationRequest, $redirectUri, null, null);
+            $this->recordConsentDecision->execute($request, $pendingAuthorizationRequest, $redirectUri, $clientInfo, null, null);
             $this->auditLogger->record('oauth_consent_denied', $pendingAuthorizationRequest->user, null, [
                 'client_id' => $clientInfo->id,
                 'redirect_host' => $clientInfo->redirectHost,
                 ...($pendingAuthorizationRequest->installation === null ? [] : ['install_id' => $pendingAuthorizationRequest->installation->installId]),
             ]);
         });
+        $this->pendingAuthorizationRequests->consume($request);
 
         $this->events->dispatch(new McpConsentDeniedEvent(
             clientId: $clientInfo->id,

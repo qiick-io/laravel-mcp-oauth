@@ -18,6 +18,7 @@ use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Events\Routing;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 use Inertia\Inertia;
@@ -337,6 +338,29 @@ final class McpOAuthServiceProvider extends ServiceProvider
 
         if ($this->app->runningInConsole()) {
             $this->registerConsole();
+            $this->warnAboutLegacyOffSwitches();
+        }
+    }
+
+    /**
+     * A leftover removed switch keeps OAuth or CIMD off (fail-safe). Logged on
+     * console boots (deploy commands, the scheduler), not on every request,
+     * so the warning reaches the operator without flooding the log.
+     */
+    private function warnAboutLegacyOffSwitches(): void
+    {
+        $mcpOAuthServer = $this->app->make(McpOAuthServer::class);
+
+        if (! $mcpOAuthServer->hasProductMcpFlag()) {
+            return;
+        }
+
+        if ($mcpOAuthServer->hasLegacyOffSwitch('enabled')) {
+            Log::warning(McpOAuthServer::LEGACY_SWITCH_PROBLEM);
+        }
+
+        if ($mcpOAuthServer->hasLegacyOffSwitch('cimd.enabled')) {
+            Log::warning(McpOAuthServer::LEGACY_CIMD_SWITCH_PROBLEM);
         }
     }
 

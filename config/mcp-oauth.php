@@ -15,7 +15,10 @@ return [
     /*
      * There is no deployment switch: OAuth follows the product admin setting
      * behind AdminSwitchContract (on while unset or unbound) and mcp_enabled below.
+     * The removed MCP_OAUTH_ENABLED is read only to fail safe: a leftover off
+     * keeps OAuth off, and mcp-oauth:check and boot say to remove it.
      */
+    'enabled' => env('MCP_OAUTH_ENABLED'),
 
     /*
      * Product MCP flag. Config key string or closure bound by the
@@ -43,9 +46,10 @@ return [
 
     'auth_code_ttl_minutes' => env('MCP_OAUTH_AUTH_CODE_TTL_MINUTES', '10'),
 
-    // First-party Companion clients remain reserved when disabled.
+    // First-party Companion clients remain reserved when disabled. No env switch: bind
+    // CompanionSwitchContract to the product admin setting; this is the unbound default.
     'companion' => [
-        'enabled' => env('MCP_OAUTH_COMPANION_ENABLED', false),
+        'enabled' => false,
         // Absolute time since consent for this installation.
         'grant_max_age_days' => env('MCP_OAUTH_COMPANION_GRANT_MAX_AGE_DAYS', '180'),
     ],
@@ -73,10 +77,11 @@ return [
 
     /*
      * RFC 7009 revocation at POST oauth/revoke, advertised as
-     * `revocation_endpoint`. A boolean, unlike the integer keys below:
+     * `revocation_endpoint`. No env switch: bind RevocationSwitchContract to
+     * the product admin setting; this is the unbound default. A boolean:
      * `true`, `1`, `on` or `yes` keeps both on. Invalid values fail boot.
      */
-    'revocation_enabled' => env('MCP_OAUTH_REVOCATION_ENABLED', true),
+    'revocation_enabled' => true,
 
     /*
      * Integer keys below stay raw env strings like the TTLs: `(int) env()`
@@ -110,6 +115,8 @@ return [
      * document host. The administrator's setting controls live discovery.
      */
     'cimd' => [
+        // Removed switch, read only to fail safe like MCP_OAUTH_ENABLED above.
+        'enabled' => env('MCP_OAUTH_CIMD_ENABLED'),
         'consent_displays_metadata_document_host' => false,
         'max_document_bytes' => env('MCP_OAUTH_CIMD_MAX_DOCUMENT_BYTES', '65536'),
         'timeout_seconds' => env('MCP_OAUTH_CIMD_TIMEOUT_SECONDS', '5'),

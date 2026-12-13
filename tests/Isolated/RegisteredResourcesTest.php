@@ -196,9 +196,9 @@ it('refuses an untrusted client restricted resources or their wire scopes', func
 
     $this->actingAs($user)->get($this->authorizeUrl($client).'&resource='.rawurlencode(COMPANION_RESOURCE))
         ->assertBadRequest()->assertJsonPath('error', 'invalid_target');
-    $this->get($this->authorizeUrl($client, ['scope' => 'mcp:use companion:device']), ['X-Inertia' => 'true'])
+    $this->get($this->authorizeUrl($client, ['scope' => 'mcp:use companion:device']))
         ->assertBadRequest()->assertJsonPath('error', 'invalid_scope');
-    $this->get($this->authorizeUrl($client, ['scope' => 'companion:device']).'&scope=mcp%3Ause', ['X-Inertia' => 'true'])
+    $this->get($this->authorizeUrl($client, ['scope' => 'companion:device']).'&scope=mcp%3Ause')
         ->assertBadRequest()->assertJsonPath('error', 'invalid_scope');
 })->with(['dcr', 'cimd']);
 

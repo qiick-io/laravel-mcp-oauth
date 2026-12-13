@@ -174,8 +174,8 @@ it('revokes all fetched CIMD credentials while CIMD is off and lets the client a
         ->and(areClientCredentialsRevoked($companionClient))->toBeFalse()
         ->and(array_column($auditLogger->entries, 'event'))->toBe(['oauth_cimd_credentials_revoked', 'oauth_cimd_credentials_revoked'])
         ->and(array_column($auditLogger->entries, 'properties'))->toEqualCanonicalizing([
-            ['client_id' => $firstClient->getKey()],
-            ['client_id' => $secondClient->getKey()],
+            ['client_id' => $firstClient->getKey(), 'cause' => 'operator'],
+            ['client_id' => $secondClient->getKey(), 'cause' => 'operator'],
         ]);
 
     Event::assertNotDispatched(McpClientBlockedEvent::class);
@@ -584,8 +584,10 @@ it('revokes the product\'s grants before it writes any Passport row of the clien
             OAuthClientMetadata::query()->where('client_id', $clientId)->update(['registration_source' => 'cimd']);
             test()->artisan('mcp-oauth:revoke-cimd-clients')->assertSuccessful();
         })(),
+        // The refetch and Companion paths share this method under the metadata lock.
+        'CIMD refetch' => DB::transaction(static fn () => app(RevokeCimdClientsAction::class)->revokeLockedClient($clientId, 'metadata_document_changed')),
     };
 
     expect($recorder->passportWrittenBeforeRevocation)->toBe([false])
         ->and(areClientCredentialsRevoked($client))->toBeTrue();
-})->with(['block', 'organisation reassignment', 'CIMD sweep']);
+})->with(['block', 'organisation reassignment', 'CIMD sweep', 'CIMD refetch']);

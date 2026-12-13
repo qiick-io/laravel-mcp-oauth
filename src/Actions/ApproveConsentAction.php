@@ -19,6 +19,7 @@ use Qiick\McpOAuth\Contracts\AuditLoggerContract;
 use Qiick\McpOAuth\Contracts\GrantCeilingContract;
 use Qiick\McpOAuth\Contracts\GrantStoreContract;
 use Qiick\McpOAuth\Contracts\InstallationGrantStoreContract;
+use Qiick\McpOAuth\Data\ClientInfoData;
 use Qiick\McpOAuth\Data\ConsentDecisionData;
 use Qiick\McpOAuth\Data\GrantRecordData;
 use Qiick\McpOAuth\Data\PendingAuthorizationRequestData;
@@ -105,8 +106,8 @@ final class ApproveConsentAction
         // Keep the metadata row locked through code issuance. Re-consent must
         // see the earlier code when it retires that grant and its credentials.
         /** @var array{GrantRecordData, Response} $approval Laravel 12 types transaction() as mixed */
-        $approval = $connection->transaction(function () use ($request, $pendingAuthorizationRequest, $decision, $redirectHost, $authorizationRequest): array {
-            $grant = $this->persistApproval($request, $pendingAuthorizationRequest, $decision);
+        $approval = $connection->transaction(function () use ($request, $pendingAuthorizationRequest, $decision, $client, $redirectHost, $authorizationRequest): array {
+            $grant = $this->persistApproval($request, $pendingAuthorizationRequest, $decision, $client);
             $request->attributes->set(GrantRecordData::APPROVED_GRANT_ATTRIBUTE, $grant);
             $authorizationRequest->setAuthorizationApproved(true);
             $response = $this->authorizationResponses->complete($request, $authorizationRequest);
@@ -122,6 +123,7 @@ final class ApproveConsentAction
             return [$grant, $response];
         });
         [$grant, $response] = $approval;
+        $this->pendingAuthorizationRequests->consume($request);
 
         $this->events->dispatch(new McpConsentApprovedEvent(
             clientId: $decision->clientId,
@@ -150,6 +152,7 @@ final class ApproveConsentAction
         Request $request,
         PendingAuthorizationRequestData $pendingAuthorizationRequest,
         ConsentDecisionData $decision,
+        ClientInfoData $client,
     ): GrantRecordData {
         $registeredClient = OAuthClientMetadata::lockForGrantWrite($decision->clientId);
 
@@ -204,7 +207,7 @@ final class ApproveConsentAction
         }
 
         $this->storeBinding($decision, $grant, $principalId, $ceilingPrincipalId);
-        $this->recordConsentDecision->execute($request, $pendingAuthorizationRequest, $decision->redirectUri, $decision, $grant, $principalId);
+        $this->recordConsentDecision->execute($request, $pendingAuthorizationRequest, $decision->redirectUri, $client, $decision, $grant, $principalId);
         OAuthClientMetadata::query()
             ->where('client_id', $decision->clientId)
             ->whereNull('first_authorized_at')

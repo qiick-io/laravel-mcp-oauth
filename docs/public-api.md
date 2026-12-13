@@ -44,20 +44,25 @@ package resolves the binding on every read.
 `AuditLoggerContract`, `ClientMetadataDocumentFetcherContract` and
 `ConsentViewContract` have package defaults the product may replace.
 `ClientMetadataDocumentSwitchContract` reads the product's instance setting
-and is required to serve fetched clients. See the deprecation policy for how
-the contracts may change.
+and is required to serve fetched clients. `CompanionSwitchContract` and
+`RevocationSwitchContract` read the product's instance settings for Companion
+clients and RFC 7009 revocation; unbound, the package uses the config defaults
+`companion.enabled` (off) and `revocation_enabled` (on). See the deprecation
+policy for how the contracts may change.
 
 - `AdminSwitchContract` (interface)
 - `ApiKeyAuthenticatorContract` (interface)
 - `AuditLoggerContract` (interface)
 - `ClientMetadataDocumentFetcherContract` (interface)
 - `ClientMetadataDocumentSwitchContract` (interface)
+- `CompanionSwitchContract` (interface)
 - `ConsentProviderContract` (interface)
 - `ConsentViewContract` (interface)
 - `GrantAuthorizerContract` (interface)
 - `GrantCeilingContract` (interface)
 - `GrantStoreContract` (interface)
 - `InstallationGrantStoreContract` (interface)
+- `RevocationSwitchContract` (interface)
 - `McpCredentialBinderContract` (interface)
 - `OAuthUserResolverContract` (interface)
 
@@ -309,7 +314,7 @@ A present invalid value stops boot with an error naming the key.
 | `access_token_ttl_minutes` | `MCP_OAUTH_ACCESS_TOKEN_TTL_MINUTES` |
 | `refresh_token_ttl_days` | `MCP_OAUTH_REFRESH_TOKEN_TTL_DAYS` |
 | `auth_code_ttl_minutes` | `MCP_OAUTH_AUTH_CODE_TTL_MINUTES` |
-| `companion.enabled` | `MCP_OAUTH_COMPANION_ENABLED` (false by default) |
+| `companion.enabled` | none: the default (false) while `CompanionSwitchContract` is unbound |
 | `companion.grant_max_age_days` | `MCP_OAUTH_COMPANION_GRANT_MAX_AGE_DAYS` (180 by default, 1–3650) |
 | `registrations_per_minute` | `MCP_OAUTH_REGISTRATIONS_PER_MINUTE` |
 | `registrations_per_day` | `MCP_OAUTH_REGISTRATIONS_PER_DAY` (120 by default, 1–100000) |
@@ -319,7 +324,7 @@ A present invalid value stops boot with an error naming the key.
 | `token_requests_per_client_per_minute` | `MCP_OAUTH_TOKEN_REQUESTS_PER_CLIENT_PER_MINUTE` |
 | `revoke_requests_per_minute` | `MCP_OAUTH_REVOKE_REQUESTS_PER_MINUTE` |
 | `revoke_requests_per_client_per_minute` | `MCP_OAUTH_REVOKE_REQUESTS_PER_CLIENT_PER_MINUTE` |
-| `revocation_enabled` | `MCP_OAUTH_REVOCATION_ENABLED` |
+| `revocation_enabled` | none: the default (true) while `RevocationSwitchContract` is unbound |
 | `registrations_global_cap` | `MCP_OAUTH_REGISTRATIONS_GLOBAL_CAP` |
 | `unused_client_retention_hours` | `MCP_OAUTH_UNUSED_CLIENT_RETENTION_HOURS` |
 | `revoked_retention_days` | `MCP_OAUTH_REVOKED_RETENTION_DAYS` |
@@ -386,9 +391,11 @@ every `GET`; `{mcp_path}` is `mcp-oauth.mcp_path`):
 | `GET` | `/.well-known/oauth-protected-resource` and `/.well-known/oauth-protected-resource/{mcp_path}` | `mcp-oauth.protected-resource`, `mcp-oauth.protected-resource.mcp` |
 | `POST` | `/oauth/register` | `mcp-oauth.register` |
 | `GET`, `POST`, `DELETE` | `/oauth/authorize` | `passport.authorizations.authorize`, `.approve`, `.deny` |
-| `PUT`, `PATCH`, `OPTIONS` | `/oauth/authorize` (answers 405) | `passport.authorizations.unsupported-method` |
+| `PUT`, `PATCH`, `OPTIONS`, `QUERY` | `/oauth/authorize` (answers 405) | `passport.authorizations.unsupported-method` |
+| `GET` | `/oauth/authorize/effective-access` (only when `register()` gets a consent preview controller) | `passport.authorizations.effective-access` |
+| `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS`, `QUERY` | `/oauth/authorize/effective-access` (with the preview; answers 405) | `passport.authorizations.effective-access-unsupported-method` |
 | `POST` | `/oauth/token` | `passport.token` |
-| `POST` | `/oauth/revoke` (when `revocation_enabled`) | `mcp-oauth.revoke` |
+| `POST` | `/oauth/revoke` (always registered; 404 for every method while revocation is off) | `mcp-oauth.revoke` |
 | `GET` | `/oauth/jwks` (managed signing keys only, advertised as `jwks_uri`) | `mcp-oauth.jwks` |
 
 `McpOAuthAdminRoutes::register($permissionMiddleware)` mounts, inside the

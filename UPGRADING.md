@@ -32,6 +32,31 @@ so a revoke on another path or an erasure that wins between its read and its
 write gets no second entry. An implementation declaring `: void` no longer
 satisfies the interface; `FakeGrantStore` returns the outcome.
 
+### Companion and revocation switches: admin settings, not env
+
+`MCP_OAUTH_COMPANION_ENABLED` and `MCP_OAUTH_REVOCATION_ENABLED` are removed.
+The package config keeps the defaults (`companion.enabled` off,
+`revocation_enabled` on) without reading the environment.
+
+- To let an administrator change either one, bind `CompanionSwitchContract` or
+  `RevocationSwitchContract` in a service provider's `register()` to an audited,
+  permission-checked instance setting. The package resolves the binding on every
+  read, from the current request's container, so a scoped binding is honoured in
+  a long-lived worker such as Octane. A binding that throws reads as the safe
+  state: Companion off, revocation on.
+- `oauth/revoke` is now always registered. While revocation is off, every method
+  answers 404 before the rate limiter, like a missing route, and the metadata
+  omits `revocation_endpoint`, as before. A product route on `oauth/revoke` no
+  longer takes that path when revocation is off.
+- Remove both variables from the environment and carry the choice into the
+  product setting. A published `config/mcp-oauth.php` that still reads them
+  keeps honouring them while the contract is unbound, so replace each `env()`
+  call with the literal default.
+- Rebuild both caches in the same deploy (`php artisan config:cache` and
+  `php artisan route:cache`). A config cache keeps the old values, and a route
+  cache built while revocation was off has no `oauth/revoke` route, so the
+  metadata could advertise a missing endpoint.
+
 ### OAuth on/off: the admin setting only
 
 `MCP_OAUTH_ENABLED` and the `enabled` config key are removed. OAuth is on by
@@ -51,10 +76,19 @@ default and an administrator turns it off from the product UI.
   package leaves Passport's grants and keys alone and schedules no retention
   jobs.
 - Remove `MCP_OAUTH_ENABLED` from the environment and delete `enabled` from any
-  published `config/mcp-oauth.php`. The key is ignored, so a published
-  `false` no longer keeps OAuth off; `mcp-oauth:check` warns while it is
-  present. If an operator set it to `false`, carry that choice into the
-  admin setting before deploying.
+  published `config/mcp-oauth.php`. Left at `true` it is ignored and
+  `mcp-oauth:check` warns. Left at anything else (`false`, `0`, `off`, empty,
+  a typo) it fails safe: OAuth stays off whatever the admin setting says,
+  `mcp-oauth:check` fails, console boots log a warning, and
+  `SwitchMcpOAuthAction` refuses to switch on, until the line is removed. If
+  an operator set it to `false`, carry that choice into the admin setting,
+  then remove the line. With a cached configuration Laravel never reads
+  `.env`, so the fail-safe sees only what the cache holds: run
+  `php artisan config:cache` (or `config:clear`) after upgrading the package
+  and after removing the line, as every deploy that changes `.env` must.
+- `mcp_enabled` is parsed, not cast: a config key or closure that yields
+  `off`, `no`, `false` or any value that is not a recognised true
+  (`true`, `1`, `on`, `yes`) keeps OAuth off.
 - Tests that set `mcp-oauth.enabled` bind `Qiick\McpOAuth\Testing\FakeAdminSwitch`
   instead (no server reset needed), or set `mcp_enabled` to null for a
   product that has not wired the package.
@@ -65,8 +99,10 @@ Remove `MCP_OAUTH_CIMD_ENABLED` from the environment and delete the legacy
 `cimd.enabled` entry in any published `config/mcp-oauth.php`. If an
 administrator previously opted out through the environment, carry that
 choice into the product's instance setting before deployment.
-`mcp-oauth:check` warns when the published configuration still contains
-the removed key.
+A leftover `MCP_OAUTH_CIMD_ENABLED` (or published `cimd.enabled`) at
+anything but `true` keeps CIMD off and fails `mcp-oauth:check` until it is
+removed; at `true` it is ignored and the check warns. Rebuild a cached
+configuration after the upgrade and after removing the line, as above.
 
 Bind `ClientMetadataDocumentSwitchContract` to the instance setting with
 enabled as the default. Update the consent component to display
