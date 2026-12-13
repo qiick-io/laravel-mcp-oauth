@@ -115,7 +115,7 @@ it('with OAuth off matches an unregistered /oauth/register byte-for-byte on ever
         expect($gatedResponse->getContent())->toBe($unregisteredResponse->getContent())
             ->and($gatedResponse->headers->get('Content-Type'))->toBe($unregisteredResponse->headers->get('Content-Type'));
     }
-})->with(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']);
+})->with(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'QUERY']);
 
 it('answers 503 temporarily_unavailable when Passport keys are missing', function (): void {
     Event::fake([McpPassportKeysFoundMissingEvent::class]);
