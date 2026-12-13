@@ -12,7 +12,7 @@
 
 PHPStan at `max` and the existing CI checks cover PHP. CodeQL covers GitHub Actions and JavaScript/TypeScript.
 
-> **Pre-release.** These instructions target `1.0.0-rc.1`.
+> **Pre-release.** These instructions target `1.0.0-beta.2`, the latest published tag. The first 1.0 release candidate is not tagged yet.
 
 OAuth authorization server for laravel/mcp endpoints in qiick Laravel products.
 
