@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Qiick\McpOAuth;
 
 use DateInterval;
+use Illuminate\Container\Container as ContainerInstance;
 use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Contracts\Container\Container;
 use InvalidArgumentException;
@@ -91,12 +92,14 @@ final class McpOAuthServer
      */
     private function productSwitch(string $contract, string $configKey, bool $default): bool
     {
-        if ($this->container === null || ! $this->container->bound($contract)) {
+        $container = $this->currentContainer();
+
+        if ($container === null || ! $container->bound($contract)) {
             return filter_var($this->config->get($configKey, $default), FILTER_VALIDATE_BOOLEAN);
         }
 
         try {
-            $switch = $this->container->make($contract);
+            $switch = $container->make($contract);
 
             return $switch instanceof $contract ? $switch->isEnabled() : $default;
         } catch (Throwable) {
@@ -185,11 +188,23 @@ final class McpOAuthServer
             return $this->adminSwitch;
         }
 
-        if ($this->container === null || ! $this->container->bound(AdminSwitchContract::class)) {
+        $container = $this->currentContainer();
+
+        if ($container === null || ! $container->bound(AdminSwitchContract::class)) {
             return null;
         }
 
-        return $this->container->make(AdminSwitchContract::class);
+        return $container->make(AdminSwitchContract::class);
+    }
+
+    /**
+     * The container of the current request. This server is a singleton built at boot, and a
+     * long-lived worker (Octane) runs each request in its own container, so the switches are
+     * resolved from the current instance, never from the boot container kept here.
+     */
+    private function currentContainer(): ?Container
+    {
+        return $this->container === null ? null : ContainerInstance::getInstance();
     }
 
     public function isEnabled(): bool
@@ -507,7 +522,7 @@ final class McpOAuthServer
         }
 
         try {
-            return $this->container->make(ClientMetadataDocumentSwitchContract::class)->isEnabled()
+            return ContainerInstance::getInstance()->make(ClientMetadataDocumentSwitchContract::class)->isEnabled()
                 ? []
                 : ['CIMD is disabled by the product admin setting.'];
         } catch (Throwable) {

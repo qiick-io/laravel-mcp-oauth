@@ -20,15 +20,21 @@ The package config keeps the defaults (`companion.enabled` off,
 - To let an administrator change either one, bind `CompanionSwitchContract` or
   `RevocationSwitchContract` in a service provider's `register()` to an audited,
   permission-checked instance setting. The package resolves the binding on every
-  read. A binding that throws reads as the safe state: Companion off,
-  revocation on.
-- `oauth/revoke` is now always registered. While revocation is off it answers
-  404, and the metadata omits `revocation_endpoint`, as before. A product route
-  on `POST oauth/revoke` no longer takes that path when revocation is off.
-- Remove both variables from the environment. A published
-  `config/mcp-oauth.php` that still reads them keeps working, but carry the
-  choice into the product setting and replace the `env()` call with the
-  literal default.
+  read, from the current request's container, so a scoped binding is honoured in
+  a long-lived worker such as Octane. A binding that throws reads as the safe
+  state: Companion off, revocation on.
+- `oauth/revoke` is now always registered. While revocation is off, every method
+  answers 404 before the rate limiter, like a missing route, and the metadata
+  omits `revocation_endpoint`, as before. A product route on `oauth/revoke` no
+  longer takes that path when revocation is off.
+- Remove both variables from the environment and carry the choice into the
+  product setting. A published `config/mcp-oauth.php` that still reads them
+  keeps honouring them while the contract is unbound, so replace each `env()`
+  call with the literal default.
+- Rebuild both caches in the same deploy (`php artisan config:cache` and
+  `php artisan route:cache`). A config cache keeps the old values, and a route
+  cache built while revocation was off has no `oauth/revoke` route, so the
+  metadata could advertise a missing endpoint.
 
 ### OAuth on/off: the admin setting only
 

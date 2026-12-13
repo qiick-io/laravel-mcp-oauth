@@ -2,11 +2,13 @@
 
 declare(strict_types=1);
 
+use Illuminate\Container\Container;
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
 use Laravel\Passport\Passport;
 use Qiick\McpOAuth\Contracts\AdminSwitchContract;
 use Qiick\McpOAuth\Contracts\CompanionSwitchContract;
+use Qiick\McpOAuth\Contracts\RevocationSwitchContract;
 use Qiick\McpOAuth\Exceptions\InvalidMcpOAuthConfigException;
 use Qiick\McpOAuth\McpOAuthReadiness;
 use Qiick\McpOAuth\McpOAuthServer;
@@ -503,3 +505,42 @@ it('refuses an issuer without an authority or with an unusable port', function (
     'a path, where no package route is served' => ['https://app.example/base'],
     'a port with a leading space' => ['https://app.example: 80'],
 ]);
+
+it('reads every product switch from the current request container in a long-lived worker', function (): void {
+    config()->set('mcp-oauth.mcp_enabled', true);
+    $server = app(McpOAuthServer::class);
+    $bootContainer = Container::getInstance();
+
+    try {
+        // Octane runs each request in a clone of the boot application and makes it the current instance.
+        foreach ([false, true, false] as $isSettingOn) {
+            $requestContainer = clone app();
+            Container::setInstance($requestContainer);
+            $requestContainer->instance(AdminSwitchContract::class, new FakeAdminSwitch($isSettingOn));
+            $requestContainer->instance(CompanionSwitchContract::class, new readonly class($isSettingOn) implements CompanionSwitchContract
+            {
+                public function __construct(private bool $isOn) {}
+
+                public function isEnabled(): bool
+                {
+                    return $this->isOn;
+                }
+            });
+            $requestContainer->instance(RevocationSwitchContract::class, new readonly class($isSettingOn) implements RevocationSwitchContract
+            {
+                public function __construct(private bool $isOn) {}
+
+                public function isEnabled(): bool
+                {
+                    return $this->isOn;
+                }
+            });
+
+            expect($server->isConfiguredEnabled())->toBe($isSettingOn)
+                ->and($server->isCompanionClientEnabled())->toBe($isSettingOn)
+                ->and($server->isRevocationEnabled())->toBe($isSettingOn);
+        }
+    } finally {
+        Container::setInstance($bootContainer);
+    }
+});
