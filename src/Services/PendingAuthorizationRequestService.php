@@ -81,11 +81,7 @@ final class PendingAuthorizationRequestService
         ];
 
         // shortcut: keeps the newest 10 pending consent pages of a user across browsers; raise it if users run more in parallel.
-        $this->updatePending(PassportUserIdentifier::of($user), static fn (array $pending): array => array_slice(
-            [...$pending, $tokenHash => $entry],
-            -10,
-            preserve_keys: true,
-        ));
+        $this->updatePending(PassportUserIdentifier::of($user), static fn (array $pending): array => array_slice([...$pending, $tokenHash => $entry], -10, preserve_keys: true));
     }
 
     /** The cache key of a user's pending requests: {@see McpOAuthEraser} forgets it. */
@@ -130,11 +126,12 @@ final class PendingAuthorizationRequestService
         $signedInUser = self::signedInUser($request);
         $pending = $signedInUser === null ? [] : $this->pending(PassportUserIdentifier::of($signedInUser));
         $entry = $pending[hash('sha256', $sessionAuthToken)] ?? null;
-        $renderedConsent = is_array($entry) ? ($entry['renderedConsent'] ?? null) : null;
 
-        if (! is_array($entry) || ! is_array($renderedConsent) || ! isset($renderedConsent['requestedProductScopes'])) {
+        if ($entry === null) {
             $this->refuse($request);
         }
+
+        $renderedConsent = $entry['renderedConsent'];
 
         $authorizationRequest = unserialize(base64_decode($entry['authRequest']), ['allowed_classes' => [
             AuthorizationRequest::class,
@@ -270,7 +267,7 @@ final class PendingAuthorizationRequestService
     /**
      * The user's unexpired pending requests by token hash; empty when the entry is missing, forged or unreadable.
      *
-     * @return array<string, array{expiresAt: int, authRequest: string, renderedConsent: mixed}>
+     * @return array<string, array{expiresAt: int, authRequest: string, renderedConsent: array<mixed>}>
      */
     private function pending(string $userIdentifier): array
     {
@@ -286,12 +283,13 @@ final class PendingAuthorizationRequestService
         $unexpired = [];
 
         foreach (is_array($pending) ? $pending : [] as $tokenHash => $entry) {
-            if (is_string($tokenHash) && is_array($entry) && is_int($entry['expiresAt'] ?? null) && $entry['expiresAt'] > $now
-                && is_string($entry['authRequest'] ?? null)) {
-                $unexpired[$tokenHash] = [
+            // A page needs its deadline, its request and the record of what it showed.
+            if (is_array($entry) && is_int($entry['expiresAt'] ?? null) && $entry['expiresAt'] > $now && is_string($entry['authRequest'] ?? null)
+                && is_array($entry['renderedConsent'] ?? null) && isset($entry['renderedConsent']['requestedProductScopes'])) {
+                $unexpired[(string) $tokenHash] = [
                     'expiresAt' => $entry['expiresAt'],
                     'authRequest' => $entry['authRequest'],
-                    'renderedConsent' => $entry['renderedConsent'] ?? null,
+                    'renderedConsent' => $entry['renderedConsent'],
                 ];
             }
         }
@@ -306,7 +304,7 @@ final class PendingAuthorizationRequestService
      * is refused, the user starts again), and a decision racing a render can keep a page no session
      * holds until it expires; add a cache lock if either shows up.
      *
-     * @param  Closure(array<string, array{expiresAt: int, authRequest: string, renderedConsent: mixed}>): array<string, array{expiresAt: int, authRequest: ?string, renderedConsent: mixed}>  $change
+     * @param  Closure(array<string, array{expiresAt: int, authRequest: string, renderedConsent: array<mixed>}>): array<string, array{expiresAt: int, authRequest: ?string, renderedConsent: array<mixed>}>  $change
      */
     private function updatePending(string $userIdentifier, Closure $change): void
     {

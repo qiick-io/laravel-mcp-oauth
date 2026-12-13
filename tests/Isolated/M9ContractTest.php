@@ -233,6 +233,8 @@ it('refuses a decision without the record of the rendered page, or with one for 
 })->with([
     'no record' => [static fn (array $pending, string $page): array => Arr::except($pending, "{$page}.renderedConsent")],
     'a record from before product scopes were recorded' => [static fn (array $pending, string $page): array => Arr::except($pending, "{$page}.renderedConsent.requestedProductScopes")],
+    'a page without its request' => [static fn (array $pending, string $page): array => Arr::except($pending, "{$page}.authRequest")],
+    'a page without a deadline' => [static fn (array $pending, string $page): array => Arr::except($pending, "{$page}.expiresAt")],
     'a record for another page' => [static fn (array $pending, string $page): array => [hash('sha256', 'another-page') => $pending[$page]]],
 ]);
 
