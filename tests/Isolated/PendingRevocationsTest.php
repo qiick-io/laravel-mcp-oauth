@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Exceptions;
@@ -57,15 +58,14 @@ it('opens one operation row per revoke and one lock row per client', function ()
 
 it('lists only operations opened before the cutoff, oldest first', function (): void {
     $grant = pendingGrant($this);
-    // Whole seconds: DATETIME columns keep none of the fraction.
-    $cutoff = now()->startOfSecond();
+    // Whole UTC seconds, as the rows are written: DATETIME columns keep no fraction and no zone.
+    $cutoff = Date::now('UTC')->startOfSecond();
     $this->travelTo($cutoff->copy()->subMinutes(10));
     $oldest = PendingRevocationsService::open($grant, RevocationReasonEnum::User);
     $this->travelTo($cutoff->copy()->subMinutes(9));
     $older = PendingRevocationsService::open($grant, RevocationReasonEnum::Expired);
     $this->travelTo($cutoff->copy()->addSecond());
     PendingRevocationsService::open($grant, RevocationReasonEnum::User);
-    $this->travelBack();
     DB::table('oauth_pending_revocations')->insert(['id' => (string) Str::uuid7(), 'client_id' => $grant->clientId, 'grant_id' => $grant->id, 'reason' => 'user', 'created_at' => $cutoff]);
 
     expect(array_map(static fn (object $operation): array => (array) $operation, PendingRevocationsService::openedBefore($cutoff)))->toBe([
@@ -75,20 +75,20 @@ it('lists only operations opened before the cutoff, oldest first', function (): 
 });
 
 it('closes, without an entry, operations whose grant is still active or gone, and leaves recent ones', function (): void {
-    $this->freezeSecond();
+    // The command reads the clock: hold it at one whole UTC second.
+    $now = Date::now('UTC')->startOfSecond();
     Event::fake([McpGrantRevokedEvent::class]);
     $auditLogger = new FakeAuditLogger;
     app()->instance(AuditLoggerContract::class, $auditLogger);
     $active = pendingGrant($this);
     $gone = new GrantRecordData((string) Str::uuid7(), $active->clientId, $active->userIdentifier, false, [], null, null);
-    $this->travelTo(now()->subSeconds(301));
+    $this->travelTo($now->copy()->subSeconds(301));
     PendingRevocationsService::open($active, RevocationReasonEnum::User);
     PendingRevocationsService::open($gone, RevocationReasonEnum::User);
-    $this->travelBack();
     // Exactly the minimum age: still left alone.
-    $this->travelTo(now()->subSeconds(300));
+    $this->travelTo($now->copy()->subSeconds(300));
     $recent = PendingRevocationsService::open($active, RevocationReasonEnum::User);
-    $this->travelBack();
+    $this->travelTo($now);
 
     $this->artisan('mcp-oauth:complete-revocations')->expectsOutput('Completed 0 revocations.')->assertSuccessful();
 
