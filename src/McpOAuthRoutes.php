@@ -20,6 +20,7 @@ use Qiick\McpOAuth\Http\Controllers\ProtectedResourceMetadataController;
 use Qiick\McpOAuth\Http\Controllers\RegisterClientController;
 use Qiick\McpOAuth\Http\Controllers\RevokeTokenController;
 use Qiick\McpOAuth\Http\Middleware\EnsureMcpOAuthEnabledMiddleware;
+use Qiick\McpOAuth\Http\Middleware\EnsureRevocationEnabledMiddleware;
 use Qiick\McpOAuth\Http\Middleware\UsePrimaryPassportConnectionMiddleware;
 use Qiick\McpOAuth\Http\Middleware\ValidateAuthorizationRequestMiddleware;
 use Qiick\McpOAuth\Http\Middleware\ValidateTokenRequestMiddleware;
@@ -64,9 +65,8 @@ final class McpOAuthRoutes
 
             self::registerTokenRoutes();
 
-            if (app(McpOAuthServer::class)->revocationEndpointUrl() !== null) {
-                self::registerRevocationRoutes();
-            }
+            // Always registered: the controller answers 404 while the product setting has revocation off.
+            self::registerRevocationRoutes();
 
             self::registerAuthorizationRoutes($consentPreviewController);
             self::registerDiscoveryRoutes();
@@ -105,10 +105,10 @@ final class McpOAuthRoutes
     {
         Route::match(['GET', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'], 'oauth/revoke', static function (): never {
             throw new MethodNotAllowedHttpException(['POST']);
-        });
+        })->middleware(EnsureRevocationEnabledMiddleware::class);
 
         Route::post('oauth/revoke', RevokeTokenController::class)
-            ->middleware(['throttle:mcp-oauth-revoke', UsePrimaryPassportConnectionMiddleware::class])
+            ->middleware([EnsureRevocationEnabledMiddleware::class, 'throttle:mcp-oauth-revoke', UsePrimaryPassportConnectionMiddleware::class])
             ->name('mcp-oauth.revoke');
     }
 

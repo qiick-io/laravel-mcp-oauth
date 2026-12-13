@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Qiick\McpOAuth;
 
 use DateInterval;
+use Illuminate\Container\Container as ContainerInstance;
 use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Contracts\Container\Container;
 use InvalidArgumentException;
@@ -14,6 +15,8 @@ use League\Uri\UriString;
 use Qiick\McpOAuth\Contracts\AdminSwitchContract;
 use Qiick\McpOAuth\Contracts\ClientMetadataDocumentFetcherContract;
 use Qiick\McpOAuth\Contracts\ClientMetadataDocumentSwitchContract;
+use Qiick\McpOAuth\Contracts\CompanionSwitchContract;
+use Qiick\McpOAuth\Contracts\RevocationSwitchContract;
 use Qiick\McpOAuth\Data\CompanionClientDefinitionData;
 use Qiick\McpOAuth\Data\ProtectedResourceDefinitionData;
 use Qiick\McpOAuth\Exceptions\InvalidMcpOAuthConfigException;
@@ -72,7 +75,36 @@ final class McpOAuthServer
     /** @internal Applies only to first-party Companion identities. */
     public function isCompanionClientEnabled(): bool
     {
-        return filter_var($this->config->get('mcp-oauth.companion.enabled', false), FILTER_VALIDATE_BOOLEAN);
+        return $this->productSwitch(CompanionSwitchContract::class, 'mcp-oauth.companion.enabled', false);
+    }
+
+    /** @internal RFC 7009 revocation: the product setting, else `revocation_enabled`. */
+    public function isRevocationEnabled(): bool
+    {
+        return $this->productSwitch(RevocationSwitchContract::class, 'mcp-oauth.revocation_enabled', true);
+    }
+
+    /**
+     * The product's bound admin setting, resolved on every read; unbound, the config default.
+     * A binding that throws reads as `$default`, the safe state of that switch.
+     *
+     * @param  class-string<CompanionSwitchContract|RevocationSwitchContract>  $contract
+     */
+    private function productSwitch(string $contract, string $configKey, bool $default): bool
+    {
+        $container = $this->currentContainer();
+
+        if ($container === null || ! $container->bound($contract)) {
+            return filter_var($this->config->get($configKey, $default), FILTER_VALIDATE_BOOLEAN);
+        }
+
+        try {
+            $switch = $container->make($contract);
+
+            return $switch instanceof $contract ? $switch->isEnabled() : $default;
+        } catch (Throwable) {
+            return $default;
+        }
     }
 
     /**
@@ -156,11 +188,23 @@ final class McpOAuthServer
             return $this->adminSwitch;
         }
 
-        if ($this->container === null || ! $this->container->bound(AdminSwitchContract::class)) {
+        $container = $this->currentContainer();
+
+        if ($container === null || ! $container->bound(AdminSwitchContract::class)) {
             return null;
         }
 
-        return $this->container->make(AdminSwitchContract::class);
+        return $container->make(AdminSwitchContract::class);
+    }
+
+    /**
+     * The container of the current request. This server is a singleton built at boot, and a
+     * long-lived worker (Octane) runs each request in its own container, so the switches are
+     * resolved from the current instance, never from the boot container kept here.
+     */
+    private function currentContainer(): ?Container
+    {
+        return $this->container === null ? null : ContainerInstance::getInstance();
     }
 
     public function isEnabled(): bool
@@ -423,15 +467,13 @@ final class McpOAuthServer
     }
 
     /**
-     * RFC 7009 endpoint, or null when `revocation_enabled` reads as false:
-     * then McpOAuthRoutes registers no `oauth/revoke` and the metadata does
-     * not advertise it. A boolean, read like PHP's FILTER_VALIDATE_BOOLEAN:
-     * `true`, `1`, `on` and `yes` are on. The provider validates the switch at
-     * boot. A config file without the key keeps revocation on.
+     * RFC 7009 endpoint, or null when revocation is off ({@see isRevocationEnabled()}):
+     * then `oauth/revoke` answers 404 and the metadata does not advertise it.
+     * Read per request, so an administrator's change applies without a deploy.
      */
     public function revocationEndpointUrl(): ?string
     {
-        if (! filter_var($this->config->get('mcp-oauth.revocation_enabled', true), FILTER_VALIDATE_BOOLEAN)) {
+        if (! $this->isRevocationEnabled()) {
             return null;
         }
 
@@ -480,7 +522,7 @@ final class McpOAuthServer
         }
 
         try {
-            return $this->container->make(ClientMetadataDocumentSwitchContract::class)->isEnabled()
+            return ContainerInstance::getInstance()->make(ClientMetadataDocumentSwitchContract::class)->isEnabled()
                 ? []
                 : ['CIMD is disabled by the product admin setting.'];
         } catch (Throwable) {

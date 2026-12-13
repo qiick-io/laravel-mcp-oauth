@@ -503,8 +503,8 @@ app(McpOAuthServer::class)->registerCompanionClient(new CompanionClientDefinitio
 ));
 ```
 
-Bind an `InstallationGrantStoreContract` and set
-`MCP_OAUTH_COMPANION_ENABLED=true` to enable the client. The reservation holds
+Bind an `InstallationGrantStoreContract`, and bind `CompanionSwitchContract` to an
+audited admin setting (unbound, `companion.enabled` stays off) to enable the client. The reservation holds
 regardless of this setting or the live CIMD switch. The definition validates
 the identifier and HTTPS callback list when constructed. The shipped list
 authorizes exact callbacks for this identity, subject to the instance's host

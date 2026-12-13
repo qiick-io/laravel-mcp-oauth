@@ -2,10 +2,13 @@
 
 declare(strict_types=1);
 
+use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Route;
 use Laravel\Mcp\Server\Middleware\AddWwwAuthenticateHeader;
 use Qiick\McpOAuth\Contracts\AdminSwitchContract;
+use Qiick\McpOAuth\Contracts\RevocationSwitchContract;
 use Qiick\McpOAuth\McpOAuthRoutes;
 use Qiick\McpOAuth\Testing\FakeAdminSwitch;
 use Qiick\McpOAuth\Tests\Support\AuthorizeFlowTestCase;
@@ -178,6 +181,42 @@ it('neither serves nor advertises revocation when revocation_enabled is off', fu
         ->assertOk()
         ->assertExactJson(Arr::except(AUTHORIZATION_SERVER_METADATA, ['revocation_endpoint', 'revocation_endpoint_auth_methods_supported']));
     $this->postJson('/oauth/revoke', ['token' => 'anything'])->assertNotFound();
+});
 
-    expect(Route::has('mcp-oauth.revoke'))->toBeFalse();
+it('follows the product revocation setting on every request, with no env switch', function (): void {
+    $this->enableOAuth();
+    $setting = new class implements RevocationSwitchContract
+    {
+        public ?bool $isOn = false;
+
+        public function isEnabled(): bool
+        {
+            return $this->isOn ?? throw new RuntimeException('settings store down');
+        }
+    };
+    $this->app->instance(RevocationSwitchContract::class, $setting);
+    McpOAuthRoutes::register();
+
+    $shipped = require dirname(__DIR__, 2).'/config/mcp-oauth.php';
+    expect($shipped['revocation_enabled'])->toBeTrue()
+        ->and(file_get_contents(dirname(__DIR__, 2).'/config/mcp-oauth.php'))->not->toContain('MCP_OAUTH_REVOCATION_ENABLED');
+
+    $this->getJson('/.well-known/oauth-authorization-server')->assertOk()->assertJsonMissingPath('revocation_endpoint');
+    // Absent for every method and before the throttle: a 1/minute limit never answers 429 or 405.
+    RateLimiter::for('mcp-oauth-revoke', static fn (): Limit => Limit::perMinute(1));
+    $this->postJson('/oauth/revoke', ['token' => 'anything'])->assertNotFound();
+    $this->postJson('/oauth/revoke', ['token' => 'anything'])->assertNotFound();
+    $this->getJson('/oauth/revoke')->assertNotFound();
+    RateLimiter::for('mcp-oauth-revoke', static fn (): Limit => Limit::none());
+
+    $setting->isOn = true;
+    $this->getJson('/oauth/revoke')->assertMethodNotAllowed();
+    $this->getJson('/.well-known/oauth-authorization-server')->assertOk()
+        ->assertJsonPath('revocation_endpoint', 'https://mcp-oauth.test/oauth/revoke');
+    $this->postJson('/oauth/revoke', ['token' => 'anything'])->assertBadRequest(); // reaches RFC 7009 client authentication
+
+    // An unreadable setting keeps revocation, the protective state, available.
+    $setting->isOn = null;
+    $this->getJson('/.well-known/oauth-authorization-server')->assertOk()
+        ->assertJsonPath('revocation_endpoint', 'https://mcp-oauth.test/oauth/revoke');
 });
