@@ -136,7 +136,6 @@ abstract class PackageTestCase extends TestCase
 
         Schema::dropIfExists('oauth_consent_records');
         Schema::dropIfExists('oauth_signing_keys');
-        Schema::dropIfExists('oauth_pending_authorization_subjects');
         Schema::dropIfExists('oauth_pending_revocations');
         Schema::dropIfExists('oauth_auth_code_exchanges');
         Schema::dropIfExists('oauth_blocked_redirect_hosts');

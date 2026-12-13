@@ -72,7 +72,6 @@ it('rolls back only the package migrations when the rollback names them with --p
             ->and(Schema::hasTable('oauth_consent_records'))->toBeFalse()
             ->and(Schema::hasTable('oauth_grant_bindings'))->toBeFalse()
             ->and(Schema::hasTable('oauth_signing_keys'))->toBeFalse()
-            ->and(Schema::hasTable('oauth_pending_authorization_subjects'))->toBeFalse()
             ->and(Schema::hasTable('oauth_pending_revocations'))->toBeFalse()
             ->and(Schema::hasTable('principals'))->toBeTrue()
             ->and(Schema::hasTable('oauth_auth_code_exchanges'))->toBeFalse();

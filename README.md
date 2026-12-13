@@ -274,7 +274,9 @@ and replay records can still be found. Pass `McpOAuthEraser::DELETE` or
 Both modes remove the person's code exchanges and all of their Passport auth
 codes, access tokens and refresh tokens of existing clients, forget their
 pending consent requests in the cache after commit (`cache:pending-authorization`;
-an organisation-scoped run keeps them as `outside_organisation_scope`), one statement
+an organisation-scoped run keeps them as `outside_organisation_scope`; a write
+already in flight can store one more entry, encrypted, unused once the user row
+is gone and expired within ten minutes), one statement
 per table, registered by the package or not (a client whose
 `oauth_client_metadata` row was lost looks exactly like the product's own).
 They unlink the author of each affected redirect-host block and erase its

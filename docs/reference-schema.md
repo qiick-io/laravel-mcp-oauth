@@ -256,20 +256,6 @@ rotation commands to compare and swap. No keys are stored in the token tables.
 | `revision` | uuid | Unique version used when rotating |
 | `ciphertext` | text | Authenticated key ring encrypted with Laravel's application key |
 
-## `oauth_pending_authorization_subjects` (package)
-
-On `passport.connection`. A consent page writes the person's row before it
-resolves its options. `McpOAuthEraser` replaces that row in its transaction
-with a tombstone under another digest. Pending consent requests live in the
-application cache; a write or read for a person with a tombstone is refused, so
-a request already in flight cannot store or use their pending consent after
-the erasure. Rows hold only a SHA-256 digest.
-
-| Column | Type | Purpose |
-| --- | --- | --- |
-| `subject_digest` | varchar(64) | SHA-256 of the Passport user identifier, or of `erased:` and the identifier for a tombstone (primary key) |
-| `created_at` | dateTime | UTC time the row was written |
-
 ## Passport token binding
 
 The host application adds these columns in its own migration. Run it after

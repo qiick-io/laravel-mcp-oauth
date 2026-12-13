@@ -865,7 +865,7 @@ it('keeps the newest ten pending consent pages of a user', function (): void {
         ->toBe(array_map(static fn (string $authToken): string => hash('sha256', $authToken), array_slice($authTokens, 1)));
 });
 
-it('expires each pending consent page after the session lifetime, not with the newest', function (): void {
+it('expires each pending consent page ten minutes after it rendered, not with the newest', function (): void {
     $this->enableOAuth();
     McpOAuthRoutes::register();
     $user = $this->createUser();
@@ -874,9 +874,9 @@ it('expires each pending consent page after the session lifetime, not with the n
     $firstToken = renderConsentPage($this, $user, $client)['authToken'];
     $this->travel(1)->minutes();
     $secondToken = renderConsentPage($this, $user, $client)['authToken'];
-    $this->travel(config()->integer('session.lifetime') - 1)->minutes();
+    $this->travel(9)->minutes();
 
-    // The first page, in its own browser, is exactly one session lifetime old.
+    // The first page, in its own browser, is exactly ten minutes old.
     session()->put('authToken', $firstToken);
     $this->post('/oauth/authorize', validApproval($firstToken))->assertStatus(403);
 
@@ -948,15 +948,13 @@ it('keeps an erasure from being undone by a page update already in flight', func
     expect($cache->has($pendingKey))->toBeFalse();
 });
 
-it('stores no pending request for a render that reaches its write after the erasure', function (): void {
+it('leaves a render that writes after the erasure only an unusable entry that expires within ten minutes', function (): void {
     $this->enableOAuth();
     McpOAuthRoutes::register();
     $user = $this->createUser();
     $client = $this->createClient();
-    // The person has opened a consent page before, so the erasure leaves a tombstone.
-    renderConsentPage($this, $user, $client);
     $provider = app(ConsentProviderContract::class);
-    // The erasure runs while the next render resolves its options, after its user was authenticated.
+    // The erasure runs while the render resolves its options, after its user was authenticated.
     app()->instance(ConsentProviderContract::class, new class($provider, $user) implements ConsentProviderContract
     {
         public function __construct(private readonly ConsentProviderContract $provider, private readonly TestUser $user) {}
@@ -973,14 +971,19 @@ it('stores no pending request for a render that reaches its write after the eras
             $this->provider->validate($request, $user, $decision);
         }
     });
-
+    $this->freezeSecond();
+    $pendingKey = PendingAuthorizationRequestService::pendingKey((string) $user->getKey());
     $authToken = renderConsentPage($this, $user, $client)['authToken'];
+    // The product deletes the user after the eraser returns.
+    TestUser::query()->whereKey($user->getKey())->delete();
 
-    expect(Cache::has(PendingAuthorizationRequestService::pendingKey((string) $user->getKey())))->toBeFalse();
     $this->post('/oauth/authorize', validApproval($authToken))->assertForbidden();
+    $this->travel(10)->minutes();
+
+    expect(Cache::has($pendingKey))->toBeFalse();
 });
 
-it('never uses a page written back by an update whose lock lease ran out during the erasure', function (): void {
+it('leaves a page written back by an update whose lock lease ran out unusable and expiring within ten minutes', function (): void {
     $this->enableOAuth();
     McpOAuthRoutes::register();
     $user = $this->createUser();
@@ -1002,6 +1005,7 @@ it('never uses a page written back by an update whose lock lease ran out during 
     };
     $cache = new Repository($store);
     app()->instance('cache.store', $cache);
+    $this->freezeSecond();
     $pendingKey = PendingAuthorizationRequestService::pendingKey((string) $user->getKey());
     $firstToken = renderConsentPage($this, $user, $client)['authToken'];
     $secondToken = renderConsentPage($this, $user, $client)['authToken'];
@@ -1018,11 +1022,15 @@ it('never uses a page written back by an update whose lock lease ran out during 
     };
 
     $this->post('/oauth/authorize', validApproval($secondToken))->assertRedirect();
+    TestUser::query()->whereKey($user->getKey())->delete();
 
-    // The stale writer put the first page back, but no read uses it after the erasure.
+    // The stale writer put the first page back as ciphertext; no read uses it once the user is gone.
     expect($cache->has($pendingKey))->toBeTrue();
     session()->put('authToken', $firstToken);
     $this->post('/oauth/authorize', validApproval($firstToken))->assertForbidden();
+    $this->travel(10)->minutes();
+
+    expect($cache->has($pendingKey))->toBeFalse();
 });
 
 it('refuses a cache store without locks for pending requests', function (): void {

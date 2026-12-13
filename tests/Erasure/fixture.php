@@ -44,9 +44,6 @@ return new class implements ErasureFixture
             'resource_grants' => array_fill_keys(['id', 'principal_id', 'subject_kind', 'organisation_id', 'effect', 'approved_choices', 'starts_at', 'expires_at', 'revoked_at'], 'other'),
             // The issuer's shared signing keys are infrastructure secrets without a user association.
             'oauth_signing_keys' => array_fill_keys(['id', 'revision', 'ciphertext'], 'other'),
-            // SHA-256 digests only, never the user key: the run turns the person's row into a
-            // tombstone under another digest, which refuses late pending consent writes.
-            'oauth_pending_authorization_subjects' => array_fill_keys(['subject_digest', 'created_at'], 'other'),
             // A revoke in flight, or one a later run completes. A row without a grant is a client's lock.
             'oauth_pending_revocations' => [
                 ...array_fill_keys(['id', 'client_id', 'reason', 'leased_until', 'created_at'], 'other'),
@@ -227,8 +224,6 @@ return new class implements ErasureFixture
         ]);
         // A pending consent request, encrypted as the consent page caches it.
         Cache::add(PendingAuthorizationRequestService::pendingKey($person->userId), Crypt::encryptString('{}'), 3600);
-        // The row a consent page writes for the person; the run turns it into a tombstone.
-        PendingAuthorizationRequestService::subjects()->insertOrIgnore(['subject_digest' => PendingAuthorizationRequestService::subjectDigest($person->userId), 'created_at' => now('UTC')]);
     }
 
     public function retainedCleartextColumns(): array

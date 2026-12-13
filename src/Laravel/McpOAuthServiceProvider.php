@@ -69,7 +69,6 @@ use Qiick\McpOAuth\Internal\ConsumedAuthCodeGrant;
 use Qiick\McpOAuth\Internal\GrantBindingColumn;
 use Qiick\McpOAuth\Internal\NullAuditLogger;
 use Qiick\McpOAuth\Internal\OutboundClientMetadataDocumentFetcher;
-use Qiick\McpOAuth\Internal\PassportUserIdentifier;
 use Qiick\McpOAuth\McpBearerTokenResponse;
 use Qiick\McpOAuth\McpOAuthReadiness;
 use Qiick\McpOAuth\McpOAuthRoutes;
@@ -495,7 +494,7 @@ final class McpOAuthServiceProvider extends ServiceProvider
             $authToken = $request instanceof Request && $request->hasSession() ? $request->session()->get('authToken') : null;
 
             if ($event->user !== null && is_string($authToken)) {
-                $this->app->make(PendingAuthorizationRequestService::class)->forgetPage(PassportUserIdentifier::of($event->user), $authToken);
+                $this->app->make(PendingAuthorizationRequestService::class)->forgetPage($event->user, $authToken);
             }
         });
     }

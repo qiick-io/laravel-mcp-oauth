@@ -151,13 +151,6 @@ external keys, the check provisions an encrypted key on the shared database.
 Keep the same app keys on every replica. Roll back application code without
 rolling back the signing table if you intend to return to managed keys.
 
-### Pending consent subjects
-
-Apply the additive `create_oauth_pending_authorization_subjects_table` migration
-on the Passport connection. Products that publish their migrations must publish
-this file too. A consent page writes the person's row there, and
-`McpOAuthEraser` turns it into a tombstone.
-
 ### Upgrading from a beta
 
 Published betas used disposable databases. Laravel records migration file

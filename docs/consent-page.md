@@ -197,14 +197,16 @@ the user can correct and post again. The session holds only Passport's
 `authToken`. The serialized request and the record of the rendered page live
 in the application cache under `mcp-oauth:v1:pending-authorization:` and a
 hash of the user identifier, encrypted with the application key, one entry per
-consent page keyed by a hash of its `authToken`, for the session lifetime. A
+consent page keyed by a hash of its `authToken`, for ten minutes (an
+authorization request's lifetime, not the session's). A
 `cookie` session driver thus stays within the browser's 4,096-byte cookie
 limit. A user keeps the newest ten pending pages across browsers; a decision,
 a refusal or logout forgets its own page, and erasure forgets all of them.
-Every write and the erasure take a per-user cache lock. The page also writes
-the person's row in `oauth_pending_authorization_subjects` before it resolves
-its options; erasure turns that row into a tombstone, and a pending write or
-read for a person with a tombstone is refused, whatever its timing. Every web replica must
+Every write and the erasure take a per-user cache lock. Residual after
+erasure: a write already in flight (a page that was rendering, or a writer whose
+lock lease ran out) can still store one entry after the eraser returns. It is
+ciphertext under the application key, no read uses it once the product has
+deleted the user, and it expires within ten minutes. Every web replica must
 use the same private cache store with atomic `add` and locks (database or
 Redis), written only by the application; the `array` store and per-replica
 `file` stores lose the pending request between requests and refuse the

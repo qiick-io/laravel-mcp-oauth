@@ -26,16 +26,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   browser kept the previous cookie and the consent preview and Connect answered
   403. The session now holds only Passport's `authToken`. The request and the
   record of the rendered page are cached per user, encrypted with the
-  application key, under a hash of that token, for the session lifetime. A
+  application key, under a hash of that token, for ten minutes. A
   decision, a refusal or logout forgets its page; `McpOAuthEraser` forgets all
   of the person's (`cache:pending-authorization`). Every write and the erasure take a
   per-user cache lock, so an update in flight cannot write an erased entry
-  back. A consent page writes a row for the person in the new
-  `oauth_pending_authorization_subjects` table (SHA-256 digests only); erasure
-  turns it into a tombstone in its transaction, and every pending write and
-  read for a person with a tombstone is refused, so neither a render that
-  reaches its write after the erasure nor a writer whose lock lease expired
-  can store a usable pending request. Apply the additive migration. The cache store must be shared by every web replica and support locks.
+  back. A write already in flight when the eraser returns can still store one
+  encrypted entry; no read uses it once the user row is deleted, and it expires
+  within ten minutes. The cache store must be shared by every web replica and
+  support locks.
   A parallel decision
   that loses the claim no longer deletes the pending request the claimant may
   still release.

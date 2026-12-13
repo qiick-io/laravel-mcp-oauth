@@ -16,16 +16,6 @@ $tables = [
         'unique' => [],
         'indexes' => [],
     ],
-    'oauth_pending_authorization_subjects' => [
-        'required' => [
-            'subject_digest' => 'varchar(64)',
-            'created_at' => 'datetime',
-        ],
-        'nullable' => [],
-        'primary' => ['subject_digest'],
-        'unique' => [],
-        'indexes' => [],
-    ],
     'oauth_pending_revocations' => [
         'required' => [
             'id' => 'uuid',

@@ -61,8 +61,6 @@ final class ConsentPageService
             ? $this->redirectUriGuard->displayHostOf($clientInfo->metadataDocumentUrl)
             : '';
 
-        // Before the options: an erasure from here on leaves a tombstone the pending write respects.
-        $this->container->make(PendingAuthorizationRequestService::class)->registerSubject($parameters['user']);
         $consentOptions = $this->options($request, $parameters['user'], $clientInfo);
         // Resolve unknown tokens once, while the full vocabulary is available.
         // Approval must retain this ceiling even if supported levels change.
