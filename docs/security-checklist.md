@@ -135,6 +135,10 @@ only suspends the client: its tokens and grants stay, `/mcp` refuses them
 until the next valid fetch. A refetched document that changes its callbacks
 or grant types revokes through the grant store and the audit log
 (`oauth_cimd_credentials_revoked`, cause `metadata_document_changed`).
+A refetched document that names another `client_id` revokes the same way
+(cause `metadata_document_client_id_mismatch`, CIMD draft §6.1). An outage
+after a refused fetch keeps the client suspended: only a valid document
+clears `invalid`.
 A client can revoke its own tokens while CIMD is switched off. CIMD names
 follow the DCR rule (a blank name falls back to the document host), and the
 consent record keeps the name and document host the page showed: a later

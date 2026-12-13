@@ -36,7 +36,10 @@ default and an administrator turns it off from the product UI.
   `mcp-oauth:check` fails, console boots log a warning, and
   `SwitchMcpOAuthAction` refuses to switch on, until the line is removed. If
   an operator set it to `false`, carry that choice into the admin setting,
-  then remove the line.
+  then remove the line. With a cached configuration Laravel never reads
+  `.env`, so the fail-safe sees only what the cache holds: run
+  `php artisan config:cache` (or `config:clear`) after upgrading the package
+  and after removing the line, as every deploy that changes `.env` must.
 - `mcp_enabled` is parsed, not cast: a config key or closure that yields
   `off`, `no`, `false` or any value that is not a recognised true
   (`true`, `1`, `on`, `yes`) keeps OAuth off.
@@ -52,7 +55,8 @@ administrator previously opted out through the environment, carry that
 choice into the product's instance setting before deployment.
 A leftover `MCP_OAUTH_CIMD_ENABLED` (or published `cimd.enabled`) at
 anything but `true` keeps CIMD off and fails `mcp-oauth:check` until it is
-removed; at `true` it is ignored and the check warns.
+removed; at `true` it is ignored and the check warns. Rebuild a cached
+configuration after the upgrade and after removing the line, as above.
 
 Bind `ClientMetadataDocumentSwitchContract` to the instance setting with
 enabled as the default. Update the consent component to display

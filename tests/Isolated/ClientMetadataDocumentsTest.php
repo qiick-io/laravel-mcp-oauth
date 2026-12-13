@@ -885,8 +885,11 @@ it('suspends without revoking when a refetch is refused, and resumes on the next
     $metadata = identifyAsMetadataClient($client, isExpired: true);
     $bearerRequest = Request::create('/mcp', server: ['HTTP_AUTHORIZATION' => 'Bearer '.$tokens->json('access_token')]);
     $authenticator = app(AccessTokenAuthenticator::class);
-    $this->mock(ClientMetadataDocumentFetcherContract::class)->shouldReceive('fetch')->twice()
-        ->andReturn($refused, fetchedMetadata(['grant_types' => ['authorization_code', 'refresh_token']]));
+    $this->mock(ClientMetadataDocumentFetcherContract::class)->shouldReceive('fetch')->times(3)->andReturn(
+        $refused,
+        new ClientMetadataDocumentData(ClientMetadataFetchStatusEnum::Unavailable),
+        fetchedMetadata(['grant_types' => ['authorization_code', 'refresh_token']]),
+    );
     $auditLogger->entries = [];
     $registry = app(ClientMetadataRegistryService::class);
 
@@ -898,14 +901,41 @@ it('suspends without revoking when a refetch is refused, and resumes on the next
         ->and($this->grantStore()->activeFor((string) $client->getKey(), (string) $user->getKey()))->not->toBeNull()
         ->and($auditLogger->entries)->toBe([]);
 
+    // An outage keeps the suspension (and its 503) until a valid document arrives.
+    $this->travel(12)->seconds();
+
+    expect(fn () => $registry->resolve(CIMD_CLIENT_IDENTIFIER))->toThrow(ClientMetadataUnavailableException::class)
+        ->and($metadata->refresh()->getAttribute('metadata_document_status'))->toBe('invalid')
+        ->and($authenticator->authenticate($bearerRequest))->toBeInstanceOf(AuthorizationDecisionData::class);
+
     $this->travel(12)->seconds();
 
     expect($registry->resolve(CIMD_CLIENT_IDENTIFIER)?->getKey())->toBe($client->getKey())
+        ->and($metadata->refresh()->getAttribute('metadata_document_status'))->toBe('valid')
         ->and($authenticator->authenticate($bearerRequest))->toBeInstanceOf(GrantRecordData::class);
 })->with([
     'non-200 status' => fn (): ClientMetadataDocumentData => new ClientMetadataDocumentData(ClientMetadataFetchStatusEnum::Invalid),
-    'fetched but invalid' => fn (): ClientMetadataDocumentData => fetchedMetadata(['client_id' => 'https://other.example/client']),
+    'fetched but invalid' => fn (): ClientMetadataDocumentData => fetchedMetadata(['token_endpoint_auth_method' => 'client_secret_basic']),
 ]);
+
+it('revokes every credential when a refetched document names another client_id', function (): void {
+    $this->app->instance(AuditLoggerContract::class, $auditLogger = new FakeAuditLogger);
+    $client = $this->createClient();
+    ['code' => $code, 'user' => $user] = $this->obtainAuthorizationCode($client);
+    $this->post('/oauth/token', $this->codeExchange($client, $code))->assertOk();
+    $metadata = identifyAsMetadataClient($client, isExpired: true);
+    $this->mock(ClientMetadataDocumentFetcherContract::class)->shouldReceive('fetch')->once()
+        ->andReturn(fetchedMetadata(['client_id' => 'https://other.example/client']));
+    $auditLogger->entries = [];
+
+    expect(app(ClientMetadataRegistryService::class)->resolve(CIMD_CLIENT_IDENTIFIER))->toBeNull()
+        ->and($metadata->refresh()->getAttribute('metadata_document_status'))->toBe('invalid')
+        ->and(Passport::token()->newQuery()->sole()->getAttribute('revoked'))->toBeTrue()
+        ->and(Passport::refreshToken()->newQuery()->sole()->getAttribute('revoked'))->toBeTrue()
+        ->and($this->grantStore()->activeFor((string) $client->getKey(), (string) $user->getKey()))->toBeNull()
+        ->and($auditLogger->entries[0]['properties'] ?? null)
+        ->toBe(['client_id' => $client->getKey(), 'cause' => 'metadata_document_client_id_mismatch']);
+});
 
 it('revokes the previous credentials when refreshed metadata removes the refresh grant', function (): void {
     $client = $this->createClient();

@@ -77,7 +77,7 @@ final class RevokeCimdClientsAction
      * records why. The caller holds the client's metadata row lock; the
      * product's grant rows go next, before any Passport row (see BlockClientAction).
      *
-     * @param  'operator'|'metadata_document_changed'|'companion_definition_changed'  $cause
+     * @param  'operator'|'metadata_document_changed'|'metadata_document_client_id_mismatch'|'companion_definition_changed'  $cause
      */
     public function revokeLockedClient(string $clientId, string $cause): void
     {

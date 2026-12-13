@@ -448,8 +448,11 @@ final class ClientMetadataRegistryService
             return null;
         }
 
+        // An outage never lifts a suspension: only a valid document clears `invalid`.
         if ($response->status === ClientMetadataFetchStatusEnum::Unavailable) {
-            $metadata?->update(['metadata_document_status' => 'fetch_failed', 'metadata_document_error' => 'unavailable']);
+            if ($metadata?->getAttribute('metadata_document_status') !== 'invalid') {
+                $metadata?->update(['metadata_document_status' => 'fetch_failed', 'metadata_document_error' => 'unavailable']);
+            }
 
             return null;
         }
@@ -467,8 +470,14 @@ final class ClientMetadataRegistryService
         // A refused fetch (any non-200, wrong type, unparsable or invalid
         // document) only suspends: `invalid` already stops authorize, refresh
         // and /mcp, and the next valid fetch heals it. A host outage must not
-        // end every user's grant. Only a changed callback or grant policy revokes.
+        // end every user's grant. Only a changed callback or grant policy, or
+        // a document naming another client_id (CIMD draft §6.1), revokes.
         if ($validated === null) {
+            if ($client !== null && $response->status === ClientMetadataFetchStatusEnum::Fetched
+                && ($document['client_id'] ?? null) !== $url) {
+                $this->revokeIssuedCredentials($client, 'metadata_document_client_id_mismatch');
+            }
+
             $metadata?->update([
                 'metadata_document_status' => 'invalid',
                 'metadata_document_error' => 'invalid_document',
@@ -507,7 +516,7 @@ final class ClientMetadataRegistryService
      * previous one, through the same audited path as the operator sweep, so
      * the product's grant store and the bindings never disagree.
      *
-     * @param  'metadata_document_changed'|'companion_definition_changed'  $cause
+     * @param  'metadata_document_changed'|'metadata_document_client_id_mismatch'|'companion_definition_changed'  $cause
      */
     private function revokeIssuedCredentials(Client $client, string $cause): void
     {

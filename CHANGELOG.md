@@ -18,7 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A refused CIMD refetch (any non-200, wrong media type, invalid document)
   suspends the client instead of revoking every user's grant. A refetched
   document that changes its callbacks or grant types revokes through the
-  grant store and the audit log (`cause` on `oauth_cimd_credentials_revoked`).
+  grant store and the audit log (`cause` on `oauth_cimd_credentials_revoked`),
+  and so does one naming another `client_id` (CIMD draft §6.1). An outage
+  never lifts the suspension; only a valid document does.
 - CIMD client names follow the DCR name rule, so a blank-looking name falls
   back to the document host. Consent records keep the shown `client_name` and
   `metadata_document_host`.
