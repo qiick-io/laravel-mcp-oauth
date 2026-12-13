@@ -43,7 +43,7 @@ return new class implements ErasureFixture
             'oauth_signing_keys' => array_fill_keys(['id', 'revision', 'ciphertext'], 'other'),
             // A revoke in flight, or one a later run completes. A row without a grant is a client's lock.
             'oauth_pending_revocations' => [
-                ...array_fill_keys(['id', 'client_id', 'reason', 'created_at'], 'other'),
+                ...array_fill_keys(['id', 'client_id', 'reason', 'leased_until', 'created_at'], 'other'),
                 ...array_fill_keys(['grant_id', 'user_identifier'], 'personal'),
             ],
             'oauth_grant_bindings' => [
@@ -209,6 +209,7 @@ return new class implements ErasureFixture
             'grant_id' => $grantId,
             'user_identifier' => $person->userId,
             'reason' => 'user',
+            'leased_until' => now('UTC'),
             'created_at' => now('UTC'),
         ]);
         DB::table('oauth_refresh_tokens')->insert([

@@ -20,6 +20,10 @@ interface GrantStoreContract
      * A fresh read of committed state, from the primary, never cached or
      * memoised: the package reads a grant again right after binding a token
      * to catch a concurrent revocation (BindAccessTokenAction).
+     *
+     * A revoked grant carries the reason its revoke() was given (GrantRecordData::$revocationReason):
+     * completing a Connected apps revoke, the package records it only for a grant revoked with the
+     * operation's reason (`user` or `expired`), and none for a grant without one.
      */
     public function find(string $grantId): ?GrantRecordData;
 
@@ -40,18 +44,17 @@ interface GrantStoreContract
      * Idempotent: revoking a revoked grant changes nothing.
      *
      * Connected apps calls it first in a transaction on Passport's connection,
-     * right after the client's row lock and the active-grant check, before it
-     * writes any binding, token, code or audit entry. So a product that locks
+     * right after the client's lock and the check of its claim on the grant's
+     * operation, before it writes any binding, token, code or audit entry. So a product that locks
      * its grant rows and then deletes Passport rows (an account erasure) takes
      * the shared rows in the same order and never deadlocks with it. A store
      * on that connection rolls back with the rest, and the revoke can simply
      * be retried. One that commits on its own keeps the grant revoked when a
      * later step fails: the package revokes the tokens at once and completes
-     * the bindings and the audit entry from the operation row it committed
-     * before the call (`oauth_pending_revocations`), in a new transaction and,
-     * should that fail too, in mcp-oauth:complete-revocations. A revoked grant
-     * is never un-revoked and never left without its entry. The same
-     * connection keeps all of it in one commit.
+     * the bindings and the audit entry from the operation it claimed before
+     * the call (`oauth_pending_revocations`), in a new transaction and, should
+     * that fail too, in mcp-oauth:complete-revocations. A revoked grant is
+     * never un-revoked. The same connection keeps all of it in one commit.
      *
      * RFC 7009 and refresh-token or code reuse still call it after their
      * token changes; their order is not yet aligned.

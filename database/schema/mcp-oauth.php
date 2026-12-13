@@ -26,10 +26,11 @@ $tables = [
             'grant_id' => 'uuid',
             'user_identifier' => 'varchar(64)',
             'reason' => 'varchar(32)',
+            'leased_until' => 'datetime',
         ],
         'primary' => ['id'],
-        'unique' => [],
-        'indexes' => [['grant_id'], ['user_identifier'], ['created_at']],
+        'unique' => [['grant_id']],
+        'indexes' => [['user_identifier'], ['leased_until'], ['created_at']],
     ],
     'oauth_client_metadata' => [
         'required' => [

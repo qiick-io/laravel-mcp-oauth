@@ -6,39 +6,33 @@ namespace Qiick\McpOAuth\Console\Commands;
 
 use Illuminate\Console\Command;
 use Illuminate\Contracts\Debug\ExceptionHandler;
-use Illuminate\Support\Facades\Date;
 use Qiick\McpOAuth\Actions\RevokeConnectedAppAction;
-use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Services\PendingRevocationsService;
 use Throwable;
 
 /**
- * Completes the Connected apps revokes whose grant a GrantStoreContract committed on its own while
- * the rest failed, recording each one audit entry. The package schedules it every five minutes
+ * Completes the Connected apps revokes whose request failed or stopped: once an operation's lease
+ * ran out, it claims the operation and revokes the grant if it is still active, or finishes the
+ * bookkeeping and records the one entry if the operation's own grant write committed
+ * (PendingRevocationsService explains how it tells). The package schedules it every five minutes
  * with the retention jobs.
  *
  * @internal
  */
 final class CompleteRevocationsCommand extends Command
 {
-    /** Leaves revokes still running alone: one opened this recently may not have reached its grant yet. */
-    public static function minimumAgeSeconds(): int
-    {
-        return 300;
-    }
-
     protected $signature = 'mcp-oauth:complete-revocations';
 
-    protected $description = 'Complete the Connected apps revokes that failed after their grant was revoked';
+    protected $description = 'Complete the Connected apps revokes whose request failed or stopped';
 
     public function handle(RevokeConnectedAppAction $revokeConnectedApp, ExceptionHandler $exceptions): int
     {
         $completedCount = 0;
         $failedCount = 0;
 
-        foreach (PendingRevocationsService::openedBefore(Date::now('UTC')->subSeconds(self::minimumAgeSeconds())) as $operation) {
+        foreach (PendingRevocationsService::expired() as $operation) {
             try {
-                if ($revokeConnectedApp->complete($operation->id, $operation->grant_id, RevocationReasonEnum::from($operation->reason))) {
+                if ($revokeConnectedApp->completeExpired($operation->id, $operation->client_id, $operation->grant_id)) {
                     $completedCount++;
                 }
             } catch (Throwable $exception) {

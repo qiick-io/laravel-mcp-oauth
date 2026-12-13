@@ -301,13 +301,14 @@ it('completes a Connected apps revoke in a later run with exactly one entry once
         ->and(DB::table('oauth_pending_revocations')->whereNotNull('grant_id')->count())->toBe(1);
     Event::assertNotDispatched(McpGrantRevokedEvent::class);
 
-    // A run while the sink is still down, and one before the operation is old enough, change nothing.
+    // While the request's lease runs, the command leaves the operation alone.
+    $this->artisan('mcp-oauth:complete-revocations')->expectsOutput('Completed 0 revocations.')->assertSuccessful();
+    // Once it ran out, a run while the sink is still down claims it, fails and renews the lease.
     $this->travel(301)->seconds();
     $this->artisan('mcp-oauth:complete-revocations')->assertFailed();
     $auditLogger->isDown = false;
-    // A new request finds no active grant and records nothing.
+    // A new request finds the claim held and records nothing; a run within the renewed lease neither.
     app(RevokeConnectedAppAction::class)->execute($grant, $user);
-    $this->travelBack();
     $this->artisan('mcp-oauth:complete-revocations')->expectsOutput('Completed 0 revocations.')->assertSuccessful();
     expect(array_column($this->auditLogger->entries, 'event'))->toBe(['oauth_consent_approved']);
 

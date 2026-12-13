@@ -24,15 +24,24 @@ use Illuminate\Contracts\Auth\Authenticatable;
  *   file) keeps an entry written before a later rollback; it should defer
  *   its write to the commit when that matters.
  *
- * A Connected apps revoke writes the product's GrantStoreContract first and
- * its entry after the token changes. A sink failure rolls back a store on
- * Passport's connection with the rest. A store that commits on its own keeps
- * the grant revoked; the package committed an operation row
- * (`oauth_pending_revocations`) before the grant write, completes the revoke
- * from it at once and, should that fail too, in mcp-oauth:complete-revocations,
- * so the revoked grant still gets exactly one entry, with the operation's
- * `operation_id`. Two concurrent revokes of one grant record one entry. RFC 7009
- * still writes the grant last, after its entry.
+ * A Connected apps revoke claims its grant's operation
+ * (`oauth_pending_revocations`, one per grant, leased) before it writes the
+ * product's GrantStoreContract, then writes the token changes and the entry
+ * and deletes the operation in the same commit. A sink failure rolls back a
+ * store on Passport's connection with the rest. A store that commits on its
+ * own keeps the grant revoked: the package completes the revoke from the
+ * operation at once or, once its lease ran out, in
+ * mcp-oauth:complete-revocations, with the claim's `operation_id`.
+ *
+ * Exactly one `oauth_grant_revoked` entry per Connected apps revoke holds for
+ * a sink on Passport's connection (or an outbox on it): the entry commits with
+ * the deletion of the operation. A sink on another connection or outside the
+ * database can keep an entry from an attempt that rolled back and then see the
+ * completion write it again: deduplicate on the grant id, as Connected apps
+ * records one such entry per grant. A sink that defers its write to the
+ * commit can lose the entry if it fails after it. Events follow the commit and
+ * are dispatched at most once: a process stopping in between sends none.
+ * RFC 7009 still writes the grant last, after its entry.
  *
  * The admin switch writes the product's store through a closure; its entry
  * is recorded before that closure runs, in a transaction on the default

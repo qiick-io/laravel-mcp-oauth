@@ -8,10 +8,10 @@ use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 
 /**
- * Connected apps revocations in flight, on the same primary as the OAuth tokens. A row is
- * committed before the product grant is written and deleted in the commit that records the
- * revoke, so a grant revoked by a store that commits on its own never loses its audit entry
- * (mcp-oauth:complete-revocations finishes it). A row without a grant or user is a client's
+ * Connected apps revocations in flight, on the same primary as the OAuth tokens. A revoke claims
+ * its grant's operation (one per grant) under the client's lock, with a lease, before it writes the
+ * grant, and deletes it in the commit that records the revoke; mcp-oauth:complete-revocations
+ * completes an operation whose lease ran out. A row without a grant or user is a client's
  * revocation lock, used when the client has no metadata row to lock.
  */
 return new class extends Migration
@@ -26,9 +26,11 @@ return new class extends Migration
         Schema::create('oauth_pending_revocations', function (Blueprint $table): void {
             $table->uuid('id')->primary();
             $table->uuid('client_id');
-            $table->uuid('grant_id')->nullable()->index();
+            // One operation per grant; NULL (a client's lock row) repeats.
+            $table->uuid('grant_id')->nullable()->unique();
             $userIdentifier = $table->string('user_identifier', 64)->nullable()->index();
             $table->string('reason', 32)->nullable();
+            $table->dateTime('leased_until')->nullable()->index();
             $table->dateTime('created_at')->index();
 
             $connection = Schema::getConnection();

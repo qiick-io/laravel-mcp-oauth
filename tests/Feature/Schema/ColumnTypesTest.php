@@ -54,7 +54,7 @@ it('stores every package date as DATETIME, never TIMESTAMP, on this engine', fun
         }
     }
 
-    expect($dateTimeColumnCount)->toBe(21);
+    expect($dateTimeColumnCount)->toBe(22);
 });
 
 it('writes created_at in UTC from PHP whatever the PHP time zone is', function (): void {
