@@ -88,6 +88,8 @@ final class HttpFlowServiceProvider extends ServiceProvider
 
     public const string AUTH_CODE_FAILURE_FLAG = 'auth-code-failure';
 
+    public const string CONSENT_DOUBLE_SUBMIT_FLAG = 'consent-double-submit';
+
     public function register(): void
     {
         $storagePath = (string) getenv('MCP_HTTP_STORAGE');
@@ -179,6 +181,10 @@ final class HttpFlowServiceProvider extends ServiceProvider
             $this->synchroniseConsentValidation($storagePath);
         }
 
+        if (is_file($storagePath.'/'.self::CONSENT_DOUBLE_SUBMIT_FLAG)) {
+            $this->synchroniseConsentValidation($storagePath, isHeldUntilCommitted: false);
+        }
+
         if (is_file($storagePath.'/'.self::AUTH_CODE_FAILURE_FLAG)) {
             $this->app['events']->listen('eloquent.created: '.Passport::authCode()::class, static function (): never {
                 throw OAuthServerException::serverError('Authorization code issuance failed.');
@@ -227,11 +233,12 @@ final class HttpFlowServiceProvider extends ServiceProvider
     }
 
     /**
-     * Bring both approvals to the client's metadata lock together. Hold both
+     * Bring both decisions to the client's metadata lock together. Hold both
      * HTTP responses until both approvals have committed so re-consent can
-     * retire the earlier grant before the browser receives its redirect.
+     * retire the earlier grant before the browser receives its redirect; a
+     * double submit has only one decision to commit.
      */
-    private function synchroniseConsentValidation(string $storagePath): void
+    private function synchroniseConsentValidation(string $storagePath, bool $isHeldUntilCommitted = true): void
     {
         $hasArrived = false;
 
@@ -239,7 +246,7 @@ final class HttpFlowServiceProvider extends ServiceProvider
             $participant = request()->header('X-Consent-Race');
 
             if ($hasArrived || ! in_array($participant, ['first', 'second'], true)
-                || ! request()->isMethod('POST') || ! request()->is('oauth/authorize')
+                || ! in_array(request()->method(), ['POST', 'DELETE'], true) || ! request()->is('oauth/authorize')
                 || preg_match('/^select \* from ["`]oauth_clients["`] where /i', $query->sql) !== 1) {
                 return;
             }
@@ -247,6 +254,10 @@ final class HttpFlowServiceProvider extends ServiceProvider
             $hasArrived = true;
             self::waitForRacePeer($storagePath.'/consent-arrived-', $participant, $participant === 'first' ? 'second' : 'first');
         });
+
+        if (! $isHeldUntilCommitted) {
+            return;
+        }
 
         $this->app['events']->listen(McpConsentApprovedEvent::class, static function (McpConsentApprovedEvent $approval) use ($storagePath): void {
             $participant = request()->header('X-Consent-Race');
