@@ -217,7 +217,7 @@ it('with OAuth off matches an unregistered /oauth/authorize on every method', fu
         expect($gatedResponse->getContent())->toBe($unregisteredResponse->getContent())
             ->and($gatedResponse->headers->get('Content-Type'))->toBe($unregisteredResponse->headers->get('Content-Type'));
     }
-})->with(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'])
+})->with(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'QUERY'])
     ->with(['application/json', 'text/html']);
 
 it('answers 405 with the allowed methods when OAuth is on', function (string $method): void {
