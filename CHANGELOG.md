@@ -8,6 +8,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `MCP_OAUTH_COMPANION_ENABLED` and `MCP_OAUTH_REVOCATION_ENABLED` are removed.
+  Products bind the new `CompanionSwitchContract` and `RevocationSwitchContract`
+  to audited admin settings. Unbound, the config defaults apply (Companion off,
+  revocation on). `oauth/revoke` is always registered and answers 404 for every
+  method, before the rate limiter, while revocation is off. Rebuild the config
+  and route caches when upgrading. See
+  [UPGRADING](./UPGRADING.md#companion-and-revocation-switches-admin-settings-not-env).
+
 ### Fixed
 
 - Connect on the default Inertia consent page works when the product shares
@@ -20,7 +30,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and an Inertia visit gets a full page load of it. Other clients keep the
   JSON error.
 - Approve and Deny claim the pending request atomically, so two parallel
-  posts of one consent page cannot both record a decision.
+  posts of one consent page cannot both record a decision. Once the decision
+  has committed the claim stays used, even if a consent event listener throws.
+- The admin, CIMD, Companion and revocation switches are resolved from the
+  current request's container, so a scoped product binding is honoured in a
+  long-lived worker (Octane) instead of the container the server was built in.
 - A leftover `MCP_OAUTH_ENABLED` or `MCP_OAUTH_CIMD_ENABLED` set to anything
   but true keeps OAuth or CIMD off (fail-safe) until it is removed, instead of
   being ignored; `mcp-oauth:check` fails, console boots log a warning and the
