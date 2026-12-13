@@ -11,8 +11,10 @@ use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Contracts\Cache\Repository as CacheRepository;
 use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Contracts\Encryption\StringEncrypter;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Date;
+use Illuminate\Support\Facades\DB;
 use JsonException;
 use Laravel\Passport\Bridge\Client as BridgeClient;
 use Laravel\Passport\Bridge\Scope as BridgeScope;
@@ -42,7 +44,12 @@ use Symfony\Component\HttpKernel\Exception\ServiceUnavailableHttpException;
  *
  * One cache entry per user holds that user's pending requests (the newest ten pages across browsers), each under a
  * hash of its `authToken` (never the token itself), so erasure forgets them
- * all and a decision or logout forgets its own. The value is encrypted and
+ * all and a decision or logout forgets its own. Erasure also leaves a
+ * tombstone in the database ({@see self::erasedDigest()}): a write that began
+ * before it, even one whose lock lease ran out, stores nothing a later read
+ * would use. shortcut: the tombstone replaces the row a consent page writes
+ * when it starts, so a person erased between sign-in and their very first
+ * consent page has none; a product that needs that case fences sign-in itself. The value is encrypted and
  * authenticated with the application key, so a cache backend, its SQL
  * bindings in an error report or cache events see neither the requests (user,
  * state, PKCE challenge) nor a form token.
@@ -280,6 +287,10 @@ final class PendingAuthorizationRequestService
      */
     private function pending(string $userIdentifier): array
     {
+        if ($this->isErased($userIdentifier)) {
+            return [];
+        }
+
         $cached = $this->cache->get(self::pendingKey($userIdentifier));
 
         try {
@@ -315,7 +326,8 @@ final class PendingAuthorizationRequestService
     {
         $this->withUserLock($userIdentifier, function () use ($userIdentifier, $change): void {
             $key = self::pendingKey($userIdentifier);
-            $pending = $change($this->pending($userIdentifier));
+            // An erased user gets no page back: a write that began before the erasure is refused here.
+            $pending = $this->isErased($userIdentifier) ? [] : $change($this->pending($userIdentifier));
 
             if ($pending === []) {
                 $this->cache->forget($key);
@@ -348,6 +360,39 @@ final class PendingAuthorizationRequestService
         // Long enough for one read and write of the entry; a lock left by a dead process expires with it.
         $lockSeconds = 10;
         $store->lock(self::pendingLockKey($userIdentifier), $lockSeconds)->block($lockSeconds, $callback);
+    }
+
+    /**
+     * The person's row in `oauth_pending_authorization_subjects`, written before every consent page
+     * resolves its options. The eraser replaces it with the tombstone below in its transaction.
+     */
+    public static function subjectDigest(string $userIdentifier): string
+    {
+        return hash('sha256', $userIdentifier);
+    }
+
+    /** The tombstone: once it exists, no pending request of the person is stored or used again. */
+    public static function erasedDigest(string $userIdentifier): string
+    {
+        return hash('sha256', 'erased:'.$userIdentifier);
+    }
+
+    public static function subjects(): Builder
+    {
+        $connection = config('passport.connection');
+
+        return DB::connection(is_string($connection) ? $connection : null)->table('oauth_pending_authorization_subjects')->useWritePdo();
+    }
+
+    /** Called when a consent page starts to render, so an erasure that runs during the render leaves a tombstone. */
+    public function registerSubject(Authenticatable $user): void
+    {
+        self::subjects()->insertOrIgnore(['subject_digest' => self::subjectDigest(PassportUserIdentifier::of($user)), 'created_at' => Date::now('UTC')]);
+    }
+
+    private function isErased(string $userIdentifier): bool
+    {
+        return self::subjects()->where('subject_digest', self::erasedDigest($userIdentifier))->exists();
     }
 
     private static function signedInUser(Request $request): ?Authenticatable

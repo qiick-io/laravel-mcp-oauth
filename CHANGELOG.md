@@ -30,7 +30,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   decision, a refusal or logout forgets its page; `McpOAuthEraser` forgets all
   of the person's (`cache:pending-authorization`). Every write and the erasure take a
   per-user cache lock, so an update in flight cannot write an erased entry
-  back. The cache store must be shared by every web replica and support locks.
+  back. A consent page writes a row for the person in the new
+  `oauth_pending_authorization_subjects` table (SHA-256 digests only); erasure
+  turns it into a tombstone in its transaction, and every pending write and
+  read for a person with a tombstone is refused, so neither a render that
+  reaches its write after the erasure nor a writer whose lock lease expired
+  can store a usable pending request. Apply the additive migration. The cache store must be shared by every web replica and support locks.
   A parallel decision
   that loses the claim no longer deletes the pending request the claimant may
   still release.

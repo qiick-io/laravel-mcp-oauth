@@ -106,6 +106,16 @@ final class McpOAuthEraser
                 $stores['cache:pending-authorization'] = $isPendingErased
                     ? self::counts(deleted: $pendingCount)
                     : ['deleted' => 0, 'anonymised' => 0, 'kept' => $pendingCount, 'reason' => 'outside_organisation_scope'];
+                // The person's subject row becomes a tombstone under another digest, so a pending
+                // request written or read after this transaction is refused.
+                $subjectRows = PendingAuthorizationRequestService::subjects()->where('subject_digest', PendingAuthorizationRequestService::subjectDigest($userId));
+
+                if ($isPendingErased && ! $dryRun && $subjectRows->delete() > 0) {
+                    PendingAuthorizationRequestService::subjects()->insertOrIgnore([
+                        'subject_digest' => PendingAuthorizationRequestService::erasedDigest($userId),
+                        'created_at' => Date::now('UTC'),
+                    ]);
+                }
                 $report = new ErasureReport('qiick/laravel-mcp-oauth', $mode, $dryRun, $stores);
 
                 if (! $dryRun) {

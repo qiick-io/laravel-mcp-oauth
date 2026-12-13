@@ -201,7 +201,10 @@ consent page keyed by a hash of its `authToken`, for the session lifetime. A
 `cookie` session driver thus stays within the browser's 4,096-byte cookie
 limit. A user keeps the newest ten pending pages across browsers; a decision,
 a refusal or logout forgets its own page, and erasure forgets all of them.
-Every write and the erasure take a per-user cache lock. Every web replica must
+Every write and the erasure take a per-user cache lock. The page also writes
+the person's row in `oauth_pending_authorization_subjects` before it resolves
+its options; erasure turns that row into a tombstone, and a pending write or
+read for a person with a tombstone is refused, whatever its timing. Every web replica must
 use the same private cache store with atomic `add` and locks (database or
 Redis), written only by the application; the `array` store and per-replica
 `file` stores lose the pending request between requests and refuse the

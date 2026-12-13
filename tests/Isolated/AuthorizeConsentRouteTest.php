@@ -9,6 +9,7 @@ use Illuminate\Cache\ArrayStore;
 use Illuminate\Cache\Events\KeyWritten;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Cache\Repository;
+use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Contracts\Cache\Repository as CacheRepository;
 use Illuminate\Database\QueryException;
@@ -945,6 +946,83 @@ it('keeps an erasure from being undone by a page update already in flight', func
     app(PendingAuthorizationRequestService::class)->forgetFor((string) $user->getKey());
 
     expect($cache->has($pendingKey))->toBeFalse();
+});
+
+it('stores no pending request for a render that reaches its write after the erasure', function (): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    $user = $this->createUser();
+    $client = $this->createClient();
+    // The person has opened a consent page before, so the erasure leaves a tombstone.
+    renderConsentPage($this, $user, $client);
+    $provider = app(ConsentProviderContract::class);
+    // The erasure runs while the next render resolves its options, after its user was authenticated.
+    app()->instance(ConsentProviderContract::class, new class($provider, $user) implements ConsentProviderContract
+    {
+        public function __construct(private readonly ConsentProviderContract $provider, private readonly TestUser $user) {}
+
+        public function options(Request $request, Authenticatable $user, ClientInfoData $client): ConsentOptionsData
+        {
+            app(McpOAuthEraser::class)->erase((string) $this->user->getKey(), (string) Str::uuid(), McpOAuthEraser::DELETE);
+
+            return $this->provider->options($request, $user, $client);
+        }
+
+        public function validate(Request $request, Authenticatable $user, ConsentDecisionData $decision): void
+        {
+            $this->provider->validate($request, $user, $decision);
+        }
+    });
+
+    $authToken = renderConsentPage($this, $user, $client)['authToken'];
+
+    expect(Cache::has(PendingAuthorizationRequestService::pendingKey((string) $user->getKey())))->toBeFalse();
+    $this->post('/oauth/authorize', validApproval($authToken))->assertForbidden();
+});
+
+it('never uses a page written back by an update whose lock lease ran out during the erasure', function (): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    $user = $this->createUser();
+    $client = $this->createClient();
+    $store = new class extends ArrayStore
+    {
+        public ?Closure $afterRead = null;
+
+        public function get($key): mixed
+        {
+            $value = parent::get($key);
+
+            if ($this->afterRead !== null) {
+                ($this->afterRead)($key);
+            }
+
+            return $value;
+        }
+    };
+    $cache = new Repository($store);
+    app()->instance('cache.store', $cache);
+    $pendingKey = PendingAuthorizationRequestService::pendingKey((string) $user->getKey());
+    $firstToken = renderConsentPage($this, $user, $client)['authToken'];
+    $secondToken = renderConsentPage($this, $user, $client)['authToken'];
+    $reads = 0;
+    // The approval's forget step has read both pages; its lease then expires and the erasure completes.
+    $store->afterRead = function (string $key) use ($store, $pendingKey, $user, &$reads): void {
+        if ($key !== $pendingKey || ++$reads < 2) {
+            return;
+        }
+
+        $store->afterRead = null;
+        $store->locks = [];
+        app(McpOAuthEraser::class)->erase((string) $user->getKey(), (string) Str::uuid(), McpOAuthEraser::DELETE);
+    };
+
+    $this->post('/oauth/authorize', validApproval($secondToken))->assertRedirect();
+
+    // The stale writer put the first page back, but no read uses it after the erasure.
+    expect($cache->has($pendingKey))->toBeTrue();
+    session()->put('authToken', $firstToken);
+    $this->post('/oauth/authorize', validApproval($firstToken))->assertForbidden();
 });
 
 it('refuses a cache store without locks for pending requests', function (): void {

@@ -44,6 +44,9 @@ return new class implements ErasureFixture
             'resource_grants' => array_fill_keys(['id', 'principal_id', 'subject_kind', 'organisation_id', 'effect', 'approved_choices', 'starts_at', 'expires_at', 'revoked_at'], 'other'),
             // The issuer's shared signing keys are infrastructure secrets without a user association.
             'oauth_signing_keys' => array_fill_keys(['id', 'revision', 'ciphertext'], 'other'),
+            // SHA-256 digests only, never the user key: the run turns the person's row into a
+            // tombstone under another digest, which refuses late pending consent writes.
+            'oauth_pending_authorization_subjects' => array_fill_keys(['subject_digest', 'created_at'], 'other'),
             'oauth_grant_bindings' => [
                 ...array_fill_keys(['client_id', 'organisation_id', 'ceiling_version', 'created_at', 'updated_at', 'schema_version', 'revocation_reason', 'revoked_at', 'expires_at', 'principal_id', 'ceiling_principal_id', 'metadata'], 'other'),
                 ...array_fill_keys(['grant_id', 'user_identifier', 'passport_binding_key'], 'personal'),
@@ -210,6 +213,8 @@ return new class implements ErasureFixture
         ]);
         // A pending consent request, encrypted as the consent page caches it.
         Cache::add(PendingAuthorizationRequestService::pendingKey($person->userId), Crypt::encryptString('{}'), 3600);
+        // The row a consent page writes for the person; the run turns it into a tombstone.
+        PendingAuthorizationRequestService::subjects()->insertOrIgnore(['subject_digest' => PendingAuthorizationRequestService::subjectDigest($person->userId), 'created_at' => now('UTC')]);
     }
 
     public function retainedCleartextColumns(): array
