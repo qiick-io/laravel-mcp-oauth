@@ -174,10 +174,11 @@ final class PurgeRevokedRecordsAction
             ->chunkById($grantsPerPage, function (Collection $page) use ($now): void {
                 /** @var list<string> $grantIds the query keeps approvals with a grant */
                 $grantIds = $page->pluck('grant_id')->all();
-                $grants = $this->grantStore instanceof BatchGrantLookupContract ? $this->grantStore->findMany($grantIds) : null;
+                $grants = $this->grantStore instanceof BatchGrantLookupContract ? $this->grantStore->findMany($grantIds) : [];
 
                 foreach ($grantIds as $grantId) {
-                    $grant = $grants === null ? $this->grantStore->find($grantId) : ($grants[$grantId] ?? null);
+                    // Confirm a batch miss before treating the grant as missing.
+                    $grant = $grants[$grantId] ?? $this->grantStore->find($grantId);
 
                     if ($grant?->isRevoked !== false) {
                         GrantBindingsService::retire(GrantBindingsService::query()->where('grant_id', $grantId), $grant?->revocationReason);

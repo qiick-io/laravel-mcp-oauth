@@ -18,6 +18,7 @@ interface BatchGrantLookupContract extends GrantStoreContract
      * The sweep sends at most 1,000 distinct IDs per call.
      * Include active and revoked grants with the same fresh state as find().
      * Omit missing grants and key each returned record by its requested ID.
+     * The sweep confirms missing entries with find().
      *
      * @param  list<string>  $grantIds
      * @return array<string, GrantRecordData>

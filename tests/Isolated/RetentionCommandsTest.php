@@ -343,6 +343,7 @@ it('asks a batch-capable store for at most 1,000 distinct grants at a time', fun
     $store->shouldReceive('findMany')->once()->with(array_keys($openGrants))->andReturn($openGrants);
     $store->shouldReceive('findMany')->once()->with([$revokedGrant->id, $orphan->grant_id])
         ->andReturn([$revokedGrant->id => $this->grantStore()->find($revokedGrant->id)]);
+    $store->shouldReceive('find')->once()->with($orphan->grant_id)->andReturnNull();
     $store->shouldReceive('purgeRevokedBefore')->once()->andReturn(0);
     app()->instance(GrantStoreContract::class, $store);
 
@@ -353,6 +354,25 @@ it('asks a batch-capable store for at most 1,000 distinct grants at a time', fun
         ->and($revokedApproval->fresh()?->retention_until?->toIso8601String())->toBe(now('UTC')->addDays(87)->toIso8601String())
         ->and($orphan->fresh()?->retention_until?->toIso8601String())->toBe(now('UTC')->addDays(90)->toIso8601String());
 });
+
+it('keeps an active grant and its approval when the batch has no record keyed by its ID', function (bool $omitGrant): void {
+    $grant = new GrantRecordData((string) Str::uuid7(), (string) Str::uuid7(), '1', false, [], null, null);
+    $this->grantStore()->seed($grant);
+    $approval = consentRecord(['grant_id' => $grant->id, 'client_id' => $grant->clientId]);
+    $binding = GrantBindingsService::query()->where('grant_id', $grant->id);
+    $before = (clone $binding)->sole();
+
+    $store = Mockery::mock(BatchGrantLookupContract::class);
+    $store->shouldReceive('findMany')->once()->with([$grant->id])->andReturn($omitGrant ? [] : [$grant]);
+    $store->shouldReceive('find')->once()->with($grant->id)->andReturn($grant);
+    $store->shouldReceive('purgeRevokedBefore')->once()->andReturn(0);
+    app()->instance(GrantStoreContract::class, $store);
+
+    $this->artisan('mcp-oauth:prune-revoked')->assertSuccessful();
+
+    expect($approval->fresh()?->retention_until)->toBeNull()
+        ->and($binding->sole())->toEqual($before);
+})->with(['omitted grant' => true, 'unkeyed grant' => false]);
 
 it('reports the purge and dispatches McpRevokedRecordsPurgedEvent', function (): void {
     Event::fake([McpRevokedRecordsPurgedEvent::class]);
