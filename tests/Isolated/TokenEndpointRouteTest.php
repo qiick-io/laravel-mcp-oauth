@@ -27,6 +27,7 @@ use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Events\McpRefreshTokenReusedEvent;
 use Qiick\McpOAuth\Exceptions\InvalidMcpOAuthConfigException;
 use Qiick\McpOAuth\McpOAuthRoutes;
+use Qiick\McpOAuth\Models\OAuthAuthCodeExchange;
 use Qiick\McpOAuth\Models\OAuthBlockedRedirectHost;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Qiick\McpOAuth\Services\GrantBindingsService;
@@ -751,7 +752,44 @@ it('does not revoke again a grant that is already revoked when its code comes ba
 
     postToken($this, $this->codeExchange($client, $code))->assertStatus(400);
 
-    expect(collect($this->grantStore()->revocations)->pluck('reason')->all())->toBe([RevocationReasonEnum::User]);
+    expect(collect($this->grantStore()->revocations)->pluck('reason')->all())->toBe([RevocationReasonEnum::User])
+        ->and(Passport::token()->newQuery()->where('revoked', false)->count())->toBe(1);
+});
+
+it('finishes revoking credentials when the grant store already committed the code reuse', function (): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    $client = $this->createClient();
+    ['code' => $code, 'user' => $user] = $this->obtainAuthorizationCode($client);
+    postToken($this, $this->codeExchange($client, $code))->assertOk();
+    $grantStore = $this->grantStore();
+    $grant = $grantStore->activeFor((string) $client->getKey(), (string) $user->getKey());
+    $grantStore->revoke($grant->id, null, RevocationReasonEnum::Reuse);
+
+    postToken($this, $this->codeExchange($client, $code))->assertStatus(400);
+
+    expect(collect($grantStore->revocations)->pluck('reason')->all())->toBe([RevocationReasonEnum::Reuse])
+        ->and(Passport::token()->newQuery()->where('revoked', false)->count())->toBe(0)
+        ->and(GrantBindingsService::query()->value('revoked_at'))->not->toBeNull();
+});
+
+it('leaves credentials to their existing cleanup when the product removes the grant before the code reuse wins the lock', function (): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    $client = $this->createClient();
+    ['code' => $code] = $this->obtainAuthorizationCode($client);
+    postToken($this, $this->codeExchange($client, $code))->assertOk();
+    $authCodeId = OAuthAuthCodeExchange::query()->sole()->auth_code_id;
+    $hookedGrantStore = hookGrantStore($this);
+    $hookedGrantStore->afterNextFind = static function () use ($hookedGrantStore): void {
+        $hookedGrantStore->isGrantGone = true;
+    };
+
+    app(RevokeAuthCodeTokensAction::class)->execute($authCodeId);
+
+    expect($hookedGrantStore->isGrantGone)->toBeTrue()
+        ->and($this->grantStore()->revocations)->toBeEmpty()
+        ->and(Passport::token()->newQuery()->where('revoked', false)->count())->toBe(1);
 });
 
 it('binds only tokens of MCP clients and leaves the product\'s own tokens alone', function (): void {

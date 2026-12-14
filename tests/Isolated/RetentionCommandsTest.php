@@ -251,10 +251,19 @@ it('deletes only the pruned client revocation lock and leaves its pending operat
         'id' => $operationId, 'client_id' => $clientId, 'grant_id' => (string) Str::uuid7(),
         'user_identifier' => '1', 'reason' => 'user', 'leased_until' => now('UTC')->addMinute(), 'created_at' => now('UTC'),
     ]);
+    $statements = [];
+    DB::listen(static function (QueryExecuted $query) use (&$statements): void {
+        if ($query->connection->transactionLevel() > 0
+            && preg_match('/^(?:select \* from .?oauth_client_metadata|delete from .?oauth_refresh_tokens)/', $query->sql) === 1) {
+            $statements[] = $query->sql;
+        }
+    });
 
     $this->artisan('mcp-oauth:prune-revoked')->assertSuccessful();
 
-    expect(PendingRevocationsService::query()->pluck('id')->all())->toEqualCanonicalizing([$operationId, $otherClientId]);
+    expect(PendingRevocationsService::query()->pluck('id')->all())->toEqualCanonicalizing([$operationId, $otherClientId])
+        ->and($statements[0] ?? null)->toMatch('/^select \* from .?oauth_client_metadata.? where .?client_id.? = \?/')
+        ->and($statements[1] ?? null)->toMatch('/^delete from .?oauth_refresh_tokens.? /');
 });
 
 it('bounds open approval lookups and resumes past live grants on the next purge', function (): void {

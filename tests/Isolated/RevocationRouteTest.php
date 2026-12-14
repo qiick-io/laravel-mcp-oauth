@@ -183,7 +183,39 @@ it('revokes a refresh token with its family and grant', function (): void {
     expect(collect($this->grantStore()->revocations)->pluck('reason'))->not->toContain(RevocationReasonEnum::Reuse);
 });
 
+it('revokes an unbound refresh token and its access token without changing the product grant', function (): void {
+    Event::fake([McpTokenRevokedEvent::class]);
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    $client = $this->createClient();
+    $tokens = tokensFor($this, $client);
+    $grant = $this->grantStore()->activeFor((string) $client->getKey(), $tokens['user_id']);
+    Passport::token()->newQuery()->update(['grant_binding_id' => null]);
+
+    postRevoke($this, ['token' => $tokens['refresh_token'], 'client_id' => (string) $client->getKey()])->assertOk();
+
+    expect($this->grantStore()->find($grant->id)?->isRevoked)->toBeFalse()
+        ->and(Passport::token()->newQuery()->where('revoked', false)->count())->toBe(0)
+        ->and(Passport::refreshToken()->newQuery()->exists())->toBeFalse();
+    Event::assertDispatched(McpTokenRevokedEvent::class, static fn (McpTokenRevokedEvent $event): bool => $event->grantId === null);
+});
+
 // --- Access tokens: the token and its refresh tokens, not the grant ---------
+
+it('revokes a remaining access token without attributing it to a previously revoked grant', function (): void {
+    Event::fake([McpTokenRevokedEvent::class]);
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    $client = $this->createClient();
+    $tokens = tokensFor($this, $client);
+    $grant = $this->grantStore()->activeFor((string) $client->getKey(), $tokens['user_id']);
+    $this->grantStore()->revoke($grant->id, null, RevocationReasonEnum::Client);
+
+    postRevoke($this, ['token' => $tokens['access_token'], 'client_id' => (string) $client->getKey()])->assertOk();
+
+    Event::assertDispatched(McpTokenRevokedEvent::class, static fn (McpTokenRevokedEvent $event): bool => $event->tokenType === 'access_token'
+        && $event->grantId === null);
+});
 
 it('revokes an access token and its refresh token, but not the grant', function (): void {
     Event::fake([McpTokenRevokedEvent::class, McpRefreshTokenReusedEvent::class]);
@@ -489,6 +521,19 @@ it('treats a rotated refresh token as reuse, as the token endpoint does (B1)', f
         ->and(DB::table('oauth_access_tokens')->where('revoked', false)->count())->toBe(0);
     Event::assertDispatched(McpRefreshTokenReusedEvent::class);
     Event::assertNotDispatched(McpTokenRevokedEvent::class);
+});
+
+it('accepts revocation of a rotated refresh token whose access token was already purged', function (): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    $client = $this->createClient();
+    $tokens = tokensFor($this, $client);
+    Passport::refreshToken()->newQuery()->update(['revoked' => true]);
+    Passport::token()->newQuery()->delete();
+
+    postRevoke($this, ['token' => $tokens['refresh_token'], 'client_id' => (string) $client->getKey()])->assertOk();
+
+    expect(Passport::refreshToken()->newQuery()->where('revoked', true)->count())->toBe(1);
 });
 
 it('changes nothing for an expired or already revoked refresh token (RFC 7009 §2.2)', function (string $case): void {

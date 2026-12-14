@@ -32,6 +32,7 @@ use Qiick\McpOAuth\McpOAuthRoutes;
 use Qiick\McpOAuth\McpOAuthServer;
 use Qiick\McpOAuth\Models\OAuthBlockedRedirectHost;
 use Qiick\McpOAuth\Services\ManagedSigningKeysService;
+use Qiick\McpOAuth\Services\McpRequestMemoService;
 use Qiick\McpOAuth\Tests\Support\AuthorizeFlowTestCase;
 
 uses(AuthorizeFlowTestCase::class);
@@ -94,7 +95,9 @@ it('issues an MCP access token without Passport key files or environment keys', 
 });
 
 it('reads managed keys and blocked hosts once during MCP authentication and refreshes both on the next request', function (): void {
-    Route::post('/mcp', static fn (): array => ['ok' => true])->middleware(McpBearerAuthenticationMiddleware::class);
+    Route::post('/mcp', static fn (Request $request): array => [
+        'hasAuthenticationMemo' => $request->attributes->has(McpRequestMemoService::class),
+    ])->middleware(McpBearerAuthenticationMiddleware::class);
     $client = $this->createClient([self::REGISTERED_REDIRECT_URI, 'https://other.example/callback']);
     $authorization = $this->obtainAuthorizationCode($client);
     $token = $this->post('/oauth/token', $this->codeExchange($client, $authorization['code']))->assertOk()->json('access_token');
@@ -108,12 +111,13 @@ it('reads managed keys and blocked hosts once during MCP authentication and refr
         }
     });
 
-    $this->withToken($token)->postJson('/mcp')->assertOk()->assertJsonPath('ok', true);
+    $this->withToken($token)->postJson('/mcp')->assertOk()->assertJsonPath('hasAuthenticationMemo', false);
     expect($reads)->toBe(['oauth_signing_keys' => 1, 'oauth_blocked_redirect_hosts' => 1]);
 
     OAuthBlockedRedirectHost::query()->create(['host' => 'other.example']);
     $this->withToken($token)->postJson('/mcp')->assertUnauthorized();
-    expect($reads)->toBe(['oauth_signing_keys' => 2, 'oauth_blocked_redirect_hosts' => 2]);
+    expect($reads)->toBe(['oauth_signing_keys' => 2, 'oauth_blocked_redirect_hosts' => 2])
+        ->and(request()->attributes->has(McpRequestMemoService::class))->toBeFalse();
 });
 
 it('writes UTC signing ring timestamps at provisioning and rotation', function (): void {

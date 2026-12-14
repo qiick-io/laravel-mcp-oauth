@@ -39,6 +39,7 @@ use Qiick\McpOAuth\Models\OAuthBlockedRedirectHost;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Qiick\McpOAuth\Models\OAuthConsentRecord;
 use Qiick\McpOAuth\Services\GrantBindingsService;
+use Qiick\McpOAuth\Services\PendingRevocationsService;
 use Qiick\McpOAuth\Testing\FakeAuditLogger;
 use Qiick\McpOAuth\Tests\Support\AuthorizeFlowTestCase;
 use Qiick\McpOAuth\Tests\Support\HookedGrantStore;
@@ -307,6 +308,28 @@ it('does not create an RFC 7009 audit entry for a grant another writer revoked f
         ->and(Passport::refreshToken()->newQuery()->exists())->toBeFalse();
 });
 
+it('reports the original RFC 7009 write failure when another writer changed the grant', function (bool $shouldPurgeGrant): void {
+    $client = $this->createClient();
+    ['refresh_token' => $refreshToken] = auditedTokensFor($this, $client);
+    $grantStore = $this->grantStore();
+    $hookedGrantStore = new HookedGrantStore($grantStore);
+    $hookedGrantStore->beforeRevoke = static function (string $grantId) use ($grantStore, $shouldPurgeGrant): never {
+        $grantStore->revoke($grantId, null, RevocationReasonEnum::User);
+
+        if ($shouldPurgeGrant) {
+            $grantStore->purgeRevokedBefore(now('UTC')->addSecond()->toDateTimeImmutable());
+        }
+
+        throw new RuntimeException('The concurrent grant write failed.');
+    };
+    app()->instance(GrantStoreContract::class, $hookedGrantStore);
+
+    expect(fn () => app(RevokeTokenAction::class)->execute($client, $refreshToken, new ServerRequest('POST', '/oauth/revoke')))
+        ->toThrow(RuntimeException::class, 'The concurrent grant write failed.');
+    expect(Passport::refreshToken()->newQuery()->count())->toBe(1)
+        ->and(array_column($this->auditLogger->entries, 'event'))->toBe(['oauth_consent_approved']);
+})->with(['revoked for another reason' => false, 'removed entirely' => true]);
+
 it('completes a Connected apps revoke in a later run with exactly one entry once the audit sink recovers, on a store that commits on its own', function (string $how): void {
     Event::fake([McpGrantRevokedEvent::class]);
     $client = $this->createClient();
@@ -495,6 +518,7 @@ it('takes the approval lock and writes the grant before revocation writes any cr
     if (! $hasMetadata) {
         $fallbackLock = $statementsInTransaction[0] ?? '';
         expect($fallbackLock)->toMatch('/^select \\* from .?oauth_pending_revocations.? where .?id.? = \\? and .?grant_id.? is null/');
+        expect(PendingRevocationsService::query()->where('id', $client->getKey())->whereNull('grant_id')->exists())->toBeTrue();
 
         if (! $isSqlite) {
             expect($fallbackLock)->toEndWith('for update');
