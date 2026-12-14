@@ -120,16 +120,28 @@ it('makes an approval wait for a prune holding the client, then refuses it (two 
     $client = $this->createClient();
     $client->forceFill(['created_at' => now()->subHours(25)])->save();
     $signalFile = sys_get_temp_dir().'/mcp-oauth-prune-race-'.bin2hex(random_bytes(6));
+    $prune = null;
 
-    $response = approveAfter($this, $client, $this->createUser(), static function () use ($signalFile): void {
-        waitForSignal(pruneInAnotherSession($signalFile, 3), $signalFile);
-    });
-    @unlink($signalFile);
+    try {
+        $response = approveAfter($this, $client, $this->createUser(), static function () use (&$prune, $signalFile): void {
+            // Keep the worker alive until it commits. Collecting its Process stops it and rolls back the prune.
+            $prune = pruneInAnotherSession($signalFile, 3);
+            waitForSignal($prune, $signalFile);
+        });
+        $prune->wait();
+    } finally {
+        $prune?->stop(0);
+        @unlink($signalFile);
+    }
 
-    $response->assertForbidden();
+    $response->assertForbidden()->assertHeaderMissing('Location');
 
-    expect($this->grantStore()->replacedDecisions)->toBe([])
-        ->and(Client::query()->whereKey($client->getKey())->exists())->toBeFalse();
+    expect($prune->isSuccessful())->toBeTrue($prune->getErrorOutput())
+        ->and($prune->getOutput())->toBe('1')
+        ->and(Client::query()->whereKey($client->getKey())->exists())->toBeFalse()
+        ->and($this->grantStore()->replacedDecisions)->toBe([])
+        ->and(DB::table('oauth_auth_codes')->where('client_id', $client->getKey())->exists())->toBeFalse()
+        ->and(DB::table('oauth_consent_records')->where('client_id', $client->getKey())->exists())->toBeFalse();
 })->skip(fn (): bool => ! isServerDatabase(), 'two sessions need a server database (DB_CONNECTION pgsql, mysql or mariadb)');
 
 it('makes a prune wait for an approval holding the client, then keeps it (two sessions)', function (): void {
