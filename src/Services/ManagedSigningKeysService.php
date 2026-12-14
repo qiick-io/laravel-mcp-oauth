@@ -30,8 +30,20 @@ final class ManagedSigningKeysService
 
     public function __construct(private readonly Container $container) {}
 
-    /** An insert race uses the winner's key ring. Reads always go to the primary. */
+    /** Authentication steps in the same MCP request share a key ring snapshot. */
     public function keys(): ManagedSigningKeysData
+    {
+        $memo = McpRequestMemoService::current();
+
+        if ($memo === null) {
+            return $this->loadKeys();
+        }
+
+        return $memo->signingKeys ??= $this->loadKeys();
+    }
+
+    /** An insert race uses the winner's key ring. Reads always go to the primary. */
+    private function loadKeys(): ManagedSigningKeysData
     {
         $existing = $this->keyRing()->first();
 
@@ -40,12 +52,15 @@ final class ManagedSigningKeysService
         }
 
         $keys = new ManagedSigningKeysData(self::generatePrivateKey());
+        $now = Date::now('UTC');
 
         try {
             $this->keyRing()->insert([
                 'id' => self::KEY_RING_ID,
                 'revision' => Str::uuid()->toString(),
                 'ciphertext' => $this->encrypt($keys),
+                'created_at' => $now,
+                'updated_at' => $now,
             ]);
         } catch (UniqueConstraintViolationException) {
             return $this->decrypt($this->keyRing()->sole()->ciphertext);
@@ -73,11 +88,13 @@ final class ManagedSigningKeysService
         $updated = $this->keyRing()->where('revision', $existing->revision)->update([
             'revision' => Str::uuid()->toString(),
             'ciphertext' => $this->encrypt($newKeys),
+            'updated_at' => Date::now('UTC'),
         ]);
 
         if ($updated !== 1) {
             throw new RuntimeException('Another operator rotated the OAuth signing keys.');
         }
+
     }
 
     /** @return non-empty-list<string> Verification PEMs, with the signing key first. */

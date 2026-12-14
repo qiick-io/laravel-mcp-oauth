@@ -14,10 +14,12 @@ use Laravel\Passport\Passport;
 use Qiick\McpOAuth\Actions\BlockClientAction;
 use Qiick\McpOAuth\Actions\BlockRedirectHostAction;
 use Qiick\McpOAuth\Actions\PruneUnusedClientsAction;
+use Qiick\McpOAuth\Actions\RevokeAuthCodeTokensAction;
 use Qiick\McpOAuth\Actions\RevokeConnectedAppAction;
 use Qiick\McpOAuth\Actions\RevokeTokenAction;
 use Qiick\McpOAuth\Actions\SwitchMcpOAuthAction;
 use Qiick\McpOAuth\Actions\UnblockRedirectHostAction;
+use Qiick\McpOAuth\Bridge\FamilyRevokingRefreshTokenRepository;
 use Qiick\McpOAuth\Contracts\AuditLoggerContract;
 use Qiick\McpOAuth\Contracts\GrantStoreContract;
 use Qiick\McpOAuth\Data\GrantRecordData;
@@ -37,6 +39,7 @@ use Qiick\McpOAuth\Models\OAuthBlockedRedirectHost;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Qiick\McpOAuth\Models\OAuthConsentRecord;
 use Qiick\McpOAuth\Services\GrantBindingsService;
+use Qiick\McpOAuth\Services\PendingRevocationsService;
 use Qiick\McpOAuth\Testing\FakeAuditLogger;
 use Qiick\McpOAuth\Tests\Support\AuthorizeFlowTestCase;
 use Qiick\McpOAuth\Tests\Support\HookedGrantStore;
@@ -252,7 +255,7 @@ it('blocks nothing when the audit of a client or host block fails', function ():
     Event::assertNotDispatched(McpRedirectHostBlockedEvent::class);
 });
 
-it('leaves an RFC 7009 grant revoke unwritten when it cannot be audited, even with a store that commits on its own', function (): void {
+it('keeps the refresh row for an audited retry when the RFC 7009 grant store committed on its own', function (bool $shouldMarkRefreshRevoked): void {
     Event::fake([McpGrantRevokedEvent::class, McpTokenRevokedEvent::class]);
     $client = $this->createClient();
     ['refresh_token' => $refreshToken, 'user_id' => $userIdentifier] = auditedTokensFor($this, $client);
@@ -264,11 +267,15 @@ it('leaves an RFC 7009 grant revoke unwritten when it cannot be audited, even wi
         ->post('/oauth/revoke', ['token' => $refreshToken, 'client_id' => (string) $client->getKey()])
         ->assertServerError();
 
-    expect($this->grantStore()->activeFor((string) $client->getKey(), $userIdentifier)?->id)->toBe($grant?->id)
+    expect($this->grantStore()->find($grant->id)?->revocationReason)->toBe(RevocationReasonEnum::Client)
         ->and(Passport::token()->newQuery()->where('revoked', true)->count())->toBe(0)
         ->and(Passport::refreshToken()->newQuery()->count())->toBe(1);
     Event::assertNotDispatched(McpGrantRevokedEvent::class);
     Event::assertNotDispatched(McpTokenRevokedEvent::class);
+
+    if ($shouldMarkRefreshRevoked) {
+        Passport::refreshToken()->newQuery()->update(['revoked' => true]);
+    }
 
     // The retry finds the grant and records the revoke once.
     $auditLogger->isDown = false;
@@ -279,7 +286,49 @@ it('leaves an RFC 7009 grant revoke unwritten when it cannot be audited, even wi
     expect($this->grantStore()->activeFor((string) $client->getKey(), $userIdentifier))->toBeNull()
         ->and(array_column($this->auditLogger->entries, 'event'))->toBe(['oauth_consent_approved', 'oauth_grant_revoked']);
     Event::assertDispatched(McpTokenRevokedEvent::class);
+})->with(['same token retried' => false, 'row marked revoked between attempts' => true]);
+
+it('does not create an RFC 7009 audit entry for a grant another writer revoked first', function (): void {
+    $client = $this->createClient();
+    ['refresh_token' => $refreshToken, 'user_id' => $userIdentifier] = auditedTokensFor($this, $client);
+    $grantStore = $this->grantStore();
+    $grant = $grantStore->activeFor((string) $client->getKey(), $userIdentifier);
+    $hookedGrantStore = new HookedGrantStore($grantStore);
+    $hookedGrantStore->beforeRevoke = static function (string $grantId) use ($grantStore, $userIdentifier): void {
+        $grantStore->revoke($grantId, $userIdentifier, RevocationReasonEnum::User);
+    };
+    app()->instance(GrantStoreContract::class, $hookedGrantStore);
+
+    $this->withHeaders(['Accept' => 'application/json'])
+        ->post('/oauth/revoke', ['token' => $refreshToken, 'client_id' => (string) $client->getKey()])
+        ->assertOk();
+
+    expect($grantStore->find($grant->id)?->revocationReason)->toBe(RevocationReasonEnum::User)
+        ->and(array_column($this->auditLogger->entries, 'event'))->toBe(['oauth_consent_approved'])
+        ->and(Passport::refreshToken()->newQuery()->exists())->toBeFalse();
 });
+
+it('reports the original RFC 7009 write failure when another writer changed the grant', function (bool $shouldPurgeGrant): void {
+    $client = $this->createClient();
+    ['refresh_token' => $refreshToken] = auditedTokensFor($this, $client);
+    $grantStore = $this->grantStore();
+    $hookedGrantStore = new HookedGrantStore($grantStore);
+    $hookedGrantStore->beforeRevoke = static function (string $grantId) use ($grantStore, $shouldPurgeGrant): never {
+        $grantStore->revoke($grantId, null, RevocationReasonEnum::User);
+
+        if ($shouldPurgeGrant) {
+            $grantStore->purgeRevokedBefore(now('UTC')->addSecond()->toDateTimeImmutable());
+        }
+
+        throw new RuntimeException('The concurrent grant write failed.');
+    };
+    app()->instance(GrantStoreContract::class, $hookedGrantStore);
+
+    expect(fn () => app(RevokeTokenAction::class)->execute($client, $refreshToken, new ServerRequest('POST', '/oauth/revoke')))
+        ->toThrow(RuntimeException::class, 'The concurrent grant write failed.');
+    expect(Passport::refreshToken()->newQuery()->count())->toBe(1)
+        ->and(array_column($this->auditLogger->entries, 'event'))->toBe(['oauth_consent_approved']);
+})->with(['revoked for another reason' => false, 'removed entirely' => true]);
 
 it('completes a Connected apps revoke in a later run with exactly one entry once the audit sink recovers, on a store that commits on its own', function (string $how): void {
     Event::fake([McpGrantRevokedEvent::class]);
@@ -335,7 +384,7 @@ it('completes a Connected apps revoke in a later run with exactly one entry once
         ->and(GrantBindingsService::query()->where('grant_id', $grant->id)->whereNull('revoked_at')->exists())->toBeFalse();
     Event::assertDispatchedTimes(McpGrantRevokedEvent::class, 1);
     Event::assertDispatched(McpGrantRevokedEvent::class, static fn (McpGrantRevokedEvent $event): bool => $event->grantId === $grant->id
-        && $event->actorIdentifier === ($how === 'user' ? $userIdentifier : null) && $event->reason->value === ($how === 'user' ? 'user' : 'expired'));
+        && $event->actorIdentifier === ($how === 'user' ? hash_hmac('sha256', 'mcp-oauth:access-token-subject:'.$userIdentifier, (string) config('app.key')) : null) && $event->reason->value === ($how === 'user' ? 'user' : 'expired'));
 })->with(['user', 'expiry']);
 
 it('completes a Connected apps revoke forward with one entry when the audit sink fails once on a store that commits on its own', function (): void {
@@ -418,7 +467,7 @@ it('takes the approval lock before blocking or pruning a client', function (stri
     expect(implode("\n", $statements))->toMatch('/^(?:update|delete from) .?oauth_clients.? /m');
 })->with(['block', 'prune']);
 
-it('takes the approval lock before revoking a grant', function (string $path, bool $hasMetadata): void {
+it('takes the approval lock and writes the grant before revocation writes any credential row', function (string $path, bool $hasMetadata): void {
     $client = $this->createClient();
     ['refresh_token' => $refreshToken, 'user_id' => $userIdentifier] = auditedTokensFor($this, $client);
     $grant = $this->grantStore()->activeFor((string) $client->getKey(), $userIdentifier);
@@ -428,7 +477,14 @@ it('takes the approval lock before revoking a grant', function (string $path, bo
     }
 
     $connection = Passport::token()->getConnection();
+    $refreshTokenId = (string) Passport::refreshToken()->newQuery()->value('id');
+    $authCodeId = (string) OAuthAuthCodeExchange::query()->value('auth_code_id');
     $statementsInTransaction = [];
+    $hookedGrantStore = new HookedGrantStore($this->grantStore());
+    $hookedGrantStore->beforeRevoke = static function () use (&$statementsInTransaction): void {
+        $statementsInTransaction[] = 'product grant write';
+    };
+    app()->instance(GrantStoreContract::class, $hookedGrantStore);
     $connection->listen(static function (QueryExecuted $query) use (&$statementsInTransaction, $connection): void {
         if ($connection->transactionLevel() > 0) {
             $statementsInTransaction[] = $query->sql;
@@ -442,6 +498,8 @@ it('takes the approval lock before revoking a grant', function (string $path, bo
             ->assertOk(),
         // The route already authenticated the client when its metadata disappeared.
         'RFC 7009 after authentication' => app(RevokeTokenAction::class)->execute($client, $refreshToken, new ServerRequest('POST', '/oauth/revoke')),
+        'refresh reuse' => app(FamilyRevokingRefreshTokenRepository::class)->revokeFamilyForRefreshToken($refreshTokenId),
+        'code reuse' => app(RevokeAuthCodeTokensAction::class)->execute($authCodeId),
     };
 
     $isSqlite = $connection->getDriverName() === 'sqlite';
@@ -459,23 +517,27 @@ it('takes the approval lock before revoking a grant', function (string $path, bo
 
     if (! $hasMetadata) {
         $fallbackLock = $statementsInTransaction[0] ?? '';
-        // Connected apps locks the client's lock row, never the oauth_clients row an account erasure
-        // reads after it locked the product grant; RFC 7009 still locks the client row.
-        expect($fallbackLock)->toMatch($path === 'Connected apps'
-            ? '/^select \\* from .?oauth_pending_revocations.? where .?id.? = \\? and .?grant_id.? is null/'
-            : '/^select \\* from .?oauth_clients.? where .?oauth_clients.?\\..?id.? = \\?/');
+        expect($fallbackLock)->toMatch('/^select \\* from .?oauth_pending_revocations.? where .?id.? = \\? and .?grant_id.? is null/');
+        expect(PendingRevocationsService::query()->where('id', $client->getKey())->whereNull('grant_id')->exists())->toBeTrue();
 
         if (! $isSqlite) {
             expect($fallbackLock)->toEndWith('for update');
         }
     }
 
-    expect($this->grantStore()->find($grant->id)?->isRevoked)->toBeTrue();
+    $writes = array_values(array_filter($statementsInTransaction, static fn (string $statement): bool => $statement === 'product grant write'
+        || preg_match('/^(?:update|delete from) .?oauth_(?:grant_bindings|access_tokens|refresh_tokens|auth_codes)\b/', $statement) === 1));
+    expect($this->grantStore()->find($grant->id)?->isRevoked)->toBeTrue()
+        ->and($writes[0] ?? null)->toBe('product grant write')
+        ->and($writes[1] ?? null)->toMatch('/^update .?oauth_grant_bindings.? /')
+        ->and($writes[2] ?? null)->toMatch('/^(?:update|delete from) .?oauth_refresh_tokens.? /');
 })->with([
     'Connected apps' => ['Connected apps', true],
     'RFC 7009' => ['RFC 7009', true],
     'Connected apps without metadata' => ['Connected apps', false],
     'RFC 7009 without metadata' => ['RFC 7009 after authentication', false],
+    'refresh reuse without metadata' => ['refresh reuse', false],
+    'code reuse without metadata' => ['code reuse', false],
 ]);
 
 /**

@@ -43,10 +43,10 @@ return new class implements ErasureFixture
             'principals' => array_fill_keys(['id', 'type', 'user_id', 'organisation_id', 'owner_principal_id', 'deactivated_at', 'expires_at'], 'other'),
             'resource_grants' => array_fill_keys(['id', 'principal_id', 'subject_kind', 'organisation_id', 'effect', 'approved_choices', 'starts_at', 'expires_at', 'revoked_at'], 'other'),
             // The issuer's shared signing keys are infrastructure secrets without a user association.
-            'oauth_signing_keys' => array_fill_keys(['id', 'revision', 'ciphertext'], 'other'),
+            'oauth_signing_keys' => array_fill_keys(['id', 'revision', 'ciphertext', 'schema_version', 'created_at', 'updated_at'], 'other'),
             // A revoke in flight, or one a later run completes. A row without a grant is a client's lock.
             'oauth_pending_revocations' => [
-                ...array_fill_keys(['id', 'client_id', 'reason', 'leased_until', 'created_at'], 'other'),
+                ...array_fill_keys(['id', 'client_id', 'reason', 'leased_until', 'created_at', 'schema_version'], 'other'),
                 ...array_fill_keys(['grant_id', 'user_identifier'], 'personal'),
             ],
             'oauth_grant_bindings' => [

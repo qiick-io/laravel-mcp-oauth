@@ -16,8 +16,7 @@ use Throwable;
 /**
  * Redirect URI and blocked-host rules: League Uri only, ASCII registered hosts,
  * UTS #46 nontransitional STD3 for admin input, exact or subdomain block.
- * One canonical parse feeds registration, scheme, hostOf, blocklist and exact
- * equality checks so those paths cannot diverge. Fragment, backslash and
+ * One canonical parse feeds registration, scheme, hostOf and blocklist checks. Fragment, backslash and
  * userinfo are refused.
  * http(s) always requires a non-empty authority host; IP hosts are canonicalised
  * (IPv6 via inet_pton/ntop, ::ffff: unmapped) and non-dotted-decimal IPv4 forms
@@ -34,17 +33,6 @@ final class RedirectUriGuard
     ) {}
 
     public function isAcceptableForRegistration(string $redirectUri): bool
-    {
-        try {
-            $parsed = $this->parseCanonical($redirectUri);
-        } catch (InvalidArgumentException) {
-            return false;
-        }
-
-        return $this->isSchemeAllowedForParsed($parsed);
-    }
-
-    public function isAllowedScheme(string $redirectUri): bool
     {
         try {
             $parsed = $this->parseCanonical($redirectUri);
@@ -94,51 +82,6 @@ final class RedirectUriGuard
     public function hostOf(string $redirectUri): ?string
     {
         return $this->parseCanonical($redirectUri)->normalizedHost;
-    }
-
-    /**
-     * Exact match of two redirect URIs under the same canonical parse as
-     * registration (scheme and host case-folded / normalised, port / path /
-     * query compared as parsed). Unparsable either side is not equal.
-     *
-     * @deprecated Not the rule the package enforces: it does not allow the
-     *             ephemeral HTTP loopback port of RFC 8252 §7.3, so it cannot
-     *             predict acceptance. Removed before 1.0.
-     */
-    public function areExactlyEqual(string $left, string $right): bool
-    {
-        try {
-            $parsedLeft = $this->parseCanonical($left);
-            $parsedRight = $this->parseCanonical($right);
-        } catch (InvalidArgumentException) {
-            return false;
-        }
-
-        return $parsedLeft->scheme === $parsedRight->scheme
-            && $parsedLeft->normalizedHost === $parsedRight->normalizedHost
-            && $parsedLeft->port === $parsedRight->port
-            && $parsedLeft->path === $parsedRight->path
-            && $parsedLeft->query === $parsedRight->query;
-    }
-
-    /**
-     * Whether any of the client's stored redirect_uris matches $redirectUri
-     * under {@see areExactlyEqual()}.
-     *
-     * @deprecated See {@see areExactlyEqual()}. Removed before 1.0.
-     */
-    public function clientHasExactRedirectUri(Client $client, string $redirectUri): bool
-    {
-        /** @var array<mixed> $redirectUris Passport's redirectUris accessor always returns an array */
-        $redirectUris = $client->getAttribute('redirect_uris');
-
-        foreach ($redirectUris as $registeredUri) {
-            if (is_string($registeredUri) && $this->areExactlyEqual($registeredUri, $redirectUri)) {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     /**
@@ -213,19 +156,12 @@ final class RedirectUriGuard
             return true;
         }
 
-        foreach ($this->blockedHosts->all() as $blockedHost) {
-            // An empty or malformed row cannot normalise and is skipped.
-            try {
-                $normalizedBlocked = $this->normalizeHost($blockedHost->host);
-            } catch (InvalidArgumentException) {
-                continue;
-            }
-
-            if ($normalizedHost === $normalizedBlocked) {
+        foreach ($this->blockedHosts->all($this->normalizeHost(...)) as $blockedHost) {
+            if ($normalizedHost === $blockedHost->host) {
                 return true;
             }
 
-            if ($blockedHost->shouldMatchSubdomains && str_ends_with($normalizedHost, '.'.$normalizedBlocked)) {
+            if ($blockedHost->shouldMatchSubdomains && str_ends_with($normalizedHost, '.'.$blockedHost->host)) {
                 return true;
             }
         }

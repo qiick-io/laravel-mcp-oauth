@@ -276,7 +276,7 @@ it('records a completed user revoke without a causer when Passport names no user
     expect($auditLogger->entries)->toHaveCount(1)
         ->and($auditLogger->entries[0]['causer'])->toBeNull()
         ->and($auditLogger->entries[0]['properties']['reason'])->toBe('user');
-    Event::assertDispatched(McpGrantRevokedEvent::class, static fn (McpGrantRevokedEvent $event): bool => $event->actorIdentifier === $grant->userIdentifier);
+    Event::assertDispatched(McpGrantRevokedEvent::class, static fn (McpGrantRevokedEvent $event): bool => $event->actorIdentifier === hash_hmac('sha256', 'mcp-oauth:access-token-subject:'.($grant->userIdentifier), (string) config('app.key')));
 });
 
 it('records nothing when another path revokes the grant between the active read and the write', function (RevocationReasonEnum $otherPath): void {

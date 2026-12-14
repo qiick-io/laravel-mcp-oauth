@@ -10,7 +10,7 @@ use Qiick\McpOAuth\Tests\Support\TestUser;
 it('fills missing keys in older published sections and keeps their overrides', function (): void {
     $shipped = require __DIR__.'/../../config/mcp-oauth.php';
     $published = $shipped;
-    $published['cimd'] = ['enabled' => false, 'max_document_bytes' => '2048'];
+    $published['cimd'] = ['max_document_bytes' => '2048'];
     $published['companion'] = ['grant_max_age_days' => '21'];
     $published['retention'] = [];
     $published['migrations'] = [];
@@ -41,6 +41,13 @@ it('rejects a present invalid section by name', function (string $section): void
         $provider->boot();
     })->toThrow(InvalidMcpOAuthConfigException::class, $section);
 })->with(['mcp-oauth', 'mcp-oauth.cimd', 'mcp-oauth.companion', 'mcp-oauth.retention', 'mcp-oauth.migrations']);
+
+it('refuses retired published switches even when the value is null', function (string $key, mixed $value): void {
+    config()->set('mcp-oauth.'.$key, $value);
+
+    expect(fn () => (new McpOAuthServiceProvider($this->app))->register())
+        ->toThrow(InvalidMcpOAuthConfigException::class, "Remove mcp-oauth.{$key} from the product config");
+})->with(['enabled', 'cimd.enabled'])->with([true, false, null]);
 
 it('rejects a present invalid boolean by name during boot', function (string $key): void {
     config()->set('mcp-oauth.'.$key, 'misspelled');

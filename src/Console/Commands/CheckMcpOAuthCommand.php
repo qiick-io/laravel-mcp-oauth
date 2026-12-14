@@ -68,12 +68,6 @@ final class CheckMcpOAuthCommand extends Command
             $this->warn('Bind AdminSwitchContract to the product admin setting so an administrator can turn OAuth off.');
         }
 
-        if ($mcpOAuthServer->hasLegacyOffSwitch('enabled')) {
-            $this->error(McpOAuthServer::LEGACY_SWITCH_PROBLEM);
-        } elseif ($config->get('mcp-oauth.enabled') !== null) {
-            $this->warn('Remove the legacy mcp-oauth.enabled key (MCP_OAUTH_ENABLED) from .env and config/mcp-oauth.php: it is ignored. Use the product admin setting to turn OAuth off.');
-        }
-
         $this->line('Issuer: '.$mcpOAuthServer->issuer());
 
         if ($isEnabled && ! $hasValidIssuer) {
@@ -94,10 +88,6 @@ final class CheckMcpOAuthCommand extends Command
         if (app()->bound(ClientMetadataDocumentFetcherContract::class)
             && ! app(ClientMetadataDocumentFetcherContract::class) instanceof OutboundClientMetadataDocumentFetcher) {
             $this->warn('ClientMetadataDocumentFetcherContract is bound to a product fetcher, not the package\'s guarded one: it must apply the qiick/laravel-outbound SSRF guard itself.');
-        }
-
-        if ($config->get('mcp-oauth.cimd.enabled') !== null && ! $mcpOAuthServer->hasLegacyOffSwitch('cimd.enabled')) {
-            $this->warn('Remove the legacy mcp-oauth.cimd.enabled key (MCP_OAUTH_CIMD_ENABLED) from .env and config/mcp-oauth.php: it is ignored. Use the product admin setting for CIMD.');
         }
 
         $this->line('Orphaned client metadata: '.self::orphanedMetadataReport());
@@ -123,9 +113,7 @@ final class CheckMcpOAuthCommand extends Command
             $this->warn($problem);
         }
 
-        // A leftover removed switch keeps a feature off until the operator removes it.
-        $hasLegacyOffSwitch = $mcpOAuthServer->hasLegacyOffSwitch('enabled') || $mcpOAuthServer->hasLegacyOffSwitch('cimd.enabled');
-        $isHealthy = ! $hasLegacyOffSwitch && $foreignRouteNames === [] && $laravelMcpRouteNames === [] && $companionProblems === [] && $schemaProblems === []
+        $isHealthy = $foreignRouteNames === [] && $laravelMcpRouteNames === [] && $companionProblems === [] && $schemaProblems === []
             && (! $isEnabled || ($hasUsableKeys && $hasValidIssuer && $servingProblems === []));
 
         return $isHealthy ? self::SUCCESS : self::FAILURE;

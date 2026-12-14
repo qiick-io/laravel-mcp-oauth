@@ -14,18 +14,17 @@ it('refuses fragments and dangerous schemes even when listed as custom', functio
 
     expect($guard->isAcceptableForRegistration('https://app.example/cb#frag'))->toBeFalse()
         ->and($guard->isAcceptableForRegistration('javascript:alert(1)'))->toBeFalse()
-        ->and($guard->isAllowedScheme('javascript:alert(1)'))->toBeFalse()
-        ->and($guard->isAllowedScheme('myapp://callback'))->toBeTrue();
+        ->and($guard->isAcceptableForRegistration('myapp://callback'))->toBeTrue();
 });
 
 it('accepts https and loopback http including IPv6', function (): void {
     $guard = new RedirectUriGuard;
 
-    expect($guard->isAllowedScheme('https://app.example/cb'))->toBeTrue()
-        ->and($guard->isAllowedScheme('http://127.0.0.1:8787/cb'))->toBeTrue()
-        ->and($guard->isAllowedScheme('http://localhost/cb'))->toBeTrue()
-        ->and($guard->isAllowedScheme('http://[::1]/cb'))->toBeTrue()
-        ->and($guard->isAllowedScheme('http://evil.example/cb'))->toBeFalse()
+    expect($guard->isAcceptableForRegistration('https://app.example/cb'))->toBeTrue()
+        ->and($guard->isAcceptableForRegistration('http://127.0.0.1:8787/cb'))->toBeTrue()
+        ->and($guard->isAcceptableForRegistration('http://localhost/cb'))->toBeTrue()
+        ->and($guard->isAcceptableForRegistration('http://[::1]/cb'))->toBeTrue()
+        ->and($guard->isAcceptableForRegistration('http://evil.example/cb'))->toBeFalse()
         ->and($guard->isAcceptableForRegistration('http://[::1]/cb'))->toBeTrue();
 });
 
@@ -114,8 +113,8 @@ it('refuses registration URIs that cannot be parsed or lack a scheme', function 
 
     expect($guard->isAcceptableForRegistration('not a uri'))->toBeFalse()
         ->and($guard->isAcceptableForRegistration('/relative'))->toBeFalse()
-        ->and($guard->isAllowedScheme('not a uri'))->toBeFalse()
-        ->and($guard->isAllowedScheme('http://203.0.113.10/cb'))->toBeFalse();
+        ->and($guard->isAcceptableForRegistration('not a uri'))->toBeFalse()
+        ->and($guard->isAcceptableForRegistration('http://203.0.113.10/cb'))->toBeFalse();
 });
 
 it('blocks only the host itself for an exact-mode entry, and subdomains for the default mode', function (): void {
@@ -144,8 +143,8 @@ it('refuses relative and userinfo redirect URIs', function (string $redirectUri)
 it('treats an empty query as no query, and any other query as different', function (): void {
     $guard = new RedirectUriGuard;
 
-    expect($guard->areExactlyEqual('https://app.example/cb?', 'https://app.example/cb'))->toBeTrue()
-        ->and($guard->areExactlyEqual('https://app.example/cb?x', 'https://app.example/cb'))->toBeFalse();
+    expect($guard->parseCanonical('https://app.example/cb?')->query)->toBeNull()
+        ->and($guard->parseCanonical('https://app.example/cb?x')->query)->toBe('x');
 });
 
 it('skips non-string custom schemes in the allow-list', function (): void {
@@ -200,7 +199,7 @@ it('reads only host blocks whose expiry is still in the future or unset', functi
         'expires_at' => now()->addSecond(),
     ]);
     OAuthBlockedRedirectHost::query()->create(['host' => 'expired.example', 'expires_at' => now()]);
-    $blockedHosts = array_column((new BlockedHostCatalog)->all(), 'shouldMatchSubdomains', 'host');
+    $blockedHosts = array_column((new BlockedHostCatalog)->all((new RedirectUriGuard)->normalizeHost(...)), 'shouldMatchSubdomains', 'host');
 
     expect($blockedHosts)->toHaveCount(2)
         ->and($blockedHosts['permanent.example'])->toBeTrue()

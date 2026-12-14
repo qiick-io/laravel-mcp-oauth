@@ -342,7 +342,7 @@ final class RegisterClientController extends OAuthRegisterController
     private function isRedirectUriAllowedForRegistration(string $redirectUri): bool
     {
         // isAcceptableForRegistration already applies the scheme allow-list via
-        // the same canonical parse; a second isAllowedScheme call would only
+        // the same canonical parse; a second scheme check would only
         // duplicate mutants without a behavioural fork.
         if (! $this->redirectUriGuard->isAcceptableForRegistration($redirectUri)) {
             return false;

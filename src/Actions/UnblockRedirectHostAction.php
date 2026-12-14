@@ -32,6 +32,6 @@ final class UnblockRedirectHostAction
             $this->auditLogger->record('oauth_redirect_host_unblocked', $actor, null, ['host' => $blockedHost->host]);
         });
 
-        event(new McpRedirectHostUnblockedEvent($blockedHost->host, $actor === null ? null : PassportUserIdentifier::of($actor)));
+        event(new McpRedirectHostUnblockedEvent($blockedHost->host, $actor === null ? null : PassportUserIdentifier::pseudonym(PassportUserIdentifier::of($actor))));
     }
 }

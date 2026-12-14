@@ -38,10 +38,9 @@ Published betas used disposable schemas and pre-release contracts. Follow
 - illuminate/console, contracts, database, http, routing, support
   `^12.41.1 \|\| ^13.0` (never `laravel/framework`)
 - `laravel/passport ^13.12`, `laravel/mcp ^1.2`, `league/uri ^7.8`
-- `qiick/laravel-outbound ^0.2.0-beta.5 || ^1.0` on `develop`.
-  The release candidate will require Outbound `^1.0`.
-- Laravel Access 1.x or a beta with the [principal and resource grant schema](https://github.com/qiick-io/laravel-access/pull/112).
-  Apply those migrations before the OAuth binding migration.
+- `qiick/laravel-outbound ^1.0` and `qiick/laravel-access ^1.0`.
+  Bind the product's required Access adapters before boot.
+  Apply the Access principal and resource grant migrations before the OAuth binding migration.
   `mcp-oauth:check` verifies the required live schema.
 - An integer user key and one default database connection shared by Passport,
   MCP OAuth and Laravel Access. Use PostgreSQL 14+, MySQL 8.4+, MariaDB
@@ -68,8 +67,9 @@ php artisan vendor:publish --tag=passport-migrations
 php artisan vendor:publish --tag=mcp-oauth-migrations
 ```
 
-If your app explicitly pins Outbound to a beta, update its Composer
-constraint to `^1.0` before installing the release candidate.
+If your app pins Access or Outbound to 0.x, update those Composer constraints
+before installing the release candidate. While a dependency has only an RC,
+opt into that dependency with `^1.0@RC` in the app's root Composer requirements.
 
 Before running `php artisan migrate`, add a migration in the host app for
 [the Passport token binding columns](./docs/reference-schema.md#passport-token-binding).
@@ -126,7 +126,10 @@ access token through `AccessTokenAuthenticator` (the RFC 9068 `typ`, `iss`
 and `aud`, then audience, client, blocked
 hosts, bound grant, `mcp:use`, then the product's `GrantAuthorizerContract`, on every
 call), binds either through `McpCredentialBinderContract`, and answers 429 to an address
-that failed `mcp_auth_failures_per_minute` times. With OAuth off it behaves as
+that reached `mcp_auth_failures_per_minute` 401 or 403 responses within a minute,
+including 403s from the product. Callers sharing an address share the brake,
+and 429 applies before the next credential is read. Configure Laravel's
+trusted proxies so the brake uses the caller's address. With OAuth off it behaves as
 before the package: every Bearer is an API key, and a 401 says
 `Bearer realm="mcp", error="invalid_token"`. With OAuth on, every 401 and 403
 points at the protected resource metadata built from `APP_URL`.
@@ -219,7 +222,9 @@ DynamoDB); with a local store each server runs the jobs.
   own `retention_until` has passed, 100 at a time, each delete checking the
   deadline again; and the product's grants through
   `GrantStoreContract::purgeRevokedBefore()`, which batches as the product chooses and
-  may keep rows under a legal hold.
+  may keep rows under a legal hold. Each run also checks at most 1,000 open
+  approvals to start retention for revoked or missing grants. The shared cache
+  stores the cursor so the next run continues where this one stopped.
 - `mcp-oauth:prune-unused-clients` deletes the DCR clients nobody authorised
   within `unused_client_retention_hours` (24), reading 100 at a time and
   deleting one client at a time. It also deletes the metadata rows of
@@ -415,7 +420,6 @@ See the [security checklist](docs/security-checklist.md) for tested controls.
 
 Products implement `Qiick\McpOAuth\Contracts\*` (`AdminSwitchContract`, `GrantStoreContract`,
 `ConsentProviderContract`, `GrantCeilingContract`, `GrantAuthorizerContract`, `ApiKeyAuthenticatorContract`, `McpCredentialBinderContract`,
-`AuditLoggerContract`, `ConsentViewContract`, `OAuthUserResolverContract`). Wire and consent shapes are
 the `@api` DTOs under `Qiick\McpOAuth\Data` and events under
 `Qiick\McpOAuth\Events`. Package records use UUIDs. CIMD clients use their
 document URL as the OAuth wire identifier.
@@ -563,8 +567,10 @@ Release-preparation changes to the changelog run the full gate on the PR head.
 
 CI runs the PHP 8.4/8.5 × Laravel 12/13 × lowest/stable matrix, Pint,
 PHPStan max, Pest, Composer validation and audit, real HTTP tests, and qiick
-standards drift against the App UI ref pinned in `qiick-standards.json`. The fleet erasure suite runs on
-SQLite, PostgreSQL, MySQL and MariaDB.
+standards drift against the App UI ref pinned in `qiick-standards.json`.
+The fleet erasure suite runs on SQLite, MySQL, MariaDB and PostgreSQL 17 and
+18. The PostgreSQL provider comparison test uses the ICU collations in the
+official PostgreSQL images.
 
 ## License
 

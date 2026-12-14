@@ -324,6 +324,17 @@ jobs:
       matrix:
         database: ${{ fromJSON(needs.package-matrix.outputs.databases) }}
         include:
+          - database:
+              name: PostgreSQL 18
+              connection: pgsql
+              image: postgres:18@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+              port: 5432
+              environment:
+                POSTGRES_DB: qiick_package
+                POSTGRES_PASSWORD: postgres
+              options: --health-cmd="pg_isready -U postgres -d qiick_package" --health-interval=5s --health-timeout=5s --health-retries=20
+              username: postgres
+              password: postgres
           # Match Access's oldest supported MariaDB LTS for the shared FK.
           - database:
               name: MariaDB 10.11

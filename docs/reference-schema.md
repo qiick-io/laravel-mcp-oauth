@@ -154,7 +154,8 @@ to their code and its tables are never altered, hence this side table.
 **M7 exception:** no UUID `id`. The row is keyed by Passport's code id; it is
 technical, never leaves the database and never appears on the wire, so a
 public id would identify nothing anyone asks for. It still carries `metadata`
-and `schema_version` like every package table.
+and `schema_version`. The pending revocation and signing key tables need no
+`metadata` column.
 
 | Column | Type | Null | Default | Index |
 | --- | --- | --- | --- | --- |
@@ -183,7 +184,7 @@ The model rejects ordinary saves and bulk updates of ownership. The optional
 `oauth_client_organisation_guard` trigger also rejects direct SQL ownership
 updates while a binding is unretired. The migration attempts to install it by
 default. Set `mcp-oauth.migrations.client_organisation_trigger` to false
-(`MCP_OAUTH_MIGRATIONS_CLIENT_ORGANISATION_TRIGGER=false`) before migrating to
+(set `mcp-oauth.migrations.client_organisation_trigger` to `false` in product config) before migrating to
 skip installation. A recognised trigger privilege denial also skips installation
 and logs a warning. MySQL binary logging can impose additional privileges.
 The MySQL trigger clause requires 8.0.29 or later. PostgreSQL's trigger
@@ -210,7 +211,7 @@ that the trigger is absent or not visible.
 | `revoked_at` | dateTime | yes | null | index |
 | `expires_at` | dateTime | yes | null | index |
 | `created_at` | dateTime | no | — | UTC creation time |
-| `updated_at` | dateTime | yes | null | UTC creation or retirement time for new writes |
+| `updated_at` | dateTime | yes | null | UTC creation or retirement time. The package always writes it. The column accepts null for existing data. |
 | `schema_version` | unsignedSmallInteger | no | 1 | Row format |
 | `metadata` | json | yes | null | Reserved for structured binding metadata |
 | `revocation_reason` | string(32) | yes | null | Reason when known |
@@ -243,6 +244,7 @@ grants, in the binding's tenant when scoped.
 | `reason` | string(32) | yes | null | `user` or `expired`; null for a lock row |
 | `leased_until` | dateTime | yes | null | index, UTC; the claim's lease; null for a lock row |
 | `created_at` | dateTime | no | — | index, UTC; kept through every claim |
+| `schema_version` | unsignedSmallInteger | no | 1 | — |
 
 ## `oauth_signing_keys` (package)
 
@@ -255,6 +257,9 @@ rotation commands to compare and swap. No keys are stored in the token tables.
 | `id` | varchar(16) | Fixed primary key for the issuer's signing ring |
 | `revision` | uuid | Unique version used when rotating |
 | `ciphertext` | text | Authenticated key ring encrypted with Laravel's application key |
+| `schema_version` | unsignedSmallInteger | Required, defaults to 1 |
+| `created_at` | dateTime | Provisioning in UTC, nullable for key rings installed before this column |
+| `updated_at` | dateTime | Provisioning or most recent rotation in UTC, nullable until the first write of a legacy key ring |
 
 ## Passport token binding
 

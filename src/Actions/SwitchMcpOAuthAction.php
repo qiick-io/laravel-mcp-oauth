@@ -24,7 +24,7 @@ use Qiick\McpOAuth\Services\OAuthSchemaService;
  * package owns the rules around it:
  *
  * - switching on is refused, with a reason to show, while OAuth could not
- *   serve: a leftover MCP_OAUTH_ENABLED off still set, the product MCP flag
+ *   serve: the product MCP flag
  *   off, Passport keys missing or not one usable pair, APP_URL not a
  *   valid issuer, or the OAuth routes not served by the package alone at
  *   the origin ({@see McpOAuthRoutes::servingProblems()}), or the schema
@@ -66,7 +66,7 @@ final class SwitchMcpOAuthAction
             $persist($isEnabled);
         });
 
-        $actorIdentifier = $actor === null ? null : PassportUserIdentifier::of($actor);
+        $actorIdentifier = $actor === null ? null : PassportUserIdentifier::pseudonym(PassportUserIdentifier::of($actor));
         $this->events->dispatch($isEnabled ? new McpOAuthEnabledEvent($actorIdentifier) : new McpOAuthDisabledEvent($actorIdentifier));
     }
 
@@ -75,10 +75,6 @@ final class SwitchMcpOAuthAction
      */
     private function assertCanServe(): void
     {
-        if ($this->mcpOAuthServer->hasLegacyOffSwitch('enabled')) {
-            throw new McpOAuthCannotBeEnabledException(McpOAuthServer::LEGACY_SWITCH_PROBLEM);
-        }
-
         if (! $this->mcpOAuthServer->isProductMcpEnabled()) {
             throw new McpOAuthCannotBeEnabledException('OAuth cannot be switched on while the product MCP flag (mcp-oauth.mcp_enabled) is off.');
         }

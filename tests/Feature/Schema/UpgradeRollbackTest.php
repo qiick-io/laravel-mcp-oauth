@@ -9,12 +9,12 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Str;
 
 /*
- * UPGRADING.md, "Before the release candidate": the published package
- * migrations often share a batch with the product's, so the documented
- * rollback names only the package files with --path. Run on its own connection, with
- * a product migration in the same batch.
+ * Published package migrations may share a batch with product migrations.
+ * Exercise the rollback by path on its own connection with a product
+ * migration in the same batch.
  */
 it('rolls back only the package migrations when the rollback names them with --path', function (): void {
     $directory = sys_get_temp_dir().'/mcp-oauth-upgrade-'.bin2hex(random_bytes(6));
@@ -81,6 +81,33 @@ it('rolls back only the package migrations when the rollback names them with --p
         DB::purge('upgrade_probe');
         File::deleteDirectory($directory);
     }
+});
+
+it('adds and rolls back revocation and signing bookkeeping without replacing existing rows', function (): void {
+    $signing = require __DIR__.'/../../../database/migrations/2026_12_14_100000_add_bookkeeping_to_oauth_signing_keys_table.php';
+    $pending = require __DIR__.'/../../../database/migrations/2026_12_14_100100_add_schema_version_to_oauth_pending_revocations_table.php';
+    $signing->down();
+    $pending->down();
+
+    $key = ['id' => 'issuer', 'revision' => (string) Str::uuid(), 'ciphertext' => 'existing-ring'];
+    $clientId = (string) Str::uuid();
+    DB::table('oauth_signing_keys')->insert($key);
+    DB::table('oauth_pending_revocations')->insert(['id' => $clientId, 'client_id' => $clientId, 'created_at' => now('UTC')]);
+
+    $signing->up();
+    $pending->up();
+
+    expect((array) DB::table('oauth_signing_keys')->sole())->toMatchArray([...$key, 'schema_version' => 1, 'created_at' => null, 'updated_at' => null])
+        ->and(DB::table('oauth_pending_revocations')->value('schema_version'))->toBe(1);
+
+    $signing->down();
+    $pending->down();
+
+    expect((array) DB::table('oauth_signing_keys')->sole())->toBe($key)
+        ->and(DB::table('oauth_pending_revocations')->value('client_id'))->toBe($clientId);
+
+    $signing->up();
+    $pending->up();
 });
 
 it('keeps the binding migration usable when the optional trigger creation is denied', function (int $driverCode, string $sqlState, bool $isPermissionError): void {
@@ -218,11 +245,19 @@ it('rejects installed OAuth schema drift even when OAuth is switched off', funct
 ])->group('schema-validation');
 
 it('allows an off installation before any package table has been migrated', function (): void {
-    foreach (array_reverse(glob(__DIR__.'/../../../database/migrations/*.php')) as $migration) {
+    $migrations = glob(__DIR__.'/../../../database/migrations/*.php');
+
+    foreach (array_reverse($migrations) as $migration) {
         (require $migration)->down();
     }
 
-    $this->artisan('mcp-oauth:check')->expectsOutput('OAuth: off')->assertSuccessful();
+    try {
+        $this->artisan('mcp-oauth:check')->expectsOutput('OAuth: off')->assertSuccessful();
+    } finally {
+        foreach ($migrations as $migration) {
+            (require $migration)->up();
+        }
+    }
 });
 
 it('keeps the readiness schema contract in step with every column and index in a fresh install', function (): void {

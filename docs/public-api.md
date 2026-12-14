@@ -64,7 +64,6 @@ policy for how the contracts may change.
 - `InstallationGrantStoreContract` (interface)
 - `RevocationSwitchContract` (interface)
 - `McpCredentialBinderContract` (interface)
-- `OAuthUserResolverContract` (interface)
 
 ### `Qiick\McpOAuth\Data`
 
@@ -188,7 +187,7 @@ A failed prerequisite or settings read suspends fetched clients. The
 
 OAuth requires integer user identifiers and the default database connection
 for the package, Passport and Laravel Access. The package reads this Access
-schema from Access 1.x or a compatible Access beta on the primary:
+schema from Access 1.x on the primary:
 
 - `principals` uses `id`, `type`, `user_id`, `organisation_id`,
   `owner_principal_id`, `deactivated_at` and `expires_at`.
@@ -257,7 +256,12 @@ organisation used for denials.
 
 Install order: `oauth_grant_bindings` carries `principal_id` and `ceiling_principal_id` foreign keys to laravel-access's `principals.id`. Install and migrate laravel-access (its `principals` and `resource_grants` tables) before the mcp-oauth binding migration; the binding migration constrains `principals` and fails without it. Passport's own tables are never altered.
 
-Identifiers in `@api` events: `clientId`, `userIdentifier` and `grantId` on mcp-oauth events are Passport identifiers (Passport client id, Passport user identifier, grant id), not laravel-access public ids. They are wire values for auditors and webhooks; do not map them to Access `principals.public_id` or `resource_grants.public_id`.
+OAuth events identify users and actors with a lowercase hexadecimal HMAC-SHA256
+pseudonym under the instance's `APP_KEY`. `userIdentifier` and
+`actorIdentifier` match the user's JWT `sub` and change when the application
+key changes. A system action without a user has a null actor. `clientId`
+identifies the Passport client and `grantId` identifies the public product
+grant. Audit adapters that receive an authenticated user still receive its model.
 
 Products without laravel-access principals cannot adopt the grant binding or ceiling feature: both `oauth_grant_bindings` foreign keys reference `principals.id`.
 
@@ -341,14 +345,13 @@ A present invalid value stops boot with an error naming the key.
 | `user_model` | none |
 | `subject_provider` | `MCP_OAUTH_SUBJECT_PROVIDER` (null: `auth.guards.api.provider`) |
 | `migrations.load` | `MCP_OAUTH_MIGRATIONS_LOAD` |
-| `migrations.client_organisation_trigger` | `MCP_OAUTH_MIGRATIONS_CLIENT_ORGANISATION_TRIGGER` (default true) |
+| `migrations.client_organisation_trigger` | none (default true). Set in the product config. |
 
 ## Commands
 
 - `mcp-oauth:check` reports the admin setting (`on`, `off`, `unreadable` or
   `unbound (on)`), issuer, resource, keys and routes, and warns while
-  `AdminSwitchContract` is unbound or a published config still sets the
-  removed `enabled` key. It provisions the managed signing key on a migrated
+  `AdminSwitchContract` is unbound. It provisions the managed signing key on a migrated
   database when no external keys are configured and `mcp_enabled` is set. It verifies an
   external RSA pair is usable, including whether the two keys match. It
   exits 1 beside a foreign Passport or laravel/mcp OAuth route, or when
@@ -364,6 +367,8 @@ A present invalid value stops boot with an error naming the key.
   Schema problems cause exit 1. An off installation before any package
   migration can still report healthy.
   `mcp-oauth:prune-unused-clients` deletes orphaned rows.
+- `mcp-oauth:complete-revocations` completes leased Connected apps revocations
+  after their lease expires. The package schedules it every five minutes.
 - `mcp-oauth:rotate-keys` rotates a managed signing key. The previous public
   key remains valid for 24 hours. An external key or an active overlap blocks
   the command.

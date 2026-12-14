@@ -7,9 +7,11 @@ betas used disposable schemas and could change the public API. From
 
 ## Unreleased
 
-The release candidate needs stable `qiick/laravel-outbound:^1.0`.
-If the host pins an Outbound beta, update its Composer constraint before
-installing the release candidate.
+The release candidate requires both `qiick/laravel-outbound:^1.0` and
+`qiick/laravel-access:^1.0`. Update any explicit 0.x pins in the product.
+While a dependency is available only as a release candidate, opt into that
+dependency's RC in the product's root Composer requirements with `^1.0@RC`.
+Use stable 1.x dependencies for a stable release.
 
 ### `GrantStoreContract::revoke()` returns whether it revoked
 
@@ -75,17 +77,11 @@ default and an administrator turns it off from the product UI.
   While it is null, OAuth stays off, boot does not check the adapters, and the
   package leaves Passport's grants and keys alone and schedules no retention
   jobs.
-- Remove `MCP_OAUTH_ENABLED` from the environment and delete `enabled` from any
-  published `config/mcp-oauth.php`. Left at `true` it is ignored and
-  `mcp-oauth:check` warns. Left at anything else (`false`, `0`, `off`, empty,
-  a typo) it fails safe: OAuth stays off whatever the admin setting says,
-  `mcp-oauth:check` fails, console boots log a warning, and
-  `SwitchMcpOAuthAction` refuses to switch on, until the line is removed. If
-  an operator set it to `false`, carry that choice into the admin setting,
-  then remove the line. With a cached configuration Laravel never reads
-  `.env`, so the fail-safe sees only what the cache holds: run
-  `php artisan config:cache` (or `config:clear`) after upgrading the package
-  and after removing the line, as every deploy that changes `.env` must.
+- Move an existing off choice into the product admin setting before deploying.
+  Remove `MCP_OAUTH_ENABLED` from the environment and `enabled` from the
+  published config. Boot refuses either retired key, including empty values.
+  Remove the keys before clearing and rebuilding the Laravel config cache.
+  Laravel reads `.env` again when building the cache.
 - `mcp_enabled` is parsed, not cast: a config key or closure that yields
   `off`, `no`, `false` or any value that is not a recognised true
   (`true`, `1`, `on`, `yes`) keeps OAuth off.
@@ -99,10 +95,8 @@ Remove `MCP_OAUTH_CIMD_ENABLED` from the environment and delete the legacy
 `cimd.enabled` entry in any published `config/mcp-oauth.php`. If an
 administrator previously opted out through the environment, carry that
 choice into the product's instance setting before deployment.
-A leftover `MCP_OAUTH_CIMD_ENABLED` (or published `cimd.enabled`) at
-anything but `true` keeps CIMD off and fails `mcp-oauth:check` until it is
-removed; at `true` it is ignored and the check warns. Rebuild a cached
-configuration after the upgrade and after removing the line, as above.
+Boot refuses the environment variable and the published key at any value.
+Clear and rebuild the config cache after removing both.
 
 Bind `ClientMetadataDocumentSwitchContract` to the instance setting with
 enabled as the default. Update the consent component to display
@@ -151,81 +145,38 @@ external keys, the check provisions an encrypted key on the shared database.
 Keep the same app keys on every replica. Roll back application code without
 rolling back the signing table if you intend to return to managed keys.
 
-### Upgrading from a beta
+### Apply the new bookkeeping migrations in place
 
-Published betas used disposable databases. Laravel records migration file
-names, so `php artisan migrate` will not replay a create migration that ran
-on a beta.
+Existing deployments with the package tables installed can keep their data.
+Apply the new `add_bookkeeping_to_oauth_signing_keys_table` and
+`add_schema_version_to_oauth_pending_revocations_table` migrations with
+`php artisan migrate` on the Passport connection, then run
+`php artisan mcp-oauth:check`. If the product owns copies of the package
+migrations, copy just these two new files, preserving their filenames. Keep
+the already-run create migrations and their migration history intact.
+The new fields preserve encrypted keys and pending requests. Legacy key rings
+start with unknown timestamps. Rotation records the next update in UTC.
 
-1. Select the disposable beta database in the application's configuration.
-   `php artisan migrate:fresh --seed` drops **every** table on that connection.
-2. Run `php artisan migrate:fresh --seed` with the new package installed.
-3. Run `php artisan mcp-oauth:check` before serving traffic. It compares the
-   live package schema against the current migrations and names each mismatch.
+Deployments on an older disposable beta schema can rebuild their disposable
+test database. For populated installations, use `mcp-oauth:check` to identify
+older schema differences and apply the corresponding additive product
+migrations before switching traffic. Apply Laravel Access's migrations before
+the OAuth grant binding migration on the shared database.
 
-If the product owns populated tables, keep the data and bring the schema up
-to date with product migrations.
+### Removed public APIs and user identifiers in events
 
-### Before the release candidate: recreate the package tables
+Remove implementations of the unused `OAuthUserResolverContract`.
+Use `RedirectUriGuard::isAcceptableForRegistration()` for redirect registration
+checks in place of `isAllowedScheme()`. The deprecated
+`areExactlyEqual()` and `clientHasExactRedirectUri()` are gone. Use the
+OAuth authorize flow to check a registered redirect, including the loopback
+port rule.
 
-The `create_…` migrations define the release candidate schema.
-Recreate the package tables from a beta, including any existing
-`oauth_grant_bindings` table. Its create migration installs the optional
-ownership trigger. The beta-only upgrade migration has been removed. Run Access's
-principal and resource grant migrations first, on the same connection as
-Passport. Every date column is `dateTime`, `created_at` of
-`oauth_consent_records` and `oauth_auth_code_exchanges` has no database
-default, `created_at` / `updated_at` are NOT NULL on the other two tables,
-`oauth_consent_records` has nullable `organisation_id` and `principal_id`,
-`oauth_auth_code_exchanges` snapshots `organisation_id`,
-`oauth_client_metadata` has nullable `organisation_id` (null is global),
-`oauth_consent_records.correlation_id` is 128 characters, and the
-identifier columns (user and request ids, the code id, the blocked host and
-the client metadata URL digest) take a binary NO PAD collation on MySQL and
-MariaDB. `oauth_client_metadata.metadata_document_url_sha256` is now
-`metadata_document_url_digest` (`sha256:<hex>`), and the unused
-`metadata_document_sha256`, `registration_access_token_hash` and
-`registration_access_token_expires_at` columns are gone. Code
-or tests that insert into the two append-only tables with the query builder
-now set `created_at` themselves.
-
-Install an Access revision with the [principals and resource grant schema](https://github.com/qiick-io/laravel-access/pull/112)
-and run those migrations before the OAuth grant binding migration. Then recreate
-the package tables on a development or test database (check which database
-`.env` points at first), in this order:
-
-1. **Package migrations not published** (the default, `migrations.load`
-   true): update the package, then run `php artisan migrate:fresh`.
-2. **Migrations published** (`--tag=mcp-oauth-migrations`, `migrations.load`
-   false), in this order, because a rollback needs the file names the
-   `migrations` table recorded:
-   1. Roll back only the package migrations that ran, while their old files are
-      still in `database/migrations`, by naming each file:
-
-      ```bash
-      php artisan migrate:rollback \
-          --path=database/migrations/<date>_create_oauth_client_metadata_table.php \
-          --path=database/migrations/<date>_create_oauth_blocked_redirect_hosts_table.php \
-          --path=database/migrations/<date>_create_oauth_consent_records_table.php \
-          --path=database/migrations/<date>_create_oauth_auth_code_exchanges_table.php
-      ```
-
-      Also include the binding and beta upgrade migration paths if the
-      beta ran them. Use the actual paths and batches from `migrate:status`.
-      Never a plain `migrate:rollback`: the package's migrations often share
-      a batch with the product's, and that would drop the product's tables
-      too. `--path` limits the rollback to these files within one batch: the
-      latest, or the one `--batch=<n>` names (`php artisan migrate:status`
-      shows each file's batch). If the package files are in different batches, skip
-      this step and rebuild the whole development database with
-      `migrate:fresh` in step 4 (it drops every table).
-   2. Delete the old package migration files listed in step 1. Do not publish on
-      top of them: Laravel gives each publish a new date, so the app would hold
-      two `create_` migrations per table.
-   3. Publish once: `php artisan vendor:publish --tag=mcp-oauth-migrations`.
-   4. Run `php artisan migrate`, or `php artisan migrate:fresh` if you skipped
-      step 1 (deleted files are no longer rolled back, and a plain `migrate`
-      would then fail on the existing tables).
+Update OAuth event listeners that treated `userIdentifier` or
+`actorIdentifier` as a Passport user key. Both fields now carry the same
+application-key HMAC pseudonym as the access token's JWT `sub`. Changing
+`APP_KEY` changes future pseudonyms. The product audit adapter still receives
+the user model when the package has one.
 
 ### Re-consent under an Access ceiling
 
@@ -248,14 +199,15 @@ consent is required after a ceiling change. Replace direct ownership updates
 with `ReassignClientOrganisationAction`, including moves to and from global
 ownership. Its transaction revokes the old credentials before setting the new
 owner. The transfer records both organisation IDs and emits
-`McpClientOrganisationReassignedEvent` after commit. Rebuild the beta schema
-as described above before issuing new credentials.
+`McpClientOrganisationReassignedEvent` after commit. Apply any schema updates reported by `mcp-oauth:check` before issuing new credentials.
 
 The ownership trigger is an additional database-level defence and is enabled
 by default. MySQL with binary logging can require privileges that a managed
 database withholds. On a recognised privilege denial, the migration logs a
-warning and continues with the application guard. To skip the attempt, set
-`MCP_OAUTH_MIGRATIONS_CLIENT_ORGANISATION_TRIGGER=false` before migrating.
+warning and continues with the application guard. To skip the attempt, set `mcp-oauth.migrations.client_organisation_trigger`
+to `false` in the product's config before migrating. Remove the retired
+`MCP_OAUTH_MIGRATIONS_CLIENT_ORGANISATION_TRIGGER` variable at any value,
+and replace its `env()` call with the product's configured boolean.
 Updating this setting on an existing schema does not drop an installed trigger.
 Use the ownership action for every transfer. Direct SQL bypasses the model guard,
 so do not use it to transfer ownership on databases without the trigger.
@@ -357,7 +309,6 @@ config, route and event caches.
 | `Contracts\GrantAuthorizer` | `Contracts\GrantAuthorizerContract` |
 | `Contracts\GrantStore` | `Contracts\GrantStoreContract` |
 | `Contracts\McpCredentialBinder` | `Contracts\McpCredentialBinderContract` |
-| `Contracts\OAuthUserResolver` | `Contracts\OAuthUserResolverContract` |
 | `Data\AuthorizationDecision` | `Data\AuthorizationDecisionData` |
 | `Data\ClientInfo` | `Data\ClientInfoData` |
 | `Data\ConsentDecision` | `Data\ConsentDecisionData` |

@@ -34,12 +34,6 @@ final class McpOAuthServer
 {
     public const string WIRE_SCOPE = Registrar::OAUTH_SCOPE;
 
-    /** @internal */
-    public const string LEGACY_SWITCH_PROBLEM = 'MCP_OAUTH_ENABLED (mcp-oauth.enabled) was removed and is still set to off, so OAuth stays off. Remove it from .env and config/mcp-oauth.php, then use the product admin setting (UPGRADING.md).';
-
-    /** @internal */
-    public const string LEGACY_CIMD_SWITCH_PROBLEM = 'MCP_OAUTH_CIMD_ENABLED (mcp-oauth.cimd.enabled) was removed and is still set to off, so CIMD stays off. Remove it from .env and config/mcp-oauth.php, then use the product admin setting (UPGRADING.md).';
-
     /** @var array<string, ProtectedResourceDefinitionData> Product resources registered during bootstrap */
     private array $registeredResources = [];
 
@@ -215,13 +209,7 @@ final class McpOAuthServer
     /** Whether the administrator and the product have allowed OAuth, independent of issuer readiness. */
     public function isConfiguredEnabled(): bool
     {
-        // On by default: only an explicit off, a leftover MCP_OAUTH_ENABLED
-        // off, or a switch that cannot be resolved or read, turns OAuth off.
-        // Never a 500.
-        if ($this->hasLegacyOffSwitch('enabled')) {
-            return false;
-        }
-
+        // Unreadable product settings fail closed.
         try {
             if ($this->adminSwitch()?->isEnabled() === false) {
                 return false;
@@ -513,10 +501,6 @@ final class McpOAuthServer
             $problems[] = 'Bind ClientMetadataDocumentFetcherContract to the guarded fetcher.';
         }
 
-        if ($this->hasLegacyOffSwitch('cimd.enabled')) {
-            $problems[] = self::LEGACY_CIMD_SWITCH_PROBLEM;
-        }
-
         if ($problems !== []) {
             return $problems;
         }
@@ -691,24 +675,6 @@ final class McpOAuthServer
     {
         return (is_bool($value) || is_int($value) || is_string($value))
             && filter_var($value, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE) === true;
-    }
-
-    /**
-     * Whether a removed deployment switch (`mcp-oauth.enabled`, or
-     * `mcp-oauth.cimd.enabled`) is still set to anything but a recognised true.
-     * Such a leftover keeps the feature off, fail-safe, until the operator
-     * removes it: the admin setting cannot tell "never set" from "on", so a
-     * stale `false` would otherwise switch a staged rollout on at upgrade.
-     *
-     * @param  'enabled'|'cimd.enabled'  $key
-     *
-     * @internal
-     */
-    public function hasLegacyOffSwitch(string $key): bool
-    {
-        $value = $this->config->get('mcp-oauth.'.$key);
-
-        return $value !== null && ! self::isExplicitlyTrue($value);
     }
 
     /**

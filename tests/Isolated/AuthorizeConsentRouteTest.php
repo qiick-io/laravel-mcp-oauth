@@ -1150,7 +1150,7 @@ it('approves: narrowed grant, consent record, event, then the code with state an
 
     Event::assertDispatched(McpConsentApprovedEvent::class, static function (McpConsentApprovedEvent $event) use ($client, $user, $grant): bool {
         return $event->clientId === (string) $client->getKey()
-            && $event->userIdentifier === (string) $user->getKey()
+            && $event->userIdentifier === hash_hmac('sha256', 'mcp-oauth:access-token-subject:'.((string) $user->getKey()), (string) config('app.key'))
             && $event->grantId === $grant->id
             && $event->redirectHost === 'app.example'
             && $event->scopes === ['mcp:read', 'mcp:write']
@@ -1461,7 +1461,7 @@ it('keeps a committed decision consumed when a consent listener throws', functio
     $this->delete('/oauth/authorize', ['auth_token' => $props['authToken']])->assertStatus(403);
 
     expect(OAuthConsentRecord::query()->count())->toBe(1)
-        ->and(Cache::has('mcp-oauth:consent-claim:'.hash('sha256', $props['authToken'])))->toBeTrue();
+        ->and(Cache::has('mcp-oauth:consent-claim:v1:'.hash('sha256', $props['authToken'])))->toBeTrue();
 })->with([
     'approve' => ['POST', McpConsentApprovedEvent::class],
     'deny' => ['DELETE', McpConsentDeniedEvent::class],
@@ -1473,7 +1473,7 @@ it('keeps a decided consent page claimed for the session lifetime', function ():
     $this->enableOAuth();
     McpOAuthRoutes::register();
     $props = renderConsentPage($this, $this->createUser(), $this->createClient());
-    $claimKey = 'mcp-oauth:consent-claim:'.hash('sha256', $props['authToken']);
+    $claimKey = 'mcp-oauth:consent-claim:v1:'.hash('sha256', $props['authToken']);
 
     $this->post('/oauth/authorize', validApproval($props['authToken']))->assertRedirect();
     $this->travel(299)->seconds();
@@ -1802,7 +1802,7 @@ it('denies: access_denied with state and iss, a denied record kept 90 days, noth
         ->and($consentRecord->retention_until?->toDateTimeString())->toBe(now('UTC')->addDays(90)->toDateTimeString());
 
     Event::assertDispatched(McpConsentDeniedEvent::class, static fn (McpConsentDeniedEvent $event): bool => $event->clientId === (string) $client->getKey()
-        && $event->userIdentifier === (string) $user->getKey());
+        && $event->userIdentifier === hash_hmac('sha256', 'mcp-oauth:access-token-subject:'.((string) $user->getKey()), (string) config('app.key')));
 });
 
 it('leaves an Inertia denial with a full-page location to the client', function (): void {

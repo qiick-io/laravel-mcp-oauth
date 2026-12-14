@@ -25,8 +25,8 @@ final class McpOAuthAdminRoutes
             Route::post('bulk-block', [ClientAdminController::class, 'bulkBlock'])->name('bulk-block');
             Route::post('prune-unused', PruneUnusedClientsController::class)->name('prune-unused');
             Route::post('blocked-hosts', [ClientAdminController::class, 'blockHost'])->name('blocked-hosts.store');
-            Route::delete('blocked-hosts/{blockedHostId}', [ClientAdminController::class, 'unblockHost'])->name('blocked-hosts.destroy');
-            Route::post('{clientId}/block', [ClientAdminController::class, 'block'])->name('block');
+            Route::delete('blocked-hosts/{blockedHostId}', [ClientAdminController::class, 'unblockHost'])->whereUuid('blockedHostId')->name('blocked-hosts.destroy');
+            Route::post('{clientId}/block', [ClientAdminController::class, 'block'])->whereUuid('clientId')->name('block');
         });
     }
 }

@@ -12,7 +12,6 @@ use Qiick\McpOAuth\Events\McpOAuthDisabledEvent;
 use Qiick\McpOAuth\Events\McpOAuthEnabledEvent;
 use Qiick\McpOAuth\Exceptions\McpOAuthCannotBeEnabledException;
 use Qiick\McpOAuth\McpOAuthRoutes;
-use Qiick\McpOAuth\McpOAuthServer;
 use Qiick\McpOAuth\Tests\Support\AuthorizeFlowTestCase;
 
 uses(AuthorizeFlowTestCase::class);
@@ -128,7 +127,7 @@ it('switches on when OAuth can serve, writing the store and telling the product'
     app(SwitchMcpOAuthAction::class)->execute(true, $admin, $store->persist);
 
     expect($store->writes)->toBe([true]);
-    Event::assertDispatched(McpOAuthEnabledEvent::class, static fn (McpOAuthEnabledEvent $event): bool => $event->actorIdentifier === (string) $admin->getKey());
+    Event::assertDispatched(McpOAuthEnabledEvent::class, static fn (McpOAuthEnabledEvent $event): bool => $event->actorIdentifier === hash_hmac('sha256', 'mcp-oauth:access-token-subject:'.((string) $admin->getKey()), (string) config('app.key')));
     Event::assertNotDispatched(McpOAuthDisabledEvent::class);
 });
 
@@ -191,18 +190,6 @@ it('refuses to switch on while APP_URL is not a usable issuer', function (string
     'userinfo' => ['https://admin@app.example'],
     'another scheme' => ['ftp://app.example'],
 ]);
-
-it('refuses to switch on while a removed MCP_OAUTH_ENABLED is left off, and still switches off', function (): void {
-    config()->set('mcp-oauth.enabled', 'false');
-    $store = switchStore();
-
-    expect(fn () => app(SwitchMcpOAuthAction::class)->execute(true, null, $store->persist))
-        ->toThrow(McpOAuthCannotBeEnabledException::class, McpOAuthServer::LEGACY_SWITCH_PROBLEM);
-
-    app(SwitchMcpOAuthAction::class)->execute(false, null, $store->persist);
-
-    expect($store->writes)->toBe([false]);
-});
 
 it('refuses to switch on while the product MCP flag is off or the schema check fails', function (Closure $breakState, string $reason): void {
     $breakState();
