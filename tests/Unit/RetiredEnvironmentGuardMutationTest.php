@@ -88,7 +88,7 @@ it('allows every built-in maintenance command and every :upgrade name', function
 
     try {
         expect(RetiredEnvironmentGuard::isAllowedMaintenanceProcess())->toBeTrue();
-        expect(fn () => RetiredEnvironmentGuard::assertMayBoot())->not->toThrow(InvalidArgumentException::class);
+        expect(fn () => RetiredEnvironmentGuard::assertMayBoot($this->app['config']))->not->toThrow(InvalidArgumentException::class);
     } finally {
         $_SERVER['argv'] = $previousArgv;
         putenv('MCP_OAUTH_ENABLED');
@@ -125,6 +125,22 @@ it('parses artisan argv around options, empty tokens and the end-of-options mark
     'non-string token then discover' => [['artisan', 12, 'package:discover'], true],
     'queue stays refused' => [['artisan', 'queue:work'], false],
     'env alone is not a command' => [['artisan', '--env', 'testing'], false],
+]);
+
+it('consults command arguments only on CLI SAPIs', function (string $sapi, bool $isAllowed): void {
+    $previousArgv = $_SERVER['argv'] ?? [];
+    $_SERVER['argv'] = ['artisan', 'package:discover'];
+
+    try {
+        expect(RetiredEnvironmentGuard::isAllowedMaintenanceProcess($sapi))->toBe($isAllowed);
+    } finally {
+        $_SERVER['argv'] = $previousArgv;
+    }
+})->with([
+    'CLI' => ['cli', true],
+    'PHP debugger' => ['phpdbg', true],
+    'built-in web server' => ['cli-server', false],
+    'FastCGI' => ['fpm-fcgi', false],
 ]);
 
 it('refuses when argv is missing or not a list of tokens', function (): void {

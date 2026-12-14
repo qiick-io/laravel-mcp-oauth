@@ -81,18 +81,21 @@ default and an administrator turns it off from the product UI.
   Remove `MCP_OAUTH_ENABLED` from the environment and `enabled` from the
   published config. Boot refuses either retired key, including empty values,
   for HTTP, queue workers, the scheduler and any command that issues or
-  validates tokens. Build and maintenance Artisan commands
-  (`package:discover`, `config:clear` / `config:cache`, `optimize:clear`,
+  validates tokens. On the PHP CLI and PHP debugger, build and maintenance
+  Artisan commands
+  (`package:discover`, `config:clear` / `config:cache`, `optimize` / `optimize:clear`,
   view / route / event cache, `migrate:status`, and any `*:upgrade` command)
   continue with a warning so Composer `post-autoload-dump` and the product
-  upgrade can run; OAuth stays forced off until the variables are removed.
+  upgrade can run. OAuth stays off even if a product provider binds its MCP
+  flag later in the boot.
   Register any other carry-over command with
   `Qiick\McpOAuth\RetiredEnvironmentGuard::allowCommands(...)` from
   `beforeBootstrapping(RegisterProviders::class)` before providers load.
   If you published `config/mcp-oauth.php` with the older hard throw, replace
   that block with `RetiredEnvironmentGuard::assertMayLoadConfiguration()` or
-  delete the published file. Remove the keys before clearing and rebuilding
-  the Laravel config cache. Laravel reads `.env` again when building the cache.
+  delete the published file. A config cache built with a retired switch
+  records its name and still blocks serving after the variable is removed.
+  Remove the keys, clear the Laravel config cache, then rebuild it.
 - `mcp_enabled` is parsed, not cast: a config key or closure that yields
   `off`, `no`, `false` or any value that is not a recognised true
   (`true`, `1`, `on`, `yes`) keeps OAuth off.

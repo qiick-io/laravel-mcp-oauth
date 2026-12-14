@@ -313,9 +313,11 @@ Return that stored reason on reads of revoked installation grants.
 `MCP_OAUTH_MIGRATIONS_CLIENT_ORGANISATION_TRIGGER` are refused at boot. Ordinary
 HTTP, queue, scheduler and token-issuing Artisan processes throw. Build and
 maintenance commands listed by `RetiredEnvironmentGuard` continue with a
-stderr warning, and the package forces `mcp_enabled` to null so OAuth cannot
-come up while a retired switch remains. Products register extra allow-listed
-commands with `RetiredEnvironmentGuard::allowCommands(...)` from
+stderr warning on the PHP CLI and PHP debugger. The package checks both the
+environment and the recorded switch names in cached configuration before
+booting or enabling OAuth, including when a product binds `mcp_enabled` at
+runtime. Clear and rebuild the cache after removing the switches. Products
+register extra allow-listed commands with `RetiredEnvironmentGuard::allowCommands(...)` from
 `beforeBootstrapping(RegisterProviders::class)`. Fleet `<app>:upgrade`
 commands are allow-listed by the `:upgrade` suffix.
 

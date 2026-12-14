@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Qiick\McpOAuth;
 
+use Illuminate\Contracts\Config\Repository;
 use Illuminate\Support\Env;
 use InvalidArgumentException;
 
@@ -27,6 +28,8 @@ final class RetiredEnvironmentGuard
     private const string EXTRA_COMMANDS_SERVER_KEY = '__MCP_OAUTH_RETIRED_ENV_ALLOWED_COMMANDS';
 
     private const string WARNED_SERVER_KEY = '__MCP_OAUTH_RETIRED_ENV_WARNED';
+
+    private const string CACHE_KEY = 'mcp-oauth-retired-environment';
 
     /**
      * Allow additional Artisan commands while retired switches remain set.
@@ -96,15 +99,19 @@ final class RetiredEnvironmentGuard
     }
 
     /**
+     * Read switch names from the environment and, when available, the cache marker.
+     *
      * @return list<string>
      */
-    public static function presentVariables(): array
+    public static function presentVariables(?Repository $config = null): array
     {
         $repository = Env::getRepository();
+        $cached = $config?->get(self::CACHE_KEY);
+        $cached = is_array($cached) ? $cached : [];
         $present = [];
 
         foreach (array_keys(self::retiredSwitches()) as $variable) {
-            if ($repository->get($variable) !== null) {
+            if ($repository->get($variable) !== null || in_array($variable, $cached, true)) {
                 $present[] = $variable;
             }
         }
@@ -120,8 +127,32 @@ final class RetiredEnvironmentGuard
      */
     public static function assertMayLoadConfiguration(): void
     {
-        $present = self::presentVariables();
+        self::assertMayProceed(self::presentVariables());
+    }
 
+    /**
+     * Laravel skips dotenv on cached boots. Preserve the switch names in
+     * configuration so subsequent serving processes still refuse to boot.
+     *
+     * @throws InvalidArgumentException
+     */
+    public static function assertMayBoot(Repository $config): void
+    {
+        $present = self::presentVariables($config);
+        self::assertMayProceed($present);
+
+        if ($present !== []) {
+            $config->set(self::CACHE_KEY, $present);
+        }
+    }
+
+    /**
+     * @param  list<string>  $present
+     *
+     * @throws InvalidArgumentException
+     */
+    private static function assertMayProceed(array $present): void
+    {
         if ($present === []) {
             return;
         }
@@ -135,20 +166,9 @@ final class RetiredEnvironmentGuard
         self::refuse($present);
     }
 
-    /**
-     * Same refuse / allow rule as config load, for boots that skip requiring
-     * the package config file (a warm configuration cache).
-     *
-     * @throws InvalidArgumentException
-     */
-    public static function assertMayBoot(): void
+    public static function isAllowedMaintenanceProcess(string $sapi = PHP_SAPI): bool
     {
-        self::assertMayLoadConfiguration();
-    }
-
-    public static function isAllowedMaintenanceProcess(): bool
-    {
-        $command = self::currentArtisanCommand();
+        $command = self::currentArtisanCommand($sapi);
 
         if ($command === null) {
             return false;
@@ -190,10 +210,13 @@ final class RetiredEnvironmentGuard
         return $commands;
     }
 
-    private static function currentArtisanCommand(): ?string
+    private static function currentArtisanCommand(string $sapi): ?string
     {
-        // HTTP / Octane leave argv unset; queue workers are CLI with a
-        // non-allow-listed command and are refused below.
+        // Web SAPIs can populate argv with request data.
+        if ($sapi !== 'cli' && $sapi !== 'phpdbg') {
+            return null;
+        }
+
         $arguments = $_SERVER['argv'] ?? null;
 
         if (! is_array($arguments)) {
@@ -246,7 +269,7 @@ final class RetiredEnvironmentGuard
         $variable = $present[0];
         $replacement = self::retiredSwitches()[$variable];
 
-        throw new InvalidArgumentException("{$variable} was removed. {$replacement} Remove it from the environment (UPGRADING.md).");
+        throw new InvalidArgumentException("{$variable} was removed. {$replacement} Remove it from the environment, then clear and rebuild any configuration cache (UPGRADING.md).");
     }
 
     /**
@@ -259,7 +282,7 @@ final class RetiredEnvironmentGuard
         }
 
         $names = implode(', ', $present);
-        $message = "[{$names}] was removed from MCP OAuth. Continuing because this Artisan command is allow-listed for build and upgrade; OAuth stays off until you remove the variable(s) (UPGRADING.md).\n";
+        $message = "[{$names}] was removed from MCP OAuth. Continuing because this Artisan command is allow-listed for build and upgrade; OAuth stays off until you remove the variable(s) and clear any configuration cache built with them (UPGRADING.md).\n";
 
         $_SERVER[self::WARNED_SERVER_KEY] = $message;
         fwrite(STDERR, $message);

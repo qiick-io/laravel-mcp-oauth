@@ -153,7 +153,7 @@ final class McpOAuthServer
      */
     public function hasProductMcpFlag(): bool
     {
-        return $this->config->get('mcp-oauth.mcp_enabled') !== null;
+        return $this->productMcpFlag() !== null;
     }
 
     /**
@@ -659,7 +659,7 @@ final class McpOAuthServer
      */
     public function isProductMcpEnabled(): bool
     {
-        $mcpEnabled = $this->config->get('mcp-oauth.mcp_enabled');
+        $mcpEnabled = $this->productMcpFlag();
 
         if ($mcpEnabled instanceof \Closure) {
             return self::isExplicitlyTrue($mcpEnabled());
@@ -672,6 +672,17 @@ final class McpOAuthServer
 
         // Null / unset: gate 3 fails closed (OAuth cannot be on).
         return $mcpEnabled === true;
+    }
+
+    /**
+     * Product providers can bind the flag after the package registers, so
+     * check the retired switches before reading or evaluating that flag.
+     */
+    private function productMcpFlag(): mixed
+    {
+        return RetiredEnvironmentGuard::presentVariables($this->config) === []
+            ? $this->config->get('mcp-oauth.mcp_enabled')
+            : null;
     }
 
     /**

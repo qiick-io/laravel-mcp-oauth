@@ -108,12 +108,12 @@ final class McpOAuthServiceProvider extends ServiceProvider
 
     public function register(): void
     {
-        // Config-cached boots skip requiring the package config file; refuse
-        // here so a warm cache cannot serve while a retired switch remains.
-        RetiredEnvironmentGuard::assertMayBoot();
+        // Check the retired switches before using the package configuration.
+        $config = $this->app->make(ConfigRepository::class);
+        RetiredEnvironmentGuard::assertMayBoot($config);
 
         $this->mergeConfigDefaults();
-        $this->forceOAuthClosedWhileRetiredEnvironmentPresent();
+        $this->forceOAuthClosedWhileRetiredEnvironmentPresent($config);
 
         // Always, even with OAuth off: the package owns /oauth/*, so Passport must not register its own.
         Passport::ignoreRoutes();
@@ -133,13 +133,13 @@ final class McpOAuthServiceProvider extends ServiceProvider
      * the product MCP flag unset so Passport stays the host's and OAuth cannot
      * come up enabled before the operator removes the variable.
      */
-    private function forceOAuthClosedWhileRetiredEnvironmentPresent(): void
+    private function forceOAuthClosedWhileRetiredEnvironmentPresent(ConfigRepository $config): void
     {
-        if (RetiredEnvironmentGuard::presentVariables() === []) {
+        if (RetiredEnvironmentGuard::presentVariables($config) === []) {
             return;
         }
 
-        $this->app->make(ConfigRepository::class)->set('mcp-oauth.mcp_enabled', null);
+        $config->set('mcp-oauth.mcp_enabled', null);
     }
 
     /**
@@ -534,14 +534,12 @@ final class McpOAuthServiceProvider extends ServiceProvider
     }
 
     /**
-     * Whether the product wired the package by declaring `mcp_enabled`, read
-     * from config when a binding resolves: until then the package changes
-     * nothing in Passport. The admin setting is read per request only, by
-     * McpOAuthServer, never here.
+     * Passport stays with the host until the product wires the package and
+     * clears the retired switches. The admin setting is read per request.
      */
     private function isMcpOAuthEnabled(): bool
     {
-        return $this->app->make(ConfigRepository::class)->get('mcp-oauth.mcp_enabled') !== null;
+        return $this->app->make(McpOAuthServer::class)->hasProductMcpFlag();
     }
 
     /**
