@@ -215,12 +215,10 @@ final class RetiredEnvironmentGuard
                 $next = $tokens[$index + 1] ?? null;
 
                 // An empty name after `--` must not fall through to a later token.
-                // @pest-mutate-ignore: EmptyStringToNotEmpty — empty is never a valid Artisan command.
                 if (! is_string($next) || $next === '') {
                     return null;
                 }
 
-                // @pest-mutate-ignore: RemoveEarlyReturn — fall-through still resolves the same next token.
                 return $next;
             }
 
@@ -257,7 +255,6 @@ final class RetiredEnvironmentGuard
     private static function warnOnce(array $present): void
     {
         if (array_key_exists(self::WARNED_SERVER_KEY, $_SERVER)) {
-            // @pest-mutate-ignore: RemoveEarlyReturn — a second call would only rewrite the same message.
             return;
         }
 
@@ -265,7 +262,6 @@ final class RetiredEnvironmentGuard
         $message = "[{$names}] was removed from MCP OAuth. Continuing because this Artisan command is allow-listed for build and upgrade; OAuth stays off until you remove the variable(s) (UPGRADING.md).\n";
 
         $_SERVER[self::WARNED_SERVER_KEY] = $message;
-        // @pest-mutate-ignore: RemoveFunctionCall — STDERR is not captured in Pest; the message is asserted via the server key.
         fwrite(STDERR, $message);
     }
 }
