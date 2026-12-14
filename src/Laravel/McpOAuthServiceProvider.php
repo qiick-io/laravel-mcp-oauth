@@ -74,6 +74,7 @@ use Qiick\McpOAuth\McpOAuthReadiness;
 use Qiick\McpOAuth\McpOAuthRoutes;
 use Qiick\McpOAuth\McpOAuthServer;
 use Qiick\McpOAuth\RedirectUriGuard;
+use Qiick\McpOAuth\RetiredEnvironmentGuard;
 use Qiick\McpOAuth\Services\ConsentPageService;
 use Qiick\McpOAuth\Services\GrantBindingsService;
 use Qiick\McpOAuth\Services\InstallationGrantLifetimeService;
@@ -107,7 +108,12 @@ final class McpOAuthServiceProvider extends ServiceProvider
 
     public function register(): void
     {
+        // Config-cached boots skip requiring the package config file; refuse
+        // here so a warm cache cannot serve while a retired switch remains.
+        RetiredEnvironmentGuard::assertMayBoot();
+
         $this->mergeConfigDefaults();
+        $this->forceOAuthClosedWhileRetiredEnvironmentPresent();
 
         // Always, even with OAuth off: the package owns /oauth/*, so Passport must not register its own.
         Passport::ignoreRoutes();
@@ -120,6 +126,20 @@ final class McpOAuthServiceProvider extends ServiceProvider
 
         // Run after Passport registers its factories, before anything resolves them in boot().
         $this->app->booting(fn () => (new PassportSigningServiceProvider($this->app))->register());
+    }
+
+    /**
+     * While a retired switch is still set (maintenance / upgrade only), keep
+     * the product MCP flag unset so Passport stays the host's and OAuth cannot
+     * come up enabled before the operator removes the variable.
+     */
+    private function forceOAuthClosedWhileRetiredEnvironmentPresent(): void
+    {
+        if (RetiredEnvironmentGuard::presentVariables() === []) {
+            return;
+        }
+
+        $this->app->make(ConfigRepository::class)->set('mcp-oauth.mcp_enabled', null);
     }
 
     /**

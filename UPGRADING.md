@@ -79,9 +79,20 @@ default and an administrator turns it off from the product UI.
   jobs.
 - Move an existing off choice into the product admin setting before deploying.
   Remove `MCP_OAUTH_ENABLED` from the environment and `enabled` from the
-  published config. Boot refuses either retired key, including empty values.
-  Remove the keys before clearing and rebuilding the Laravel config cache.
-  Laravel reads `.env` again when building the cache.
+  published config. Boot refuses either retired key, including empty values,
+  for HTTP, queue workers, the scheduler and any command that issues or
+  validates tokens. Build and maintenance Artisan commands
+  (`package:discover`, `config:clear` / `config:cache`, `optimize:clear`,
+  view / route / event cache, `migrate:status`, and any `*:upgrade` command)
+  continue with a warning so Composer `post-autoload-dump` and the product
+  upgrade can run; OAuth stays forced off until the variables are removed.
+  Register any other carry-over command with
+  `Qiick\McpOAuth\RetiredEnvironmentGuard::allowCommands(...)` from
+  `beforeBootstrapping(RegisterProviders::class)` before providers load.
+  If you published `config/mcp-oauth.php` with the older hard throw, replace
+  that block with `RetiredEnvironmentGuard::assertMayLoadConfiguration()` or
+  delete the published file. Remove the keys before clearing and rebuilding
+  the Laravel config cache. Laravel reads `.env` again when building the cache.
 - `mcp_enabled` is parsed, not cast: a config key or closure that yields
   `off`, `no`, `false` or any value that is not a recognised true
   (`true`, `1`, `on`, `yes`) keeps OAuth off.
@@ -94,8 +105,11 @@ default and an administrator turns it off from the product UI.
 Remove `MCP_OAUTH_CIMD_ENABLED` from the environment and delete the legacy
 `cimd.enabled` entry in any published `config/mcp-oauth.php`. If an
 administrator previously opted out through the environment, carry that
-choice into the product's instance setting before deployment.
-Boot refuses the environment variable and the published key at any value.
+choice into the product's instance setting before deployment (the product
+upgrade may do this while the variable is still set; see the OAuth on/off
+section and `RetiredEnvironmentGuard`).
+Boot refuses the environment variable and the published key at any value for
+ordinary boots; allow-listed maintenance commands warn and keep OAuth off.
 Clear and rebuild the config cache after removing both.
 
 Bind `ClientMetadataDocumentSwitchContract` to the instance setting with
