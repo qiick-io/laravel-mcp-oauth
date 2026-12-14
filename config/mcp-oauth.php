@@ -3,24 +3,21 @@
 declare(strict_types=1);
 
 use Illuminate\Support\Env;
+use Qiick\McpOAuth\RetiredEnvironmentGuard;
 
 /*
  * qiick/laravel-mcp-oauth configuration.
  *
  * Every integer key is validated at boot; an invalid value fails
  * closed with a message instead of being cast or replaced.
+ *
+ * Retired environment switches refuse ordinary boots (HTTP, queue,
+ * scheduler, token-issuing commands). Build and maintenance Artisan
+ * commands are allow-listed with a warning so Composer
+ * post-autoload-dump and product upgrades can still run; OAuth stays
+ * forced off until the variables are removed (see UPGRADING.md).
  */
-
-// Read the raw environment so even an empty value or "(null)" is rejected.
-foreach ([
-    'MCP_OAUTH_ENABLED' => 'Use the product OAuth admin setting.',
-    'MCP_OAUTH_CIMD_ENABLED' => 'Use the product CIMD admin setting.',
-    'MCP_OAUTH_MIGRATIONS_CLIENT_ORGANISATION_TRIGGER' => 'Set mcp-oauth.migrations.client_organisation_trigger in the product config.',
-] as $retiredSwitch => $replacement) {
-    if (Env::getRepository()->get($retiredSwitch) !== null) {
-        throw new InvalidArgumentException("{$retiredSwitch} was removed. {$replacement} Remove it from the environment (UPGRADING.md).");
-    }
-}
+RetiredEnvironmentGuard::assertMayLoadConfiguration();
 
 return [
 

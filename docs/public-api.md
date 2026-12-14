@@ -24,6 +24,7 @@ commands are public by name and signature (below), not as PHP classes.
 - `McpOAuthServer` (class)
 - `McpOAuthSettingsRoutes` (class)
 - `RedirectUriGuard` (class)
+- `RetiredEnvironmentGuard` (class)
 
 ### `Qiick\McpOAuth\Actions`
 
@@ -305,6 +306,20 @@ the existing `GrantStoreContract::replace()` contract.
 After the absolute grant deadline, the first attempted bearer or refresh use
 revokes the installation grant and its credentials with `RevocationReasonEnum::Expired`.
 Return that stored reason on reads of revoked installation grants.
+
+## Retired environment switches
+
+`MCP_OAUTH_ENABLED`, `MCP_OAUTH_CIMD_ENABLED` and
+`MCP_OAUTH_MIGRATIONS_CLIENT_ORGANISATION_TRIGGER` are refused at boot. Ordinary
+HTTP, queue, scheduler and token-issuing Artisan processes throw. Build and
+maintenance commands listed by `RetiredEnvironmentGuard` continue with a
+stderr warning on the PHP CLI and PHP debugger. The package checks both the
+environment and the recorded switch names in cached configuration before
+booting or enabling OAuth, including when a product binds `mcp_enabled` at
+runtime. Clear and rebuild the cache after removing the switches. Products
+register extra allow-listed commands with `RetiredEnvironmentGuard::allowCommands(...)` from
+`beforeBootstrapping(RegisterProviders::class)`. Fleet `<app>:upgrade`
+commands are allow-listed by the `:upgrade` suffix.
 
 ## Config keys and environment variables
 
