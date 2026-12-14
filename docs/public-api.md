@@ -53,6 +53,7 @@ policy for how the contracts may change.
 - `AdminSwitchContract` (interface)
 - `ApiKeyAuthenticatorContract` (interface)
 - `AuditLoggerContract` (interface)
+- `BatchGrantLookupContract` (interface)
 - `ClientMetadataDocumentFetcherContract` (interface)
 - `ClientMetadataDocumentSwitchContract` (interface)
 - `CompanionSwitchContract` (interface)
@@ -64,6 +65,13 @@ policy for how the contracts may change.
 - `InstallationGrantStoreContract` (interface)
 - `RevocationSwitchContract` (interface)
 - `McpCredentialBinderContract` (interface)
+
+Products can implement `BatchGrantLookupContract` on their existing
+`GrantStoreContract` binding to read grants in bulk during consent retention.
+`findMany()` receives a page of at most 1,000 distinct public grant IDs and
+returns fresh records from the primary, keyed by requested ID. Include active
+and revoked grants and omit missing grants. The sweep calls `find()` once per
+distinct grant when the bound store uses only the original contract.
 
 ### `Qiick\McpOAuth\Data`
 
