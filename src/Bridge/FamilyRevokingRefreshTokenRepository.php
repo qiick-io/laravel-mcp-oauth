@@ -216,26 +216,24 @@ final class FamilyRevokingRefreshTokenRepository extends RefreshTokenRepository
             $bindingKey = $this->grantIdFromBinding($bindingValue);
             $grant = $bindingKey === null ? null : $this->grantStore->find($bindingKey);
             $grantId = $grant->id ?? $bindingKey;
-            $isReusableGrant = $grantId !== null && Str::isUuid($grantId)
-                && $grant?->revocationReason !== RevocationReasonEnum::Expired;
+            $shouldRetireBinding = $bindingKey !== null && $grant?->revocationReason !== RevocationReasonEnum::Expired;
+            $canRevokeGrant = $shouldRetireBinding && $grantId !== null && Str::isUuid($grantId);
 
             // Take the product grant lock before any writes to bindings or tokens.
-            if ($isReusableGrant) {
+            if ($canRevokeGrant) {
                 $this->grantStore->revoke($grantId, null, RevocationReasonEnum::Reuse);
+            }
+
+            if ($shouldRetireBinding) {
+                GrantBindingsService::retire(GrantBindingsService::query()->where('passport_binding_key', $bindingKey)
+                    ->where('client_id', $clientId)->where('user_identifier', $userIdentifier), RevocationReasonEnum::Reuse);
             }
 
             $familyAccessTokenIds = $familyQuery->pluck('id')->all();
             $revokedTokenCount = $this->revokeFamilyTokens($familyAccessTokenIds);
 
-            if ($bindingKey === null || $grant?->revocationReason === RevocationReasonEnum::Expired) {
-                return;
-            }
-
-            GrantBindingsService::retire(GrantBindingsService::query()->where('passport_binding_key', $bindingKey)
-                ->where('client_id', $clientId)->where('user_identifier', $userIdentifier), RevocationReasonEnum::Reuse);
-
             // A purged grant may leave an internal binding key. Only a public grant UUID can enter the event.
-            if ($isReusableGrant) {
+            if ($canRevokeGrant) {
                 $connection->afterCommit(fn () => $this->events->dispatch(new McpRefreshTokenReusedEvent(
                     clientId: $clientId,
                     userIdentifier: PassportUserIdentifier::pseudonym((string) $userIdentifier),

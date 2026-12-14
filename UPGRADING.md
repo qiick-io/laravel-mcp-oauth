@@ -172,8 +172,8 @@ checks in place of `isAllowedScheme()`. The deprecated
 OAuth authorize flow to check a registered redirect, including the loopback
 port rule.
 
-Update OAuth event listeners that used `userIdentifier` or `actorIdentifier`
-to look up a user by Passport's integer key. Both fields now carry the same
+Update OAuth event listeners that treated `userIdentifier` or
+`actorIdentifier` as a Passport user key. Both fields now carry the same
 application-key HMAC pseudonym as the access token's JWT `sub`. Changing
 `APP_KEY` changes future pseudonyms. The product audit adapter still receives
 the user model when the package has one.

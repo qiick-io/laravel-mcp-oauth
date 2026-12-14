@@ -254,7 +254,7 @@ it('blocks nothing when the audit of a client or host block fails', function ():
     Event::assertNotDispatched(McpRedirectHostBlockedEvent::class);
 });
 
-it('keeps the refresh row for an audited retry when the RFC 7009 grant store committed on its own', function (bool $markRefreshRevoked): void {
+it('keeps the refresh row for an audited retry when the RFC 7009 grant store committed on its own', function (bool $shouldMarkRefreshRevoked): void {
     Event::fake([McpGrantRevokedEvent::class, McpTokenRevokedEvent::class]);
     $client = $this->createClient();
     ['refresh_token' => $refreshToken, 'user_id' => $userIdentifier] = auditedTokensFor($this, $client);
@@ -272,7 +272,7 @@ it('keeps the refresh row for an audited retry when the RFC 7009 grant store com
     Event::assertNotDispatched(McpGrantRevokedEvent::class);
     Event::assertNotDispatched(McpTokenRevokedEvent::class);
 
-    if ($markRefreshRevoked) {
+    if ($shouldMarkRefreshRevoked) {
         Passport::refreshToken()->newQuery()->update(['revoked' => true]);
     }
 
@@ -505,7 +505,8 @@ it('takes the approval lock and writes the grant before revocation writes any cr
         || preg_match('/^(?:update|delete from) .?oauth_(?:grant_bindings|access_tokens|refresh_tokens|auth_codes)\b/', $statement) === 1));
     expect($this->grantStore()->find($grant->id)?->isRevoked)->toBeTrue()
         ->and($writes[0] ?? null)->toBe('product grant write')
-        ->and($writes)->not->toHaveCount(1);
+        ->and($writes[1] ?? null)->toMatch('/^update .?oauth_grant_bindings.? /')
+        ->and($writes[2] ?? null)->toMatch('/^(?:update|delete from) .?oauth_refresh_tokens.? /');
 })->with([
     'Connected apps' => ['Connected apps', true],
     'RFC 7009' => ['RFC 7009', true],

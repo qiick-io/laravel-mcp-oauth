@@ -108,7 +108,7 @@ final class RevokeTokenAction
         // Rotation means reuse. A grant already revoked by this endpoint may
         // still need its audit entry if the grant store committed on its own.
         if ($refreshToken->getAttribute('revoked') === true && (! $accessToken instanceof Token
-            || $this->boundGrantOf($accessToken, includesClientRevocation: true)?->revocationReason !== RevocationReasonEnum::Client)) {
+            || $this->boundGrantOf($accessToken, shouldIncludeClientRevocation: true)?->revocationReason !== RevocationReasonEnum::Client)) {
             $this->familyRevokingRefreshTokens->revokeFamilyForRefreshToken($refreshTokenPayload['refresh_token_id']);
 
             return;
@@ -134,7 +134,7 @@ final class RevokeTokenAction
                 return null;
             }
 
-            $grant = $this->boundGrantOf($accessToken, includesClientRevocation: true);
+            $grant = $this->boundGrantOf($accessToken, shouldIncludeClientRevocation: true);
 
             if ($grant?->isRevoked === false) {
                 $grantBeingRevoked = $grant;
@@ -144,6 +144,10 @@ final class RevokeTokenAction
                     // could still see the active grant on repeatable read.
                     $grantBeingRevoked = $grant = null;
                 }
+            }
+
+            if ($grant !== null) {
+                GrantBindingsService::retire(GrantBindingsService::query()->where('grant_id', $grant->id), RevocationReasonEnum::Client);
             }
 
             $revokedTokenCount = $this->revokeFamilyTokens($accessToken);
@@ -202,7 +206,6 @@ final class RevokeTokenAction
 
     private function recordGrantRevokedByClient(GrantRecordData $grant): void
     {
-        GrantBindingsService::retire(GrantBindingsService::query()->where('grant_id', $grant->id), RevocationReasonEnum::Client);
         $this->auditLogger->record('oauth_grant_revoked', null, $grant->id, [
             'client_id' => $grant->clientId,
             'redirect_host' => OAuthConsentRecord::redirectHostOfGrant($grant->id),
@@ -245,7 +248,7 @@ final class RevokeTokenAction
     /**
      * The client's active grant for this user, when the token is bound to it.
      */
-    private function boundGrantOf(Token $accessToken, bool $includesClientRevocation = false): ?GrantRecordData
+    private function boundGrantOf(Token $accessToken, bool $shouldIncludeClientRevocation = false): ?GrantRecordData
     {
         ['client_id' => $clientId, 'user_id' => $userIdentifier] = self::ownerOf($accessToken);
         $bindingColumn = GrantBindingColumn::from($this->config);
@@ -254,7 +257,7 @@ final class RevokeTokenAction
 
         // The database compares the binding, whatever type the product's key has.
         $isBoundToGrant = $grant !== null
-            && (! $grant->isRevoked || ($includesClientRevocation && $grant->revocationReason === RevocationReasonEnum::Client))
+            && (! $grant->isRevoked || ($shouldIncludeClientRevocation && $grant->revocationReason === RevocationReasonEnum::Client))
             && $grant->clientId === $clientId && $grant->userIdentifier === $userIdentifier
             && Passport::token()->newQuery()->useWritePdo()->whereKey($accessToken->getKey())
                 ->where($bindingColumn, $this->grantStore->bindingKey($grant))
