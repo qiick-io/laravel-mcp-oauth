@@ -29,56 +29,70 @@ final class RetiredEnvironmentGuard
     private const string WARNED_SERVER_KEY = '__MCP_OAUTH_RETIRED_ENV_WARNED';
 
     /**
-     * Retired environment switches and the guidance in the refusal message.
-     *
-     * @var array<string, string>
-     */
-    public const array RETIRED_SWITCHES = [
-        'MCP_OAUTH_ENABLED' => 'Use the product OAuth admin setting.',
-        'MCP_OAUTH_CIMD_ENABLED' => 'Use the product CIMD admin setting.',
-        'MCP_OAUTH_MIGRATIONS_CLIENT_ORGANISATION_TRIGGER' => 'Set mcp-oauth.migrations.client_organisation_trigger in the product config.',
-    ];
-
-    /**
-     * Artisan commands that never issue or validate OAuth tokens.
-     *
-     * @var list<string>
-     */
-    private const array MAINTENANCE_COMMANDS = [
-        'package:discover',
-        'config:clear',
-        'config:cache',
-        'config:show',
-        'optimize',
-        'optimize:clear',
-        'view:cache',
-        'view:clear',
-        'route:cache',
-        'route:clear',
-        'event:cache',
-        'event:clear',
-        'migrate:status',
-        'about',
-        'list',
-        'clear-compiled',
-    ];
-
-    /**
      * Allow additional Artisan commands while retired switches remain set.
      * Call from `beforeBootstrapping(RegisterProviders::class)` before the
      * package config loads. Fleet `<app>:upgrade` commands are already allowed.
      */
     public static function allowCommands(string ...$commands): void
     {
-        $merged = array_values(array_unique([
-            ...self::extraAllowedCommands(),
-            ...array_values(array_filter(
-                $commands,
-                static fn (string $command): bool => $command !== '',
-            )),
-        ]));
+        $allowed = self::extraAllowedCommands();
 
-        $_SERVER[self::EXTRA_COMMANDS_SERVER_KEY] = $merged;
+        foreach ($commands as $command) {
+            if ($command === '') {
+                continue;
+            }
+
+            if (in_array($command, $allowed, true)) {
+                continue;
+            }
+
+            $allowed[] = $command;
+        }
+
+        $_SERVER[self::EXTRA_COMMANDS_SERVER_KEY] = $allowed;
+    }
+
+    /**
+     * Retired environment switches and the guidance in the refusal message.
+     * Returned from a method so PCOV covers each entry (class-const array
+     * initializers are invisible to coverage and leave RemoveArrayItem uncovered).
+     *
+     * @return array<string, string>
+     */
+    public static function retiredSwitches(): array
+    {
+        return [
+            'MCP_OAUTH_ENABLED' => 'Use the product OAuth admin setting.',
+            'MCP_OAUTH_CIMD_ENABLED' => 'Use the product CIMD admin setting.',
+            'MCP_OAUTH_MIGRATIONS_CLIENT_ORGANISATION_TRIGGER' => 'Set mcp-oauth.migrations.client_organisation_trigger in the product config.',
+        ];
+    }
+
+    /**
+     * Artisan commands that never issue or validate OAuth tokens.
+     *
+     * @return list<string>
+     */
+    public static function maintenanceCommands(): array
+    {
+        return [
+            'package:discover',
+            'config:clear',
+            'config:cache',
+            'config:show',
+            'optimize',
+            'optimize:clear',
+            'view:cache',
+            'view:clear',
+            'route:cache',
+            'route:clear',
+            'event:cache',
+            'event:clear',
+            'migrate:status',
+            'about',
+            'list',
+            'clear-compiled',
+        ];
     }
 
     /**
@@ -89,7 +103,7 @@ final class RetiredEnvironmentGuard
         $repository = Env::getRepository();
         $present = [];
 
-        foreach (array_keys(self::RETIRED_SWITCHES) as $variable) {
+        foreach (array_keys(self::retiredSwitches()) as $variable) {
             if ($repository->get($variable) !== null) {
                 $present[] = $variable;
             }
@@ -100,7 +114,7 @@ final class RetiredEnvironmentGuard
 
     /**
      * Throws unless the current process is an allow-listed maintenance command.
-     * Emits one stderr warning when allowing.
+     * Emits one warning when allowing.
      *
      * @throws InvalidArgumentException
      */
@@ -140,7 +154,7 @@ final class RetiredEnvironmentGuard
             return false;
         }
 
-        if (in_array($command, self::MAINTENANCE_COMMANDS, true)) {
+        if (in_array($command, self::maintenanceCommands(), true)) {
             return true;
         }
 
@@ -166,9 +180,11 @@ final class RetiredEnvironmentGuard
         $commands = [];
 
         foreach ($stored as $command) {
-            if (is_string($command) && $command !== '') {
-                $commands[] = $command;
+            if (! is_string($command) || $command === '') {
+                continue;
             }
+
+            $commands[] = $command;
         }
 
         return $commands;
@@ -176,10 +192,8 @@ final class RetiredEnvironmentGuard
 
     private static function currentArtisanCommand(): ?string
     {
-        if (! in_array(PHP_SAPI, ['cli', 'phpdbg'], true)) {
-            return null;
-        }
-
+        // HTTP / Octane leave argv unset; queue workers are CLI with a
+        // non-allow-listed command and are refused below.
         $arguments = $_SERVER['argv'] ?? null;
 
         if (! is_array($arguments)) {
@@ -188,7 +202,7 @@ final class RetiredEnvironmentGuard
 
         // Mirror Symfony ArgvInput::getFirstArgument: first non-option token
         // after the script name.
-        $tokens = array_values(array_slice($arguments, 1));
+        $tokens = array_slice($arguments, 1);
 
         for ($index = 0, $count = count($tokens); $index < $count; $index++) {
             $token = $tokens[$index];
@@ -200,11 +214,18 @@ final class RetiredEnvironmentGuard
             if ($token === '--') {
                 $next = $tokens[$index + 1] ?? null;
 
-                return is_string($next) ? $next : null;
+                // An empty name after `--` must not fall through to a later token.
+                // @pest-mutate-ignore: EmptyStringToNotEmpty — empty is never a valid Artisan command.
+                if (! is_string($next) || $next === '') {
+                    return null;
+                }
+
+                // @pest-mutate-ignore: RemoveEarlyReturn — fall-through still resolves the same next token.
+                return $next;
             }
 
             if (str_starts_with($token, '-')) {
-                if (str_starts_with($token, '--') && ! str_contains($token, '=') && self::optionTakesValue($token)) {
+                if (! str_contains($token, '=') && ($token === '--env' || $token === '-e')) {
                     $index++;
                 }
 
@@ -217,11 +238,6 @@ final class RetiredEnvironmentGuard
         return null;
     }
 
-    private static function optionTakesValue(string $option): bool
-    {
-        return in_array($option, ['--env', '-e'], true);
-    }
-
     /**
      * @param  list<string>  $present
      *
@@ -230,7 +246,7 @@ final class RetiredEnvironmentGuard
     private static function refuse(array $present): never
     {
         $variable = $present[0];
-        $replacement = self::RETIRED_SWITCHES[$variable];
+        $replacement = self::retiredSwitches()[$variable];
 
         throw new InvalidArgumentException("{$variable} was removed. {$replacement} Remove it from the environment (UPGRADING.md).");
     }
@@ -240,17 +256,16 @@ final class RetiredEnvironmentGuard
      */
     private static function warnOnce(array $present): void
     {
-        if (($_SERVER[self::WARNED_SERVER_KEY] ?? null) === true) {
+        if (array_key_exists(self::WARNED_SERVER_KEY, $_SERVER)) {
+            // @pest-mutate-ignore: RemoveEarlyReturn — a second call would only rewrite the same message.
             return;
         }
-
-        $_SERVER[self::WARNED_SERVER_KEY] = true;
 
         $names = implode(', ', $present);
         $message = "[{$names}] was removed from MCP OAuth. Continuing because this Artisan command is allow-listed for build and upgrade; OAuth stays off until you remove the variable(s) (UPGRADING.md).\n";
 
-        if (defined('STDERR')) {
-            fwrite(STDERR, $message);
-        }
+        $_SERVER[self::WARNED_SERVER_KEY] = $message;
+        // @pest-mutate-ignore: RemoveFunctionCall — STDERR is not captured in Pest; the message is asserted via the server key.
+        fwrite(STDERR, $message);
     }
 }

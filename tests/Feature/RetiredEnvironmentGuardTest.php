@@ -7,7 +7,7 @@ use Qiick\McpOAuth\McpOAuthServer;
 use Qiick\McpOAuth\RetiredEnvironmentGuard;
 
 beforeEach(function (): void {
-    foreach (array_keys(RetiredEnvironmentGuard::RETIRED_SWITCHES) as $variable) {
+    foreach (array_keys(RetiredEnvironmentGuard::retiredSwitches()) as $variable) {
         putenv($variable);
         unset($_ENV[$variable], $_SERVER[$variable]);
     }
@@ -19,7 +19,7 @@ beforeEach(function (): void {
 });
 
 afterEach(function (): void {
-    foreach (array_keys(RetiredEnvironmentGuard::RETIRED_SWITCHES) as $variable) {
+    foreach (array_keys(RetiredEnvironmentGuard::retiredSwitches()) as $variable) {
         putenv($variable);
         unset($_ENV[$variable], $_SERVER[$variable]);
     }
@@ -37,6 +37,8 @@ it('loads config during package:discover while a retired switch is set and keeps
     $_SERVER['argv'] = ['artisan', 'package:discover'];
     putenv("{$switch}=false");
     $_ENV[$switch] = 'false';
+    // Unit tests cover the warning; keep Feature stderr quiet.
+    $_SERVER['__MCP_OAUTH_RETIRED_ENV_WARNED'] = true;
 
     try {
         $config = require dirname(__DIR__, 2).'/config/mcp-oauth.php';
@@ -59,7 +61,7 @@ it('loads config during package:discover while a retired switch is set and keeps
         putenv($switch);
         unset($_ENV[$switch], $_SERVER[$switch]);
     }
-})->with(array_keys(RetiredEnvironmentGuard::RETIRED_SWITCHES));
+})->with(array_keys(RetiredEnvironmentGuard::retiredSwitches()));
 
 it('allows a product upgrade command and an allowCommands hook while refusing ordinary artisan', function (): void {
     $previousArgv = $_SERVER['argv'] ?? [];
@@ -67,6 +69,7 @@ it('allows a product upgrade command and an allowCommands hook while refusing or
     $_ENV['MCP_OAUTH_ENABLED'] = 'false';
 
     try {
+        $_SERVER['__MCP_OAUTH_RETIRED_ENV_WARNED'] = true;
         $_SERVER['argv'] = ['artisan', '--env=testing', 'excubia:upgrade', '--force'];
         expect(RetiredEnvironmentGuard::isAllowedMaintenanceProcess())->toBeTrue();
         expect(fn () => RetiredEnvironmentGuard::assertMayLoadConfiguration())->not->toThrow(InvalidArgumentException::class);
