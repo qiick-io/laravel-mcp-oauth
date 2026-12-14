@@ -110,8 +110,10 @@ for profiles with their own validation and trust policy.
 ## `oauth_consent_records` (package)
 
 Append-only for normal application writes. Fleet erasure scrubs identifying
-columns in place, and the retention job removes expired evidence. There is
-no `updated_at`.
+columns in place. Package grant revocations set `retention_until` on open
+approvals, and the retention job fills remaining deadlines using the product's
+revocation time when available. It then removes expired evidence. There is no
+`updated_at`.
 
 | Column | Type | Null | Default | Index |
 | --- | --- | --- | --- | --- |

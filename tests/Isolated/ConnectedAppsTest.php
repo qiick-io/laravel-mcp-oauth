@@ -21,6 +21,7 @@ use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Events\McpGrantRevokedEvent;
 use Qiick\McpOAuth\McpOAuthRoutes;
 use Qiick\McpOAuth\McpOAuthSettingsRoutes;
+use Qiick\McpOAuth\Models\OAuthConsentRecord;
 use Qiick\McpOAuth\Services\GrantBindingsService;
 use Qiick\McpOAuth\Testing\FakeAuditLogger;
 use Qiick\McpOAuth\Tests\Support\AuthorizeFlowTestCase;
@@ -116,6 +117,27 @@ it('revokes a grant and every token bound to it, then tells the product', functi
         && $event->userIdentifier === hash_hmac('sha256', 'mcp-oauth:access-token-subject:'.((string) $user->getKey()), (string) config('app.key'))
         && $event->actorIdentifier === hash_hmac('sha256', 'mcp-oauth:access-token-subject:'.((string) $user->getKey()), (string) config('app.key'))
         && $event->reason === RevocationReasonEnum::User);
+});
+
+it('starts consent evidence retention during a connected apps revoke and preserves an existing deadline', function (): void {
+    $this->freezeSecond();
+    $user = $this->createUser();
+    ['grant' => $grant] = connectedApp($this, $user);
+    $existingDeadline = now('UTC')->addDays(5);
+    $attributes = [
+        'client_id' => $grant->clientId,
+        'user_identifier' => $grant->userIdentifier,
+        'grant_id' => $grant->id,
+        'decision' => 'approved',
+        'requested_scopes' => ['mcp:use'],
+    ];
+    $approval = OAuthConsentRecord::query()->create($attributes);
+    $existingApproval = OAuthConsentRecord::query()->create([...$attributes, 'retention_until' => $existingDeadline]);
+
+    $this->actingAs($user)->deleteJson("/settings/connected-apps/{$grant->id}")->assertNoContent();
+
+    expect($approval->fresh()?->retention_until?->toIso8601String())->toBe(now('UTC')->addDays(90)->toIso8601String())
+        ->and($existingApproval->fresh()?->retention_until?->toIso8601String())->toBe($existingDeadline->toIso8601String());
 });
 
 it('answers 404 for a grant that is not the user\'s own active one', function (string $whose): void {

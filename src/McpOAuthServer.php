@@ -21,6 +21,7 @@ use Qiick\McpOAuth\Data\CompanionClientDefinitionData;
 use Qiick\McpOAuth\Data\ProtectedResourceDefinitionData;
 use Qiick\McpOAuth\Exceptions\InvalidMcpOAuthConfigException;
 use Qiick\McpOAuth\Internal\BoundedPositiveInt;
+use Qiick\McpOAuth\Internal\PassportUserIdentifier;
 use Qiick\McpOAuth\Services\ManagedSigningKeysService;
 use Throwable;
 
@@ -119,6 +120,12 @@ final class McpOAuthServer
     public static function supportedCodeChallengeMethods(): array
     {
         return ['S256'];
+    }
+
+    /** Derives the event user or actor identifier and JWT subject from a known Passport user key. */
+    public static function userPseudonym(#[\SensitiveParameter] string|int $passportUserIdentifier): string
+    {
+        return PassportUserIdentifier::pseudonym((string) $passportUserIdentifier);
     }
 
     /**

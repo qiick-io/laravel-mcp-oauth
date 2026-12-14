@@ -263,6 +263,10 @@ key changes. A system action without a user has a null actor. `clientId`
 identifies the Passport client and `grantId` identifies the public product
 grant. Audit adapters that receive an authenticated user still receive its model.
 
+Use `McpOAuthServer::userPseudonym($user->getAuthIdentifier())` to derive the
+same pseudonym from a known Passport user key. It accepts a string or integer
+and uses the instance's current application key.
+
 Products without laravel-access principals cannot adopt the grant binding or ceiling feature: both `oauth_grant_bindings` foreign keys reference `principals.id`.
 
 ## Companion installation grants

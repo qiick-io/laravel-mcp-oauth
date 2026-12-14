@@ -14,6 +14,7 @@ use Laravel\Passport\RefreshToken;
 use Laravel\Passport\Token;
 use League\OAuth2\Server\Exception\OAuthServerException;
 use Qiick\McpOAuth\Actions\RevokeConnectedAppAction;
+use Qiick\McpOAuth\Actions\StartConsentRetentionAction;
 use Qiick\McpOAuth\Contracts\GrantStoreContract;
 use Qiick\McpOAuth\Data\GrantRecordData;
 use Qiick\McpOAuth\Enums\RevocationReasonEnum;
@@ -234,6 +235,10 @@ final class FamilyRevokingRefreshTokenRepository extends RefreshTokenRepository
 
             // A purged grant may leave an internal binding key. Only a public grant UUID can enter the event.
             if ($canRevokeGrant) {
+                if ($grant !== null) {
+                    app(StartConsentRetentionAction::class)->execute($grant->id, $grant->revokedAt);
+                }
+
                 $connection->afterCommit(fn () => $this->events->dispatch(new McpRefreshTokenReusedEvent(
                     clientId: $clientId,
                     userIdentifier: PassportUserIdentifier::pseudonym((string) $userIdentifier),

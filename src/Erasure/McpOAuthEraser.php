@@ -81,6 +81,14 @@ final class McpOAuthEraser
                 $subjectCredentials = $subjectStores->credentials;
                 $subjectBlocks = $subjectStores->blockedHosts;
                 $subjectConsent = $subjectStores->consentRecords;
+
+                if (! $dryRun) {
+                    // Refresh reuse locks bindings before Passport credentials.
+                    // Keep the locked rows until scoped token attribution is finished.
+                    (clone $subjectCredentials[$subjectStores->tables['bindings']])
+                        ->orderBy('grant_id')->lockForUpdate()->get(['grant_id']);
+                }
+
                 $stores = [];
                 $refreshTable = $subjectStores->tables['refresh_tokens'];
                 // Housekeeping: refresh tokens Passport's purge detached from their

@@ -153,6 +153,7 @@ final class RevokeTokenAction
             $revokedTokenCount = $this->revokeFamilyTokens($accessToken);
 
             if ($grant !== null) {
+                app(StartConsentRetentionAction::class)->execute($grant->id, $grant->revokedAt);
                 $this->recordGrantRevokedByClient($grant);
             }
 
