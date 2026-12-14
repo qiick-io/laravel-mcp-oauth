@@ -10,6 +10,7 @@ use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\Date;
+use Qiick\McpOAuth\Contracts\BatchGrantLookupContract;
 use Qiick\McpOAuth\Contracts\GrantStoreContract;
 use Qiick\McpOAuth\Data\RevokedRecordsPurgeData;
 use Qiick\McpOAuth\Events\McpRevokedRecordsPurgedEvent;
@@ -152,31 +153,38 @@ final class PurgeRevokedRecordsAction
         return $expiredCount;
     }
 
-    /** Reconcile every open approval in bounded pages so retention never depends on cached progress. */
+    /** Reconcile every grant with an open approval in bounded pages. */
     private function startRetentionForInactiveGrants(CarbonImmutable $now): void
     {
-        $openApprovals = OAuthConsentRecord::query()->useWritePdo()
+        $openGrantIds = OAuthConsentRecord::query()->useWritePdo()
             ->where('decision', 'approved')
             ->whereNull('retention_until')
             ->whereNotNull('grant_id');
 
-        // Keep a fixed upper bound so new approvals cannot extend this pass.
-        $lastApprovalId = (clone $openApprovals)->orderByDesc('id')->value('id');
+        // Keep a fixed upper bound so new grants cannot extend this pass.
+        $lastGrantId = (clone $openGrantIds)->orderByDesc('grant_id')->value('grant_id');
 
-        if ($lastApprovalId === null) {
+        if ($lastGrantId === null) {
             return;
         }
 
-        foreach ($openApprovals->where('id', '<=', $lastApprovalId)->select(['id', 'grant_id'])->lazyById() as $approval) {
-            /** @var string $grantId the query keeps approvals with a grant */
-            $grantId = $approval->getAttribute('grant_id');
+        // Page by distinct grant ID so approvals for the same grant share a lookup.
+        $grantsPerPage = 1000;
+        $openGrantIds->where('grant_id', '<=', $lastGrantId)->select('grant_id')->distinct()
+            ->chunkById($grantsPerPage, function (Collection $page) use ($now): void {
+                /** @var list<string> $grantIds the query keeps approvals with a grant */
+                $grantIds = $page->pluck('grant_id')->all();
+                $grants = $this->grantStore instanceof BatchGrantLookupContract ? $this->grantStore->findMany($grantIds) : [];
 
-            $grant = $this->grantStore->find($grantId);
+                foreach ($grantIds as $grantId) {
+                    // Confirm a batch miss before treating the grant as missing.
+                    $grant = $grants[$grantId] ?? $this->grantStore->find($grantId);
 
-            if ($grant?->isRevoked !== false) {
-                GrantBindingsService::retire(GrantBindingsService::query()->where('grant_id', $grantId), $grant?->revocationReason);
-                $this->startConsentRetention->execute($grantId, $grant->revokedAt ?? $now);
-            }
-        }
+                    if ($grant?->isRevoked !== false) {
+                        GrantBindingsService::retire(GrantBindingsService::query()->where('grant_id', $grantId), $grant?->revocationReason);
+                        $this->startConsentRetention->execute($grantId, $grant->revokedAt ?? $now);
+                    }
+                }
+            }, column: 'grant_id');
     }
 }
