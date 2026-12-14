@@ -25,7 +25,6 @@ use Qiick\McpOAuth\Exceptions\ClientMetadataUnavailableException;
 use Qiick\McpOAuth\Http\Middleware\ValidateAuthorizationRequestMiddleware;
 use Qiick\McpOAuth\Http\Middleware\ValidateTokenRequestMiddleware;
 use Qiick\McpOAuth\McpOAuthRoutes;
-use Qiick\McpOAuth\McpOAuthServer;
 use Qiick\McpOAuth\Models\OAuthBlockedRedirectHost;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Qiick\McpOAuth\Models\OAuthConsentRecord;
@@ -115,7 +114,6 @@ it('advertises CIMD with the prerequisites in place and follows the live product
         ->assertOk()
         ->assertJsonPath('client_id_metadata_document_supported', true);
     $this->artisan('mcp-oauth:check')->expectsOutput('CIMD: on')
-        ->doesntExpectOutput(McpOAuthServer::LEGACY_CIMD_SWITCH_PROBLEM)
         ->assertSuccessful();
 
     identifyAsMetadataClient($this->createClient());
@@ -153,25 +151,6 @@ it('warns when the CIMD fetcher is not the package\'s guarded one', function (bo
     $isReplaced ? $command->expectsOutput($warning) : $command->doesntExpectOutput($warning);
     $command->assertSuccessful();
 })->with(['product fetcher' => true, 'package fetcher' => false]);
-
-it('keeps CIMD off and fails the check while the removed CIMD switch is left off', function (): void {
-    config()->set('mcp-oauth.cimd.enabled', false);
-
-    $this->get('/.well-known/oauth-authorization-server')->assertOk()->assertJsonMissingPath('client_id_metadata_document_supported');
-    $this->artisan('mcp-oauth:check')
-        ->expectsOutput('CIMD: off')
-        ->expectsOutput(McpOAuthServer::LEGACY_CIMD_SWITCH_PROBLEM)
-        ->assertFailed();
-});
-
-it('warns about the removed CIMD switch left on without applying it', function (): void {
-    config()->set('mcp-oauth.cimd.enabled', true);
-
-    $this->artisan('mcp-oauth:check')
-        ->expectsOutput('CIMD: on')
-        ->expectsOutput('Remove the legacy mcp-oauth.cimd.enabled key (MCP_OAUTH_CIMD_ENABLED) from .env and config/mcp-oauth.php: it is ignored. Use the product admin setting for CIMD.')
-        ->assertSuccessful();
-});
 
 it('omits CIMD from discovery when the product setting cannot be read', function (): void {
     $this->mock(ClientMetadataDocumentSwitchContract::class)->shouldReceive('isEnabled')

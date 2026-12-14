@@ -61,8 +61,12 @@ interface GrantStoreContract
      * that fail too, in mcp-oauth:complete-revocations. A revoked grant is
      * never un-revoked. The same connection keeps all of it in one commit.
      *
-     * RFC 7009 and refresh-token or code reuse still call it after their
-     * token changes; their order is not yet aligned.
+     * RFC 7009 refresh revocation and refresh-token or authorization-code
+     * reuse take the same order: client metadata (or its fallback lock
+     * row), product grant, then binding and Passport writes. RFC 7009
+     * records its audit entry and deletes the refresh row in one Passport
+     * transaction. If a separate store commits first, a retry of the
+     * still-present refresh token completes that bookkeeping.
      */
     public function revoke(string $grantId, ?string $actorIdentifier, RevocationReasonEnum $reason): bool;
 

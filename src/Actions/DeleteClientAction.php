@@ -7,11 +7,12 @@ namespace Qiick\McpOAuth\Actions;
 use Laravel\Passport\Passport;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Qiick\McpOAuth\Services\GrantBindingsService;
+use Qiick\McpOAuth\Services\PendingRevocationsService;
 
 /**
  * Deletes a client the package registered with everything Passport keeps
  * for it: its codes, access tokens and their refresh tokens, and its
- * `oauth_client_metadata` row. Passport's tables have no foreign keys, so
+ * `oauth_client_metadata` and revocation lock rows. Passport's tables have no foreign keys, so
  * nothing would cascade on its own.
  *
  * Not a full cascade: the client's consent records and auth-code exchanges
@@ -25,6 +26,13 @@ final class DeleteClientAction
 {
     public function execute(string $clientId): void
     {
+        Passport::client()->getConnection()->transaction(fn () => $this->delete($clientId));
+    }
+
+    private function delete(string $clientId): void
+    {
+        PendingRevocationsService::lockClient($clientId);
+
         // Ids read first: MySQL refuses an UPDATE or DELETE whose subquery reads the same table.
         $accessTokenIds = Passport::token()->newQuery()->useWritePdo()->where('client_id', $clientId)->pluck('id')->all();
 
@@ -33,6 +41,7 @@ final class DeleteClientAction
         Passport::authCode()->newQuery()->where('client_id', $clientId)->delete();
         GrantBindingsService::query()->where('client_id', $clientId)->delete();
         OAuthClientMetadata::query()->where('client_id', $clientId)->delete();
+        PendingRevocationsService::query()->where('id', $clientId)->whereNull('grant_id')->delete();
         Passport::client()->newQuery()->whereKey($clientId)->delete();
     }
 }

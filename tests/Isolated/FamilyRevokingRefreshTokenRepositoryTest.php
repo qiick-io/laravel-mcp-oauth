@@ -192,7 +192,7 @@ it('revokes the token family and throws invalid_grant when a used refresh token 
         // 2 access + 1 still-live sibling refresh (primary RT already CAS-revoked).
         return $event->grantId === $family['grant']->id
             && $event->clientId === $family['grant']->clientId
-            && $event->userIdentifier === '42'
+            && $event->userIdentifier === hash_hmac('sha256', 'mcp-oauth:access-token-subject:'.('42'), (string) config('app.key'))
             && $event->revokedTokenCount === 3;
     });
 });

@@ -60,7 +60,7 @@ const RESOURCE_METADATA_URL = 'https://mcp-oauth.test/.well-known/oauth-protecte
 const OFF_CHALLENGE = 'Bearer realm="mcp", error="invalid_token"';
 
 beforeEach(function (): void {
-    RateLimiter::clear('mcp-auth-failures:127.0.0.1');
+    RateLimiter::clear('mcp-auth-failures:v1:127.0.0.1');
 });
 
 /**
@@ -698,7 +698,7 @@ it('answers 429 before reading the credential once an address has failed too oft
         ->assertExactJson(['error' => 'temporarily_unavailable', 'error_description' => 'Too many failed attempts. Try again later.']);
 
     // The key the design names: one counter per address, whatever the credential.
-    expect(RateLimiter::attempts('mcp-auth-failures:127.0.0.1'))->toBe(3)
+    expect(RateLimiter::attempts('mcp-auth-failures:v1:127.0.0.1'))->toBe(3)
         ->and($brakeResponse->headers->get('Retry-After'))->toBe('60')
         ->and($brakeResponse->headers->get('RateLimit-Policy'))->toBe('"mcp-auth-failures";q=3;w=60')
         ->and($brakeResponse->headers->get('RateLimit'))->toBe('"mcp-auth-failures";a=0;w=60')

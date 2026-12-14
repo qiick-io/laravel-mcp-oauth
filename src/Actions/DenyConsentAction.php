@@ -54,7 +54,7 @@ final class DenyConsentAction
 
         $this->events->dispatch(new McpConsentDeniedEvent(
             clientId: $clientInfo->id,
-            userIdentifier: PassportUserIdentifier::of($pendingAuthorizationRequest->user),
+            userIdentifier: PassportUserIdentifier::pseudonym(PassportUserIdentifier::of($pendingAuthorizationRequest->user)),
             installId: $pendingAuthorizationRequest->installation?->installId,
         ));
 

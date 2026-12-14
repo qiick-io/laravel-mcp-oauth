@@ -688,7 +688,7 @@ function hookGrantStore(AuthorizeFlowTestCase $testCase): HookedGrantStore
     return $hookedGrantStore;
 }
 
-it('retires the binding and revokes the grant before the tokens when a code comes back', function (): void {
+it('revokes the grant before retiring the binding and its tokens when a code comes back', function (): void {
     $this->enableOAuth();
     McpOAuthRoutes::register();
     $client = $this->createClient();
@@ -696,17 +696,18 @@ it('retires the binding and revokes the grant before the tokens when a code come
     postToken($this, $this->codeExchange($client, $code))->assertOk();
     $hookedGrantStore = hookGrantStore($this);
     $liveTokensWhenGrantRevoked = null;
-    $bindingRetiredAt = null;
-    $hookedGrantStore->beforeRevoke = static function () use (&$liveTokensWhenGrantRevoked, &$bindingRetiredAt): void {
+    $bindingWhenGrantRevoked = null;
+    $hookedGrantStore->beforeRevoke = static function () use (&$liveTokensWhenGrantRevoked, &$bindingWhenGrantRevoked): void {
         $liveTokensWhenGrantRevoked = DB::table('oauth_access_tokens')->where('revoked', false)->count();
-        $bindingRetiredAt = GrantBindingsService::query()->value('revoked_at');
+        $bindingWhenGrantRevoked = GrantBindingsService::query()->sole(['revoked_at']);
     };
 
     postToken($this, $this->codeExchange($client, $code))->assertStatus(400);
 
     // A race winner still binding its token sees a revoked grant and revokes it.
     expect($liveTokensWhenGrantRevoked)->toBe(1)
-        ->and($bindingRetiredAt)->not->toBeNull()
+        ->and($bindingWhenGrantRevoked?->revoked_at)->toBeNull()
+        ->and(GrantBindingsService::query()->value('revoked_at'))->not->toBeNull()
         ->and(DB::table('oauth_access_tokens')->where('revoked', false)->count())->toBe(0);
 });
 

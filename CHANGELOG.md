@@ -65,10 +65,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The admin, CIMD, Companion and revocation switches are resolved from the
   current request's container, so a scoped product binding is honoured in a
   long-lived worker (Octane) instead of the container the server was built in.
-- A leftover `MCP_OAUTH_ENABLED` or `MCP_OAUTH_CIMD_ENABLED` set to anything
-  but true keeps OAuth or CIMD off (fail-safe) until it is removed, instead of
-  being ignored; `mcp-oauth:check` fails, console boots log a warning and the
-  admin switch refuses to turn on.
 - `mcp_enabled` is parsed as a boolean: `off`, `no` and `false` are off.
 - A refused CIMD refetch (any non-200, wrong media type, invalid document)
   suspends the client instead of revoking every user's grant. A refetched
@@ -120,23 +116,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `mcp-oauth:check` rejects incompatible package tables and checks the Access
   schema, Passport connection and binding column, and integer session user keys
   when OAuth is on.
-- Composer accepts Laravel Access betas and 1.x. Readiness still checks that
-  the required Access schema is installed.
+- Composer requires Laravel Access and Outbound `^1.0`.
 - CIMD registration returns HTTP 429 with `Retry-After` when a caller exceeds
   the daily address quota.
 - Redirect host blocks affect only package-registered clients. Authorization,
   token and revocation limits are scoped by caller address and client.
 - Consent writes use the Passport session guard. Grant binding checks use
   the primary database.
-- Readiness checks installed package column types and declared lengths. It
-  checks the host schema even when OAuth is disabled.
+- Readiness checks installed package column types and declared lengths,
+  including the host schema when OAuth is disabled.
+- OAuth events expose the JWT subject pseudonym for users and actors.
+- RFC 7009 and token or code reuse revoke the product grant before writing
+  the binding and Passport tokens.
+- Bound the daily scan of open approvals, remove client lock rows with pruned
+  clients, and reuse blocklist and key reads within MCP authentication.
+- Return 404 for malformed admin route IDs and test PostgreSQL 18 in CI.
+- Add signing key timestamps and schema versions for signing keys and pending
+  revocations through additive migrations.
 - Authorization, consent, token exchange, refresh and revocation read client
   and credential state from the primary so replica lag cannot serve stale state.
 
-### Deprecated
+### Removed
 
-- `RedirectUriGuard::areExactlyEqual()` and `clientHasExactRedirectUri()`: they
-  do not model the loopback port rule the package enforces. Removed before 1.0.
+- Remove `OAuthUserResolverContract` and the redundant or deprecated
+  `RedirectUriGuard` methods `isAllowedScheme()`, `areExactlyEqual()` and
+  `clientHasExactRedirectUri()`.
+- Retired OAuth, CIMD and client organisation trigger environment switches
+  stop boot with upgrade instructions.
 
 ### Added
 

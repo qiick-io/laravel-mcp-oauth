@@ -41,10 +41,12 @@ before the change's event:
   it again (deduplicate on the grant id), and a sink that defers its write to
   the commit can lose it if it fails after the commit. Events follow the
   commit at most once;
-- an RFC 7009 revoke still writes the product's grant last, after the token
-  changes and the entry. If Passport's transaction fails after a store that
-  commits on its own committed, the tokens and the entry are written again in
-  a new transaction and the failure is reported.
+- an RFC 7009 refresh revoke takes the client lock, then writes the product
+  grant before the binding, tokens and audit entry. The refresh row is
+  removed in the same commit as the entry. When a separate store commits the
+  grant and the Passport write fails, the package reports the failure and
+  retries. If the retry also fails, resubmitting the refresh token completes
+  the bookkeeping. The revoked grant already prevents further access.
 
 | Change | Transaction on | Then dispatched |
 | --- | --- | --- |

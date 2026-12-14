@@ -25,6 +25,7 @@ use Qiick\McpOAuth\Data\GrantRecordData;
 use Qiick\McpOAuth\Data\PendingAuthorizationRequestData;
 use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Events\McpConsentApprovedEvent;
+use Qiick\McpOAuth\Internal\PassportUserIdentifier;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Qiick\McpOAuth\Services\AuthorizationResponseService;
 use Qiick\McpOAuth\Services\ConsentDecisionService;
@@ -127,7 +128,7 @@ final class ApproveConsentAction
 
         $this->events->dispatch(new McpConsentApprovedEvent(
             clientId: $decision->clientId,
-            userIdentifier: $decision->userIdentifier,
+            userIdentifier: PassportUserIdentifier::pseudonym($decision->userIdentifier),
             grantId: $grant->id,
             redirectHost: $redirectHost,
             scopes: $decision->scopes,

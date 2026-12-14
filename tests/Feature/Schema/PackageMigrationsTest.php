@@ -288,13 +288,17 @@ it('creates the tables its Passport-connection models use on passport.connection
         'prefix' => '',
         'foreign_key_constraints' => true,
     ]);
+    $previousPassport = config('passport.connection');
     config()->set('passport.connection', 'passport_second');
     $migration = require __DIR__.'/../../../database/migrations/'.$migrationFile;
 
     // The migrator runs a migration on the connection the migration names, as `php artisan migrate` does.
-    (fn (object $migrationToRun) => $this->runMigration($migrationToRun, 'up'))->call(app('migrator'), $migration);
-
-    expect(Schema::connection('passport_second')->hasTable($table))->toBeTrue();
+    try {
+        (fn (object $migrationToRun) => $this->runMigration($migrationToRun, 'up'))->call(app('migrator'), $migration);
+        expect(Schema::connection('passport_second')->hasTable($table))->toBeTrue();
+    } finally {
+        config()->set('passport.connection', $previousPassport);
+    }
 })->with([
     'client metadata' => ['2026_11_22_100000_create_oauth_client_metadata_table.php', 'oauth_client_metadata'],
     'auth-code exchanges' => ['2026_11_23_100300_create_oauth_auth_code_exchanges_table.php', 'oauth_auth_code_exchanges'],

@@ -172,7 +172,7 @@ it('revokes a refresh token with its family and grant', function (): void {
         ]);
 
     Event::assertDispatched(McpTokenRevokedEvent::class, static fn (McpTokenRevokedEvent $event): bool => $event->clientId === (string) $client->getKey()
-        && $event->userIdentifier === $tokens['user_id']
+        && $event->userIdentifier === hash_hmac('sha256', 'mcp-oauth:access-token-subject:'.($tokens['user_id']), (string) config('app.key'))
         && $event->grantId === $grant->id
         && $event->tokenType === 'refresh_token'
         && $event->revokedTokenCount === 3);

@@ -17,6 +17,7 @@ use Qiick\McpOAuth\Contracts\McpCredentialBinderContract;
 use Qiick\McpOAuth\Data\AuthorizationDecisionData;
 use Qiick\McpOAuth\Internal\BoundedPositiveInt;
 use Qiick\McpOAuth\McpOAuthServer;
+use Qiick\McpOAuth\Services\McpRequestMemoService;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
@@ -58,7 +59,7 @@ final class McpBearerAuthenticationMiddleware
      */
     public function handle(Request $request, Closure $next): Response
     {
-        $failureKey = 'mcp-auth-failures:'.ClientThrottleKey::fromRequest($request);
+        $failureKey = 'mcp-auth-failures:v1:'.ClientThrottleKey::fromRequest($request);
         $maxFailures = BoundedPositiveInt::require(
             $this->config->get('mcp-oauth.mcp_auth_failures_per_minute'),
             'mcp_auth_failures_per_minute',
@@ -80,12 +81,20 @@ final class McpBearerAuthenticationMiddleware
             );
         }
 
+        $request->attributes->set(McpRequestMemoService::class, new McpRequestMemoService);
+
         try {
-            $response = $this->admit($request, $next);
+            $response = $this->admit($request, static function (Request $request) use ($next): Response {
+                $request->attributes->remove(McpRequestMemoService::class);
+
+                return $next($request);
+            });
         } catch (HttpExceptionInterface $exception) {
             $this->countFailure($failureKey, $exception->getStatusCode());
 
             throw $exception;
+        } finally {
+            $request->attributes->remove(McpRequestMemoService::class);
         }
 
         $this->countFailure($failureKey, $response->getStatusCode());

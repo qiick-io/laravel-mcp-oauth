@@ -41,7 +41,10 @@ use Illuminate\Contracts\Auth\Authenticatable;
  * records one such entry per grant. A sink that defers its write to the
  * commit can lose the entry if it fails after it. Events follow the commit and
  * are dispatched at most once: a process stopping in between sends none.
- * RFC 7009 still writes the grant last, after its entry.
+ * RFC 7009 writes the grant first, then removes its refresh tokens and
+ * writes the entry together. If the grant store committed independently
+ * and the Passport transaction fails, the refresh row remains available
+ * for a retry to finish the revocation.
  *
  * The admin switch writes the product's store through a closure; its entry
  * is recorded before that closure runs, in a transaction on the default

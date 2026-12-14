@@ -22,8 +22,10 @@ use Qiick\McpOAuth\Data\GrantRecordData;
 use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Events\McpTokenRevokedEvent;
 use Qiick\McpOAuth\Internal\GrantBindingColumn;
+use Qiick\McpOAuth\Internal\PassportUserIdentifier;
 use Qiick\McpOAuth\Models\OAuthConsentRecord;
 use Qiick\McpOAuth\Services\GrantBindingsService;
+use Qiick\McpOAuth\Services\PendingRevocationsService;
 use Throwable;
 
 /**
@@ -101,67 +103,71 @@ final class RevokeTokenAction
             return;
         }
 
-        // A rotated token coming back is reuse here too, as at the token endpoint:
-        // the theft signal (RevocationReasonEnum::Reuse, McpRefreshTokenReusedEvent) is kept.
-        if ($refreshToken->getAttribute('revoked') === true) {
+        $accessToken = Passport::token()->newQuery()->useWritePdo()->find($refreshTokenPayload['access_token_id']);
+
+        // Rotation means reuse. A grant already revoked by this endpoint may
+        // still need its audit entry if the grant store committed on its own.
+        if ($refreshToken->getAttribute('revoked') === true && (! $accessToken instanceof Token
+            || $this->boundGrantOf($accessToken, includesClientRevocation: true)?->revocationReason !== RevocationReasonEnum::Client)) {
             $this->familyRevokingRefreshTokens->revokeFamilyForRefreshToken($refreshTokenPayload['refresh_token_id']);
 
             return;
         }
 
-        $accessToken = Passport::token()->newQuery()->useWritePdo()->find($refreshTokenPayload['access_token_id']);
-
         if (! $accessToken instanceof Token) {
             return;
         }
 
-        // The family, the audit entry and the grant together or not at all,
-        // holding the client's row lock so a concurrent revoke of the same
-        // family runs after this one and finds its refresh token gone. The
-        // grant is written last (AuditLoggerContract): a failure before it leaves the
-        // grant active, even in a GrantStoreContract that commits on its own, so a
-        // retry finds and records it. The event follows the commit.
+        // The client lock serializes with approval and other revokes. Erasure
+        // writes the product grant first, so take that lock before any token or
+        // binding write. A completed revoke removes the refresh row, the retry
+        // marker when a product grant commits independently of Passport.
+        $clientId = self::ownerOf($accessToken)['client_id'];
+        $refreshTokenId = $refreshTokenPayload['refresh_token_id'];
+        PendingRevocationsService::ensureClientLock($clientId);
         $grantBeingRevoked = null;
+
+        $revoke = function () use ($accessToken, $clientId, $refreshTokenId, &$grantBeingRevoked): ?array {
+            PendingRevocationsService::lockClient($clientId);
+
+            if (! Passport::refreshToken()->newQuery()->whereKey($refreshTokenId)->exists()) {
+                return null;
+            }
+
+            $grant = $this->boundGrantOf($accessToken, includesClientRevocation: true);
+
+            if ($grant?->isRevoked === false) {
+                $grantBeingRevoked = $grant;
+
+                if (! $this->grantStore->revoke($grant->id, null, RevocationReasonEnum::Client)) {
+                    // Another writer won the transition. A consistent read
+                    // could still see the active grant on repeatable read.
+                    $grantBeingRevoked = $grant = null;
+                }
+            }
+
+            $revokedTokenCount = $this->revokeFamilyTokens($accessToken);
+
+            if ($grant !== null) {
+                $this->recordGrantRevokedByClient($grant);
+            }
+
+            return ['grant' => $grant, 'revokedTokenCount' => $revokedTokenCount];
+        };
+        $connection = Passport::token()->getConnection();
 
         try {
             /** @var array{grant: GrantRecordData|null, revokedTokenCount: int}|null $revocation Laravel 12 types transaction() as mixed */
-            $revocation = Passport::token()->getConnection()->transaction(function () use ($accessToken, $refreshTokenPayload, &$grantBeingRevoked): ?array {
-                GrantBindingsService::lockClientForRevocation(self::ownerOf($accessToken)['client_id']);
-
-                if (! Passport::refreshToken()->newQuery()->whereKey($refreshTokenPayload['refresh_token_id'])->exists()) {
-                    return null;
-                }
-
-                $revokedTokenCount = $this->revokeFamilyTokens($accessToken);
-                $grant = $this->boundGrantOf($accessToken);
-
-                if ($grant !== null) {
-                    $this->recordGrantRevokedByClient($grant);
-                    $grantBeingRevoked = $grant;
-                    $this->grantStore->revoke($grant->id, null, RevocationReasonEnum::Client);
-                }
-
-                return ['grant' => $grant, 'revokedTokenCount' => $revokedTokenCount];
-            });
+            $revocation = $connection->transaction($revoke);
         } catch (Throwable $transactionFailure) {
-            // A GrantStoreContract on a connection of its own committed the revoke,
-            // then Passport's transaction failed (its commit): the grant cannot
-            // be un-revoked, so its family and its one entry are written again
-            // and the revoke completes. Anything else is rethrown untouched.
-            if ($grantBeingRevoked === null || $this->hasActiveGrant($grantBeingRevoked)) {
+            // A standalone store may have committed the grant before Passport
+            // rolled back. Retry the family revocation and its one audit entry.
+            if ($grantBeingRevoked === null || $this->grantStore->find($grantBeingRevoked->id)?->revocationReason !== RevocationReasonEnum::Client) {
                 throw $transactionFailure;
             }
 
             app(ExceptionHandler::class)->report($transactionFailure);
-            $revokedGrant = $grantBeingRevoked;
-            /** @var array{grant: GrantRecordData, revokedTokenCount: int} $revocation */
-            $revocation = Passport::token()->getConnection()->transaction(function () use ($accessToken, $revokedGrant): array {
-                GrantBindingsService::lockClientForRevocation($revokedGrant->clientId);
-                $revokedTokenCount = $this->revokeFamilyTokens($accessToken);
-                $this->recordGrantRevokedByClient($revokedGrant);
-
-                return ['grant' => $revokedGrant, 'revokedTokenCount' => $revokedTokenCount];
-            });
+            $revocation = $connection->transaction($revoke);
         }
 
         if ($revocation === null) {
@@ -239,7 +245,7 @@ final class RevokeTokenAction
     /**
      * The client's active grant for this user, when the token is bound to it.
      */
-    private function boundGrantOf(Token $accessToken): ?GrantRecordData
+    private function boundGrantOf(Token $accessToken, bool $includesClientRevocation = false): ?GrantRecordData
     {
         ['client_id' => $clientId, 'user_id' => $userIdentifier] = self::ownerOf($accessToken);
         $bindingColumn = GrantBindingColumn::from($this->config);
@@ -247,17 +253,14 @@ final class RevokeTokenAction
         $grant = is_string($binding) || is_int($binding) ? $this->grantStore->find((string) $binding) : null;
 
         // The database compares the binding, whatever type the product's key has.
-        $isBoundToGrant = $grant !== null && ! $grant->isRevoked && $grant->clientId === $clientId && $grant->userIdentifier === $userIdentifier
+        $isBoundToGrant = $grant !== null
+            && (! $grant->isRevoked || ($includesClientRevocation && $grant->revocationReason === RevocationReasonEnum::Client))
+            && $grant->clientId === $clientId && $grant->userIdentifier === $userIdentifier
             && Passport::token()->newQuery()->useWritePdo()->whereKey($accessToken->getKey())
                 ->where($bindingColumn, $this->grantStore->bindingKey($grant))
                 ->exists();
 
         return $isBoundToGrant ? $grant : null;
-    }
-
-    private function hasActiveGrant(GrantRecordData $grant): bool
-    {
-        return $this->grantStore->find($grant->id)?->isRevoked === false;
     }
 
     /**
@@ -280,7 +283,7 @@ final class RevokeTokenAction
 
         $this->events->dispatch(new McpTokenRevokedEvent(
             clientId: $clientId,
-            userIdentifier: $userIdentifier,
+            userIdentifier: PassportUserIdentifier::pseudonym($userIdentifier),
             grantId: $grant?->id,
             tokenType: $tokenType,
             revokedTokenCount: $revokedTokenCount,

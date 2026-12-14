@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use GuzzleHttp\Psr7\ServerRequest;
 use Illuminate\Contracts\Encryption\StringEncrypter;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
@@ -25,9 +26,11 @@ use Qiick\McpOAuth\Contracts\AdminSwitchContract;
 use Qiick\McpOAuth\Data\AuthorizationDecisionData;
 use Qiick\McpOAuth\Data\GrantRecordData;
 use Qiick\McpOAuth\Data\ManagedSigningKeysData;
+use Qiick\McpOAuth\Http\Middleware\McpBearerAuthenticationMiddleware;
 use Qiick\McpOAuth\Internal\BoundedPositiveInt;
 use Qiick\McpOAuth\McpOAuthRoutes;
 use Qiick\McpOAuth\McpOAuthServer;
+use Qiick\McpOAuth\Models\OAuthBlockedRedirectHost;
 use Qiick\McpOAuth\Services\ManagedSigningKeysService;
 use Qiick\McpOAuth\Tests\Support\AuthorizeFlowTestCase;
 
@@ -88,6 +91,43 @@ it('issues an MCP access token without Passport key files or environment keys', 
     expect(app(McpResourceServer::class)->validateAuthenticatedRequest(
         new ServerRequest('POST', '/mcp', ['Authorization' => 'Bearer '.$token]),
     )->getAttribute('oauth_access_token_id'))->toBe($parsed->claims()->get('jti'));
+});
+
+it('reads managed keys and blocked hosts once during MCP authentication and refreshes both on the next request', function (): void {
+    Route::post('/mcp', static fn (): array => ['ok' => true])->middleware(McpBearerAuthenticationMiddleware::class);
+    $client = $this->createClient([self::REGISTERED_REDIRECT_URI, 'https://other.example/callback']);
+    $authorization = $this->obtainAuthorizationCode($client);
+    $token = $this->post('/oauth/token', $this->codeExchange($client, $authorization['code']))->assertOk()->json('access_token');
+    $reads = ['oauth_signing_keys' => 0, 'oauth_blocked_redirect_hosts' => 0];
+
+    DB::listen(static function (QueryExecuted $query) use (&$reads): void {
+        foreach (array_keys($reads) as $table) {
+            if (str_starts_with($query->sql, 'select') && str_contains($query->sql, $table)) {
+                $reads[$table]++;
+            }
+        }
+    });
+
+    $this->withToken($token)->postJson('/mcp')->assertOk()->assertJsonPath('ok', true);
+    expect($reads)->toBe(['oauth_signing_keys' => 1, 'oauth_blocked_redirect_hosts' => 1]);
+
+    OAuthBlockedRedirectHost::query()->create(['host' => 'other.example']);
+    $this->withToken($token)->postJson('/mcp')->assertUnauthorized();
+    expect($reads)->toBe(['oauth_signing_keys' => 2, 'oauth_blocked_redirect_hosts' => 2]);
+});
+
+it('writes UTC signing ring timestamps at provisioning and rotation', function (): void {
+    $this->travelTo(now('UTC')->startOfSecond());
+    $provisionedAt = now('UTC')->toDateTimeString();
+    app(ManagedSigningKeysService::class)->keys();
+
+    $this->travel(1)->minute();
+    app(ManagedSigningKeysService::class)->rotate();
+    $ring = DB::table('oauth_signing_keys')->first(['created_at', 'updated_at', 'schema_version']);
+
+    expect($ring?->created_at)->toBe($provisionedAt)
+        ->and($ring?->updated_at)->toBe(now('UTC')->toDateTimeString())
+        ->and($ring?->schema_version)->toBe(1);
 });
 
 it('revokes an access token for its owner only with managed keys (RFC 7009 §2.1)', function (): void {
@@ -401,18 +441,24 @@ it('fails closed on an invalid persisted signing ring', function (mixed $previou
 
 it('uses the configured Passport database for signing keys', function (): void {
     config()->set('database.connections.signing-primary', ['driver' => 'sqlite', 'database' => ':memory:']);
+    $previousPassport = config('passport.connection');
     config()->set('passport.connection', 'signing-primary');
     $default = DB::getDefaultConnection();
     DB::setDefaultConnection('signing-primary');
 
     try {
         (require __DIR__.'/../../database/migrations/2026_12_07_100000_create_oauth_signing_keys_table.php')->up();
+        (require __DIR__.'/../../database/migrations/2026_12_14_100000_add_bookkeeping_to_oauth_signing_keys_table.php')->up();
         expect(Schema::hasTable('oauth_signing_keys'))->toBeTrue();
     } finally {
         DB::setDefaultConnection($default);
     }
 
-    $this->getJson('/oauth/jwks')->assertOk();
-    expect(DB::table('oauth_signing_keys')->count())->toBe(0)
-        ->and(DB::connection('signing-primary')->table('oauth_signing_keys')->count())->toBe(1);
+    try {
+        $this->getJson('/oauth/jwks')->assertOk();
+        expect(DB::table('oauth_signing_keys')->count())->toBe(0)
+            ->and(DB::connection('signing-primary')->table('oauth_signing_keys')->count())->toBe(1);
+    } finally {
+        config()->set('passport.connection', $previousPassport);
+    }
 });

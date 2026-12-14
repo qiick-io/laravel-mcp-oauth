@@ -5,11 +5,12 @@ declare(strict_types=1);
 namespace Qiick\McpOAuth\Actions;
 
 use Illuminate\Support\Facades\Log;
+use Laravel\Passport\Passport;
 use League\OAuth2\Server\CryptTrait;
 use Qiick\McpOAuth\Contracts\GrantStoreContract;
 use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Models\OAuthAuthCodeExchange;
-use Qiick\McpOAuth\Services\GrantBindingsService;
+use Qiick\McpOAuth\Services\PendingRevocationsService;
 
 /**
  * An authorization code came back after it was consumed: revoke every token
@@ -18,7 +19,7 @@ use Qiick\McpOAuth\Services\GrantBindingsService;
  *
  * The tokens issued with a code are the tokens bound to the grant it was
  * issued for ({@see OAuthAuthCodeExchange}), refreshed ones included. The
- * local witness and the grant are retired before its tokens. Pending codes
+ * product grant is revoked before its local witness and tokens. Pending codes
  * carry an expiry and cannot trigger replay revocation before consumption.
  *
  * @internal
@@ -40,22 +41,33 @@ final class RevokeAuthCodeTokensAction
         $exchange = OAuthAuthCodeExchange::query()->useWritePdo()->find($authCodeId);
         $grant = $exchange === null || $exchange->expires_at !== null ? null : $this->grantStore->find($exchange->grant_id);
 
-        // Already revoked: its tokens are refused at use, and the first reason stays.
-        if ($grant === null || $grant->isRevoked) {
+        if ($grant === null) {
             return;
         }
 
-        // Retire the local witness before the product grant. In-flight SQL
-        // resource queries and token issuance both recheck that witness.
-        GrantBindingsService::retire(GrantBindingsService::query()->where('grant_id', $grant->id), RevocationReasonEnum::Reuse);
-        $this->grantStore->revoke($grant->id, null, RevocationReasonEnum::Reuse);
+        PendingRevocationsService::ensureClientLock($grant->clientId);
+        $connection = Passport::token()->getConnection();
+        $connection->transaction(function () use ($grant, $connection): void {
+            PendingRevocationsService::lockClient($grant->clientId);
+            $currentGrant = $this->grantStore->find($grant->id);
 
-        $this->revokeGrantTokens->execute($grant, RevocationReasonEnum::Reuse);
+            if ($currentGrant === null || ($currentGrant->isRevoked && $currentGrant->revocationReason !== RevocationReasonEnum::Reuse)) {
+                return;
+            }
 
-        Log::warning('MCP OAuth authorization code presented again: its tokens and grant are revoked.', [
-            'client_id' => $grant->clientId,
-            'grant_id' => $grant->id,
-        ]);
+            $isRevokedHere = ! $currentGrant->isRevoked && $this->grantStore->revoke($grant->id, null, RevocationReasonEnum::Reuse);
+
+            if ($isRevokedHere || $currentGrant->isRevoked) {
+                $this->revokeGrantTokens->execute($currentGrant, RevocationReasonEnum::Reuse);
+            }
+
+            if ($isRevokedHere) {
+                $connection->afterCommit(static fn () => Log::warning('MCP OAuth authorization code presented again: its tokens and grant are revoked.', [
+                    'client_id' => $grant->clientId,
+                    'grant_id' => $grant->id,
+                ]));
+            }
+        });
     }
 
     /**

@@ -1,6 +1,7 @@
 <?php
 
 declare(strict_types=1);
+
 use Illuminate\Support\Env;
 
 /*
@@ -10,15 +11,18 @@ use Illuminate\Support\Env;
  * closed with a message instead of being cast or replaced.
  */
 
-return [
+// Read the raw environment so even an empty value or "(null)" is rejected.
+foreach ([
+    'MCP_OAUTH_ENABLED' => 'Use the product OAuth admin setting.',
+    'MCP_OAUTH_CIMD_ENABLED' => 'Use the product CIMD admin setting.',
+    'MCP_OAUTH_MIGRATIONS_CLIENT_ORGANISATION_TRIGGER' => 'Set mcp-oauth.migrations.client_organisation_trigger in the product config.',
+] as $retiredSwitch => $replacement) {
+    if (Env::getRepository()->get($retiredSwitch) !== null) {
+        throw new InvalidArgumentException("{$retiredSwitch} was removed. {$replacement} Remove it from the environment (UPGRADING.md).");
+    }
+}
 
-    /*
-     * There is no deployment switch: OAuth follows the product admin setting
-     * behind AdminSwitchContract (on while unset or unbound) and mcp_enabled below.
-     * The removed MCP_OAUTH_ENABLED is read only to fail safe: a leftover off
-     * keeps OAuth off, and mcp-oauth:check and boot say to remove it.
-     */
-    'enabled' => env('MCP_OAUTH_ENABLED'),
+return [
 
     /*
      * Product MCP flag. Config key string or closure bound by the
@@ -115,8 +119,6 @@ return [
      * document host. The administrator's setting controls live discovery.
      */
     'cimd' => [
-        // Removed switch, read only to fail safe like MCP_OAUTH_ENABLED above.
-        'enabled' => env('MCP_OAUTH_CIMD_ENABLED'),
         'consent_displays_metadata_document_host' => false,
         'max_document_bytes' => env('MCP_OAUTH_CIMD_MAX_DOCUMENT_BYTES', '65536'),
         'timeout_seconds' => env('MCP_OAUTH_CIMD_TIMEOUT_SECONDS', '5'),
@@ -147,8 +149,9 @@ return [
     /*
      * The package schedules its retention commands itself (fleet convention
      * F9), on one server and never overlapping, once mcp_enabled is set:
-     * prune-unused-clients hourly, prune-revoked and prune-auth-code-exchanges
-     * daily. Set false to schedule them differently in the product.
+     * complete-revocations every five minutes, prune-unused-clients hourly,
+     * and prune-revoked and prune-auth-code-exchanges daily.
+     * Set false to schedule them differently in the product.
      */
     'retention' => [
         // Raw value: boot refuses anything that is not a boolean (F1), so a
@@ -167,7 +170,7 @@ return [
         'load' => Env::getRepository()->get('MCP_OAUTH_LOAD_MIGRATIONS') === null
             ? env('MCP_OAUTH_MIGRATIONS_LOAD', true)
             : throw new InvalidArgumentException('MCP_OAUTH_LOAD_MIGRATIONS was renamed MCP_OAUTH_MIGRATIONS_LOAD: rename it in .env (UPGRADING.md).'),
-        'client_organisation_trigger' => env('MCP_OAUTH_MIGRATIONS_CLIENT_ORGANISATION_TRIGGER', true),
+        'client_organisation_trigger' => true,
     ],
 
 ];

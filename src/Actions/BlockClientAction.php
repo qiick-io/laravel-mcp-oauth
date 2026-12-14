@@ -55,6 +55,6 @@ final class BlockClientAction
             $this->auditLogger->record('oauth_client_blocked', $actor, null, ['client_id' => $clientId]);
         });
 
-        event(new McpClientBlockedEvent($clientId, $actorIdentifier));
+        event(new McpClientBlockedEvent($clientId, $actorIdentifier === null ? null : PassportUserIdentifier::pseudonym($actorIdentifier)));
     }
 }

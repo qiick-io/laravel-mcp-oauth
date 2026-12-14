@@ -82,6 +82,8 @@ it('lets an app publish all create migrations under mcp-oauth-migrations', funct
             'create_oauth_grant_bindings_table.php',
             'create_oauth_signing_keys_table.php',
             'create_oauth_pending_revocations_table.php',
+            'add_bookkeeping_to_oauth_signing_keys_table.php',
+            'add_schema_version_to_oauth_pending_revocations_table.php',
         ]);
     } finally {
         $this->app->useDatabasePath($previousDatabasePath);
@@ -133,23 +135,23 @@ it('reads the migration switch from MCP_OAUTH_MIGRATIONS_LOAD and refuses the pr
     }
 });
 
-it('reads the removed MCP_OAUTH_ENABLED and MCP_OAUTH_CIMD_ENABLED so a leftover off fails safe', function (): void {
+it('refuses to load config while a retired environment switch is present', function (string $switch, string $replacement): void {
     $configFile = dirname(__DIR__, 2).'/config/mcp-oauth.php';
     $loadConfig = static fn (): array => require $configFile;
 
     try {
-        expect($loadConfig()['enabled'])->toBeNull()
-            ->and($loadConfig()['cimd']['enabled'])->toBeNull();
-
-        putenv('MCP_OAUTH_ENABLED=false');
-        putenv('MCP_OAUTH_CIMD_ENABLED=false');
-        expect($loadConfig()['enabled'])->toBeFalse()
-            ->and($loadConfig()['cimd']['enabled'])->toBeFalse();
+        foreach (['true', 'false', '(null)', ''] as $value) {
+            putenv("{$switch}={$value}");
+            expect($loadConfig)->toThrow(InvalidArgumentException::class, "{$switch} was removed. {$replacement}");
+        }
     } finally {
-        putenv('MCP_OAUTH_ENABLED');
-        putenv('MCP_OAUTH_CIMD_ENABLED');
+        putenv($switch);
     }
-});
+})->with([
+    ['MCP_OAUTH_ENABLED', 'Use the product OAuth admin setting'],
+    ['MCP_OAUTH_CIMD_ENABLED', 'Use the product CIMD admin setting'],
+    ['MCP_OAUTH_MIGRATIONS_CLIENT_ORGANISATION_TRIGGER', 'Set mcp-oauth.migrations.client_organisation_trigger in the product config'],
+]);
 
 it('keeps the host access token repository when the OAuth deployment gate is off', function (): void {
     $hostRepository = Mockery::mock(AccessTokenRepository::class);

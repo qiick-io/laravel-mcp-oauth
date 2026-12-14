@@ -15,6 +15,7 @@ use Qiick\McpOAuth\Data\PendingRevocationData;
 use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Events\McpGrantRevokedEvent;
 use Qiick\McpOAuth\Exceptions\RevocationClaimLostException;
+use Qiick\McpOAuth\Internal\PassportUserIdentifier;
 use Qiick\McpOAuth\Models\OAuthConsentRecord;
 use Qiick\McpOAuth\Services\PendingRevocationsService;
 use Throwable;
@@ -180,7 +181,9 @@ final class RevokeConnectedAppAction
 
     private function announce(GrantRecordData $grant, RevocationReasonEnum $reason): void
     {
-        event(new McpGrantRevokedEvent($grant->id, $grant->clientId, $grant->userIdentifier, $this->actorOf($grant, $reason), $reason, $grant->installation?->installId));
+        $userPseudonym = PassportUserIdentifier::pseudonym($grant->userIdentifier);
+
+        event(new McpGrantRevokedEvent($grant->id, $grant->clientId, $userPseudonym, $reason === RevocationReasonEnum::User ? $userPseudonym : null, $reason, $grant->installation?->installId));
     }
 
     /** The audit causer of a completion in a later request: the grant's user, from Passport's user provider. */

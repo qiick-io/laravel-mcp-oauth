@@ -369,7 +369,7 @@ final class PendingAuthorizationRequestService
     /** The posted `auth_token`, which peek() matched with the session's. */
     private static function claimKey(Request $request): string
     {
-        return 'mcp-oauth:consent-claim:'.hash('sha256', $request->string('auth_token')->value());
+        return 'mcp-oauth:consent-claim:v1:'.hash('sha256', $request->string('auth_token')->value());
     }
 
     /**

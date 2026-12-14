@@ -64,7 +64,7 @@ final class BlockRedirectHostAction
             return $blockedHost;
         });
 
-        event(new McpRedirectHostBlockedEvent($normalizedHost, $actor === null ? null : PassportUserIdentifier::of($actor)));
+        event(new McpRedirectHostBlockedEvent($normalizedHost, $actor === null ? null : PassportUserIdentifier::pseudonym(PassportUserIdentifier::of($actor))));
 
         $chunkSize = BoundedPositiveInt::require(
             $this->config->get('mcp-oauth.host_block_chunk_size'),

@@ -10,8 +10,12 @@ $tables = [
             'id' => 'varchar(16)',
             'revision' => 'uuid',
             'ciphertext' => 'text',
+            'schema_version' => 'smallint unsigned',
         ],
-        'nullable' => [],
+        'nullable' => [
+            'created_at' => 'datetime',
+            'updated_at' => 'datetime',
+        ],
         'primary' => ['id'],
         'unique' => [],
         'indexes' => [],
@@ -21,6 +25,7 @@ $tables = [
             'id' => 'uuid',
             'client_id' => 'uuid',
             'created_at' => 'datetime',
+            'schema_version' => 'smallint unsigned',
         ],
         'nullable' => [
             'grant_id' => 'uuid',

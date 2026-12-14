@@ -113,8 +113,8 @@ it('revokes a grant and every token bound to it, then tells the product', functi
 
     Event::assertDispatched(McpGrantRevokedEvent::class, static fn (McpGrantRevokedEvent $event): bool => $event->grantId === $grant->id
         && $event->clientId === (string) $client->getKey()
-        && $event->userIdentifier === (string) $user->getKey()
-        && $event->actorIdentifier === (string) $user->getKey()
+        && $event->userIdentifier === hash_hmac('sha256', 'mcp-oauth:access-token-subject:'.((string) $user->getKey()), (string) config('app.key'))
+        && $event->actorIdentifier === hash_hmac('sha256', 'mcp-oauth:access-token-subject:'.((string) $user->getKey()), (string) config('app.key'))
         && $event->reason === RevocationReasonEnum::User);
 });
 

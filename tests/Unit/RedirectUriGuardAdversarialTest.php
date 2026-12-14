@@ -6,12 +6,11 @@ use Laravel\Passport\Client;
 use Qiick\McpOAuth\Internal\BlockedHostCatalog;
 use Qiick\McpOAuth\RedirectUriGuard;
 
-it('refuses every dangerous scheme individually at registration and scheme check', function (string $uri): void {
+it('refuses every dangerous scheme individually at registration', function (string $uri): void {
     config()->set('mcp.custom_schemes', ['javascript', 'data', 'vbscript', 'file', 'cursor']);
     $guard = new RedirectUriGuard;
 
-    expect($guard->isAcceptableForRegistration($uri))->toBeFalse()
-        ->and($guard->isAllowedScheme($uri))->toBeFalse();
+    expect($guard->isAcceptableForRegistration($uri))->toBeFalse();
 })->with([
     'javascript' => ['javascript:alert(1)'],
     'data' => ['data:text/html,hi'],
@@ -22,8 +21,7 @@ it('refuses every dangerous scheme individually at registration and scheme check
 it('accepts each loopback form including IPv6 bracketed [::1]', function (string $uri): void {
     $guard = new RedirectUriGuard;
 
-    expect($guard->isAllowedScheme($uri))->toBeTrue()
-        ->and($guard->isAcceptableForRegistration($uri))->toBeTrue();
+    expect($guard->isAcceptableForRegistration($uri))->toBeTrue();
 })->with([
     '127.0.0.1' => ['http://127.0.0.1:8787/cb'],
     'localhost' => ['http://localhost/cb'],
@@ -71,9 +69,9 @@ it('accepts private-use schemes without a host and refuses empty custom scheme e
 
     expect($guard->isAcceptableForRegistration('cursor:opaque'))->toBeTrue()
         ->and($guard->isAcceptableForRegistration('cursor://'))->toBeTrue()
-        ->and($guard->isAllowedScheme('cursor:opaque'))->toBeTrue()
-        ->and($guard->isAllowedScheme('other:opaque'))->toBeFalse()
-        ->and($guard->isAllowedScheme('12:opaque'))->toBeFalse()
+        ->and($guard->isAcceptableForRegistration('cursor:opaque'))->toBeTrue()
+        ->and($guard->isAcceptableForRegistration('other:opaque'))->toBeFalse()
+        ->and($guard->isAcceptableForRegistration('12:opaque'))->toBeFalse()
         ->and($guard->displayHostOf('cursor:opaque'))->toBe('cursor')
         ->and($guard->displayHostOf('not-a-uri'))->toBe('')
         ->and($guard->displayHostOf('not a uri'))->toBe('');
@@ -83,22 +81,22 @@ it('fails closed when custom_schemes is not an array', function (): void {
     config()->set('mcp.custom_schemes', 'cursor');
     $guard = new RedirectUriGuard;
 
-    expect($guard->isAllowedScheme('cursor://x'))->toBeFalse();
+    expect($guard->isAcceptableForRegistration('cursor://x'))->toBeFalse();
 });
 
 it('refuses http without a usable host', function (): void {
     $guard = new RedirectUriGuard;
 
-    expect($guard->isAllowedScheme('http:'))->toBeFalse()
-        ->and($guard->isAllowedScheme('http:///callback'))->toBeFalse()
-        ->and($guard->isAllowedScheme('http://[not-an-ip]/cb'))->toBeFalse()
-        ->and($guard->isAllowedScheme('//evil.com/cb'))->toBeFalse();
+    expect($guard->isAcceptableForRegistration('http:'))->toBeFalse()
+        ->and($guard->isAcceptableForRegistration('http:///callback'))->toBeFalse()
+        ->and($guard->isAcceptableForRegistration('http://[not-an-ip]/cb'))->toBeFalse()
+        ->and($guard->isAcceptableForRegistration('//evil.com/cb'))->toBeFalse();
 });
 
-it('refuses http hosts that fail IDNA STD3 (underscore) via isAllowedScheme alone', function (): void {
+it('refuses http hosts that fail IDNA STD3 (underscore) during registration', function (): void {
     $guard = new RedirectUriGuard;
 
-    expect($guard->isAllowedScheme('http://ev_il.com'))->toBeFalse()
+    expect($guard->isAcceptableForRegistration('http://ev_il.com'))->toBeFalse()
         ->and($guard->isAcceptableForRegistration('http://ev_il.com/cb'))->toBeFalse();
 });
 
@@ -106,7 +104,6 @@ it('refuses hostless http(s) redirect URIs that browsers resolve onto the path h
     $guard = new RedirectUriGuard(new BlockedHostCatalog(['evil.com']));
 
     expect($guard->isAcceptableForRegistration($uri))->toBeFalse()
-        ->and($guard->isAllowedScheme($uri))->toBeFalse()
         ->and(fn () => $guard->hostOf($uri))->toThrow(InvalidArgumentException::class);
 })->with([
     'triple slash' => ['https:///evil.com/cb'],
@@ -180,8 +177,7 @@ it('refuses leading-zero IPv4 octets as forbidden notation (glibc-safe)', functi
     // Without the leading-zero check, glibc inet_pton rejects these and IDNA
     // would accept them as ordinary hostnames.
     expect(fn () => $guard->normalizeHost('01.02.03.04'))->toThrow(InvalidArgumentException::class)
-        ->and($guard->isAcceptableForRegistration('https://01.02.03.04/cb'))->toBeFalse()
-        ->and($guard->isAllowedScheme('https://01.02.03.04/cb'))->toBeFalse();
+        ->and($guard->isAcceptableForRegistration('https://01.02.03.04/cb'))->toBeFalse();
 });
 
 it('allows domains that contain 0x but are not hex IPv4 labels', function (): void {
@@ -271,8 +267,7 @@ it('refuses redirect URIs to the unspecified address', function (string $redirec
     // 0.0.0.0 reaches local services on Linux and macOS ("0.0.0.0 day").
     $guard = new RedirectUriGuard(new BlockedHostCatalog([]));
 
-    expect($guard->isAcceptableForRegistration($redirectUri))->toBeFalse()
-        ->and($guard->isAllowedScheme($redirectUri))->toBeFalse();
+    expect($guard->isAcceptableForRegistration($redirectUri))->toBeFalse();
 })->with([
     'ipv4 https' => ['https://0.0.0.0/cb'],
     'ipv4 http with port' => ['http://0.0.0.0:8080/cb'],

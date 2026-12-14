@@ -114,7 +114,7 @@ it('blocks a client: revokes it, its grants, tokens and codes, and marks its met
         ->and($metadata->revocation_reason)->toBe('admin');
 
     Event::assertDispatched(McpClientBlockedEvent::class, static fn (McpClientBlockedEvent $event): bool => $event->clientId === (string) $client->getKey()
-        && $event->actorIdentifier === (string) $admin->getKey());
+        && $event->actorIdentifier === hash_hmac('sha256', 'mcp-oauth:access-token-subject:'.((string) $admin->getKey()), (string) config('app.key')));
 });
 
 it('bulk blocks each listed client and ignores unknown or already revoked ones (S40)', function (): void {
@@ -248,7 +248,7 @@ it('blocks a host and its subdomains, normalised to ASCII, and blocks the client
         ->and(DB::table('oauth_access_tokens')->where('client_id', $productClient->getKey())->value('revoked'))->toBeIn([false, 0]);
 
     Event::assertDispatched(McpRedirectHostBlockedEvent::class, static fn (McpRedirectHostBlockedEvent $event): bool => $event->host === 'xn--bcher-kva.example'
-        && $event->actorIdentifier === (string) $admin->getKey());
+        && $event->actorIdentifier === hash_hmac('sha256', 'mcp-oauth:access-token-subject:'.((string) $admin->getKey()), (string) config('app.key')));
 });
 
 it('blocks only the host itself in exact mode, and once however often it is blocked', function (): void {
@@ -300,7 +300,7 @@ it('unblocks a host: the row goes, revoked clients stay revoked', function (): v
         ->and(isClientFullyRevoked($hostClient))->toBeTrue();
 
     Event::assertDispatched(McpRedirectHostUnblockedEvent::class, static fn (McpRedirectHostUnblockedEvent $event): bool => $event->host === 'app.example'
-        && $event->actorIdentifier === (string) $admin->getKey());
+        && $event->actorIdentifier === hash_hmac('sha256', 'mcp-oauth:access-token-subject:'.((string) $admin->getKey()), (string) config('app.key')));
 });
 
 // --- Admin routes ----------------------------------------------------------------------------
@@ -327,6 +327,14 @@ function adminUser(AuthorizeFlowTestCase $testCase): TestUser
 
     return $admin;
 }
+
+it('returns 404 for a malformed client or blocked-host id on admin routes', function (): void {
+    registerAdminRoutes();
+    $this->actingAs(adminUser($this));
+
+    $this->postJson('/mcp-oauth-clients/invalid-uuid/block')->assertNotFound();
+    $this->deleteJson('/mcp-oauth-clients/blocked-hosts/invalid-uuid')->assertNotFound();
+});
 
 it('refuses an admin write without the CSRF token once the web group\'s CSRF check is active', function (): void {
     registerAdminRoutes();

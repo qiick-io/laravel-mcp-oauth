@@ -11,7 +11,6 @@ use Illuminate\Foundation\Auth\User;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
@@ -28,13 +27,13 @@ use Qiick\McpOAuth\Erasure\McpOAuthEraser;
 use Qiick\McpOAuth\Events\McpRevokedRecordsPurgedEvent;
 use Qiick\McpOAuth\Events\McpUnusedClientsPrunedEvent;
 use Qiick\McpOAuth\Export\McpOAuthExporter;
-use Qiick\McpOAuth\Laravel\McpOAuthServiceProvider;
 use Qiick\McpOAuth\McpOAuthReadiness;
 use Qiick\McpOAuth\McpOAuthRoutes;
 use Qiick\McpOAuth\McpOAuthServer;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Qiick\McpOAuth\Models\OAuthConsentRecord;
 use Qiick\McpOAuth\Services\GrantBindingsService;
+use Qiick\McpOAuth\Services\PendingRevocationsService;
 use Qiick\McpOAuth\Testing\FakeAdminSwitch;
 use Qiick\McpOAuth\Tests\Support\AuthorizeFlowTestCase;
 use Qiick\McpOAuth\Tests\Support\HookedGrantStore;
@@ -240,6 +239,47 @@ it('never purges a Passport client the package did not register', function (): v
     $this->artisan('mcp-oauth:prune-revoked')->assertSuccessful();
 
     expect(Client::query()->whereKey($productClient->getKey())->exists())->toBeTrue();
+});
+
+it('deletes only the pruned client revocation lock and leaves its pending operation for completion', function (): void {
+    $clientId = (string) clientRevokedDaysAgo($this, 91)->getKey();
+    $otherClientId = (string) clientRevokedDaysAgo($this, 89)->getKey();
+    $operationId = (string) Str::uuid7();
+    PendingRevocationsService::ensureClientLock($clientId);
+    PendingRevocationsService::ensureClientLock($otherClientId);
+    PendingRevocationsService::query()->insert([
+        'id' => $operationId, 'client_id' => $clientId, 'grant_id' => (string) Str::uuid7(),
+        'user_identifier' => '1', 'reason' => 'user', 'leased_until' => now('UTC')->addMinute(), 'created_at' => now('UTC'),
+    ]);
+
+    $this->artisan('mcp-oauth:prune-revoked')->assertSuccessful();
+
+    expect(PendingRevocationsService::query()->pluck('id')->all())->toEqualCanonicalizing([$operationId, $otherClientId]);
+});
+
+it('bounds open approval lookups and resumes past live grants on the next purge', function (): void {
+    $this->grantStore()->seed($liveGrant = new GrantRecordData(
+        id: (string) Str::uuid7(), clientId: (string) Str::uuid7(), userIdentifier: '1',
+        isRevoked: false, scopes: ['mcp:read'], authorizedAt: null, lastUsedAt: null,
+    ));
+    $openApproval = consentRecord(['grant_id' => $liveGrant->id]);
+    $template = $openApproval->getAttributes();
+    $batch = [];
+
+    foreach (range(1, 1000) as $index) {
+        $batch[] = [...$template, 'id' => sprintf('00000000-0000-7000-8000-%012d', $index)];
+    }
+
+    foreach (array_chunk($batch, 50) as $rows) {
+        DB::table('oauth_consent_records')->insert($rows);
+    }
+
+    $orphan = consentRecord(['grant_id' => (string) Str::uuid7()]);
+    $this->artisan('mcp-oauth:prune-revoked')->assertSuccessful();
+    expect($orphan->fresh()?->retention_until)->toBeNull();
+
+    $this->artisan('mcp-oauth:prune-revoked')->assertSuccessful();
+    expect($orphan->fresh()?->retention_until?->toIso8601String())->toBe(now('UTC')->addDays(90)->toIso8601String());
 });
 
 it('reports the purge and dispatches McpRevokedRecordsPurgedEvent', function (): void {
@@ -852,60 +892,6 @@ it('reports the admin setting as off, unreadable or on without asking for a bind
     'on' => [new FakeAdminSwitch(isEnabled: true), 'on', 'on'],
 ]);
 
-it('fails the check and keeps OAuth off while the removed deployment switch is left off', function (): void {
-    $this->enableOAuth();
-    McpOAuthRoutes::register();
-    config()->set('mcp-oauth.enabled', false);
-
-    $this->artisan('mcp-oauth:check')
-        ->expectsOutput('OAuth: off')
-        ->expectsOutput(McpOAuthServer::LEGACY_SWITCH_PROBLEM)
-        ->assertFailed();
-});
-
-it('warns about the removed deployment switch left on and keeps following the admin setting', function (): void {
-    $this->enableOAuth();
-    McpOAuthRoutes::register();
-    config()->set('mcp-oauth.enabled', true);
-
-    $this->artisan('mcp-oauth:check')
-        ->expectsOutput('OAuth: on')
-        ->expectsOutput('Remove the legacy mcp-oauth.enabled key (MCP_OAUTH_ENABLED) from .env and config/mcp-oauth.php: it is ignored. Use the product admin setting to turn OAuth off.')
-        ->doesntExpectOutput(McpOAuthServer::LEGACY_SWITCH_PROBLEM)
-        ->assertSuccessful();
-});
-
-it('logs a leftover removed switch at console boot once the product is wired', function (bool $isWired): void {
-    $this->enableOAuth();
-
-    if (! $isWired) {
-        config()->set('mcp-oauth.mcp_enabled', null);
-    }
-
-    config()->set('mcp-oauth.enabled', 'off');
-    config()->set('mcp-oauth.cimd.enabled', false);
-    Log::spy();
-
-    app()->register(McpOAuthServiceProvider::class, force: true);
-
-    if ($isWired) {
-        Log::shouldHaveReceived('warning')->with(McpOAuthServer::LEGACY_SWITCH_PROBLEM)->once();
-        Log::shouldHaveReceived('warning')->with(McpOAuthServer::LEGACY_CIMD_SWITCH_PROBLEM)->once();
-    } else {
-        Log::shouldNotHaveReceived('warning');
-    }
-})->with(['wired' => true, 'not wired' => false]);
-
-it('does not warn about the removed deployment switch when it is unset', function (): void {
-    $this->enableOAuth();
-    McpOAuthRoutes::register();
-
-    $this->artisan('mcp-oauth:check')
-        ->doesntExpectOutput('Remove the legacy mcp-oauth.enabled key (MCP_OAUTH_ENABLED) from .env and config/mcp-oauth.php: it is ignored. Use the product admin setting to turn OAuth off.')
-        ->doesntExpectOutput(McpOAuthServer::LEGACY_SWITCH_PROBLEM)
-        ->assertSuccessful();
-});
-
 it('fails readiness when a required client organisation trigger catalog cannot be read', function (): void {
     $this->unwireProduct();
     DB::connection()->beforeExecuting(static function (string $sql): void {
@@ -1095,14 +1081,19 @@ it('checks the key type of the configured Passport session provider', function (
 it('reports a Passport connection separate from the OAuth and Access database', function (): void {
     $this->enableOAuth();
     McpOAuthRoutes::register();
+    $previousPassport = config('passport.connection');
     config([
         'database.connections.separate_passport' => ['driver' => 'sqlite', 'database' => ':memory:'],
         'passport.connection' => 'separate_passport',
     ]);
 
-    $this->artisan('mcp-oauth:check')
-        ->expectsOutput('Passport, MCP OAuth and Laravel Access must use the default database connection.')
-        ->assertFailed();
+    try {
+        $this->artisan('mcp-oauth:check')
+            ->expectsOutput('Passport, MCP OAuth and Laravel Access must use the default database connection.')
+            ->assertFailed();
+    } finally {
+        config()->set('passport.connection', $previousPassport);
+    }
 });
 
 it('reports missing Laravel Access columns before serving OAuth', function (): void {
