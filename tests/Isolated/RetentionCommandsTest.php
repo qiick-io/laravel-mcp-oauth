@@ -266,17 +266,25 @@ it('deletes only the pruned client revocation lock and leaves its pending operat
         ->and($statements[1] ?? null)->toMatch('/^delete from .?oauth_refresh_tokens.? /');
 });
 
-it('bounds open approval lookups and resumes past live grants on the next purge', function (): void {
+it('bounds open approval lookups, resumes past live grants and cycles back to retire old bindings', function (): void {
     $this->grantStore()->seed($liveGrant = new GrantRecordData(
         id: (string) Str::uuid7(), clientId: (string) Str::uuid7(), userIdentifier: '1',
         isRevoked: false, scopes: ['mcp:read'], authorizedAt: null, lastUsedAt: null,
     ));
-    $openApproval = consentRecord(['grant_id' => $liveGrant->id]);
+    $this->grantStore()->seed($earliestGrant = new GrantRecordData(
+        id: (string) Str::uuid7(), clientId: (string) Str::uuid7(), userIdentifier: '1',
+        isRevoked: false, scopes: ['mcp:read'], authorizedAt: null, lastUsedAt: null,
+    ));
+    $openApproval = consentRecord(['client_id' => $liveGrant->clientId, 'grant_id' => $liveGrant->id]);
     $template = $openApproval->getAttributes();
     $batch = [];
 
     foreach (range(1, 1000) as $index) {
-        $batch[] = [...$template, 'id' => sprintf('00000000-0000-7000-8000-%012d', $index)];
+        $grant = $index === 1 ? $earliestGrant : $liveGrant;
+        $batch[] = [
+            ...$template, 'id' => sprintf('00000000-0000-7000-8000-%012d', $index),
+            'client_id' => $grant->clientId, 'grant_id' => $grant->id,
+        ];
     }
 
     foreach (array_chunk($batch, 50) as $rows) {
@@ -289,6 +297,13 @@ it('bounds open approval lookups and resumes past live grants on the next purge'
 
     $this->artisan('mcp-oauth:prune-revoked')->assertSuccessful();
     expect($orphan->fresh()?->retention_until?->toIso8601String())->toBe(now('UTC')->addDays(90)->toIso8601String());
+
+    $this->grantStore()->revoke($earliestGrant->id, null, RevocationReasonEnum::User);
+    $this->artisan('mcp-oauth:prune-revoked')->assertSuccessful();
+
+    $earliest = OAuthConsentRecord::query()->where('grant_id', $earliestGrant->id)->sole();
+    expect($earliest->retention_until?->toIso8601String())->toBe(now('UTC')->addDays(90)->toIso8601String())
+        ->and(GrantBindingsService::query()->where('grant_id', $earliestGrant->id)->value('revocation_reason'))->toBe(RevocationReasonEnum::User->value);
 });
 
 it('reports the purge and dispatches McpRevokedRecordsPurgedEvent', function (): void {

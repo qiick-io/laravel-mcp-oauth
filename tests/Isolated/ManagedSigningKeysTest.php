@@ -134,6 +134,14 @@ it('writes UTC signing ring timestamps at provisioning and rotation', function (
         ->and($ring?->schema_version)->toBe(1);
 });
 
+it('ignores a request attribute that is not an authentication memo', function (): void {
+    $request = new Request;
+    $request->attributes->set(McpRequestMemoService::class, false);
+    $this->app->instance('request', $request);
+
+    expect(McpRequestMemoService::current())->toBeNull();
+});
+
 it('revokes an access token for its owner only with managed keys (RFC 7009 §2.1)', function (): void {
     $client = $this->createClient();
     $otherClient = $this->createClient();
