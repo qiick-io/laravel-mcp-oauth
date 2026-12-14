@@ -7,7 +7,7 @@ namespace Qiick\McpOAuth\Internal;
 use Qiick\McpOAuth\Exceptions\InvalidMcpOAuthConfigException;
 
 /**
- * Fail-closed positive integers for every mcp-oauth integer key (design §6).
+ * Fail-closed positive integers for every mcp-oauth integer key.
  *
  * Documented maxima keep a typo’d env from issuing near-permanent tokens
  * or over-long auth codes. Invalid values throw; they are never floored
@@ -53,6 +53,11 @@ final class BoundedPositiveInt
     // PCOV has no line coverage for a class constant initializer.
     // @pest-mutate-ignore: IncrementInteger,DecrementInteger
     public const int REGISTRATIONS_GLOBAL_CAP_MAX = 100_000;
+
+    /** Maximum daily registration budget for one caller address. */
+    // PCOV has no line coverage for a class constant initializer.
+    // @pest-mutate-ignore: IncrementInteger,DecrementInteger
+    public const int REGISTRATIONS_PER_DAY_MAX = 100_000;
 
     /** Ten years: retention beyond that is a legal hold, not a config value. */
     // PCOV has no line coverage for a class constant initializer.

@@ -11,12 +11,17 @@ use Laravel\Passport\Bridge\RefreshTokenRepository as PassportRefreshTokenReposi
 use Laravel\Passport\Passport;
 use League\OAuth2\Server\Exception\OAuthServerException;
 use Qiick\McpOAuth\Bridge\FamilyRevokingRefreshTokenRepository;
-use Qiick\McpOAuth\Contracts\GrantStore;
-use Qiick\McpOAuth\Data\GrantRecord;
-use Qiick\McpOAuth\Data\RevocationReason;
+use Qiick\McpOAuth\Contracts\GrantStoreContract;
+use Qiick\McpOAuth\Data\GrantRecordData;
+use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Events\McpRefreshTokenReusedEvent;
+use Qiick\McpOAuth\Exceptions\InvalidMcpOAuthConfigException;
+use Qiick\McpOAuth\Models\OAuthClientMetadata;
+use Qiick\McpOAuth\Services\GrantBindingsService;
 use Qiick\McpOAuth\Testing\FakeGrantStore;
+use Qiick\McpOAuth\Tests\Support\HookedGrantStore;
 use Qiick\McpOAuth\Tests\Support\PassportBootedTestCase;
+use Qiick\McpOAuth\Tests\Support\TestGrantCeiling;
 
 uses(PassportBootedTestCase::class);
 
@@ -31,7 +36,7 @@ beforeEach(function (): void {
         $table->string('name')->nullable();
         $table->text('scopes')->nullable();
         $table->boolean('revoked');
-        $table->string('api_key_id')->nullable()->index();
+        $table->string('grant_binding_id')->nullable()->index();
         $table->timestamps();
         $table->dateTime('expires_at')->nullable();
     });
@@ -45,20 +50,21 @@ beforeEach(function (): void {
 });
 
 /**
- * @return array{grant: GrantRecord, accessTokenId: string, refreshTokenId: string, siblingAccessTokenId: string, siblingRefreshTokenId: string}
+ * @return array{grant: GrantRecordData, accessTokenId: string, refreshTokenId: string, siblingAccessTokenId: string, siblingRefreshTokenId: string}
  */
-function seedBoundFamily(FakeGrantStore $grantStore, string $grantId = 'grant-uuid-1'): array
+function seedBoundFamily(FakeGrantStore $grantStore, string $grantId = '19cb1730-11c1-4375-aacf-dba1e44e7d59'): array
 {
-    $grant = new GrantRecord(
+    $grant = new GrantRecordData(
         id: $grantId,
         clientId: '11111111-1111-1111-1111-111111111111',
         userIdentifier: '42',
-        revoked: false,
+        isRevoked: false,
         scopes: ['mcp:use'],
         authorizedAt: new DateTimeImmutable,
         lastUsedAt: null,
     );
     $grantStore->seed($grant);
+    OAuthClientMetadata::query()->create(['client_id' => $grant->clientId, 'registration_source' => 'dcr']);
 
     $accessTokenId = 'access-token-primary';
     $refreshTokenId = 'refresh-token-primary';
@@ -71,7 +77,7 @@ function seedBoundFamily(FakeGrantStore $grantStore, string $grantId = 'grant-uu
         'client_id' => $grant->clientId,
         'scopes' => ['mcp:use'],
         'revoked' => false,
-        'api_key_id' => $grantId,
+        'grant_binding_id' => $grantId,
         'expires_at' => now()->addHour(),
     ])->save();
 
@@ -81,7 +87,7 @@ function seedBoundFamily(FakeGrantStore $grantStore, string $grantId = 'grant-uu
         'client_id' => $grant->clientId,
         'scopes' => ['mcp:use'],
         'revoked' => false,
-        'api_key_id' => $grantId,
+        'grant_binding_id' => $grantId,
         'expires_at' => now()->addHour(),
     ])->save();
 
@@ -124,7 +130,7 @@ function issueTokensAfterRevoke(string $prefix, string $clientId, string $grantI
         'client_id' => $clientId,
         'scopes' => ['mcp:use'],
         'revoked' => false,
-        'api_key_id' => $grantId,
+        'grant_binding_id' => $grantId,
         'expires_at' => now()->addHour(),
     ])->save();
 
@@ -140,7 +146,7 @@ function issueTokensAfterRevoke(string $prefix, string $clientId, string $grantI
 
 it('binds Passport RefreshTokenRepository to the family-revoking implementation while OAuth is on', function (): void {
     // Off, Passport keeps its own repository (see PassportAuthCodeTtlTest, S2).
-    config()->set('mcp-oauth.enabled', true);
+    $this->wireProduct();
 
     expect(app(PassportRefreshTokenRepository::class))
         ->toBeInstanceOf(FamilyRevokingRefreshTokenRepository::class);
@@ -148,7 +154,7 @@ it('binds Passport RefreshTokenRepository to the family-revoking implementation 
 
 it('marks a live refresh token revoked without touching the family on first revoke', function (): void {
     /** @var FakeGrantStore $grantStore */
-    $grantStore = app(GrantStore::class);
+    $grantStore = app(GrantStoreContract::class);
     $family = seedBoundFamily($grantStore);
     $repository = app(FamilyRevokingRefreshTokenRepository::class);
 
@@ -157,7 +163,7 @@ it('marks a live refresh token revoked without touching the family on first revo
     expect(Passport::refreshToken()->newQuery()->whereKey($family['refreshTokenId'])->value('revoked'))->toBeTrue()
         ->and(Passport::refreshToken()->newQuery()->whereKey($family['siblingRefreshTokenId'])->value('revoked'))->toBeFalse()
         ->and(Passport::token()->newQuery()->whereKey($family['accessTokenId'])->value('revoked'))->toBeFalse()
-        ->and($grantStore->find($family['grant']->id)?->revoked)->toBeFalse()
+        ->and($grantStore->find($family['grant']->id)?->isRevoked)->toBeFalse()
         ->and($grantStore->revocations)->toBe([]);
 });
 
@@ -165,7 +171,7 @@ it('revokes the token family and throws invalid_grant when a used refresh token 
     Event::fake([McpRefreshTokenReusedEvent::class]);
 
     /** @var FakeGrantStore $grantStore */
-    $grantStore = app(GrantStore::class);
+    $grantStore = app(GrantStoreContract::class);
     $family = seedBoundFamily($grantStore);
     $repository = app(FamilyRevokingRefreshTokenRepository::class);
 
@@ -178,22 +184,22 @@ it('revokes the token family and throws invalid_grant when a used refresh token 
         ->and(Passport::token()->newQuery()->whereKey($family['siblingAccessTokenId'])->value('revoked'))->toBeTrue()
         ->and(Passport::refreshToken()->newQuery()->whereKey($family['refreshTokenId'])->value('revoked'))->toBeTrue()
         ->and(Passport::refreshToken()->newQuery()->whereKey($family['siblingRefreshTokenId'])->value('revoked'))->toBeTrue()
-        ->and($grantStore->find($family['grant']->id)?->revoked)->toBeTrue()
+        ->and($grantStore->find($family['grant']->id)?->isRevoked)->toBeTrue()
         ->and($grantStore->revocations)->toHaveCount(1)
-        ->and($grantStore->revocations[0]['reason'])->toBe(RevocationReason::Reuse);
+        ->and($grantStore->revocations[0]['reason'])->toBe(RevocationReasonEnum::Reuse);
 
     Event::assertDispatched(McpRefreshTokenReusedEvent::class, function (McpRefreshTokenReusedEvent $event) use ($family): bool {
         // 2 access + 1 still-live sibling refresh (primary RT already CAS-revoked).
         return $event->grantId === $family['grant']->id
             && $event->clientId === $family['grant']->clientId
-            && $event->userIdentifier === '42'
+            && $event->userIdentifier === hash_hmac('sha256', 'mcp-oauth:access-token-subject:'.('42'), (string) config('app.key'))
             && $event->revokedTokenCount === 3;
     });
 });
 
 it('treats a missing refresh token as revoked without family side effects', function (): void {
     /** @var FakeGrantStore $grantStore */
-    $grantStore = app(GrantStore::class);
+    $grantStore = app(GrantStoreContract::class);
     $family = seedBoundFamily($grantStore);
     $repository = app(FamilyRevokingRefreshTokenRepository::class);
 
@@ -204,20 +210,20 @@ it('treats a missing refresh token as revoked without family side effects', func
 
 it('allows a first revoke when the access token has no grant binding', function (): void {
     /** @var FakeGrantStore $grantStore */
-    $grantStore = app(GrantStore::class);
+    $grantStore = app(GrantStoreContract::class);
     $family = seedBoundFamily($grantStore);
-    Passport::token()->newQuery()->whereKey($family['accessTokenId'])->update(['api_key_id' => null]);
+    Passport::token()->newQuery()->whereKey($family['accessTokenId'])->update(['grant_binding_id' => null]);
     $repository = app(FamilyRevokingRefreshTokenRepository::class);
 
     $repository->revokeRefreshToken($family['refreshTokenId']);
 
     expect(Passport::refreshToken()->newQuery()->whereKey($family['refreshTokenId'])->value('revoked'))->toBeTrue()
-        ->and($grantStore->find($family['grant']->id)?->revoked)->toBeFalse();
+        ->and($grantStore->find($family['grant']->id)?->isRevoked)->toBeFalse();
 });
 
 it('S59: refuses refresh when the bound access token row is missing', function (): void {
     /** @var FakeGrantStore $grantStore */
-    $grantStore = app(GrantStore::class);
+    $grantStore = app(GrantStoreContract::class);
     $family = seedBoundFamily($grantStore);
     Passport::token()->newQuery()->whereKey($family['accessTokenId'])->delete();
     $repository = app(FamilyRevokingRefreshTokenRepository::class);
@@ -227,7 +233,7 @@ it('S59: refuses refresh when the bound access token row is missing', function (
 
 it('revokes refresh tokens pointing at a purged access token without touching the grant', function (): void {
     /** @var FakeGrantStore $grantStore */
-    $grantStore = app(GrantStore::class);
+    $grantStore = app(GrantStoreContract::class);
     $family = seedBoundFamily($grantStore);
     Passport::token()->newQuery()->whereKey($family['accessTokenId'])->delete();
     $repository = app(FamilyRevokingRefreshTokenRepository::class);
@@ -236,12 +242,12 @@ it('revokes refresh tokens pointing at a purged access token without touching th
 
     expect(Passport::refreshToken()->newQuery()->whereKey($family['refreshTokenId'])->value('revoked'))->toBeTrue()
         ->and(Passport::token()->newQuery()->whereKey($family['siblingAccessTokenId'])->value('revoked'))->toBeFalse()
-        ->and($grantStore->find($family['grant']->id)?->revoked)->toBeFalse();
+        ->and($grantStore->find($family['grant']->id)?->isRevoked)->toBeFalse();
 });
 
 it('is a no-op when revokeFamily is called for an unknown refresh token', function (): void {
     /** @var FakeGrantStore $grantStore */
-    $grantStore = app(GrantStore::class);
+    $grantStore = app(GrantStoreContract::class);
     seedBoundFamily($grantStore);
     $repository = app(FamilyRevokingRefreshTokenRepository::class);
 
@@ -252,7 +258,7 @@ it('is a no-op when revokeFamily is called for an unknown refresh token', functi
 
 it('returns false from isRefreshTokenRevoked for a live bound refresh token', function (): void {
     /** @var FakeGrantStore $grantStore */
-    $grantStore = app(GrantStore::class);
+    $grantStore = app(GrantStoreContract::class);
     $family = seedBoundFamily($grantStore);
     $repository = app(FamilyRevokingRefreshTokenRepository::class);
 
@@ -261,18 +267,18 @@ it('returns false from isRefreshTokenRevoked for a live bound refresh token', fu
 
 it('S59: refuses refresh when the access token is revoked but the grant is still active', function (): void {
     /** @var FakeGrantStore $grantStore */
-    $grantStore = app(GrantStore::class);
+    $grantStore = app(GrantStoreContract::class);
     $family = seedBoundFamily($grantStore);
     Passport::token()->newQuery()->whereKey($family['accessTokenId'])->update(['revoked' => true]);
     $repository = app(FamilyRevokingRefreshTokenRepository::class);
 
     expect($repository->isRefreshTokenRevoked($family['refreshTokenId']))->toBeTrue()
-        ->and($grantStore->find($family['grant']->id)?->revoked)->toBeTrue();
+        ->and($grantStore->find($family['grant']->id)?->isRevoked)->toBeTrue();
 });
 
 it('throws opaque invalid_grant with League wording on CAS miss', function (): void {
     /** @var FakeGrantStore $grantStore */
-    $grantStore = app(GrantStore::class);
+    $grantStore = app(GrantStoreContract::class);
     $family = seedBoundFamily($grantStore);
     $repository = app(FamilyRevokingRefreshTokenRepository::class);
 
@@ -289,12 +295,12 @@ it('throws opaque invalid_grant with League wording on CAS miss', function (): v
 
 it('throws the same opaque invalid_grant hint when CAS wins but the grant was already revoked', function (): void {
     /** @var FakeGrantStore $grantStore */
-    $grantStore = app(GrantStore::class);
+    $grantStore = app(GrantStoreContract::class);
     $family = seedBoundFamily($grantStore);
     $repository = app(FamilyRevokingRefreshTokenRepository::class);
 
     Passport::token()->newQuery()->whereKey($family['accessTokenId'])->update(['revoked' => true]);
-    $grantStore->revoke($family['grant']->id, null, RevocationReason::Reuse);
+    $grantStore->revoke($family['grant']->id, null, RevocationReasonEnum::Reuse);
 
     try {
         $repository->revokeRefreshToken($family['refreshTokenId']);
@@ -308,7 +314,7 @@ it('throws the same opaque invalid_grant hint when CAS wins but the grant was al
 
 it('revokes the family when isRefreshTokenRevoked sees an already-revoked refresh token', function (): void {
     /** @var FakeGrantStore $grantStore */
-    $grantStore = app(GrantStore::class);
+    $grantStore = app(GrantStoreContract::class);
     $family = seedBoundFamily($grantStore);
     $repository = app(FamilyRevokingRefreshTokenRepository::class);
 
@@ -316,16 +322,16 @@ it('revokes the family when isRefreshTokenRevoked sees an already-revoked refres
 
     expect($repository->isRefreshTokenRevoked($family['refreshTokenId']))->toBeTrue()
         ->and(Passport::token()->newQuery()->whereKey($family['siblingAccessTokenId'])->value('revoked'))->toBeTrue()
-        ->and($grantStore->find($family['grant']->id)?->revoked)->toBeTrue();
+        ->and($grantStore->find($family['grant']->id)?->isRevoked)->toBeTrue();
 });
 
 it('S59: refuses a refresh token whose access token has no active bound grant', function (): void {
     /** @var FakeGrantStore $grantStore */
-    $grantStore = app(GrantStore::class);
+    $grantStore = app(GrantStoreContract::class);
     $family = seedBoundFamily($grantStore);
     $repository = app(FamilyRevokingRefreshTokenRepository::class);
 
-    $grantStore->revoke($family['grant']->id, null, RevocationReason::User);
+    $grantStore->revoke($family['grant']->id, null, RevocationReasonEnum::User);
 
     expect($repository->isRefreshTokenRevoked($family['refreshTokenId']))->toBeTrue()
         ->and(Passport::token()->newQuery()->whereKey($family['accessTokenId'])->value('revoked'))->toBeTrue()
@@ -334,13 +340,13 @@ it('S59: refuses a refresh token whose access token has no active bound grant', 
 
 it('does not revoke a newer grant when reuse hits a family bound to an older grant', function (): void {
     /** @var FakeGrantStore $grantStore */
-    $grantStore = app(GrantStore::class);
-    $oldFamily = seedBoundFamily($grantStore, 'grant-old');
-    $newGrant = new GrantRecord(
-        id: 'grant-new',
+    $grantStore = app(GrantStoreContract::class);
+    $oldFamily = seedBoundFamily($grantStore, '0d515190-073c-4c94-b3d2-be8b2fd71408');
+    $newGrant = new GrantRecordData(
+        id: '6e725ed5-97b8-4faf-9cbf-75afd468b691',
         clientId: $oldFamily['grant']->clientId,
         userIdentifier: '42',
-        revoked: false,
+        isRevoked: false,
         scopes: ['mcp:use'],
         authorizedAt: new DateTimeImmutable,
         lastUsedAt: null,
@@ -353,7 +359,7 @@ it('does not revoke a newer grant when reuse hits a family bound to an older gra
         'client_id' => $newGrant->clientId,
         'scopes' => ['mcp:use'],
         'revoked' => false,
-        'api_key_id' => $newGrant->id,
+        'grant_binding_id' => $newGrant->id,
         'expires_at' => now()->addHour(),
     ])->save();
 
@@ -363,8 +369,8 @@ it('does not revoke a newer grant when reuse hits a family bound to an older gra
     expect(fn () => $repository->revokeRefreshToken($oldFamily['refreshTokenId']))
         ->toThrow(OAuthServerException::class);
 
-    expect($grantStore->find('grant-old')?->revoked)->toBeTrue()
-        ->and($grantStore->find('grant-new')?->revoked)->toBeFalse()
+    expect($grantStore->find($oldFamily['grant']->id)?->isRevoked)->toBeTrue()
+        ->and($grantStore->find($newGrant->id)?->isRevoked)->toBeFalse()
         ->and(Passport::token()->newQuery()->whereKey('access-token-new')->value('revoked'))->toBeFalse();
 });
 
@@ -406,7 +412,7 @@ it('stops the League-order race loser before any new tokens are issued', functio
             $table->string('name')->nullable();
             $table->text('scopes')->nullable();
             $table->boolean('revoked');
-            $table->string('api_key_id')->nullable()->index();
+            $table->string('grant_binding_id')->nullable()->index();
             $table->timestamps();
             $table->dateTime('expires_at')->nullable();
         });
@@ -416,10 +422,16 @@ it('stops the League-order race loser before any new tokens are issued', functio
             $table->boolean('revoked');
             $table->dateTime('expires_at')->nullable();
         });
+        TestGrantCeiling::createSchema();
+
+        foreach (['2026_11_22_100000_create_oauth_client_metadata_table.php', '2026_12_02_100000_create_oauth_grant_bindings_table.php'] as $migrationFile) {
+            $migration = require __DIR__.'/../../database/migrations/'.$migrationFile;
+            (fn (object $migrationToRun) => $this->runMigration($migrationToRun, 'up'))->call(app('migrator'), $migration);
+        }
     }
 
     /** @var FakeGrantStore $grantStore */
-    $grantStore = app(GrantStore::class);
+    $grantStore = app(GrantStoreContract::class);
     $family = seedBoundFamily($grantStore);
     $refreshTokenId = $family['refreshTokenId'];
     $clientId = $family['grant']->clientId;
@@ -555,7 +567,7 @@ it('logs a CAS miss without putting it in the client hint', function (): void {
     Log::spy();
 
     /** @var FakeGrantStore $grantStore */
-    $grantStore = app(GrantStore::class);
+    $grantStore = app(GrantStoreContract::class);
     $family = seedBoundFamily($grantStore);
     $repository = app(FamilyRevokingRefreshTokenRepository::class);
     $repository->revokeRefreshToken($family['refreshTokenId']);
@@ -569,9 +581,9 @@ it('logs a refresh refused because the bound grant was revoked meanwhile', funct
     Log::spy();
 
     /** @var FakeGrantStore $grantStore */
-    $grantStore = app(GrantStore::class);
+    $grantStore = app(GrantStoreContract::class);
     $family = seedBoundFamily($grantStore);
-    $grantStore->revoke($family['grant']->id, null, RevocationReason::User);
+    $grantStore->revoke($family['grant']->id, null, RevocationReasonEnum::User);
     $repository = app(FamilyRevokingRefreshTokenRepository::class);
 
     expect(fn () => $repository->revokeRefreshToken($family['refreshTokenId']))->toThrow(OAuthServerException::class);
@@ -581,9 +593,9 @@ it('logs a refresh refused because the bound grant was revoked meanwhile', funct
 
 it('S59: refuses refresh for an unbound access token and revokes only the unbound family', function (): void {
     /** @var FakeGrantStore $grantStore */
-    $grantStore = app(GrantStore::class);
+    $grantStore = app(GrantStoreContract::class);
     $family = seedBoundFamily($grantStore);
-    Passport::token()->newQuery()->whereKey($family['accessTokenId'])->update(['api_key_id' => null]);
+    Passport::token()->newQuery()->whereKey($family['accessTokenId'])->update(['grant_binding_id' => null]);
     $repository = app(FamilyRevokingRefreshTokenRepository::class);
 
     expect($repository->isRefreshTokenRevoked($family['refreshTokenId']))->toBeTrue()
@@ -596,9 +608,9 @@ it('S59: refuses refresh for an unbound access token and revokes only the unboun
 
 it('treats an empty binding as no binding', function (): void {
     /** @var FakeGrantStore $grantStore */
-    $grantStore = app(GrantStore::class);
+    $grantStore = app(GrantStoreContract::class);
     $family = seedBoundFamily($grantStore);
-    Passport::token()->newQuery()->whereKey($family['accessTokenId'])->update(['api_key_id' => '']);
+    Passport::token()->newQuery()->whereKey($family['accessTokenId'])->update(['grant_binding_id' => '']);
     $repository = app(FamilyRevokingRefreshTokenRepository::class);
 
     $repository->revokeRefreshToken($family['refreshTokenId']);
@@ -615,9 +627,13 @@ it('resolves an integer binding to the grant it names', function (): void {
     config(['mcp-oauth.grant_binding_column' => 'grant_number']);
 
     /** @var FakeGrantStore $grantStore */
-    $grantStore = app(GrantStore::class);
-    $family = seedBoundFamily($grantStore, '7');
-    Passport::token()->newQuery()->update(['grant_number' => 7, 'api_key_id' => null]);
+    $grantStore = app(GrantStoreContract::class);
+    $family = seedBoundFamily($grantStore);
+    $aliasedGrantStore = new HookedGrantStore($grantStore);
+    $aliasedGrantStore->grantIdsByBindingKey[7] = $family['grant']->id;
+    app()->instance(GrantStoreContract::class, $aliasedGrantStore);
+    GrantBindingsService::query()->where('grant_id', $family['grant']->id)->update(['passport_binding_key' => '7']);
+    Passport::token()->newQuery()->update(['grant_number' => 7, 'grant_binding_id' => null]);
     $repository = app(FamilyRevokingRefreshTokenRepository::class);
 
     expect($repository->isRefreshTokenRevoked($family['refreshTokenId']))->toBeFalse();
@@ -627,21 +643,22 @@ it('resolves an integer binding to the grant it names', function (): void {
     expect(fn () => $repository->revokeRefreshToken($family['refreshTokenId']))->toThrow(OAuthServerException::class);
 
     expect($grantStore->revocations)->toHaveCount(1)
-        ->and($grantStore->revocations[0]['grantId'])->toBe('7')
+        ->and($grantStore->revocations[0]['grantId'])->toBe($family['grant']->id)
         ->and(Passport::token()->newQuery()->whereKey($family['siblingAccessTokenId'])->value('revoked'))->toBeTrue();
 
-    Event::assertDispatched(McpRefreshTokenReusedEvent::class, fn (McpRefreshTokenReusedEvent $event): bool => $event->grantId === '7');
+    Event::assertDispatched(McpRefreshTokenReusedEvent::class, fn (McpRefreshTokenReusedEvent $event): bool => $event->grantId === $family['grant']->id);
 });
 
-it('falls back to api_key_id when the binding column is not configured', function (mixed $configuredColumn): void {
+it('fails closed when the binding column is not configured', function (mixed $configuredColumn): void {
     config(['mcp-oauth.grant_binding_column' => $configuredColumn]);
 
     /** @var FakeGrantStore $grantStore */
-    $grantStore = app(GrantStore::class);
+    $grantStore = app(GrantStoreContract::class);
     $family = seedBoundFamily($grantStore);
     $repository = app(FamilyRevokingRefreshTokenRepository::class);
 
-    expect($repository->isRefreshTokenRevoked($family['refreshTokenId']))->toBeFalse();
+    expect(fn () => $repository->isRefreshTokenRevoked($family['refreshTokenId']))
+        ->toThrow(InvalidMcpOAuthConfigException::class, 'grant_binding_column');
 })->with([
     'null' => [null],
     'empty string' => [''],
@@ -649,7 +666,7 @@ it('falls back to api_key_id when the binding column is not configured', functio
 
 it('rotates a refresh token whose access token row was purged', function (): void {
     /** @var FakeGrantStore $grantStore */
-    $grantStore = app(GrantStore::class);
+    $grantStore = app(GrantStoreContract::class);
     $family = seedBoundFamily($grantStore);
     Passport::token()->newQuery()->whereKey($family['accessTokenId'])->delete();
     $repository = app(FamilyRevokingRefreshTokenRepository::class);

@@ -8,7 +8,7 @@ use Illuminate\Contracts\Config\Repository as ConfigRepository;
 
 /**
  * The database a test runs on, chosen by DB_CONNECTION in the process
- * environment (design §11.3: `.env` does not override phpunit.xml). Shared by
+ * environment. Shared by
  * the in-process suite and the `php -S` app of the `http` group, so both
  * always talk to the same engine.
  */

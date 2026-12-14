@@ -2,19 +2,19 @@
 
 declare(strict_types=1);
 
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Str;
 use Qiick\McpOAuth\Contracts\ClientMetadataDocumentFetcherContract;
-use Qiick\McpOAuth\Contracts\ConsentProvider;
+use Qiick\McpOAuth\Contracts\ConsentProviderContract;
 use Qiick\McpOAuth\Data\ClientMetadataDocumentData;
-use Qiick\McpOAuth\Data\ConsentDecision;
-use Qiick\McpOAuth\Data\ConsentOptions;
-use Qiick\McpOAuth\Data\RevocationReason;
+use Qiick\McpOAuth\Data\ConsentDecisionData;
+use Qiick\McpOAuth\Data\ConsentOptionsData;
+use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Events\McpConsentApprovedEvent;
 use Qiick\McpOAuth\McpOAuthRoutes;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Qiick\McpOAuth\Models\OAuthConsentRecord;
-use Qiick\McpOAuth\Services\PendingAuthorizationRequestService;
 use Qiick\McpOAuth\Testing\FakeConsentProvider;
 use Qiick\McpOAuth\Testing\FakeGrantStore;
 use Qiick\McpOAuth\Tests\Support\AuthorizeFlowTestCase;
@@ -22,8 +22,7 @@ use Qiick\McpOAuth\Tests\Support\AuthorizeFlowTestCase;
 uses(AuthorizeFlowTestCase::class);
 
 /**
- * The @api contract additions of the standards review (§3, M9), landed before
- * 1.0 because adding a field or a case later breaks adopters.
+ * The consent contract is shared by the product, the audit record and events.
  */
 beforeEach(function (): void {
     McpOAuthRoutes::register();
@@ -32,11 +31,11 @@ beforeEach(function (): void {
 it('carries the resource, the consent text version and the locale on the decision, the record and the event', function (): void {
     Event::fake([McpConsentApprovedEvent::class]);
     $defaults = AuthorizeFlowTestCase::defaultConsentOptions();
-    $this->enableOAuth(new ConsentOptions(
+    $this->enableOAuth(new ConsentOptionsData(
         scopes: $defaults->scopes,
         roles: $defaults->roles,
         resources: $defaults->resources,
-        resourcesRequired: $defaults->resourcesRequired,
+        isResourceSelectionRequired: $defaults->isResourceSelectionRequired,
         canGrant: true,
         consentVersion: '2026-11',
     ));
@@ -80,18 +79,18 @@ it('gives the product every registered client field, and the page an advanced se
         ->and($clientInfo->softwareId)->toBe('cursor')
         ->and($clientInfo->softwareVersion)->toBe('2.1.0')
         ->and($clientInfo->metadataDocumentUrl)->toBeNull()
-        ->and($clientInfo->nameIsSelfAsserted)->toBeTrue()
+        ->and($clientInfo->isNameSelfAsserted)->toBeTrue()
         ->and($page->json('props.advanced'))->toBe([
-            ['label' => 'Client ID', 'value' => (string) $client->getKey()],
-            ['label' => 'Registered through', 'value' => 'dcr'],
-            ['label' => 'Resource', 'value' => AuthorizeFlowTestCase::RESOURCE],
-            ['label' => 'Returns to', 'value' => 'https://app.example/callback'],
-            ['label' => 'Callbacks', 'value' => 'https://app.example/callback, https://app.example/second'],
-            ['label' => 'Website', 'value' => 'https://app.example'],
-            ['label' => 'Terms', 'value' => 'https://app.example/terms'],
-            ['label' => 'Privacy policy', 'value' => 'https://app.example/privacy'],
-            ['label' => 'Contacts', 'value' => 'security@app.example'],
-            ['label' => 'Software', 'value' => 'cursor 2.1.0'],
+            ['key' => 'client_id', 'label' => 'Client ID', 'value' => (string) $client->getKey()],
+            ['key' => 'registered_through', 'label' => 'Registered through', 'value' => 'dcr'],
+            ['key' => 'resource', 'label' => 'Resource', 'value' => AuthorizeFlowTestCase::RESOURCE],
+            ['key' => 'returns_to', 'label' => 'Returns to', 'value' => 'https://app.example/callback'],
+            ['key' => 'callbacks', 'label' => 'Callbacks', 'value' => 'https://app.example/callback, https://app.example/second'],
+            ['key' => 'website', 'label' => 'Website', 'value' => 'https://app.example'],
+            ['key' => 'terms', 'label' => 'Terms', 'value' => 'https://app.example/terms'],
+            ['key' => 'privacy_policy', 'label' => 'Privacy policy', 'value' => 'https://app.example/privacy'],
+            ['key' => 'contacts', 'label' => 'Contacts', 'value' => 'security@app.example'],
+            ['key' => 'software', 'label' => 'Software', 'value' => 'cursor 2.1.0'],
         ]);
 });
 
@@ -106,21 +105,21 @@ it('leaves out the advanced rows a client did not register', function (): void {
 
 it('tells when and why a grant was revoked', function (): void {
     $grantStore = new FakeGrantStore;
-    $grant = $grantStore->replace(new ConsentDecision((string) Str::uuid7(), '1', 'https://app.example/callback', ['mcp:read'], null, [], false));
+    $grant = $grantStore->replace(new ConsentDecisionData((string) Str::uuid7(), '1', 'https://app.example/callback', ['mcp:read'], null, [], false));
 
     expect($grant->revokedAt)->toBeNull()
         ->and($grant->revocationReason)->toBeNull()
         ->and($grant->metadata)->toBe([]);
 
-    $grantStore->revoke($grant->id, '1', RevocationReason::Security);
+    $grantStore->revoke($grant->id, '1', RevocationReasonEnum::Security);
     $revokedGrant = $grantStore->find($grant->id);
 
     expect($revokedGrant?->revokedAt)->not->toBeNull()
-        ->and($revokedGrant?->revocationReason)->toBe(RevocationReason::Security);
+        ->and($revokedGrant?->revocationReason)->toBe(RevocationReasonEnum::Security);
 });
 
 it('names security as a revocation reason', function (): void {
-    expect(RevocationReason::Security->value)->toBe('security');
+    expect(RevocationReasonEnum::Security->value)->toBe('security');
 });
 
 it('publishes the typed CIMD fetcher contract', function (): void {
@@ -134,21 +133,21 @@ it('publishes the typed CIMD fetcher contract', function (): void {
 /**
  * The default consent options with another consent text version.
  */
-function consentOptionsWithVersion(?string $consentVersion): ConsentOptions
+function consentOptionsWithVersion(?string $consentVersion): ConsentOptionsData
 {
     $defaults = AuthorizeFlowTestCase::defaultConsentOptions();
 
-    return new ConsentOptions(
+    return new ConsentOptionsData(
         scopes: $defaults->scopes,
         roles: $defaults->roles,
         resources: $defaults->resources,
-        resourcesRequired: $defaults->resourcesRequired,
+        isResourceSelectionRequired: $defaults->isResourceSelectionRequired,
         canGrant: true,
         consentVersion: $consentVersion,
     );
 }
 
-it('records the version and locale of the page the user saw, not those of the submission (Codex review of #59)', function (): void {
+it('records the version and locale of the page the user saw, not those of the submission', function (): void {
     $this->enableOAuth(consentOptionsWithVersion('2026-11'));
     app()->setLocale('it');
     $client = $this->createClient();
@@ -166,28 +165,28 @@ it('records the version and locale of the page the user saw, not those of the su
         ->and($consentRecord->getAttribute('consent_version'))->toBe('2026-11');
 });
 
-it('refuses an approval once the consent text changed after the page was shown (Codex review of #59)', function (): void {
+it('refuses an approval once the consent text changed after the page was shown', function (): void {
     $this->enableOAuth(consentOptionsWithVersion('2026-11'));
     $client = $this->createClient();
     $page = $this->actingAs($this->createUser())->get($this->authorizeUrl($client), ['X-Inertia' => 'true'])->assertOk();
 
-    app()->instance(ConsentProvider::class, new FakeConsentProvider(consentOptionsWithVersion('2026-12')));
+    app()->instance(ConsentProviderContract::class, new FakeConsentProvider(consentOptionsWithVersion('2026-12')));
     $this->post('/oauth/authorize', ['auth_token' => $page->json('props.authToken'), 'scopes' => ['mcp:read'], 'role' => 'editor', 'resources' => ['news']])
         ->assertStatus(409);
 
     expect($this->grantStore()->replacedDecisions)->toBe([])
         ->and(OAuthConsentRecord::query()->count())->toBe(0)
-        ->and(session()->has('authRequest'))->toBeFalse();
+        ->and($this->hasPendingAuthorization($page->json('props.authToken')))->toBeFalse();
 });
 
-it('records the version and locale of the page the user saw on a denial (Codex review of #59)', function (): void {
+it('records the version and locale of the page the user saw on a denial', function (): void {
     $this->enableOAuth(consentOptionsWithVersion('2026-11'));
     app()->setLocale('it');
     $client = $this->createClient();
     $page = $this->actingAs($this->createUser())->get($this->authorizeUrl($client), ['X-Inertia' => 'true'])->assertOk();
 
     app()->setLocale('de');
-    app()->instance(ConsentProvider::class, new FakeConsentProvider(consentOptionsWithVersion('2026-12')));
+    app()->instance(ConsentProviderContract::class, new FakeConsentProvider(consentOptionsWithVersion('2026-12')));
     $this->delete('/oauth/authorize', ['auth_token' => $page->json('props.authToken')])->assertRedirect();
 
     $consentRecord = OAuthConsentRecord::query()->sole();
@@ -197,7 +196,7 @@ it('records the version and locale of the page the user saw on a denial (Codex r
         ->and($consentRecord->getAttribute('locale'))->toBe('it');
 });
 
-it('refuses a consent version or a locale longer than its column (Codex review of #59)', function (string $consentVersion, string $locale, string $message): void {
+it('refuses a consent version or a locale longer than its column', function (string $consentVersion, string $locale, string $message): void {
     $this->enableOAuth(consentOptionsWithVersion($consentVersion));
     app()->setLocale($locale);
     $client = $this->createClient();
@@ -220,19 +219,23 @@ it('records a consent version and a locale that fill their columns exactly', fun
         ->toBe(['consent_version' => str_repeat('v', 32), 'locale' => str_repeat('l', 16)]);
 });
 
-it('refuses a decision without the record of the rendered page, or with one for another page (Codex review of #59)', function (Closure $tamper): void {
+it('refuses a decision without the record of the rendered page, or with one for another page', function (Closure $tamper): void {
     $this->enableOAuth();
     $client = $this->createClient();
     $page = $this->actingAs($this->createUser())->get($this->authorizeUrl($client), ['X-Inertia' => 'true'])->assertOk();
-    $tamper();
+    $authToken = $page->json('props.authToken');
+    $this->tamperPendingAuthorization($tamper);
 
-    $this->delete('/oauth/authorize', ['auth_token' => $page->json('props.authToken')])->assertForbidden();
+    $this->delete('/oauth/authorize', ['auth_token' => $authToken])->assertForbidden();
 
     expect(OAuthConsentRecord::query()->count())->toBe(0)
-        ->and(session()->has('authRequest'))->toBeFalse();
+        ->and($this->hasPendingAuthorization($authToken))->toBeFalse();
 })->with([
-    'no record' => [static fn () => session()->forget(PendingAuthorizationRequestService::RENDERED_CONSENT_SESSION_KEY)],
-    'a record for another page' => [static fn () => session()->put(PendingAuthorizationRequestService::RENDERED_CONSENT_SESSION_KEY.'.authToken', 'another-page')],
+    'no record' => [static fn (array $pending, string $page): array => Arr::except($pending, "{$page}.renderedConsent")],
+    'a record from before product scopes were recorded' => [static fn (array $pending, string $page): array => Arr::except($pending, "{$page}.renderedConsent.requestedProductScopes")],
+    'a page without its request' => [static fn (array $pending, string $page): array => Arr::except($pending, "{$page}.authRequest")],
+    'a page without a deadline' => [static fn (array $pending, string $page): array => Arr::except($pending, "{$page}.expiresAt")],
+    'a record for another page' => [static fn (array $pending, string $page): array => [hash('sha256', 'another-page') => $pending[$page]]],
 ]);
 
 it('forgets the rendered page once the decision is recorded', function (): void {
@@ -242,5 +245,5 @@ it('forgets the rendered page once the decision is recorded', function (): void 
 
     $this->delete('/oauth/authorize', ['auth_token' => $page->json('props.authToken')])->assertRedirect();
 
-    expect(session()->has(PendingAuthorizationRequestService::RENDERED_CONSENT_SESSION_KEY))->toBeFalse();
+    expect($this->hasPendingAuthorization($page->json('props.authToken')))->toBeFalse();
 });

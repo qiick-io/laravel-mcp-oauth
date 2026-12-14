@@ -10,13 +10,14 @@ use Qiick\McpOAuth\AccessTokenAuthenticator;
 use Qiick\McpOAuth\Contracts\ClientMetadataDocumentFetcherContract;
 use Qiick\McpOAuth\Data\ClientMetadataDocumentData;
 use Qiick\McpOAuth\Data\CompanionClientDefinitionData;
-use Qiick\McpOAuth\Data\GrantRecord;
+use Qiick\McpOAuth\Data\GrantRecordData;
 use Qiick\McpOAuth\Enums\ClientMetadataFetchStatusEnum;
 use Qiick\McpOAuth\McpOAuthRoutes;
 use Qiick\McpOAuth\McpOAuthServer;
 use Qiick\McpOAuth\Models\OAuthBlockedRedirectHost;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Qiick\McpOAuth\Services\ClientMetadataRegistryService;
+use Qiick\McpOAuth\Services\GrantBindingsService;
 use Qiick\McpOAuth\Tests\Support\AuthorizeFlowTestCase;
 
 uses(AuthorizeFlowTestCase::class);
@@ -61,9 +62,10 @@ it('uses shipped public metadata with CIMD fetching disabled and supplies the ex
         'companion_jkt' => '0vx7agoebGcQSuuPiLJXZptN9nndrQmbXEps2ai4EcM',
     ]), ['X-Inertia' => 'true'])->assertOk()
         ->assertJsonPath('props.client.name', 'qiick Companion')
-        ->assertJsonPath('props.client.nameIsSelfAsserted', false)
+        ->assertJsonPath('props.client.isNameSelfAsserted', false)
         ->assertJsonPath('props.client.operatorName', 'qiick')
-        ->assertJsonFragment(['notices' => ['Pair this phone.', 'Operated by qiick.']])
+        ->assertJsonMissingPath('props.client.metadataDocumentHost')
+        ->assertJsonPath('props.options.notices', [])
         ->assertJsonPath('props.isInstallationPairing', true);
 
     $approval = $this->post('/oauth/authorize', [
@@ -78,11 +80,11 @@ it('uses shipped public metadata with CIMD fetching disabled and supplies the ex
     $tokenRequest = $this->codeExchange($client, $parameters['code'], ['redirect_uri' => PINNED_COMPANION_CALLBACK]);
     $tokens = $this->post('/oauth/token', $tokenRequest)->assertOk();
     $bearer = Request::create('/mcp', server: ['HTTP_AUTHORIZATION' => 'Bearer '.$tokens->json('access_token')]);
-    expect(app(AccessTokenAuthenticator::class)->authenticate($bearer))->toBeInstanceOf(GrantRecord::class);
+    expect(app(AccessTokenAuthenticator::class)->authenticate($bearer))->toBeInstanceOf(GrantRecordData::class);
 
     $registered = Passport::client()->newQuery()->sole();
     $registered->forceFill(['redirect_uris' => ['https://other.example/callback']])->save();
-    expect(app(AccessTokenAuthenticator::class)->authenticate($bearer))->not->toBeInstanceOf(GrantRecord::class);
+    expect(app(AccessTokenAuthenticator::class)->authenticate($bearer))->not->toBeInstanceOf(GrantRecordData::class);
     $registered->forceFill(['redirect_uris' => [PINNED_COMPANION_CALLBACK]])->save();
 
     config()->set('mcp-oauth.companion.enabled', false);
@@ -93,7 +95,7 @@ it('uses shipped public metadata with CIMD fetching disabled and supplies the ex
         'resource' => AuthorizeFlowTestCase::RESOURCE,
         'refresh_token' => $tokens->json('refresh_token'),
     ])->assertUnauthorized()->assertJsonPath('error', 'invalid_client');
-    expect(app(AccessTokenAuthenticator::class)->authenticate($bearer))->not->toBeInstanceOf(GrantRecord::class);
+    expect(app(AccessTokenAuthenticator::class)->authenticate($bearer))->not->toBeInstanceOf(GrantRecordData::class);
 
     $this->post('/oauth/revoke', [
         'client_id' => PINNED_COMPANION_IDENTIFIER,
@@ -105,7 +107,7 @@ it('uses shipped public metadata with CIMD fetching disabled and supplies the ex
 it('reserves a disabled first-party identifier from outbound and DCR', function (array $companionConfig): void {
     $this->enableOAuth();
     config()->set('mcp-oauth.companion', $companionConfig);
-    config()->set('mcp-oauth.cimd.enabled', true);
+    $this->enableClientMetadataDocuments();
     $this->mock(ClientMetadataDocumentFetcherContract::class)->shouldReceive('fetch')->never();
     $client = registerPinnedCompanion();
     McpOAuthRoutes::register();
@@ -125,7 +127,7 @@ it('reserves a disabled first-party identifier from outbound and DCR', function 
 it('does not accept a fetched document claiming the reserved identifier', function (): void {
     $this->enableOAuth();
     config()->set('mcp-oauth.companion.enabled', true);
-    config()->set('mcp-oauth.cimd.enabled', true);
+    $this->enableClientMetadataDocuments();
     $foreignIdentifier = 'https://other.example/client.json';
     $this->mock(ClientMetadataDocumentFetcherContract::class)->shouldReceive('fetch')
         ->once()->with($foreignIdentifier, null)->andReturn(new ClientMetadataDocumentData(
@@ -149,14 +151,14 @@ it('does not accept a fetched document claiming the reserved identifier', functi
 it('refuses outbound re-enrollment for a stored companion whose definition was removed', function (): void {
     $this->enableOAuth();
     config()->set('mcp-oauth.companion.enabled', true);
-    config()->set('mcp-oauth.cimd.enabled', true);
+    $this->enableClientMetadataDocuments();
     $this->mock(ClientMetadataDocumentFetcherContract::class)->shouldReceive('fetch')->never();
     $previousClient = $this->createClient([PINNED_COMPANION_CALLBACK]);
     OAuthClientMetadata::query()->where('client_id', $previousClient->getKey())->update([
         'registration_source' => 'companion',
         'has_per_install_grants' => true,
         'metadata_document_url' => PINNED_COMPANION_IDENTIFIER,
-        'metadata_document_url_sha256' => hash('sha256', PINNED_COMPANION_IDENTIFIER),
+        'metadata_document_url_digest' => 'sha256:'.hash('sha256', PINNED_COMPANION_IDENTIFIER),
     ]);
     $registry = app(ClientMetadataRegistryService::class);
 
@@ -277,7 +279,7 @@ it('replies to denial with the exact issuer and refuses callbacks outside the sh
 
 it('replaces a previously fetched registration with the shipped definition and retires its credentials', function (): void {
     $this->enableOAuth();
-    config()->set('mcp-oauth.cimd.enabled', true);
+    $this->enableClientMetadataDocuments();
     config()->set('mcp-oauth.companion.enabled', true);
     $this->mock(ClientMetadataDocumentFetcherContract::class)->shouldReceive('fetch')->never();
     McpOAuthRoutes::register();
@@ -301,9 +303,8 @@ it('replaces a previously fetched registration with the shipped definition and r
         'application_type' => 'web',
         'token_endpoint_auth_method' => null,
         'metadata_document_url' => PINNED_COMPANION_IDENTIFIER,
-        'metadata_document_url_sha256' => hash('sha256', PINNED_COMPANION_IDENTIFIER),
+        'metadata_document_url_digest' => 'sha256:'.hash('sha256', PINNED_COMPANION_IDENTIFIER),
         'metadata_document' => ['client_id' => PINNED_COMPANION_IDENTIFIER],
-        'metadata_document_sha256' => hash('sha256', PINNED_COMPANION_IDENTIFIER),
         'metadata_document_status' => 'valid',
         'metadata_document_error' => 'previous error',
         'metadata_document_etag' => '"previous-metadata"',
@@ -312,10 +313,10 @@ it('replaces a previously fetched registration with the shipped definition and r
     ]);
     $bearer = Request::create('/mcp', server: ['HTTP_AUTHORIZATION' => 'Bearer '.$previousTokens->json('access_token')]);
     $authenticator = app(AccessTokenAuthenticator::class);
-    expect($authenticator->authenticate($bearer))->toBeInstanceOf(GrantRecord::class);
+    expect($authenticator->authenticate($bearer))->toBeInstanceOf(GrantRecordData::class);
 
     $pinnedClient = registerPinnedCompanion();
-    expect($authenticator->authenticate($bearer))->not->toBeInstanceOf(GrantRecord::class);
+    expect($authenticator->authenticate($bearer))->not->toBeInstanceOf(GrantRecordData::class);
     expect(app(ClientMetadataRegistryService::class)->findForRevocation(PINNED_COMPANION_IDENTIFIER))->toBeNull();
     $previousClient->forceFill(['grant_types' => ['authorization_code'], 'secret' => 'legacy-secret'])->save();
     $this->get($this->authorizeUrl($pinnedClient, ['redirect_uri' => AuthorizeFlowTestCase::REGISTERED_REDIRECT_URI]))
@@ -336,9 +337,10 @@ it('replaces a previously fetched registration with the shipped definition and r
         ->and($storedClient->getAttribute('redirect_uris'))->toBe([PINNED_COMPANION_CALLBACK])
         ->and(Passport::token()->newQuery()->sole()->getAttribute('revoked'))->toBeTrue()
         ->and(Passport::refreshToken()->newQuery()->sole()->getAttribute('revoked'))->toBeTrue()
+        ->and(GrantBindingsService::query()->where('client_id', $previousClient->getKey())->sole()->revoked_at)->not->toBeNull()
         ->and($unexchangedCode->refresh()->getAttribute('revoked'))->toBeTrue();
 
-    foreach (['document', 'document_sha256', 'document_etag', 'document_fetched_at', 'document_expires_at', 'document_status', 'document_error'] as $field) {
+    foreach (['document', 'document_etag', 'document_fetched_at', 'document_expires_at', 'document_status', 'document_error'] as $field) {
         expect($pinnedMetadata->getAttribute('metadata_'.$field))->toBeNull();
     }
 });

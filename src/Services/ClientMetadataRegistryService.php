@@ -5,24 +5,30 @@ declare(strict_types=1);
 namespace Qiick\McpOAuth\Services;
 
 use DateTimeInterface;
+use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Contracts\Cache\Repository as CacheRepository;
 use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Contracts\Container\Container;
 use Illuminate\Database\QueryException;
 use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
 use Laravel\Passport\Client;
 use Laravel\Passport\ClientRepository;
 use Laravel\Passport\Passport;
+use LogicException;
+use Qiick\McpOAuth\Actions\RevokeCimdClientsAction;
 use Qiick\McpOAuth\Contracts\ClientMetadataDocumentFetcherContract;
 use Qiick\McpOAuth\Data\ClientMetadataDocumentData;
 use Qiick\McpOAuth\Data\CompanionClientDefinitionData;
 use Qiick\McpOAuth\Enums\ClientMetadataFetchStatusEnum;
 use Qiick\McpOAuth\Exceptions\ClientMetadataUnavailableException;
 use Qiick\McpOAuth\Internal\BoundedPositiveInt;
+use Qiick\McpOAuth\Internal\ClientName;
 use Qiick\McpOAuth\McpOAuthServer;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Qiick\McpOAuth\RedirectUriGuard;
+use Symfony\Component\HttpKernel\Exception\TooManyRequestsHttpException;
 
 /**
  * Resolves a public CIMD identifier to its internal Passport UUID. The client
@@ -32,6 +38,8 @@ use Qiick\McpOAuth\RedirectUriGuard;
  */
 final class ClientMetadataRegistryService
 {
+    private const string REGISTRATION_RATE_LIMIT_POLICY = 'mcp-oauth-cimd-registration';
+
     public function __construct(
         private readonly ConfigRepository $config,
         private readonly Container $container,
@@ -52,8 +60,9 @@ final class ClientMetadataRegistryService
 
     /**
      * @throws ClientMetadataUnavailableException when discovery temporarily fails
+     * @throws TooManyRequestsHttpException when the address has reached its daily registration quota
      */
-    public function resolve(string $url, bool $canRegister = false): ?Client
+    public function resolve(string $url, bool $canRegister = false, ?string $registrationAddress = null): ?Client
     {
         $companion = $this->server->companionClientFor($url);
 
@@ -85,7 +94,7 @@ final class ClientMetadataRegistryService
             throw new ClientMetadataUnavailableException;
         }
 
-        $retryKey = 'mcp-oauth:cimd:'.hash('sha256', $url);
+        $retryKey = 'mcp-oauth:v1:cimd:'.hash('sha256', $url);
         $minimumSeconds = $this->cacheMinimumSeconds();
 
         // Reserve the fetch on the application's shared cache. A negative
@@ -96,6 +105,11 @@ final class ClientMetadataRegistryService
             }
 
             throw new ClientMetadataUnavailableException;
+        }
+
+        // A refresh of existing metadata uses the normal authorize or token limits.
+        if ($metadata === null && $registrationAddress !== null) {
+            $this->reserveRegistration($registrationAddress, $retryKey);
         }
 
         $etag = $metadata?->getAttribute('metadata_document_etag');
@@ -135,7 +149,11 @@ final class ClientMetadataRegistryService
         return $resolved;
     }
 
-    /** A client can revoke its own tokens even during a metadata outage. */
+    /**
+     * A client can revoke its own tokens even during a metadata outage, and
+     * while CIMD is switched off: revoking is always safe, and a token that
+     * could not be revoked would work again once CIMD is switched back on.
+     */
     public function findForRevocation(string $url): ?Client
     {
         if ($this->server->companionClientFor($url) !== null) {
@@ -144,7 +162,7 @@ final class ClientMetadataRegistryService
             return $metadata?->getAttribute('registration_source') === 'companion' ? $this->findActiveClient($metadata) : null;
         }
 
-        if (! $this->server->supportsClientIdMetadataDocuments() || ! $this->isIdentifierAllowed($url)) {
+        if (! $this->isIdentifierAllowed($url)) {
             return null;
         }
 
@@ -249,7 +267,7 @@ final class ClientMetadataRegistryService
         if ($client === null) {
             $client = $this->clients->createAuthorizationCodeGrantClient($definition->name, $definition->redirectUris, confidential: false);
         } else {
-            $this->revokeIssuedCredentials($client);
+            $this->revokeIssuedCredentials($client, 'companion_definition_changed');
             $client->forceFill([
                 'name' => $definition->name,
                 'redirect_uris' => $definition->redirectUris,
@@ -260,9 +278,9 @@ final class ClientMetadataRegistryService
 
         $metadata ??= new OAuthClientMetadata([
             'client_id' => $client->getKey(),
-            'client_id_issued_at' => now(),
+            'client_id_issued_at' => now('UTC'),
             'metadata_document_url' => $definition->identifier,
-            'metadata_document_url_sha256' => hash('sha256', $definition->identifier),
+            'metadata_document_url_digest' => self::urlDigest($definition->identifier),
         ]);
         $metadata->fill([
             'registration_source' => 'companion',
@@ -271,7 +289,6 @@ final class ClientMetadataRegistryService
             'token_endpoint_auth_method' => 'none',
             'has_per_install_grants' => true,
             'metadata_document' => null,
-            'metadata_document_sha256' => null,
             'metadata_document_etag' => null,
             'metadata_document_fetched_at' => null,
             'metadata_document_expires_at' => null,
@@ -291,9 +308,22 @@ final class ClientMetadataRegistryService
             && ! $this->redirectUriGuard->isHostBlocked($parsed->normalizedHost);
     }
 
+    /**
+     * The format-tagged lookup key of a client identifier URL. One format
+     * exists, so every row is found by exactly one digest; a row in an
+     * unknown format matches nothing (fail closed), and the exact URL is
+     * compared after the lookup anyway. A second format must be looked up
+     * side by side with this one, and claimed under one canonical digest, so
+     * a URL keeps its Passport client while both are in use.
+     */
+    private static function urlDigest(string $url): string
+    {
+        return 'sha256:'.hash('sha256', $url);
+    }
+
     private function findMetadata(string $url, bool $shouldLock = false): ?OAuthClientMetadata
     {
-        $query = OAuthClientMetadata::query()->where('metadata_document_url_sha256', hash('sha256', $url));
+        $query = OAuthClientMetadata::query()->where('metadata_document_url_digest', self::urlDigest($url));
 
         if ($shouldLock) {
             $query->lockForUpdate();
@@ -320,7 +350,32 @@ final class ClientMetadataRegistryService
         return $metadata !== null
             && $metadata->getAttribute('metadata_document_status') === 'valid'
             && $expiresAt instanceof DateTimeInterface
-            && $expiresAt > now();
+            && $expiresAt > now('UTC');
+    }
+
+    private function reserveRegistration(string $address, string $retryKey): void
+    {
+        $limit = BoundedPositiveInt::require(
+            $this->config->get('mcp-oauth.registrations_per_day'),
+            'registrations_per_day',
+            BoundedPositiveInt::REGISTRATIONS_PER_DAY_MAX,
+        );
+
+        $quota = Limit::perDay($limit);
+
+        $quotaKey = 'mcp-oauth:v1:cimd-registration:'.$address;
+
+        if (RateLimiter::increment($quotaKey, decaySeconds: $quota->decaySeconds) > $quota->maxAttempts) {
+            $this->cache->forget($retryKey);
+
+            $retryAfter = RateLimiter::availableIn($quotaKey);
+
+            // Draft-ietf-httpapi-ratelimit-headers-12 §2, §3 and §5; the identifier never names the address (§10).
+            throw new TooManyRequestsHttpException($retryAfter, headers: [
+                'RateLimit-Policy' => sprintf('"%s";q=%d;w=%d', self::REGISTRATION_RATE_LIMIT_POLICY, $quota->maxAttempts, $quota->decaySeconds),
+                'RateLimit' => sprintf('"%s";a=0;w=%d', self::REGISTRATION_RATE_LIMIT_POLICY, $retryAfter),
+            ]);
+        }
     }
 
     private function hasReachedRegistrationCapacity(): bool
@@ -393,8 +448,11 @@ final class ClientMetadataRegistryService
             return null;
         }
 
+        // An outage never lifts a suspension: only a valid document clears `invalid`.
         if ($response->status === ClientMetadataFetchStatusEnum::Unavailable) {
-            $metadata?->update(['metadata_document_status' => 'fetch_failed', 'metadata_document_error' => 'unavailable']);
+            if ($metadata?->getAttribute('metadata_document_status') !== 'invalid') {
+                $metadata?->update(['metadata_document_status' => 'fetch_failed', 'metadata_document_error' => 'unavailable']);
+            }
 
             return null;
         }
@@ -409,9 +467,15 @@ final class ClientMetadataRegistryService
         $document = $response->document;
         $validated = $response->status === ClientMetadataFetchStatusEnum::Fetched ? $this->validateDocument($url, $document) : null;
 
+        // A refused fetch (any non-200, wrong type, unparsable or invalid
+        // document) only suspends: `invalid` already stops authorize, refresh
+        // and /mcp, and the next valid fetch heals it. A host outage must not
+        // end every user's grant. Only a changed callback or grant policy, or
+        // a document naming another client_id (CIMD draft §6.1), revokes.
         if ($validated === null) {
-            if ($client !== null) {
-                $this->revokeIssuedCredentials($client);
+            if ($client !== null && $response->status === ClientMetadataFetchStatusEnum::Fetched
+                && ($document['client_id'] ?? null) !== $url) {
+                $this->revokeIssuedCredentials($client, 'metadata_document_client_id_mismatch');
             }
 
             $metadata?->update([
@@ -427,7 +491,7 @@ final class ClientMetadataRegistryService
         ['client_name' => $name, 'redirect_uris' => $redirectUris, 'grant_types' => $grantTypes] = $validated;
 
         if ($client !== null && ($client->getAttribute('redirect_uris') !== $redirectUris || $client->getAttribute('grant_types') !== $grantTypes)) {
-            $this->revokeIssuedCredentials($client);
+            $this->revokeIssuedCredentials($client, 'metadata_document_changed');
         }
 
         $client ??= $this->clients->createAuthorizationCodeGrantClient($name, $redirectUris, confidential: false);
@@ -438,21 +502,31 @@ final class ClientMetadataRegistryService
             'registration_source' => 'cimd',
             'spec_revision' => $this->server->specRevision(),
             'token_endpoint_auth_method' => 'none',
-            'client_id_issued_at' => now(),
+            'client_id_issued_at' => now('UTC'),
             'metadata_document_url' => $url,
-            'metadata_document_url_sha256' => hash('sha256', $url),
+            'metadata_document_url_digest' => self::urlDigest($url),
         ]);
         $this->updateCache($metadata, $response, ['client_id' => $url, ...$validated]);
 
         return $client;
     }
 
-    /** A terminal refusal or changed callback/grant policy retires credentials issued under the previous policy. */
-    private function revokeIssuedCredentials(Client $client): void
+    /**
+     * A changed callback or grant policy retires credentials issued under the
+     * previous one, through the same audited path as the operator sweep, so
+     * the product's grant store and the bindings never disagree.
+     *
+     * @param  'metadata_document_changed'|'metadata_document_client_id_mismatch'|'companion_definition_changed'  $cause
+     */
+    private function revokeIssuedCredentials(Client $client, string $cause): void
     {
-        Passport::refreshToken()->newQuery()->whereIn('access_token_id', $client->tokens()->select('id'))->update(['revoked' => true]);
-        $client->tokens()->update(['revoked' => true]);
-        $client->authCodes()->update(['revoked' => true]);
+        $clientId = $client->getKey();
+
+        if (! is_string($clientId)) {
+            throw new LogicException('MCP OAuth clients need string Passport identifiers.');
+        }
+
+        $this->container->make(RevokeCimdClientsAction::class)->revokeLockedClient($clientId, $cause);
     }
 
     private function cacheMinimumSeconds(): int
@@ -483,13 +557,10 @@ final class ClientMetadataRegistryService
         // Keep operational registration fields for the minimum interval. A
         // no-store response leaves neither a document body nor a validator.
         $freshnessSeconds = $response->shouldCache ? min($maximumSeconds, max($minimumSeconds, $freshnessSeconds ?? 0)) : $minimumSeconds;
-        $fetchedAt = now();
+        $fetchedAt = now('UTC');
 
         $metadata->fill([
             'metadata_document' => $response->shouldCache ? ($document ?? $metadata->getAttribute('metadata_document')) : null,
-            'metadata_document_sha256' => $response->shouldCache && $document !== null
-                ? hash('sha256', json_encode($document, JSON_THROW_ON_ERROR))
-                : ($response->shouldCache ? $metadata->getAttribute('metadata_document_sha256') : null),
             'metadata_document_etag' => $response->shouldCache ? ($response->etag ?? $previousEtag) : null,
             'metadata_document_fetched_at' => $fetchedAt,
             'metadata_document_expires_at' => $fetchedAt->copy()->addSeconds($freshnessSeconds),
@@ -524,7 +595,10 @@ final class ClientMetadataRegistryService
 
         $name = $document['client_name'] ?? null;
 
-        if (! is_string($name) || Str::length($name) > 255 || preg_match('/\A[\p{L}\p{N}\p{P}\p{S}\p{M} ]+\z/u', $name) !== 1 || trim($name) === '') {
+        // The DCR rule as well (it also refuses an all-space name), so a name
+        // of blank letters or marks never renders empty.
+        if (! is_string($name) || Str::length($name) > 255 || preg_match('/\A[\p{L}\p{N}\p{P}\p{S}\p{M} ]+\z/u', $name) !== 1
+            || ! ClientName::isDisplayable($name)) {
             $name = $this->redirectUriGuard->displayHostOf($url);
         }
 

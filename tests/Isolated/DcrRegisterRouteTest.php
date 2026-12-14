@@ -16,7 +16,7 @@ use Laravel\Passport\Client;
 use Laravel\Passport\ClientRepository;
 use Laravel\Passport\Passport;
 use Qiick\McpOAuth\ClientThrottleKey;
-use Qiick\McpOAuth\Contracts\AdminSwitch;
+use Qiick\McpOAuth\Contracts\AdminSwitchContract;
 use Qiick\McpOAuth\Events\McpClientRegisteredEvent;
 use Qiick\McpOAuth\Events\McpPassportKeysFoundMissingEvent;
 use Qiick\McpOAuth\McpOAuthRoutes;
@@ -60,12 +60,11 @@ function enableMcpOAuthWithKeys(): void
 
     config()->set('passport.private_key', $keys['private']);
     config()->set('passport.public_key', $keys['public']);
-    config()->set('mcp-oauth.enabled', true);
     config()->set('mcp-oauth.mcp_enabled', true);
     config()->set('mcp.redirect_domains', ['*']);
     config()->set('mcp.custom_schemes', ['cursor']);
 
-    app()->instance(AdminSwitch::class, new FakeAdminSwitch(isEnabled: true));
+    app()->instance(AdminSwitchContract::class, new FakeAdminSwitch(isEnabled: true));
     app()->forgetInstance(McpOAuthServer::class);
     app()->forgetInstance(RedirectUriGuard::class);
 }
@@ -95,7 +94,7 @@ beforeEach(function (): void {
 
 it('with OAuth off matches an unregistered /oauth/register byte-for-byte on every method', function (string $method): void {
     config()->set('app.debug', false);
-    config()->set('mcp-oauth.enabled', false);
+    $this->unwireProduct();
 
     $server = ['HTTP_ACCEPT' => 'application/json'];
 
@@ -116,19 +115,18 @@ it('with OAuth off matches an unregistered /oauth/register byte-for-byte on ever
         expect($gatedResponse->getContent())->toBe($unregisteredResponse->getContent())
             ->and($gatedResponse->headers->get('Content-Type'))->toBe($unregisteredResponse->headers->get('Content-Type'));
     }
-})->with(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']);
+})->with(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'QUERY']);
 
 it('answers 503 temporarily_unavailable when Passport keys are missing', function (): void {
     Event::fake([McpPassportKeysFoundMissingEvent::class]);
 
-    config()->set('mcp-oauth.enabled', true);
     config()->set('mcp-oauth.mcp_enabled', true);
     config()->set('passport.private_key', null);
     config()->set('passport.public_key', null);
     // Empty env keys must not fall through to readable files.
     config()->set('passport.private_key', '');
     config()->set('passport.public_key', '');
-    app()->instance(AdminSwitch::class, new FakeAdminSwitch(isEnabled: true));
+    app()->instance(AdminSwitchContract::class, new FakeAdminSwitch(isEnabled: true));
     app()->forgetInstance(McpOAuthServer::class);
 
     $missingKeyDirectory = sys_get_temp_dir().'/mcp-oauth-missing-keys-'.uniqid('', true);
@@ -430,7 +428,7 @@ it('allows register beside a non-passport named route', function (): void {
     Route::get('health', fn () => 'ok')->name('health.check');
 
     expect(fn () => McpOAuthRoutes::register())->not->toThrow(LogicException::class);
-    expect(Route::has('mcp.oauth.register'))->toBeTrue();
+    expect(Route::has('mcp-oauth.register'))->toBeTrue();
 });
 
 it('answers 405 with Allow POST for non-POST methods when OAuth is on', function (string $method): void {

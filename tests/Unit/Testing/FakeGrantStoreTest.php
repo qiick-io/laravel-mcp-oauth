@@ -2,10 +2,10 @@
 
 declare(strict_types=1);
 
-use Qiick\McpOAuth\Data\ConsentDecision;
+use Qiick\McpOAuth\Data\ConsentDecisionData;
 use Qiick\McpOAuth\Data\GrantInstallationData;
-use Qiick\McpOAuth\Data\GrantRecord;
-use Qiick\McpOAuth\Data\RevocationReason;
+use Qiick\McpOAuth\Data\GrantRecordData;
+use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Testing\FakeGrantStore;
 use Qiick\McpOAuth\Tests\Support\TestUser;
 
@@ -16,8 +16,8 @@ function fakeStoreGrant(
     string $userIdentifier = 'user',
     bool $isRevoked = false,
     ?GrantInstallationData $installation = null,
-): GrantRecord {
-    return new GrantRecord($identifier, $clientId, $userIdentifier, $isRevoked, ['read'], null, null, installation: $installation);
+): GrantRecordData {
+    return new GrantRecordData($identifier, $clientId, $userIdentifier, $isRevoked, ['read'], null, null, installation: $installation);
 }
 
 it('finds the newest active grant and retires it on renewed consent', function (): void {
@@ -31,14 +31,14 @@ it('finds the newest active grant and retires it on renewed consent', function (
 
     expect($store->activeFor('client', 'user'))->toBe($latestGrant);
 
-    $decision = new ConsentDecision('client', 'user', 'https://app.example/callback', ['read'], 'reader', ['docs'], false);
+    $decision = new ConsentDecisionData('client', 'user', 'https://app.example/callback', ['read'], 'reader', ['docs'], false);
     $replacement = $store->replace($decision);
 
-    expect($store->find($latestGrant->id)?->revoked)->toBeTrue()
+    expect($store->find($latestGrant->id)?->isRevoked)->toBeTrue()
         ->and($store->activeFor('client', 'user'))->toBe($replacement)
         ->and($replacement->display)->toBe(['role' => 'reader', 'resources' => ['docs']])
         ->and($store->revocations)->toBe([
-            ['grantId' => $latestGrant->id, 'actorIdentifier' => 'user', 'reason' => RevocationReason::Reconsent],
+            ['grantId' => $latestGrant->id, 'actorIdentifier' => 'user', 'reason' => RevocationReasonEnum::Reconsent],
         ])
         ->and($store->replacedDecisions)->toBe([$decision]);
 });
@@ -63,7 +63,7 @@ it('replaces the first matching active installation across all grant dimensions'
         $store->seed($grant);
     }
 
-    $decision = new ConsentDecision(
+    $decision = new ConsentDecisionData(
         'client', 'user', 'https://app.example/callback', ['read'], null, [], false,
         resourceScopes: ['https://app.example/companion' => 'companion:device'],
         installation: $replacementInstallation,
@@ -73,7 +73,7 @@ it('replaces the first matching active installation across all grant dimensions'
     expect($replacement->previousGrant)->toBe($previous)
         ->and($replacement->grant->installation)->toBe($replacementInstallation)
         ->and($replacement->grant->resourceScopes)->toBe($decision->resourceScopes)
-        ->and($store->find($previous->id)?->revoked)->toBeTrue();
+        ->and($store->find($previous->id)?->isRevoked)->toBeTrue();
 
     foreach ($otherGrants as $grant) {
         expect($store->find($grant->id))->toBe($grant);
@@ -81,7 +81,7 @@ it('replaces the first matching active installation across all grant dimensions'
 });
 
 it('requires a decision with an installation for installation reconsent', function (): void {
-    $decision = new ConsentDecision('client', 'user', 'https://app.example/callback', [], null, [], false);
+    $decision = new ConsentDecisionData('client', 'user', 'https://app.example/callback', [], null, [], false);
 
     expect(fn () => (new FakeGrantStore)->replaceForInstallation($decision))
         ->toThrow(LogicException::class, 'The decision is missing an installation.');
@@ -93,7 +93,7 @@ it('retains grant evidence until its revocation is strictly older than the purge
     $authorizedAt = $revokedAt->modify('-1 day');
     $installation = new GrantInstallationData('installation', 'thumbprint');
     $approvedScopes = ['https://app.example/mcp' => 'mcp:use'];
-    $grant = new GrantRecord(
+    $grant = new GrantRecordData(
         'selected', 'client', 'user', false, ['read'], $authorizedAt, $authorizedAt,
         display: ['role' => 'reader'], metadata: ['source' => 'fixture'],
         resourceScopes: $approvedScopes, installation: $installation,
@@ -105,17 +105,17 @@ it('retains grant evidence until its revocation is strictly older than the purge
     $store->seed($otherClientGrant);
     $store->seed($otherRevokedGrant);
 
-    $store->revokeAllForClient('client', 'administrator');
+    $store->revokeAllForClient('client', 'administrator', RevocationReasonEnum::Security);
     $revoked = $store->find($grant->id);
 
     expect($store->revocations)->toBe([
-        ['grantId' => $grant->id, 'actorIdentifier' => 'administrator', 'reason' => RevocationReason::Admin],
-    ])->and($revoked?->revoked)->toBeTrue()
+        ['grantId' => $grant->id, 'actorIdentifier' => 'administrator', 'reason' => RevocationReasonEnum::Security],
+    ])->and($revoked?->isRevoked)->toBeTrue()
         ->and($revoked?->scopes)->toBe($grant->scopes)
         ->and($revoked?->authorizedAt)->toBe($authorizedAt)
         ->and($revoked?->lastUsedAt)->toBe($authorizedAt)
         ->and($revoked?->revokedAt)->toEqual($revokedAt)
-        ->and($revoked?->revocationReason)->toBe(RevocationReason::Admin)
+        ->and($revoked?->revocationReason)->toBe(RevocationReasonEnum::Security)
         ->and($revoked?->installation)->toBe($installation)
         ->and($revoked?->resourceScopes)->toBe($approvedScopes)
         ->and($revoked?->display)->toBe($grant->display)

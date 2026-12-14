@@ -9,9 +9,15 @@ use Illuminate\Contracts\Events\Dispatcher;
 use Laravel\Passport\Bridge\AccessTokenRepository;
 use Laravel\Passport\Passport;
 use Laravel\Passport\Token;
+use League\OAuth2\Server\Entities\AccessTokenEntityInterface;
+use League\OAuth2\Server\Entities\ClientEntityInterface;
 use League\OAuth2\Server\Exception\OAuthServerException;
+use Qiick\McpOAuth\Data\AccessTokenClaimsData;
 use Qiick\McpOAuth\Data\TokenResourceSelectionData;
 use Qiick\McpOAuth\Internal\GrantBindingColumn;
+use Qiick\McpOAuth\Internal\PassportUserIdentifier;
+use Qiick\McpOAuth\McpOAuthServer;
+use Qiick\McpOAuth\Models\OAuthClientMetadata;
 
 /**
  * League asks to retire the refresh's source access token. Retire this
@@ -27,6 +33,40 @@ final class ResourceAccessTokenRepository extends AccessTokenRepository
         parent::__construct($events);
     }
 
+    /**
+     * An MCP client's token gets the RFC 9068 claims whatever the key source;
+     * the product's own clients keep Passport's token, managed-signed when the
+     * keys are managed.
+     */
+    public function getNewToken(ClientEntityInterface $clientEntity, array $scopes, ?string $userIdentifier = null): AccessTokenEntityInterface
+    {
+        $server = app(McpOAuthServer::class);
+        $userIdentifier = $userIdentifier === '' ? null : $userIdentifier;
+        $wireClientId = OAuthClientMetadata::wireClientIdOf($clientEntity->getIdentifier());
+        $claims = $wireClientId === null
+            ? null
+            : new AccessTokenClaimsData(
+                $server->issuer(),
+                // The audience BindAccessTokenAction writes on the row.
+                TokenResourceSelectionData::from(request())->identifier ?? $server->resourceIdentifier(),
+                $userIdentifier === null ? $wireClientId : PassportUserIdentifier::pseudonym($userIdentifier),
+                $wireClientId,
+            );
+
+        $isManagedKey = $server->passportKeySource() === 'managed';
+
+        if ($claims !== null || $isManagedKey) {
+            return new McpOAuthAccessToken($userIdentifier, $scopes, $clientEntity, $claims, $isManagedKey);
+        }
+
+        return parent::getNewToken($clientEntity, $scopes, $userIdentifier);
+    }
+
+    public function isAccessTokenRevoked(string $tokenId): bool
+    {
+        return Passport::token()->newQuery()->useWritePdo()->whereKey($tokenId)->where('revoked', false)->doesntExist();
+    }
+
     public function revokeAccessToken(string $tokenId): void
     {
         $selection = TokenResourceSelectionData::from(request());
@@ -38,7 +78,7 @@ final class ResourceAccessTokenRepository extends AccessTokenRepository
         }
 
         /** @var Token|null $sourceToken League validated it, but the product can remove it concurrently */
-        $sourceToken = Passport::token()->newQuery()->find($tokenId);
+        $sourceToken = Passport::token()->newQuery()->useWritePdo()->find($tokenId);
         $bindingColumn = GrantBindingColumn::from($this->config);
         $binding = $sourceToken?->getAttribute($bindingColumn);
 
@@ -46,7 +86,7 @@ final class ResourceAccessTokenRepository extends AccessTokenRepository
             throw OAuthServerException::invalidRefreshToken('Token has been revoked');
         }
 
-        $tokens = Passport::token()->newQuery()
+        $tokens = Passport::token()->newQuery()->useWritePdo()
             ->where('client_id', $sourceToken->getAttribute('client_id'))
             ->where('user_id', $sourceToken->getAttribute('user_id'))
             ->where($bindingColumn, $binding)

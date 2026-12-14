@@ -14,7 +14,7 @@ use Qiick\Outbound\Http\HttpRequestOptions;
 use Qiick\Outbound\Http\OutboundHttpException;
 use Qiick\Outbound\Http\OutboundHttpStackData;
 use Qiick\Outbound\Http\OutboundRequest;
-use Qiick\Outbound\Ssrf\UnsafeUrl;
+use Qiick\Outbound\Ssrf\UnsafeUrlException;
 use stdClass;
 
 /**
@@ -59,7 +59,7 @@ final class OutboundClientMetadataDocumentFetcher implements ClientMetadataDocum
                 connectTimeoutSeconds: min($timeoutSeconds, 3),
                 maxResponseBytes: $maxDocumentBytes,
             ));
-        } catch (UnsafeUrl) {
+        } catch (UnsafeUrlException) {
             return new ClientMetadataDocumentData(ClientMetadataFetchStatusEnum::Invalid);
         } catch (OutboundHttpException $exception) {
             return new ClientMetadataDocumentData($exception->transportErrorKind() === null

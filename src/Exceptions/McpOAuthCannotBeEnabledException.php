@@ -7,7 +7,7 @@ namespace Qiick\McpOAuth\Exceptions;
 use RuntimeException;
 
 /**
- * Switching OAuth on was refused (design §4.3); the message is the reason to
+ * Switching OAuth on was refused; the message is the reason to
  * show the admin.
  *
  * @api

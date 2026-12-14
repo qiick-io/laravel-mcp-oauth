@@ -86,11 +86,13 @@ function declarationMutations(string $packageRoot): array
         }
 
         $types = [];
+
         foreach ($parser->parse($source) ?? [] as $statement) {
             $types = [...$types, ...($statement instanceof Namespace_ ? $statement->stmts : [$statement])];
         }
 
         $declarations = [];
+
         foreach ($types as $type) {
             if (! $type instanceof ClassLike) {
                 continue;
@@ -112,6 +114,7 @@ function declarationMutations(string $packageRoot): array
         }
 
         $handledMembers = [];
+
         foreach ($occurrences[0] as [, $offset]) {
             $precedingSource = substr($source, 0, $offset);
             $line = substr_count($precedingSource, "\n") + 1;

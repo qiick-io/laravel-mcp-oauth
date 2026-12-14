@@ -11,7 +11,7 @@ use League\OAuth2\Server\Exception\OAuthServerException;
 use League\OAuth2\Server\Grant\RefreshTokenGrant;
 use League\OAuth2\Server\Repositories\RefreshTokenRepositoryInterface;
 use Psr\Http\Message\ServerRequestInterface;
-use Qiick\McpOAuth\Contracts\GrantStore;
+use Qiick\McpOAuth\Contracts\GrantStoreContract;
 use Qiick\McpOAuth\Data\TokenResourceSelectionData;
 use Qiick\McpOAuth\Internal\GrantBindingColumn;
 use Qiick\McpOAuth\Services\ResourceIndicatorsService;
@@ -45,12 +45,12 @@ final class ResourceRefreshGrant extends RefreshTokenGrant
         }
 
         /** @var Token|null $accessToken */
-        $accessToken = Passport::token()->newQuery()->find($oldRefreshToken['access_token_id']);
+        $accessToken = Passport::token()->newQuery()->useWritePdo()->find($oldRefreshToken['access_token_id']);
         $binding = $accessToken?->getAttribute(GrantBindingColumn::from($this->config));
         $userIdentifier = $oldRefreshToken['user_id'];
-        $grant = is_string($binding) || is_int($binding) ? app(GrantStore::class)->find((string) $binding) : null;
+        $grant = is_string($binding) || is_int($binding) ? app(GrantStoreContract::class)->find((string) $binding) : null;
 
-        if ($grant === null || $grant->revoked || $grant->clientId !== $clientId
+        if ($grant === null || $grant->isRevoked || $grant->clientId !== $clientId
             || (! is_int($userIdentifier) && ! is_string($userIdentifier)) || $grant->userIdentifier !== (string) $userIdentifier) {
             throw OAuthServerException::invalidRefreshToken('Token has been revoked');
         }

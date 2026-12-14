@@ -4,26 +4,34 @@ declare(strict_types=1);
 
 namespace Qiick\McpOAuth\Tests\Support;
 
+use Closure;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Application;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Laravel\Passport\Client;
+use Laravel\Passport\Passport;
 use League\OAuth2\Server\AuthorizationServer;
-use Qiick\McpOAuth\Contracts\AdminSwitch;
-use Qiick\McpOAuth\Contracts\ApiKeyDoor;
-use Qiick\McpOAuth\Contracts\ConsentProvider;
-use Qiick\McpOAuth\Contracts\GrantAuthorizer;
-use Qiick\McpOAuth\Contracts\GrantStore;
-use Qiick\McpOAuth\Contracts\McpCredentialBinder;
-use Qiick\McpOAuth\Data\ConsentOption;
-use Qiick\McpOAuth\Data\ConsentOptions;
+use PDO;
+use Qiick\McpOAuth\Contracts\AdminSwitchContract;
+use Qiick\McpOAuth\Contracts\ApiKeyAuthenticatorContract;
+use Qiick\McpOAuth\Contracts\ClientMetadataDocumentSwitchContract;
+use Qiick\McpOAuth\Contracts\ConsentProviderContract;
+use Qiick\McpOAuth\Contracts\GrantAuthorizerContract;
+use Qiick\McpOAuth\Contracts\GrantStoreContract;
+use Qiick\McpOAuth\Contracts\McpCredentialBinderContract;
+use Qiick\McpOAuth\Data\ConsentOptionData;
+use Qiick\McpOAuth\Data\ConsentOptionsData;
 use Qiick\McpOAuth\McpOAuthServer;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Qiick\McpOAuth\RedirectUriGuard;
+use Qiick\McpOAuth\Services\PendingAuthorizationRequestService;
 use Qiick\McpOAuth\Testing\FakeAdminSwitch;
-use Qiick\McpOAuth\Testing\FakeApiKeyDoor;
+use Qiick\McpOAuth\Testing\FakeApiKeyAuthenticator;
+use Qiick\McpOAuth\Testing\FakeClientMetadataDocumentSwitch;
 use Qiick\McpOAuth\Testing\FakeConsentProvider;
 use Qiick\McpOAuth\Testing\FakeGrantAuthorizer;
 use Qiick\McpOAuth\Testing\FakeGrantStore;
@@ -32,7 +40,7 @@ use Qiick\McpOAuth\Testing\FakeMcpCredentialBinder;
 /**
  * Boots Passport with its real tables, a signed-in-capable user model, a
  * login route and the package fakes, so the authorize → consent → approve /
- * deny flow runs end to end through the router (design §8.3).
+ * deny flow runs end to end through the router.
  */
 class AuthorizeFlowTestCase extends PassportBootedTestCase
 {
@@ -75,7 +83,7 @@ class AuthorizeFlowTestCase extends PassportBootedTestCase
 
         // The product-owned binding columns, as the mcp-oauth-binding-stub-uuid stub adds them.
         Schema::table('oauth_access_tokens', function (Blueprint $table): void {
-            $table->uuid('api_key_id')->nullable()->index();
+            $table->uuid('grant_binding_id')->nullable()->index();
             $table->string('audience', 512)->nullable();
         });
     }
@@ -88,36 +96,79 @@ class AuthorizeFlowTestCase extends PassportBootedTestCase
     }
 
     /**
-     * Turns all three gates on with a usable key pair and binds the fakes.
+     * Turns both gates on with a usable key pair and binds the fakes.
      */
-    protected function enableOAuth(?ConsentOptions $consentOptions = null): FakeConsentProvider
+    protected function enableOAuth(?ConsentOptionsData $consentOptions = null): FakeConsentProvider
     {
         self::$passportKeyPair ??= self::generatePassportKeyPair();
 
         config()->set('passport.private_key', self::$passportKeyPair['private']);
         config()->set('passport.public_key', self::$passportKeyPair['public']);
-        config()->set('mcp-oauth.enabled', true);
         config()->set('mcp-oauth.mcp_enabled', true);
 
-        app()->instance(AdminSwitch::class, new FakeAdminSwitch(isEnabled: true));
+        app()->instance(AdminSwitchContract::class, new FakeAdminSwitch(isEnabled: true));
         app()->forgetInstance(McpOAuthServer::class);
         app()->forgetInstance(RedirectUriGuard::class);
         // Its repositories depend on the gate (Passport's own while off).
         app()->forgetInstance(AuthorizationServer::class);
 
         $consentProvider = new FakeConsentProvider($consentOptions ?? self::defaultConsentOptions());
-        app()->instance(ConsentProvider::class, $consentProvider);
+        app()->instance(ConsentProviderContract::class, $consentProvider);
         // The /mcp door's adapters (S81 requires them once OAuth is on).
-        app()->instance(ApiKeyDoor::class, new FakeApiKeyDoor(['ak_valid']));
-        app()->instance(McpCredentialBinder::class, new FakeMcpCredentialBinder);
-        app()->instance(GrantAuthorizer::class, new FakeGrantAuthorizer);
+        app()->instance(ApiKeyAuthenticatorContract::class, new FakeApiKeyAuthenticator(['ak_valid']));
+        app()->instance(McpCredentialBinderContract::class, new FakeMcpCredentialBinder);
+        app()->instance(GrantAuthorizerContract::class, new FakeGrantAuthorizer);
 
         return $consentProvider;
     }
 
+    /** Whether the signed-in user's cache still holds the consent page rendered with this token. */
+    public function hasPendingAuthorization(string $authToken): bool
+    {
+        return array_key_exists(hash('sha256', $authToken), $this->pendingAuthorizations());
+    }
+
+    /**
+     * The signed-in user's cached pending request for the session's consent page, decrypted.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function pendingAuthorizationRecord(): ?array
+    {
+        return $this->pendingAuthorizations()[hash('sha256', (string) session('authToken'))] ?? null;
+    }
+
+    /**
+     * Rewrites the signed-in user's cached pending requests, as a party with write access to the cache could.
+     *
+     * @param  Closure(array<string, array<string, mixed>>, string): array<string, mixed>  $change  receives them and the session page's token hash
+     */
+    public function tamperPendingAuthorization(Closure $change): void
+    {
+        $user = auth()->user();
+        assert($user !== null);
+        Cache::put(
+            PendingAuthorizationRequestService::pendingKey((string) $user->getAuthIdentifier()),
+            Crypt::encryptString(json_encode($change($this->pendingAuthorizations(), hash('sha256', (string) session('authToken'))), JSON_THROW_ON_ERROR)),
+        );
+    }
+
+    /**
+     * The signed-in user's cached pending requests by token hash, decrypted.
+     *
+     * @return array<string, array<string, mixed>>
+     */
+    public function pendingAuthorizations(): array
+    {
+        $user = auth()->user();
+        $cached = $user === null ? null : Cache::get(PendingAuthorizationRequestService::pendingKey((string) $user->getAuthIdentifier()));
+
+        return is_string($cached) ? json_decode(Crypt::decryptString($cached), true, flags: JSON_THROW_ON_ERROR) : [];
+    }
+
     public function grantStore(): FakeGrantStore
     {
-        $grantStore = app(GrantStore::class);
+        $grantStore = app(GrantStoreContract::class);
 
         // A test may have wrapped it to hook into a request.
         if ($grantStore instanceof HookedGrantStore) {
@@ -129,24 +180,30 @@ class AuthorizeFlowTestCase extends PassportBootedTestCase
         return $grantStore;
     }
 
-    public static function defaultConsentOptions(): ConsentOptions
+    protected function enableClientMetadataDocuments(): void
     {
-        return new ConsentOptions(
+        config()->set('mcp-oauth.cimd.consent_displays_metadata_document_host', true);
+        $this->app->instance(ClientMetadataDocumentSwitchContract::class, new FakeClientMetadataDocumentSwitch);
+    }
+
+    public static function defaultConsentOptions(): ConsentOptionsData
+    {
+        return new ConsentOptionsData(
             scopes: [
-                new ConsentOption('mcp:read', 'Read through MCP', grantable: true),
-                new ConsentOption('mcp:write', 'Write through MCP', grantable: true),
-                new ConsentOption('admin', 'Administer', grantable: false),
+                new ConsentOptionData('mcp:read', 'Read through MCP', isGrantable: true),
+                new ConsentOptionData('mcp:write', 'Write through MCP', isGrantable: true),
+                new ConsentOptionData('admin', 'Administer', isGrantable: false),
             ],
             roles: [
-                new ConsentOption('editor', 'Editor', grantable: true),
-                new ConsentOption('owner', 'Owner', grantable: false),
+                new ConsentOptionData('editor', 'Editor', isGrantable: true),
+                new ConsentOptionData('owner', 'Owner', isGrantable: false),
             ],
             resources: [
-                new ConsentOption('news', 'News', grantable: true),
-                new ConsentOption('events', 'Events', grantable: true),
-                new ConsentOption('secret', 'Secret', grantable: false),
+                new ConsentOptionData('news', 'News', isGrantable: true),
+                new ConsentOptionData('events', 'Events', isGrantable: true),
+                new ConsentOptionData('secret', 'Secret', isGrantable: false),
             ],
-            resourcesRequired: true,
+            isResourceSelectionRequired: true,
             canGrant: true,
         );
     }
@@ -182,6 +239,39 @@ class AuthorizeFlowTestCase extends PassportBootedTestCase
         $user->save();
 
         return $user;
+    }
+
+    /**
+     * SQLite keeps the last replicated state while the primary advances.
+     * Other database jobs use an empty replica to catch any read from it.
+     *
+     * @template TState
+     *
+     * @param  Closure(): TState  $advancePrimary
+     * @param  Closure(TState): void  $exercise
+     */
+    protected function withLaggingReadReplica(Closure $advancePrimary, Closure $exercise): void
+    {
+        $connection = Passport::client()->getConnection();
+        $previousReplica = $connection->getRawReadPdo();
+        $snapshot = tempnam(sys_get_temp_dir(), 'oauth-read-');
+        assert(is_string($snapshot));
+
+        try {
+            if ($connection->getDriverName() === 'sqlite') {
+                $connection->statement('VACUUM INTO ?', [$snapshot]);
+            }
+
+            $replica = new PDO('sqlite:'.$snapshot);
+            $state = $advancePrimary();
+            $connection->setReadPdo($replica);
+
+            $exercise($state);
+            self::assertSame($replica, $connection->getRawReadPdo());
+        } finally {
+            $connection->setReadPdo($previousReplica);
+            unlink($snapshot);
+        }
     }
 
     /**

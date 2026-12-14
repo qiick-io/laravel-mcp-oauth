@@ -20,7 +20,7 @@ use Qiick\McpOAuth\Services\ClientAdminService;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
- * The admin backend for MCP clients and blocked hosts (design §5.2), mounted
+ * The admin backend for MCP clients and blocked hosts, mounted
  * by McpOAuthAdminRoutes inside the product's admin middleware. The product
  * owns the page: the index answers JSON, and every write answers 204 to a
  * JSON call and redirects back for a form or Inertia post. Input is
@@ -50,7 +50,7 @@ final class ClientAdminController
     }
 
     /**
-     * S40: 1 to 100 distinct client UUIDs.
+     * 1 to 100 distinct client UUIDs.
      */
     public function bulkBlock(Request $request, BulkBlockClientsAction $bulkBlockClientsAction): Response
     {

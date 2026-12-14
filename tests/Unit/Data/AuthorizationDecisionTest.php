@@ -2,10 +2,10 @@
 
 declare(strict_types=1);
 
-use Qiick\McpOAuth\Data\AuthorizationDecision;
+use Qiick\McpOAuth\Data\AuthorizationDecisionData;
 
 it('allows without an error code', function (): void {
-    $decision = AuthorizationDecision::allow();
+    $decision = AuthorizationDecisionData::allow();
 
     expect($decision->isAllowed)->toBeTrue()
         ->and($decision->error)->toBeNull()
@@ -14,7 +14,7 @@ it('allows without an error code', function (): void {
 });
 
 it('names invalid_token for a 401 refusal', function (): void {
-    $decision = AuthorizationDecision::invalidToken('expired');
+    $decision = AuthorizationDecisionData::invalidToken('expired');
 
     expect($decision->isAllowed)->toBeFalse()
         ->and($decision->error)->toBe('invalid_token')
@@ -23,7 +23,7 @@ it('names invalid_token for a 401 refusal', function (): void {
 });
 
 it('names insufficient_scope and the scope for a 403 refusal', function (): void {
-    $decision = AuthorizationDecision::insufficientScope('mcp:read', 'grant lacks mcp:read');
+    $decision = AuthorizationDecisionData::insufficientScope('mcp:read', 'grant lacks mcp:read');
 
     expect($decision->isAllowed)->toBeFalse()
         ->and($decision->error)->toBe('insufficient_scope')

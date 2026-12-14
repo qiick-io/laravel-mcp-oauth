@@ -2,12 +2,12 @@
 
 declare(strict_types=1);
 
-use Qiick\McpOAuth\Data\RevocationReason;
+use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 
 it('exposes the design wire values', function (): void {
-    expect(RevocationReason::User->value)->toBe('user')
-        ->and(RevocationReason::Admin->value)->toBe('admin')
-        ->and(RevocationReason::Reuse->value)->toBe('reuse')
-        ->and(RevocationReason::Reconsent->value)->toBe('reconsent')
-        ->and(RevocationReason::Owner->value)->toBe('owner');
+    expect(RevocationReasonEnum::User->value)->toBe('user')
+        ->and(RevocationReasonEnum::Admin->value)->toBe('admin')
+        ->and(RevocationReasonEnum::Reuse->value)->toBe('reuse')
+        ->and(RevocationReasonEnum::Reconsent->value)->toBe('reconsent')
+        ->and(RevocationReasonEnum::Owner->value)->toBe('owner');
 });

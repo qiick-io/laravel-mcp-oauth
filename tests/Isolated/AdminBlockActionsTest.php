@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Events\TransactionBeginning;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
@@ -12,9 +13,15 @@ use Laravel\Passport\Passport;
 use Qiick\McpOAuth\Actions\BlockClientAction;
 use Qiick\McpOAuth\Actions\BlockRedirectHostAction;
 use Qiick\McpOAuth\Actions\BulkBlockClientsAction;
+use Qiick\McpOAuth\Actions\ReassignClientOrganisationAction;
+use Qiick\McpOAuth\Actions\RevokeCimdClientsAction;
 use Qiick\McpOAuth\Actions\UnblockRedirectHostAction;
-use Qiick\McpOAuth\Data\GrantRecord;
-use Qiick\McpOAuth\Data\RevocationReason;
+use Qiick\McpOAuth\Contracts\AuditLoggerContract;
+use Qiick\McpOAuth\Contracts\ClientMetadataDocumentFetcherContract;
+use Qiick\McpOAuth\Contracts\GrantStoreContract;
+use Qiick\McpOAuth\Data\ConsentDecisionData;
+use Qiick\McpOAuth\Data\GrantRecordData;
+use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Events\McpClientBlockedEvent;
 use Qiick\McpOAuth\Events\McpRedirectHostBlockedEvent;
 use Qiick\McpOAuth\Events\McpRedirectHostUnblockedEvent;
@@ -22,6 +29,9 @@ use Qiick\McpOAuth\McpOAuthAdminRoutes;
 use Qiick\McpOAuth\McpOAuthRoutes;
 use Qiick\McpOAuth\Models\OAuthBlockedRedirectHost;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
+use Qiick\McpOAuth\Services\GrantBindingsService;
+use Qiick\McpOAuth\Testing\FakeAuditLogger;
+use Qiick\McpOAuth\Testing\FakeGrantStore;
 use Qiick\McpOAuth\Tests\Support\AuthorizeFlowTestCase;
 use Qiick\McpOAuth\Tests\Support\TestUser;
 
@@ -30,7 +40,7 @@ uses(AuthorizeFlowTestCase::class);
 const UNKNOWN_CLIENT_ID = '0195f0a0-0000-7000-8000-00000000dead';
 
 /**
- * Admin block actions (design §5.2, §8.2; S39, S40): blocking a client
+ * Admin block actions: blocking a client
  * revokes it and every credential it holds in one transaction; blocking a
  * host writes the row, then blocks each matching client in chunks.
  */
@@ -46,12 +56,12 @@ function clientWithCredentials(AuthorizeFlowTestCase $testCase): array
 {
     $client = $testCase->createClient();
     $user = (new ReflectionMethod($testCase, 'createUser'))->invoke($testCase);
-    $grant = new GrantRecord((string) Str::uuid7(), (string) $client->getKey(), (string) $user->getKey(), false, ['mcp:read'], new DateTimeImmutable, null);
+    $grant = new GrantRecordData((string) Str::uuid7(), (string) $client->getKey(), (string) $user->getKey(), false, ['mcp:read'], new DateTimeImmutable, null);
     $testCase->grantStore()->seed($grant);
     $accessTokenId = Str::random(80);
     $owner = ['user_id' => $user->getKey(), 'client_id' => $client->getKey(), 'scopes' => '["mcp:use"]', 'revoked' => false, 'expires_at' => now()->addHour()];
 
-    DB::table('oauth_access_tokens')->insert([...$owner, 'id' => $accessTokenId, 'api_key_id' => $grant->id, 'audience' => AuthorizeFlowTestCase::RESOURCE, 'created_at' => now(), 'updated_at' => now()]);
+    DB::table('oauth_access_tokens')->insert([...$owner, 'id' => $accessTokenId, 'grant_binding_id' => $grant->id, 'audience' => AuthorizeFlowTestCase::RESOURCE, 'created_at' => now(), 'updated_at' => now()]);
     DB::table('oauth_refresh_tokens')->insert(['id' => Str::random(80), 'access_token_id' => $accessTokenId, 'revoked' => false, 'expires_at' => now()->addDays(30)]);
     DB::table('oauth_auth_codes')->insert([...$owner, 'id' => Str::random(80)]);
 
@@ -65,11 +75,15 @@ function isClientRevoked(Client $client): bool
 
 function isClientFullyRevoked(Client $client): bool
 {
+    return isClientRevoked($client) && areClientCredentialsRevoked($client);
+}
+
+function areClientCredentialsRevoked(Client $client): bool
+{
     $clientId = (string) $client->getKey();
     $accessTokenIds = DB::table('oauth_access_tokens')->where('client_id', $clientId)->pluck('id');
 
-    return (bool) Passport::client()->newQuery()->whereKey($clientId)->value('revoked')
-        && $accessTokenIds->isNotEmpty()
+    return $accessTokenIds->isNotEmpty()
         && DB::table('oauth_access_tokens')->where('client_id', $clientId)->where('revoked', false)->doesntExist()
         && DB::table('oauth_refresh_tokens')->whereIn('access_token_id', $accessTokenIds)->where('revoked', false)->doesntExist()
         && DB::table('oauth_auth_codes')->where('client_id', $clientId)->where('revoked', false)->doesntExist();
@@ -91,14 +105,16 @@ it('blocks a client: revokes it, its grants, tokens and codes, and marks its met
     $metadata = OAuthClientMetadata::query()->where('client_id', $client->getKey())->sole();
 
     expect(isClientFullyRevoked($client))->toBeTrue()
+        ->and(GrantBindingsService::query()->where('client_id', $client->getKey())->sole()->revoked_at)->not->toBeNull()
+        ->and(GrantBindingsService::query()->where('client_id', $otherClient->getKey())->sole()->revoked_at)->toBeNull()
         ->and(DB::table('oauth_access_tokens')->where('client_id', $otherClient->getKey())->where('revoked', false)->exists())->toBeTrue()
         ->and($this->grantStore()->activeFor((string) $client->getKey(), (string) $user->getKey()))->toBeNull()
-        ->and(collect($this->grantStore()->revocations)->pluck('reason')->unique()->all())->toBe([RevocationReason::Admin])
+        ->and(collect($this->grantStore()->revocations)->pluck('reason')->unique()->all())->toBe([RevocationReasonEnum::Admin])
         ->and($metadata->revoked_at)->not->toBeNull()
         ->and($metadata->revocation_reason)->toBe('admin');
 
     Event::assertDispatched(McpClientBlockedEvent::class, static fn (McpClientBlockedEvent $event): bool => $event->clientId === (string) $client->getKey()
-        && $event->actorIdentifier === (string) $admin->getKey());
+        && $event->actorIdentifier === hash_hmac('sha256', 'mcp-oauth:access-token-subject:'.((string) $admin->getKey()), (string) config('app.key')));
 });
 
 it('bulk blocks each listed client and ignores unknown or already revoked ones (S40)', function (): void {
@@ -120,11 +136,102 @@ it('bulk blocks each listed client and ignores unknown or already revoked ones (
     Event::assertDispatchedTimes(McpClientBlockedEvent::class, 2);
 });
 
+it('revokes all fetched CIMD credentials while CIMD is off and lets the client authorize again', function (): void {
+    Event::fake([McpClientBlockedEvent::class]);
+    $this->app->instance(AuditLoggerContract::class, $auditLogger = new FakeAuditLogger);
+    ['client' => $firstClient, 'user' => $firstUser] = clientWithCredentials($this);
+    ['client' => $secondClient] = clientWithCredentials($this);
+    ['client' => $dcrClient] = clientWithCredentials($this);
+    ['client' => $companionClient] = clientWithCredentials($this);
+
+    $identifier = 'https://client.example/oauth-client.json';
+    $firstMetadata = OAuthClientMetadata::query()->where('client_id', $firstClient->getKey())->sole();
+    $firstMetadata->update([
+        'registration_source' => 'cimd',
+        'metadata_document_url' => $identifier,
+        'metadata_document_url_digest' => 'sha256:'.hash('sha256', $identifier),
+        'metadata_document_status' => 'valid',
+        'metadata_document_expires_at' => now()->addMinutes(5),
+    ]);
+    $originalMetadata = $firstMetadata->refresh()->getRawOriginal();
+    OAuthClientMetadata::query()->where('client_id', $secondClient->getKey())
+        ->update(['registration_source' => 'cimd']);
+    OAuthClientMetadata::query()->where('client_id', $companionClient->getKey())
+        ->update(['registration_source' => 'companion']);
+
+    $this->artisan('mcp-oauth:revoke-cimd-clients')->expectsOutput('Processed credential revocation for 2 CIMD clients.')->assertSuccessful();
+
+    expect(areClientCredentialsRevoked($firstClient))->toBeTrue()
+        ->and(areClientCredentialsRevoked($secondClient))->toBeTrue()
+        ->and($this->grantStore()->activeFor((string) $firstClient->getKey(), (string) $firstUser->getKey()))->toBeNull()
+        ->and(GrantBindingsService::query()->where('client_id', $firstClient->getKey())->sole()->revoked_at)->not->toBeNull()
+        ->and(isClientRevoked($firstClient))->toBeFalse()
+        ->and(isClientRevoked($secondClient))->toBeFalse()
+        ->and($firstMetadata->refresh()->getRawOriginal())->toBe($originalMetadata)
+        ->and(isClientRevoked($dcrClient))->toBeFalse()
+        ->and(isClientRevoked($companionClient))->toBeFalse()
+        ->and(areClientCredentialsRevoked($dcrClient))->toBeFalse()
+        ->and(areClientCredentialsRevoked($companionClient))->toBeFalse()
+        ->and(array_column($auditLogger->entries, 'event'))->toBe(['oauth_cimd_credentials_revoked', 'oauth_cimd_credentials_revoked'])
+        ->and(array_column($auditLogger->entries, 'properties'))->toEqualCanonicalizing([
+            ['client_id' => $firstClient->getKey(), 'cause' => 'operator'],
+            ['client_id' => $secondClient->getKey(), 'cause' => 'operator'],
+        ]);
+
+    Event::assertNotDispatched(McpClientBlockedEvent::class);
+
+    $this->enableClientMetadataDocuments();
+    $this->mock(ClientMetadataDocumentFetcherContract::class)->shouldNotReceive('fetch');
+    $page = $this->actingAs($firstUser)
+        ->get($this->authorizeUrl($firstClient, ['client_id' => $identifier]), ['X-Inertia' => 'true'])
+        ->assertOk();
+    $approval = $this->post('/oauth/authorize', [
+        'auth_token' => $page->json('props.authToken'),
+        'scopes' => ['mcp:read'],
+        'role' => 'editor',
+        'resources' => ['news'],
+    ])->assertRedirectContains('code=');
+    parse_str((string) parse_url((string) $approval->headers->get('Location'), PHP_URL_QUERY), $redirect);
+
+    $this->post('/oauth/token', $this->codeExchange($firstClient, $redirect['code'], ['client_id' => $identifier]))
+        ->assertOk()->assertJsonStructure(['access_token', 'refresh_token']);
+});
+
+it('refuses the incident sweep while live CIMD is on', function (): void {
+    $this->enableClientMetadataDocuments();
+    ['client' => $client, 'user' => $user] = clientWithCredentials($this);
+    OAuthClientMetadata::query()->where('client_id', $client->getKey())->update(['registration_source' => 'cimd']);
+
+    $this->artisan('mcp-oauth:revoke-cimd-clients')
+        ->expectsOutput('Switch CIMD off in the product admin settings before revoking its credentials.')
+        ->assertFailed();
+
+    expect($client->tokens()->sole()->getAttribute('revoked'))->toBeFalse()
+        ->and($this->grantStore()->activeFor((string) $client->getKey(), (string) $user->getKey()))->not->toBeNull();
+});
+
+it('skips a registration that became ineligible after the incident sweep selected it', function (bool $wasReclassified): void {
+    ['client' => $client] = clientWithCredentials($this);
+    OAuthClientMetadata::query()->where('client_id', $client->getKey())->update(['registration_source' => 'cimd']);
+
+    Event::listen(TransactionBeginning::class, static function () use ($client, $wasReclassified): void {
+        OAuthClientMetadata::query()->where('client_id', $client->getKey())->update(
+            $wasReclassified ? ['registration_source' => 'companion'] : ['revoked_at' => now()],
+        );
+    });
+
+    expect(app(RevokeCimdClientsAction::class)->execute())->toBe(0)
+        ->and(areClientCredentialsRevoked($client))->toBeFalse();
+})->with(['reclassified' => true, 'revoked' => false]);
+
 it('blocks a host and its subdomains, normalised to ASCII, and blocks the clients that redirect there', function (): void {
     Event::fake([McpRedirectHostBlockedEvent::class, McpClientBlockedEvent::class]);
     $hostClient = $this->createClient(['https://xn--bcher-kva.example/callback']);
     $subdomainClient = $this->createClient(['https://app.xn--bcher-kva.example/callback']);
     $otherClient = $this->createClient(['https://other.example/callback']);
+    ['client' => $productClient] = clientWithCredentials($this);
+    $productClient->forceFill(['redirect_uris' => ['https://xn--bcher-kva.example/callback']])->save();
+    OAuthClientMetadata::query()->where('client_id', $productClient->getKey())->delete();
     $admin = $this->createUser();
 
     $blockedHost = app(BlockRedirectHostAction::class)->execute('Bücher.example', $admin, isSubdomainMatched: true, reason: 'Phishing');
@@ -136,10 +243,12 @@ it('blocks a host and its subdomains, normalised to ASCII, and blocks the client
         ->and($blockedHost->getAttribute('created_by'))->toBe($admin->getKey())
         ->and(isClientRevoked($hostClient))->toBeTrue()
         ->and(isClientRevoked($subdomainClient))->toBeTrue()
-        ->and(isClientRevoked($otherClient))->toBeFalse();
+        ->and(isClientRevoked($otherClient))->toBeFalse()
+        ->and(isClientRevoked($productClient))->toBeFalse()
+        ->and(DB::table('oauth_access_tokens')->where('client_id', $productClient->getKey())->value('revoked'))->toBeIn([false, 0]);
 
     Event::assertDispatched(McpRedirectHostBlockedEvent::class, static fn (McpRedirectHostBlockedEvent $event): bool => $event->host === 'xn--bcher-kva.example'
-        && $event->actorIdentifier === (string) $admin->getKey());
+        && $event->actorIdentifier === hash_hmac('sha256', 'mcp-oauth:access-token-subject:'.((string) $admin->getKey()), (string) config('app.key')));
 });
 
 it('blocks only the host itself in exact mode, and once however often it is blocked', function (): void {
@@ -191,7 +300,7 @@ it('unblocks a host: the row goes, revoked clients stay revoked', function (): v
         ->and(isClientFullyRevoked($hostClient))->toBeTrue();
 
     Event::assertDispatched(McpRedirectHostUnblockedEvent::class, static fn (McpRedirectHostUnblockedEvent $event): bool => $event->host === 'app.example'
-        && $event->actorIdentifier === (string) $admin->getKey());
+        && $event->actorIdentifier === hash_hmac('sha256', 'mcp-oauth:access-token-subject:'.((string) $admin->getKey()), (string) config('app.key')));
 });
 
 // --- Admin routes ----------------------------------------------------------------------------
@@ -219,7 +328,15 @@ function adminUser(AuthorizeFlowTestCase $testCase): TestUser
     return $admin;
 }
 
-it('refuses an admin write without the CSRF token once the web group\'s CSRF check is active (Codex review of #62)', function (): void {
+it('returns 404 for a malformed client or blocked-host id on admin routes', function (): void {
+    registerAdminRoutes();
+    $this->actingAs(adminUser($this));
+
+    $this->postJson('/mcp-oauth-clients/invalid-uuid/block')->assertNotFound();
+    $this->deleteJson('/mcp-oauth-clients/blocked-hosts/invalid-uuid')->assertNotFound();
+});
+
+it('refuses an admin write without the CSRF token once the web group\'s CSRF check is active', function (): void {
     registerAdminRoutes();
     $unusedClient = $this->createClient();
     $unusedClient->forceFill(['created_at' => now()->subHours(25)])->save();
@@ -235,7 +352,7 @@ it('refuses an admin write without the CSRF token once the web group\'s CSRF che
     expect(Client::query()->whereKey($unusedClient->getKey())->exists())->toBeTrue();
 });
 
-it('prunes unused clients from the admin route, for an admin only (design §5.2)', function (): void {
+it('prunes unused clients from the admin route, for an admin only', function (): void {
     registerAdminRoutes();
     $unusedClient = $this->createClient();
     $unusedClient->forceFill(['created_at' => now()->subHours(25)])->save();
@@ -406,3 +523,79 @@ it('blocks a host without one transaction around the client walk (S39)', functio
     expect(array_slice($openedLevels, -3))->toBe([1, 1, 1])
         ->and(array_filter($openedLevels, static fn (int $level): bool => $level === 1))->toHaveCount(4);
 });
+
+/**
+ * The grant store, observed: whether any of the client's Passport rows was already written when
+ * the package asked the store to revoke the client's grants.
+ */
+final class PassportStateRecordingGrantStore implements GrantStoreContract
+{
+    /** @var list<bool> */
+    public array $passportWrittenBeforeRevocation = [];
+
+    public function __construct(private readonly FakeGrantStore $inner) {}
+
+    public function revokeAllForClient(string $clientId, ?string $actorIdentifier, RevocationReasonEnum $reason): void
+    {
+        $this->passportWrittenBeforeRevocation[] = (bool) Passport::client()->newQuery()->whereKey($clientId)->value('revoked')
+            || DB::table('oauth_access_tokens')->where('client_id', $clientId)->where('revoked', true)->exists()
+            || DB::table('oauth_auth_codes')->where('client_id', $clientId)->where('revoked', true)->exists();
+        $this->inner->revokeAllForClient($clientId, $actorIdentifier, $reason);
+    }
+
+    public function find(string $grantId): ?GrantRecordData
+    {
+        return $this->inner->find($grantId);
+    }
+
+    public function replace(ConsentDecisionData $decision): GrantRecordData
+    {
+        return $this->inner->replace($decision);
+    }
+
+    public function revoke(string $grantId, ?string $actorIdentifier, RevocationReasonEnum $reason): bool
+    {
+        return $this->inner->revoke($grantId, $actorIdentifier, $reason);
+    }
+
+    public function purgeRevokedBefore(DateTimeImmutable $cutoff): int
+    {
+        return $this->inner->purgeRevokedBefore($cutoff);
+    }
+
+    public function everAuthorized(array $clientIds): array
+    {
+        return $this->inner->everAuthorized($clientIds);
+    }
+
+    public function activeForUser(Authenticatable $user): array
+    {
+        return $this->inner->activeForUser($user);
+    }
+
+    public function bindingKey(GrantRecordData $grant): string|int
+    {
+        return $this->inner->bindingKey($grant);
+    }
+}
+
+it('revokes the product\'s grants before it writes any Passport row of the client', function (string $action): void {
+    ['client' => $client] = clientWithCredentials($this);
+    $clientId = (string) $client->getKey();
+    $recorder = new PassportStateRecordingGrantStore($this->grantStore());
+    $this->app->instance(GrantStoreContract::class, $recorder);
+
+    match ($action) {
+        'block' => app(BlockClientAction::class)->execute($client, null),
+        'organisation reassignment' => app(ReassignClientOrganisationAction::class)->execute($clientId, (string) Str::uuid7()),
+        'CIMD sweep' => (function () use ($clientId): void {
+            OAuthClientMetadata::query()->where('client_id', $clientId)->update(['registration_source' => 'cimd']);
+            test()->artisan('mcp-oauth:revoke-cimd-clients')->assertSuccessful();
+        })(),
+        // The refetch and Companion paths share this method under the metadata lock.
+        'CIMD refetch' => DB::transaction(static fn () => app(RevokeCimdClientsAction::class)->revokeLockedClient($clientId, 'metadata_document_changed')),
+    };
+
+    expect($recorder->passportWrittenBeforeRevocation)->toBe([false])
+        ->and(areClientCredentialsRevoked($client))->toBeTrue();
+})->with(['block', 'organisation reassignment', 'CIMD sweep', 'CIMD refetch']);

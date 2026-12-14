@@ -14,6 +14,7 @@ use Qiick\McpOAuth\ClientMetadataUriGuard;
 use Qiick\McpOAuth\Events\McpClientRegisteredEvent;
 use Qiick\McpOAuth\Http\Controllers\RegisterClientController;
 use Qiick\McpOAuth\Internal\BlockedHostCatalog;
+use Qiick\McpOAuth\McpOAuthServer;
 use Qiick\McpOAuth\RedirectUriGuard;
 
 beforeEach(function (): void {
@@ -44,7 +45,7 @@ function makeRegisterClientController(?BlockedHostCatalog $blockedHosts = null):
         ->andReturn(10_000)
         ->byDefault();
 
-    return [new RegisterClientController($guard, new ClientMetadataUriGuard, $config), $guard];
+    return [new RegisterClientController($guard, new ClientMetadataUriGuard, $config, app(McpOAuthServer::class)), $guard];
 }
 
 /**
@@ -117,7 +118,7 @@ it('returns 503 when the global registration cap is reached', function (): void 
         'revoked' => false,
     ]);
 
-    $controller = new RegisterClientController($guard, new ClientMetadataUriGuard, $config);
+    $controller = new RegisterClientController($guard, new ClientMetadataUriGuard, $config, app(McpOAuthServer::class));
     $response = $controller(Request::create('/oauth/register', 'POST', [
         'client_name' => 'Over Cap',
         'redirect_uris' => ['https://app.example/callback'],

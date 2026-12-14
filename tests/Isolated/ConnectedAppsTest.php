@@ -2,17 +2,27 @@
 
 declare(strict_types=1);
 
+use Illuminate\Database\QueryException;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Laravel\Passport\Client;
+use Laravel\Passport\Passport;
+use Qiick\McpOAuth\AccessTokenAuthenticator;
 use Qiick\McpOAuth\Actions\RevokeConnectedAppAction;
-use Qiick\McpOAuth\Contracts\GrantStore;
-use Qiick\McpOAuth\Data\GrantRecord;
-use Qiick\McpOAuth\Data\RevocationReason;
+use Qiick\McpOAuth\Contracts\AuditLoggerContract;
+use Qiick\McpOAuth\Contracts\GrantStoreContract;
+use Qiick\McpOAuth\Data\AuthorizationDecisionData;
+use Qiick\McpOAuth\Data\GrantRecordData;
+use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Events\McpGrantRevokedEvent;
+use Qiick\McpOAuth\McpOAuthRoutes;
 use Qiick\McpOAuth\McpOAuthSettingsRoutes;
+use Qiick\McpOAuth\Services\GrantBindingsService;
+use Qiick\McpOAuth\Testing\FakeAuditLogger;
 use Qiick\McpOAuth\Tests\Support\AuthorizeFlowTestCase;
 use Qiick\McpOAuth\Tests\Support\HookedGrantStore;
 use Qiick\McpOAuth\Tests\Support\TestUser;
@@ -20,7 +30,7 @@ use Qiick\McpOAuth\Tests\Support\TestUser;
 uses(AuthorizeFlowTestCase::class);
 
 /**
- * Connected apps (design §4.2, §5.2): a signed-in user lists the MCP clients
+ * Connected apps: a signed-in user lists the MCP clients
  * they authorised and revokes one. The routes stay up while OAuth is off, so
  * leftover grants can still be revoked.
  */
@@ -29,19 +39,19 @@ uses(AuthorizeFlowTestCase::class);
  * A grant of `$user` for a new client, with an access token and its refresh
  * token bound to it.
  *
- * @return array{grant: GrantRecord, client: Client, accessTokenId: string}
+ * @return array{grant: GrantRecordData, client: Client, accessTokenId: string}
  */
 function connectedApp(AuthorizeFlowTestCase $testCase, TestUser $user, string $clientName = 'Cursor'): array
 {
     $client = $testCase->createClient(['https://app.example/callback', 'https://app.example/second']);
     $client->forceFill(['name' => $clientName])->save();
-    $grant = new GrantRecord((string) Str::uuid7(), (string) $client->getKey(), (string) $user->getKey(), false, ['mcp:read'], new DateTimeImmutable('2026-11-20 10:00:00'), null, ['role' => 'editor']);
+    $grant = new GrantRecordData((string) Str::uuid7(), (string) $client->getKey(), (string) $user->getKey(), false, ['mcp:read'], new DateTimeImmutable('2026-11-20T10:00:00Z'), null, ['role' => 'editor']);
     $testCase->grantStore()->seed($grant);
     $accessTokenId = Str::random(80);
 
     DB::table('oauth_access_tokens')->insert([
         'id' => $accessTokenId, 'user_id' => $user->getKey(), 'client_id' => $client->getKey(), 'scopes' => '["mcp:use"]',
-        'revoked' => false, 'expires_at' => now()->addHour(), 'api_key_id' => $grant->id, 'created_at' => now(), 'updated_at' => now(),
+        'revoked' => false, 'expires_at' => now()->addHour(), 'grant_binding_id' => $grant->id, 'created_at' => now(), 'updated_at' => now(),
     ]);
     DB::table('oauth_refresh_tokens')->insert(['id' => Str::random(80), 'access_token_id' => $accessTokenId, 'revoked' => false, 'expires_at' => now()->addDays(30)]);
 
@@ -61,7 +71,7 @@ it('lists the signed-in user\'s own active grants, with OAuth off too', function
     ['grant' => $grant, 'client' => $client] = connectedApp($this, $user);
     connectedApp($this, $this->createUser(), 'Someone else\'s app');
     ['grant' => $revokedGrant] = connectedApp($this, $user, 'Revoked app');
-    $this->grantStore()->revoke($revokedGrant->id, null, RevocationReason::User);
+    $this->grantStore()->revoke($revokedGrant->id, null, RevocationReasonEnum::User);
 
     $response = $this->actingAs($user)->getJson('/settings/connected-apps')->assertOk();
 
@@ -90,11 +100,12 @@ it('revokes a grant and every token bound to it, then tells the product', functi
 
     $this->actingAs($user)->deleteJson("/settings/connected-apps/{$grant->id}")->assertNoContent();
 
-    expect($this->grantStore()->find($grant->id)?->revoked)->toBeTrue()
+    expect($this->grantStore()->find($grant->id)?->isRevoked)->toBeTrue()
+        ->and(GrantBindingsService::query()->where('grant_id', $grant->id)->value('revoked_at'))->not->toBeNull()
         ->and(collect($this->grantStore()->revocations)->firstWhere('grantId', $grant->id))->toBe([
             'grantId' => $grant->id,
             'actorIdentifier' => (string) $user->getKey(),
-            'reason' => RevocationReason::User,
+            'reason' => RevocationReasonEnum::User,
         ])
         ->and(DB::table('oauth_access_tokens')->where('id', $accessTokenId)->value('revoked'))->toBeTruthy()
         ->and(DB::table('oauth_refresh_tokens')->where('access_token_id', $accessTokenId)->value('revoked'))->toBeTruthy()
@@ -102,9 +113,9 @@ it('revokes a grant and every token bound to it, then tells the product', functi
 
     Event::assertDispatched(McpGrantRevokedEvent::class, static fn (McpGrantRevokedEvent $event): bool => $event->grantId === $grant->id
         && $event->clientId === (string) $client->getKey()
-        && $event->userIdentifier === (string) $user->getKey()
-        && $event->actorIdentifier === (string) $user->getKey()
-        && $event->reason === RevocationReason::User);
+        && $event->userIdentifier === hash_hmac('sha256', 'mcp-oauth:access-token-subject:'.((string) $user->getKey()), (string) config('app.key'))
+        && $event->actorIdentifier === hash_hmac('sha256', 'mcp-oauth:access-token-subject:'.((string) $user->getKey()), (string) config('app.key'))
+        && $event->reason === RevocationReasonEnum::User);
 });
 
 it('answers 404 for a grant that is not the user\'s own active one', function (string $whose): void {
@@ -113,7 +124,7 @@ it('answers 404 for a grant that is not the user\'s own active one', function (s
     ['grant' => $grant] = connectedApp($this, $whose === 'another user' ? $this->createUser() : $user);
 
     if ($whose === 'already revoked') {
-        $this->grantStore()->revoke($grant->id, null, RevocationReason::User);
+        $this->grantStore()->revoke($grant->id, null, RevocationReasonEnum::User);
     }
 
     $grantId = $whose === 'unknown' ? (string) Str::uuid7() : $grant->id;
@@ -135,8 +146,8 @@ it('redirects back after a form or Inertia post', function (): void {
 it('lists a grant whose client is gone, or that has no dates, so it can still be revoked', function (): void {
     $user = $this->createUser();
     $client = $this->createClient(['https://app.example/callback', 'https://app.example/second', 'https://other.example/callback']);
-    $grant = new GrantRecord((string) Str::uuid7(), (string) $client->getKey(), (string) $user->getKey(), false, ['mcp:read'], null, null);
-    $orphanGrant = new GrantRecord((string) Str::uuid7(), (string) Str::uuid7(), (string) $user->getKey(), false, ['mcp:read'], null, null);
+    $grant = new GrantRecordData((string) Str::uuid7(), (string) $client->getKey(), (string) $user->getKey(), false, ['mcp:read'], null, null);
+    $orphanGrant = new GrantRecordData((string) Str::uuid7(), (string) Str::uuid7(), (string) $user->getKey(), false, ['mcp:read'], null, null);
     $this->grantStore()->seed($grant);
     $this->grantStore()->seed($orphanGrant);
 
@@ -150,11 +161,8 @@ it('lists a grant whose client is gone, or that has no dates, so it can still be
 it('revokes the user\'s unexchanged codes for that client too (S76)', function (): void {
     $user = $this->createUser();
     ['grant' => $grant, 'client' => $client] = connectedApp($this, $user);
-    $authCode = static fn (string $userIdentifier): string => tap(Str::random(80), static fn (string $codeId) => DB::table('oauth_auth_codes')->insert([
-        'id' => $codeId, 'user_id' => $userIdentifier, 'client_id' => $client->getKey(), 'scopes' => '["mcp:use"]', 'revoked' => false, 'expires_at' => now()->addMinutes(5),
-    ]));
-    $userCode = $authCode((string) $user->getKey());
-    $otherUserCode = $authCode((string) $this->createUser()->getKey());
+    $userCode = unexchangedCode($client, (string) $user->getKey(), grantId: $grant->id);
+    $otherUserCode = unexchangedCode($client, (string) $this->createUser()->getKey());
 
     $this->actingAs($user)->deleteJson("/settings/connected-apps/{$grant->id}")->assertNoContent();
 
@@ -166,20 +174,31 @@ it('revokes the user\'s unexchanged codes for that client too (S76)', function (
  * An auth code of `$userIdentifier` for `$client`, expiring `$expiresInMinutes`
  * from now (Passport writes the issue time plus the code TTL).
  */
-function unexchangedCode(Client $client, string $userIdentifier, int $expiresInMinutes = 5): string
+function unexchangedCode(Client $client, string $userIdentifier, int $expiresInMinutes = 5, ?string $grantId = null): string
 {
-    return tap(Str::random(80), static fn (string $codeId) => DB::table('oauth_auth_codes')->insert([
+    $codeId = Str::random(80);
+    DB::table('oauth_auth_codes')->insert([
         'id' => $codeId, 'user_id' => $userIdentifier, 'client_id' => $client->getKey(), 'scopes' => '["mcp:use"]',
         'revoked' => false, 'expires_at' => now()->addMinutes($expiresInMinutes),
-    ]));
+    ]);
+
+    if ($grantId !== null) {
+        DB::table('oauth_auth_code_exchanges')->insert([
+            'auth_code_id' => $codeId, 'grant_id' => $grantId, 'user_identifier' => $userIdentifier,
+            'expires_at' => now()->addMinutes($expiresInMinutes), 'created_at' => now(),
+        ]);
+    }
+
+    return $codeId;
 }
 
 it('leaves the code of a newer consent alone when an older grant is revoked (#49 review)', function (): void {
     $user = $this->createUser();
     ['grant' => $olderGrant, 'client' => $client] = connectedApp($this, $user);
     // The user approved again meanwhile: a newer active grant, and its fresh code.
-    $this->grantStore()->seed(new GrantRecord((string) Str::uuid7(), (string) $client->getKey(), (string) $user->getKey(), false, ['mcp:read'], new DateTimeImmutable, null));
-    $newerCode = unexchangedCode($client, (string) $user->getKey(), 10);
+    $newerGrant = new GrantRecordData((string) Str::uuid7(), (string) $client->getKey(), (string) $user->getKey(), false, ['mcp:read'], new DateTimeImmutable, null);
+    $this->grantStore()->seed($newerGrant);
+    $newerCode = unexchangedCode($client, (string) $user->getKey(), 10, $newerGrant->id);
 
     app(RevokeConnectedAppAction::class)->execute($olderGrant, $user);
 
@@ -189,9 +208,9 @@ it('leaves the code of a newer consent alone when an older grant is revoked (#49
 it('leaves a code issued while the revoke runs alone (#49 review)', function (): void {
     $user = $this->createUser();
     ['grant' => $grant, 'client' => $client] = connectedApp($this, $user);
-    $olderCode = unexchangedCode($client, (string) $user->getKey());
+    $olderCode = unexchangedCode($client, (string) $user->getKey(), grantId: $grant->id);
     $hookedGrantStore = new HookedGrantStore($this->grantStore());
-    app()->instance(GrantStore::class, $hookedGrantStore);
+    app()->instance(GrantStoreContract::class, $hookedGrantStore);
     $codeIssuedDuringTheRevoke = null;
     // Two seconds into the revoke, a new approval's code lands with the full TTL.
     $hookedGrantStore->beforeRevoke = function () use ($client, $user, &$codeIssuedDuringTheRevoke): void {
@@ -205,20 +224,103 @@ it('leaves a code issued while the revoke runs alone (#49 review)', function ():
         ->and(DB::table('oauth_auth_codes')->where('id', $codeIssuedDuringTheRevoke)->value('revoked'))->toBeFalsy();
 });
 
-it('rolls the whole revoke back, and tells no one, when a step fails (Devin review of #49)', function (): void {
+it('keeps the tokens revoked without announcing a failed grant write', function (): void {
     Event::fake([McpGrantRevokedEvent::class]);
     $user = $this->createUser();
     ['grant' => $grant, 'accessTokenId' => $accessTokenId] = connectedApp($this, $user);
     $hookedGrantStore = new HookedGrantStore($this->grantStore());
-    app()->instance(GrantStore::class, $hookedGrantStore);
+    app()->instance(GrantStoreContract::class, $hookedGrantStore);
     // The step after the token revocation fails (a deadlock, a dropped connection).
-    $hookedGrantStore->afterNextActiveFor = static function (): never {
+    $hookedGrantStore->beforeRevoke = static function (): never {
         throw new RuntimeException('The database went away.');
     };
 
     expect(fn () => app(RevokeConnectedAppAction::class)->execute($grant, $user))->toThrow(RuntimeException::class);
 
-    expect(DB::table('oauth_access_tokens')->where('id', $accessTokenId)->value('revoked'))->toBeFalsy()
-        ->and(DB::table('oauth_refresh_tokens')->where('access_token_id', $accessTokenId)->value('revoked'))->toBeFalsy();
+    expect(DB::table('oauth_access_tokens')->where('id', $accessTokenId)->value('revoked'))->toBeTruthy()
+        ->and(DB::table('oauth_refresh_tokens')->where('access_token_id', $accessTokenId)->value('revoked'))->toBeTruthy()
+        ->and($this->grantStore()->find($grant->id)?->isRevoked)->toBeFalse()
+        ->and(GrantBindingsService::query()->where('grant_id', $grant->id)->value('revoked_at'))->toBeNull();
     Event::assertNotDispatched(McpGrantRevokedEvent::class);
 });
+
+it('keeps credentials revoked when a beta binding schema rejects retirement', function (): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    $client = $this->createClient();
+    ['code' => $code, 'user' => $user] = $this->obtainAuthorizationCode($client);
+    $tokens = $this->post('/oauth/token', $this->codeExchange($client, $code))->assertOk();
+    $authenticator = app(AccessTokenAuthenticator::class);
+    $bearer = Request::create('/mcp', server: ['HTTP_AUTHORIZATION' => 'Bearer '.$tokens->json('access_token')]);
+    $binding = GrantBindingsService::query()->sole();
+    $token = Passport::token()->newQuery()->where('client_id', $client->getKey())->sole();
+    $disconnectUrl = '/settings/connected-apps/'.$binding->grant_id;
+
+    $migration = require __DIR__.'/../../database/migrations/2026_12_02_100000_create_oauth_grant_bindings_table.php';
+    $migration->down();
+    (require __DIR__.'/../Fixtures/schema/beta-oauth-grant-bindings.php')->up();
+    DB::table('oauth_grant_bindings')->insert(array_intersect_key((array) $binding, array_flip(Schema::getColumnListing('oauth_grant_bindings'))));
+    $betaBinding = GrantBindingsService::query()->sole();
+
+    try {
+        $this->artisan('mcp-oauth:check')
+            ->expectsOutput('Column [oauth_grant_bindings.schema_version] is missing.')
+            ->expectsOutput('Column [oauth_grant_bindings.principal_id] must allow NULL.')
+            ->expectsOutput('Column [oauth_grant_bindings.ceiling_principal_id] must allow NULL.')
+            ->assertFailed();
+
+        expect($authenticator->authenticate($bearer))->toBeInstanceOf(GrantRecordData::class);
+        $this->actingAs($user)->deleteJson($disconnectUrl)->assertServerError();
+        expect($authenticator->authenticate($bearer))->toBeInstanceOf(AuthorizationDecisionData::class)
+            ->and($token->fresh()?->getAttribute('revoked'))->toBeTrue()
+            ->and(Passport::refreshToken()->newQuery()->where('access_token_id', $token->getKey())->where('revoked', true)->exists())->toBeTrue()
+            ->and(GrantBindingsService::query()->sole())->toEqual($betaBinding);
+    } finally {
+        $migration->down();
+        $migration->up();
+        DB::table('oauth_grant_bindings')->insert((array) $binding);
+    }
+
+    $this->artisan('mcp-oauth:check')->expectsOutput('Client organisation trigger: installed')->assertSuccessful();
+    expect(GrantBindingsService::query()->sole())->toEqual($binding);
+    expect(fn () => DB::table('oauth_client_metadata')->where('client_id', $client->getKey())->update(['organisation_id' => (string) Str::uuid()]))
+        ->toThrow(QueryException::class, 'Retire OAuth credentials before changing the client organisation.');
+
+    // The grant was written first and this store commits on its own, so it
+    // stayed revoked: the user has nothing left to disconnect.
+    expect($this->grantStore()->find($binding->grant_id)?->isRevoked)->toBeTrue();
+    $this->actingAs($user)->deleteJson($disconnectUrl)->assertNotFound();
+    $this->post('/oauth/token', [
+        'grant_type' => 'refresh_token',
+        'client_id' => $client->getKey(),
+        'refresh_token' => $tokens->json('refresh_token'),
+        'resource' => AuthorizeFlowTestCase::RESOURCE,
+    ])->assertStatus(400)->assertJsonPath('error', 'invalid_grant');
+});
+
+it('revokes the product grant before it writes any binding, token, code or audit entry', function (string $how): void {
+    $user = $this->createUser();
+    ['grant' => $grant, 'client' => $client, 'accessTokenId' => $accessTokenId] = connectedApp($this, $user);
+    $code = unexchangedCode($client, (string) $user->getKey(), grantId: $grant->id);
+    $auditLogger = new FakeAuditLogger;
+    app()->instance(AuditLoggerContract::class, $auditLogger);
+    $hookedGrantStore = new HookedGrantStore($this->grantStore());
+    $writtenBeforeRevoke = [];
+    $hookedGrantStore->beforeRevoke = static function () use (&$writtenBeforeRevoke, $auditLogger): void {
+        $writtenBeforeRevoke[] = DB::table('oauth_access_tokens')->where('revoked', true)->exists()
+            || DB::table('oauth_refresh_tokens')->where('revoked', true)->exists()
+            || DB::table('oauth_auth_codes')->where('revoked', true)->exists()
+            || GrantBindingsService::query()->whereNotNull('revoked_at')->exists()
+            || $auditLogger->entries !== [];
+    };
+    app()->instance(GrantStoreContract::class, $hookedGrantStore);
+
+    $how === 'user'
+        ? app(RevokeConnectedAppAction::class)->execute($grant, $user)
+        : app(RevokeConnectedAppAction::class)->expire($grant);
+
+    expect($writtenBeforeRevoke)->toBe([false])
+        ->and(DB::table('oauth_access_tokens')->where('id', $accessTokenId)->value('revoked'))->toBeTruthy()
+        ->and(DB::table('oauth_auth_codes')->where('id', $code)->value('revoked'))->toBeTruthy()
+        ->and(array_column($auditLogger->entries, 'event'))->toBe(['oauth_grant_revoked']);
+})->with(['user', 'expiry']);

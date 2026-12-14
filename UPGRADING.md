@@ -1,30 +1,335 @@
 # Upgrading
 
-The package is in its **`1.0.0` beta** line (`1.0.0-beta.N`). A beta may still
-break the public API (`docs/public-api.md`) and change the migrations: until the
-first stable release the `create_…` migrations are edited in place, so an
-upgrade from one beta to the next may need a fresh database for the package's
-tables (`php artisan migrate:fresh` on a development database). Every break is
-recorded here before its tag. From `1.0.0` on, the API and the migrations follow
-Semantic Versioning and the deprecation policy.
-
-Products pin an exact beta (`qiick/laravel-mcp-oauth:1.0.0-beta.2`) until `1.0.0`.
+The first release candidate, `1.0.0-rc.1`, freezes the package's
+`create_…` migrations. Later schema changes use new migrations. Published
+betas used disposable schemas and could change the public API. From
+`1.0.0` on, the API follows Semantic Versioning and the deprecation policy.
 
 ## Unreleased
 
-Nothing yet.
+The release candidate requires both `qiick/laravel-outbound:^1.0` and
+`qiick/laravel-access:^1.0`. Update any explicit 0.x pins in the product.
+While a dependency is available only as a release candidate, opt into that
+dependency's RC in the product's root Composer requirements with `^1.0@RC`.
+Use stable 1.x dependencies for a stable release.
 
-## 1.0.0-beta.2
+### `GrantStoreContract::revoke()` returns whether it revoked
 
-Update an existing beta installation with:
+`revoke(string $grantId, ?string $actorIdentifier, RevocationReasonEnum $reason)`
+now returns `bool`: `true` only when this call moved the grant from active to
+revoked, `false` when it was already revoked or is missing. Decide it in the
+write itself, for example from a conditional update's row count, never from an
+earlier read:
 
-```bash
-composer require qiick/laravel-mcp-oauth:1.0.0-beta.2 'qiick/laravel-outbound:@beta'
+```php
+public function revoke(string $grantId, ?string $actorIdentifier, RevocationReasonEnum $reason): bool
+{
+    return Grant::query()->whereKey($grantId)->whereNull('revoked_at')
+        ->update(['revoked_at' => now(), 'revocation_reason' => $reason->value]) === 1;
+}
 ```
 
-Keep any existing compatible Outbound constraint and omit the Outbound
-argument in that case. For an Outbound beta, the root `@beta` allowance lets
-Composer resolve it without changing the application's minimum stability.
+A Connected apps revoke records its audit entry only when this returns `true`,
+so a revoke on another path or an erasure that wins between its read and its
+write gets no second entry. An implementation declaring `: void` no longer
+satisfies the interface; `FakeGrantStore` returns the outcome.
+
+### Companion and revocation switches: admin settings, not env
+
+`MCP_OAUTH_COMPANION_ENABLED` and `MCP_OAUTH_REVOCATION_ENABLED` are removed.
+The package config keeps the defaults (`companion.enabled` off,
+`revocation_enabled` on) without reading the environment.
+
+- To let an administrator change either one, bind `CompanionSwitchContract` or
+  `RevocationSwitchContract` in a service provider's `register()` to an audited,
+  permission-checked instance setting. The package resolves the binding on every
+  read, from the current request's container, so a scoped binding is honoured in
+  a long-lived worker such as Octane. A binding that throws reads as the safe
+  state: Companion off, revocation on.
+- `oauth/revoke` is now always registered. While revocation is off, every method
+  answers 404 before the rate limiter, like a missing route, and the metadata
+  omits `revocation_endpoint`, as before. A product route on `oauth/revoke` no
+  longer takes that path when revocation is off.
+- Remove both variables from the environment and carry the choice into the
+  product setting. A published `config/mcp-oauth.php` that still reads them
+  keeps honouring them while the contract is unbound, so replace each `env()`
+  call with the literal default.
+- Rebuild both caches in the same deploy (`php artisan config:cache` and
+  `php artisan route:cache`). A config cache keeps the old values, and a route
+  cache built while revocation was off has no `oauth/revoke` route, so the
+  metadata could advertise a missing endpoint.
+
+### OAuth on/off: the admin setting only
+
+`MCP_OAUTH_ENABLED` and the `enabled` config key are removed. OAuth is on by
+default and an administrator turns it off from the product UI.
+
+- Bind `AdminSwitchContract` in a service provider's `register()` to the
+  instance setting. `isEnabled()` returns `true` while the setting is unset and
+  `false` (never an exception) when its store cannot be read. Write the setting
+  only through `SwitchMcpOAuthAction`. The package resolves the binding on
+  every read, so a scoped or per-request binding works; a factory that throws
+  counts as off.
+- Unbound counts as on: a ready product serves OAuth and `mcp-oauth:check`
+  reports `Admin setting: unbound (on)` and asks for the binding, because
+  without it an administrator cannot turn OAuth off.
+- `mcp_enabled` (the product MCP flag) now also marks the package as wired.
+  While it is null, OAuth stays off, boot does not check the adapters, and the
+  package leaves Passport's grants and keys alone and schedules no retention
+  jobs.
+- Move an existing off choice into the product admin setting before deploying.
+  Remove `MCP_OAUTH_ENABLED` from the environment and `enabled` from the
+  published config. Boot refuses either retired key, including empty values.
+  Remove the keys before clearing and rebuilding the Laravel config cache.
+  Laravel reads `.env` again when building the cache.
+- `mcp_enabled` is parsed, not cast: a config key or closure that yields
+  `off`, `no`, `false` or any value that is not a recognised true
+  (`true`, `1`, `on`, `yes`) keeps OAuth off.
+- Tests that set `mcp-oauth.enabled` bind `Qiick\McpOAuth\Testing\FakeAdminSwitch`
+  instead (no server reset needed), or set `mcp_enabled` to null for a
+  product that has not wired the package.
+
+### Client ID Metadata Documents
+
+Remove `MCP_OAUTH_CIMD_ENABLED` from the environment and delete the legacy
+`cimd.enabled` entry in any published `config/mcp-oauth.php`. If an
+administrator previously opted out through the environment, carry that
+choice into the product's instance setting before deployment.
+Boot refuses the environment variable and the published key at any value.
+Clear and rebuild the config cache after removing both.
+
+Bind `ClientMetadataDocumentSwitchContract` to the instance setting with
+enabled as the default. Update the consent component to display
+`client.metadataDocumentHost` alongside the existing name, callback host
+and loopback warning, then declare the page ready with
+`cimd.consent_displays_metadata_document_host = true` in the product config.
+Until both integration steps are complete, fetched clients are refused.
+Run `php artisan mcp-oauth:check` to verify readiness. See the
+[consent page interface](docs/consent-page.md).
+
+Turning the instance setting off suspends fetched clients and their refresh
+tokens, which can resume after re-enabling if still valid. For incident
+revocation, switch CIMD off, let in-flight requests finish, and run
+`php artisan mcp-oauth:revoke-cimd-clients` on the affected instance.
+Keep CIMD off during the sweep. The command preserves client registrations,
+so clients can authorize again after re-enabling.
+
+Dynamic Client Registration is deprecated. The endpoint and existing
+registrations remain supported for compatibility. Use CIMD for new public
+clients.
+
+### RFC 9068 access tokens
+
+Products change nothing. MCP access tokens now carry `typ: at+jwt`, `iss`,
+`aud` = the resource, a pseudonymous `sub`, `client_id` and `scope`, and
+`AccessTokenAuthenticator` refuses a token without them. Access tokens issued
+before the upgrade are refused once with `invalid_token`; MCP clients refresh
+or authorize again. Code that read an MCP token's `sub` as the user key, or its
+`aud` as the client id, must read the token row instead (`user_id`,
+`client_id`). An MCP token, old or new, no longer authenticates on Passport's
+`api` guard or Passport's middleware, even with OAuth off; the
+product's own Passport tokens still do. A client can still revoke a token
+issued before the upgrade, and its refresh token with it.
+
+### Default-on OAuth and signing key storage
+
+OAuth is on by default. It follows the host's MCP availability and the
+instance admin setting (see above); turn the setting off before deploying if
+OAuth must stay off.
+
+Apply the additive `create_oauth_signing_keys_table` migration on the Passport
+connection and run `php artisan mcp-oauth:check` before serving traffic. Products
+that publish their migrations must publish this file too. Existing Passport
+environment and file keys keep signing as before. On deployments with no
+external keys, the check provisions an encrypted key on the shared database.
+Keep the same app keys on every replica. Roll back application code without
+rolling back the signing table if you intend to return to managed keys.
+
+### Apply the new bookkeeping migrations in place
+
+Existing deployments with the package tables installed can keep their data.
+Apply the new `add_bookkeeping_to_oauth_signing_keys_table` and
+`add_schema_version_to_oauth_pending_revocations_table` migrations with
+`php artisan migrate` on the Passport connection, then run
+`php artisan mcp-oauth:check`. If the product owns copies of the package
+migrations, copy just these two new files, preserving their filenames. Keep
+the already-run create migrations and their migration history intact.
+The new fields preserve encrypted keys and pending requests. Legacy key rings
+start with unknown timestamps. Rotation records the next update in UTC.
+
+Deployments on an older disposable beta schema can rebuild their disposable
+test database. For populated installations, use `mcp-oauth:check` to identify
+older schema differences and apply the corresponding additive product
+migrations before switching traffic. Apply Laravel Access's migrations before
+the OAuth grant binding migration on the shared database.
+
+### Removed public APIs and user identifiers in events
+
+Remove implementations of the unused `OAuthUserResolverContract`.
+Use `RedirectUriGuard::isAcceptableForRegistration()` for redirect registration
+checks in place of `isAllowedScheme()`. The deprecated
+`areExactlyEqual()` and `clientHasExactRedirectUri()` are gone. Use the
+OAuth authorize flow to check a registered redirect, including the loopback
+port rule.
+
+Update OAuth event listeners that treated `userIdentifier` or
+`actorIdentifier` as a Passport user key. Both fields now carry the same
+application-key HMAC pseudonym as the access token's JWT `sub`. Changing
+`APP_KEY` changes future pseudonyms. The product audit adapter still receives
+the user model when the package has one.
+
+### Re-consent under an Access ceiling
+
+Revoke previous beta credentials and ask clients to re-consent. A standalone
+Passport token or code has no approved ceiling and cannot acquire one during
+exchange or refresh. Bind `GrantCeilingContract` and provision Access ceilings
+using the approved resource choices. Implement `isCeilingForDecision()` to
+verify the persisted Access permissions before approval commits. Update
+`GrantStoreContract::replace()` to replace within `(client, user, organisation)`
+and commit its changes on Passport's connection. Remove the obsolete
+`GrantStoreContract::activeFor()` lookup. Organisation options use UUIDs.
+
+Update `GrantAuthorizerContract::authorize()` to accept `GrantOperationData`.
+Pass the binding on the verified `GrantRecordData` to Access and apply the
+operation against its live perimeter. The generic MCP transport has no concrete
+operation until a tool is selected. Use `RetireGrantBindingAction` in the same
+transaction as product revocation or an Access ceiling change. Retirement
+advances the binding version and releases the principal references. Fresh
+consent is required after a ceiling change. Replace direct ownership updates
+with `ReassignClientOrganisationAction`, including moves to and from global
+ownership. Its transaction revokes the old credentials before setting the new
+owner. The transfer records both organisation IDs and emits
+`McpClientOrganisationReassignedEvent` after commit. Apply any schema updates reported by `mcp-oauth:check` before issuing new credentials.
+
+The ownership trigger is an additional database-level defence and is enabled
+by default. MySQL with binary logging can require privileges that a managed
+database withholds. On a recognised privilege denial, the migration logs a
+warning and continues with the application guard. To skip the attempt, set `mcp-oauth.migrations.client_organisation_trigger`
+to `false` in the product's config before migrating. Remove the retired
+`MCP_OAUTH_MIGRATIONS_CLIENT_ORGANISATION_TRIGGER` variable at any value,
+and replace its `env()` call with the product's configured boolean.
+Updating this setting on an existing schema does not drop an installed trigger.
+Use the ownership action for every transfer. Direct SQL bypasses the model guard,
+so do not use it to transfer ownership on databases without the trigger.
+Run `php artisan mcp-oauth:check` after migrating. It exits 1 if an installed
+package table, column, index or grant constraint is incompatible, or if the
+configured trigger is missing or invisible. A deployment that explicitly
+disables the trigger still uses the ownership action for transfers.
+See [the public API](./docs/public-api.md).
+
+If you published the config (`config/mcp-oauth.php`), edit it too: change
+`env('MCP_OAUTH_LOAD_MIGRATIONS', true)` to `env('MCP_OAUTH_MIGRATIONS_LOAD',
+true)` before renaming the variable in `.env`. The published file wins over
+the package's, so renaming only the variable would turn migration loading
+back on (the old name is unset, so its default `true` applies). Then run
+`php artisan config:clear`, or `config:cache` where you cache it.
+
+### Erasure and export: one user provider, existing clients
+
+Use `organisationId` to narrow export and erasure to tenant-attributed package
+data. Remove catches for `OrganisationScopeUnsupportedException`. Tenant
+selection uses the snapshots and bindings even after the code or product grant
+is gone. The protections against ambiguous Passport user providers still apply.
+
+`McpOAuthEraser` and `McpOAuthExporter` now cover all of the person's Passport
+auth codes, access tokens and refresh tokens of existing clients, not only
+those of clients the package registered: a client whose
+`oauth_client_metadata` row was lost cannot be told apart from the product's
+own. A product that erases its own Passport credentials as well keeps
+working: the second delete finds nothing. The export marks credentials of
+clients without metadata with `client_registered` false.
+
+They act on the people of one user provider: the new
+`mcp-oauth.subject_provider` (`MCP_OAUTH_SUBJECT_PROVIDER`), else
+`auth.guards.api.provider`. They throw `AmbiguousSubjectAttributionException`
+before touching anything while the Passport clients do not tie a user key to
+one person: a client of another provider, or a client without a provider while
+more than one provider is configured. Run `mcp-oauth:check` after upgrading;
+it names each problem and its fix.
+
+No Passport row records which provider a providerless client's tokens were
+issued under: before changing the user provider those clients serve, revoke
+or prune their existing tokens and codes. Restoring a deleted Passport client
+under its old id is not supported.
+
+Credentials whose client row is gone are attributed to no one:
+`mcp-oauth:prune-unused-clients` deletes them, registered or not. Run it
+before an erasure if they must be gone too.
+
+### Renamed and changed public names
+
+Before enabling OAuth after the beta reset, update the product consent page
+and adapters for `AdminSwitchContract::isEnabled()`, `GrantRecordData::isRevoked`,
+`ConsentOptionData::isGrantable`, `ConsentDecisionData::hasAllResources`,
+`ConsentOptionsData::isResourceSelectionRequired` and `ClientInfoData::isNameSelfAsserted`.
+The advanced consent rows have stable keys. The page translates pairing and
+operator notices from their structured props.
+
+The default Passport binding column is now `grant_binding_id`. Set
+`mcp-oauth.grant_binding_column` to your existing column name when keeping a
+product-owned column. The stubs leave the product to choose its FK target.
+Store Companion thumbprints in a `string(128)` column using the tagged value
+provided to the grant adapter.
+
+| Before (beta) | 1.0 |
+| --- | --- |
+| route `mcp.oauth.register` | `mcp-oauth.register` |
+| route `mcp.oauth.revoke` | `mcp-oauth.revoke` |
+| route `mcp.oauth.authorization-server`, `.mcp` | `mcp-oauth.authorization-server`, `.mcp` |
+| route `mcp.oauth.protected-resource`, `.mcp` | `mcp-oauth.protected-resource`, `.mcp` |
+| `GrantStoreContract::revokeAllForClient($clientId, $actorIdentifier)` | `revokeAllForClient($clientId, $actorIdentifier, RevocationReasonEnum $reason)`: store `$reason` as you do for `revoke()` |
+| `McpRevokedRecordsPurgedEvent::$cutoffIso8601` (string) | `$cutoff` (`\DateTimeImmutable`; `->format(DATE_ATOM)` gives the old value) |
+| `McpUnusedClientsPrunedEvent::$cutoffIso8601` (string) | `$cutoff` (`\DateTimeImmutable`) |
+| env `MCP_OAUTH_LOAD_MIGRATIONS` | `MCP_OAUTH_MIGRATIONS_LOAD` (config key `migrations.load` unchanged); the old name, if still set, stops the config from loading with an error naming the new one |
+| command `mcp-oauth:purge-revoked` | `mcp-oauth:prune-revoked` (update any `Schedule::command()` line of your own) |
+| cache key `mcp-oauth:cimd:<sha256>` | `mcp-oauth:v1:cimd:<sha256>` (old entries expire on their own) |
+
+There are no aliases. Search the product for `mcp.oauth.` route names it
+generates URLs from (`route()`, `Route::has()`, Wayfinder), for its
+`GrantStoreContract` implementation, and for listeners of the two events.
+laravel/mcp's own `mcp.oauth.*` names are not the package's and stay as they are.
+
+### Role suffixes and clearer names
+
+Every public type now ends with its role suffix, the "door" jargon is gone, and
+the provider and commands sit where the other qiick packages keep them.
+Nothing else changed: routes, payloads, events, config keys, enum values and
+Artisan names are the same. There are no aliases: update imports, bindings,
+type hints and the provider name in any manual registration with the table
+below (a search and replace on the short name is enough), then clear the
+config, route and event caches.
+
+| Previous class | Current class |
+| --- | --- |
+| `Contracts\AdminSwitch` | `Contracts\AdminSwitchContract` |
+| `Contracts\ApiKeyDoor` | `Contracts\ApiKeyAuthenticatorContract` |
+| `Contracts\AuditLogger` | `Contracts\AuditLoggerContract` |
+| `Contracts\ConsentProvider` | `Contracts\ConsentProviderContract` |
+| `Contracts\ConsentView` | `Contracts\ConsentViewContract` |
+| `Contracts\GrantAuthorizer` | `Contracts\GrantAuthorizerContract` |
+| `Contracts\GrantStore` | `Contracts\GrantStoreContract` |
+| `Contracts\McpCredentialBinder` | `Contracts\McpCredentialBinderContract` |
+| `Data\AuthorizationDecision` | `Data\AuthorizationDecisionData` |
+| `Data\ClientInfo` | `Data\ClientInfoData` |
+| `Data\ConsentDecision` | `Data\ConsentDecisionData` |
+| `Data\ConsentOption` | `Data\ConsentOptionData` |
+| `Data\ConsentOptions` | `Data\ConsentOptionsData` |
+| `Data\ConsentPage` | `Data\ConsentPageData` |
+| `Data\GrantRecord` | `Data\GrantRecordData` |
+| `Data\RevocationReason` | `Enums\RevocationReasonEnum` |
+| `Http\Middleware\McpBearerDoorMiddleware` | `Http\Middleware\McpBearerAuthenticationMiddleware` |
+| `Testing\FakeApiKeyDoor` | `Testing\FakeApiKeyAuthenticator` |
+| `McpOAuthServiceProvider` | `Laravel\McpOAuthServiceProvider` |
+| `Console\McpOAuthCheckCommand` | `Console\Commands\CheckMcpOAuthCommand` |
+| `Console\PruneAuthCodeExchangesCommand`, `Console\PruneUnusedClientsCommand` | `Console\Commands\…` (same class names) |
+| `Console\PurgeRevokedRecordsCommand` | `Console\Commands\PruneRevokedRecordsCommand` (the command is now `mcp-oauth:prune-revoked`) |
+| `Traits\UsesPassportConnectionTrait` | `Models\Concerns\UsesPassportConnectionTrait` |
+
+All names are under `Qiick\McpOAuth\`. Package discovery picks up the moved
+provider; an app that lists it in `bootstrap/providers.php` updates that line.
+Drain queued jobs that serialise a renamed DTO or the enum before deploying.
+
+## 1.0.0-beta.2
 
 Compare any published migration copies with the three revised package
 `create_…` migrations below. Bring the copies up to date and test them on a
@@ -42,9 +347,11 @@ list before running package discovery again. CIMD uses the Outbound library
 factory directly. Applications using Outbound's webhook features should keep
 the provider and follow its own upgrade guide.
 
-CIMD defaults to off. Enable `MCP_OAUTH_CIMD_ENABLED` for public clients
-using HTTPS identifiers and authorization code with PKCE. Register each
-callback URI exactly as used by the client, within the redirect policy.
+This beta used `MCP_OAUTH_CIMD_ENABLED` for public clients using HTTPS
+identifiers and authorization code with PKCE. See the unreleased section's
+[CIMD settings migration](#client-id-metadata-documents) when upgrading from
+this beta. Register each callback URI exactly as used by the client, within
+the redirect policy.
 
 The `create_oauth_consent_records` migration adds the nullable JSON
 `resource_scopes` column. Products that register extra protected resources
@@ -81,12 +388,11 @@ composer require qiick/laravel-mcp-oauth:1.0.0-beta.1
 php artisan vendor:publish --tag=mcp-oauth-config
 php artisan vendor:publish --tag=passport-migrations
 php artisan vendor:publish --tag=mcp-oauth-migrations
-php artisan vendor:publish --tag=mcp-oauth-binding-stub
 php artisan passport:keys
-php artisan migrate
 ```
 
-then bind the product adapters (`AdminSwitch`, `GrantStore`, `ConsentProvider`,
+Add the [host migration for the Passport token binding columns](docs/reference-schema.md#passport-token-binding),
+then run `php artisan migrate`. Bind the product adapters (`AdminSwitch`, `GrantStore`, `ConsentProvider`,
 `GrantAuthorizer`, `ApiKeyDoor`, `McpCredentialBinder`, `AuditLogger`), call
 `McpOAuthRoutes::register()`, and keep OAuth off until `mcp-oauth:check` is green.
 
@@ -94,8 +400,9 @@ then bind the product adapters (`AdminSwitch`, `GrantStore`, `ConsentProvider`,
 
 A product that ran the package from `develop` before this tag takes these steps:
 
-- The package now schedules `mcp-oauth:prune-unused-clients`,
-  `mcp-oauth:purge-revoked` and `mcp-oauth:prune-auth-code-exchanges` itself.
+- Beta.1 introduced the package retention schedule. On `develop`, the package
+  schedules `mcp-oauth:prune-unused-clients` hourly, and schedules
+  `mcp-oauth:prune-revoked` and `mcp-oauth:prune-auth-code-exchanges` daily.
   Remove your own `Schedule::command('mcp-oauth:…')` lines, or keep them and set
   `MCP_OAUTH_RETENTION_SCHEDULE=false`: with both, each job is scheduled twice,
   and `onOneServer()` does not merge two schedule entries. Run
@@ -145,9 +452,7 @@ A product that ran the package from `develop` before this tag takes these steps:
 
   MySQL and MariaDB already index the foreign key.
 - `GrantStore` has a new method, `purgeRevokedBefore(\DateTimeImmutable $cutoff): int`:
-  delete the grants revoked before the cutoff and return how many went. The
-  package schedules `mcp-oauth:purge-revoked` daily and
-  `mcp-oauth:prune-unused-clients` hourly itself (see the first entry above).
+  delete grants revoked before the cutoff and return the number deleted.
 - Clients registered via DCR before `oauth_client_metadata` existed have no
   metadata row and are refused at authorize and token; they register again.
 - `oauth_client_metadata` has a new column, `first_authorized_at`, added to its

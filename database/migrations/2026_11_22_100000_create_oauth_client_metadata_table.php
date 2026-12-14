@@ -3,12 +3,13 @@
 declare(strict_types=1);
 
 use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\MySqlConnection;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 
 /**
  * Side table for RFC 7591 / 7592 client metadata, CIMD cache, and per-client
- * PAR/DPoP flags (standards review §2.2 / M3). One row per Passport client;
+ * PAR/DPoP flags. One row per Passport client;
  * Passport's oauth_clients is never altered.
  */
 return new class extends Migration
@@ -27,6 +28,8 @@ return new class extends Migration
         Schema::create('oauth_client_metadata', function (Blueprint $table): void {
             $table->uuid('id')->primary();
             $table->uuid('client_id')->unique();
+            // A global client may be approved independently in several organisations.
+            $table->uuid('organisation_id')->nullable()->index();
             $table->string('registration_source', 16)->index();
             $table->string('spec_revision', 16)->nullable();
             $table->string('application_type', 16)->nullable();
@@ -38,22 +41,21 @@ return new class extends Migration
             $table->string('software_id')->nullable();
             $table->string('software_version')->nullable();
             $table->text('software_statement')->nullable();
-            // Nullable, no DB default: registration always writes the effective value (Resolved #2).
-            $table->string('token_endpoint_auth_method', 64)->nullable();
+            // Nullable, no DB default: registration always writes the effective value.
+            $table->string('token_endpoint_auth_method', 128)->nullable();
             $table->string('jwks_uri', 2048)->nullable();
             $table->json('jwks')->nullable();
-            $table->timestamp('client_id_issued_at')->nullable();
+            $table->dateTime('client_id_issued_at')->nullable();
             // Set at the first approval and never cleared: unlike a grant, it outlives the retention purge.
-            $table->timestamp('first_authorized_at')->nullable();
+            $table->dateTime('first_authorized_at')->nullable();
             $table->dateTime('client_secret_expires_at')->nullable();
-            $table->char('registration_access_token_hash', 64)->nullable()->unique();
-            $table->dateTime('registration_access_token_expires_at')->nullable();
             $table->text('metadata_document_url')->nullable();
-            $table->char('metadata_document_url_sha256', 64)->nullable()->unique();
+            // A format-tagged digest of the URL (`sha256:<hex>`): the unique
+            // lookup key, with room for a longer algorithm tag later.
+            $metadataDocumentUrlDigest = $table->string('metadata_document_url_digest', 160)->nullable()->unique();
             $table->json('metadata_document')->nullable();
-            $table->char('metadata_document_sha256', 64)->nullable();
             $table->string('metadata_document_etag')->nullable();
-            $table->timestamp('metadata_document_fetched_at')->nullable();
+            $table->dateTime('metadata_document_fetched_at')->nullable();
             $table->dateTime('metadata_document_expires_at')->nullable()->index();
             $table->string('metadata_document_status', 16)->nullable();
             $table->string('metadata_document_error', 512)->nullable();
@@ -61,12 +63,22 @@ return new class extends Migration
             $table->boolean('dpop_bound_access_tokens')->default(false);
             // Only trusted Companion enrollment sets this flag.
             $table->boolean('has_per_install_grants')->default(false);
-            $table->timestamp('revoked_at')->nullable()->index();
+            $table->dateTime('revoked_at')->nullable()->index();
             $table->string('revocation_reason', 32)->nullable();
             $table->dateTime('retention_until')->nullable()->index();
             $table->json('metadata')->nullable();
             $table->unsignedSmallInteger('schema_version')->default(1);
-            $table->timestamps();
+            // Not datetimes(): that makes both nullable, and every row has them.
+            $table->dateTime('created_at');
+            $table->dateTime('updated_at');
+
+            // The digest is an exact key: binary NO PAD on MySQL and MariaDB, as
+            // the other engines compare it.
+            $connection = Schema::getConnection();
+
+            if ($connection instanceof MySqlConnection) {
+                $metadataDocumentUrlDigest->collation($connection->isMaria() ? 'utf8mb4_nopad_bin' : 'utf8mb4_0900_bin');
+            }
         });
     }
 

@@ -1,0 +1,24 @@
+# qiick/laravel-mcp-oauth
+
+> OAuth authorization server for laravel/mcp endpoints in qiick Laravel products.
+
+## Start here
+
+- [README](https://raw.githubusercontent.com/qiick-io/laravel-mcp-oauth/develop/README.md): install, requirements and `mcp-oauth:check`
+- [Docs index](https://raw.githubusercontent.com/qiick-io/laravel-mcp-oauth/develop/docs/README.md): tutorials, how-to, reference and explanation
+- [Public API](https://raw.githubusercontent.com/qiick-io/laravel-mcp-oauth/develop/docs/public-api.md): the `@api` surface and the deprecation policy
+- [Upgrade guide](https://raw.githubusercontent.com/qiick-io/laravel-mcp-oauth/develop/UPGRADING.md): moving from a beta
+- [Security checklist](https://raw.githubusercontent.com/qiick-io/laravel-mcp-oauth/develop/docs/security-checklist.md): properties mapped to tests
+- [Consent page](https://raw.githubusercontent.com/qiick-io/laravel-mcp-oauth/develop/docs/consent-page.md): the user-facing consent surface
+
+## Reference
+
+- [Reference schema](https://raw.githubusercontent.com/qiick-io/laravel-mcp-oauth/develop/docs/reference-schema.md): tables and columns
+- [Audit](https://raw.githubusercontent.com/qiick-io/laravel-mcp-oauth/develop/docs/audit.md): what the package logs
+- [Dependencies](https://raw.githubusercontent.com/qiick-io/laravel-mcp-oauth/develop/docs/dependencies.md): Composer `require` register
+- [Changelog](https://raw.githubusercontent.com/qiick-io/laravel-mcp-oauth/develop/CHANGELOG.md): released and unreleased changes
+
+## Agents
+
+- [AGENTS.md](https://raw.githubusercontent.com/qiick-io/laravel-mcp-oauth/develop/AGENTS.md): hard rules for agents and contributors
+- [Package agent notes](https://raw.githubusercontent.com/qiick-io/laravel-mcp-oauth/develop/docs/agents/laravel-mcp-oauth.md): OAuth-specific constraints

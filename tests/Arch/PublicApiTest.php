@@ -2,6 +2,9 @@
 
 declare(strict_types=1);
 
+use Illuminate\Support\Arr;
+use Illuminate\Support\Facades\Artisan;
+
 /*
  * docs/public-api.md is the frozen 1.0 surface: every class, interface and enum in
  * src/ says whether it belongs to it (@api) or not (@internal), and the page lists
@@ -71,8 +74,33 @@ it('lists every @api class in docs/public-api.md, and nothing else', function ()
     expect($listedClasses)->toBe($apiClasses);
 });
 
-it('finds a declaration that has no docblock, so the marks check fails on it (Codex review of #64)', function (): void {
+it('finds a declaration that has no docblock, so the marks check fails on it', function (): void {
     expect(declarationDocblock("<?php\n\nfinal class Undocumented\n{\n}\n"))->toBe(['Undocumented', ''])
         ->and(declarationDocblock("<?php\n\n/**\n * Kept.\n *\n * @api\n */\n#[Attribute]\nfinal class Documented\n{\n}\n"))
         ->toBe(['Documented', "/**\n * Kept.\n *\n * @api\n */"]);
+});
+
+it('lists every shipped config key in the public API', function (): void {
+    $root = dirname(__DIR__, 2);
+    $page = (string) file_get_contents($root.'/docs/public-api.md');
+    $configurationSection = explode('## Commands', explode('Every key of `config/mcp-oauth.php`', $page, 2)[1], 2)[0];
+    preg_match_all('/^\| `([a-z0-9_.]+)` \|/m', $configurationSection, $listed);
+    $shipped = require $root.'/config/mcp-oauth.php';
+    $configKeys = array_keys(Arr::dot($shipped));
+    sort($configKeys);
+    $documentedKeys = $listed[1];
+    sort($documentedKeys);
+
+    expect($documentedKeys)->toBe($configKeys);
+});
+
+it('lists every registered package command in the public API', function (): void {
+    $page = (string) file_get_contents(dirname(__DIR__, 2).'/docs/public-api.md');
+    preg_match_all('/^- `(mcp-oauth:[a-z-]+)[^\x60]*`/m', $page, $listed);
+    $registeredCommands = array_values(array_filter(array_keys(Artisan::all()), static fn (string $command): bool => str_starts_with($command, 'mcp-oauth:')));
+    sort($registeredCommands);
+    $documentedCommands = $listed[1];
+    sort($documentedCommands);
+
+    expect($documentedCommands)->toBe($registeredCommands);
 });

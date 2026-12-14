@@ -19,8 +19,7 @@ use Qiick\McpOAuth\Services\TokenErrorResponseService;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
- * What `POST oauth/token` requires before league sees the request (design
- * §5.2 item 6, S16, S19, S37, S38):
+ * Validates `POST oauth/token` before League processes the grant.
  *
  * - `grant_type` is one of {@see McpOAuthServer::supportedGrantTypes()}
  *   (`client_credentials`, `password`, the device grant and anything else are
@@ -152,7 +151,7 @@ final class ValidateTokenRequestMiddleware
             /** @var list<string> $registeredRedirectUris Passport casts the column to a list */
             $registeredRedirectUris = $client->getAttribute('redirect_uris');
 
-            if ($redirectUri !== null && ! in_array($redirectUri, $registeredRedirectUris, true)) {
+            if ($redirectUri !== null && (! is_string($redirectUri) || ! $this->redirectUriGuard->hasRegisteredRedirectUri($registeredRedirectUris, $redirectUri))) {
                 return $this->tokenErrorResponses->refusal('invalid_grant');
             }
         }

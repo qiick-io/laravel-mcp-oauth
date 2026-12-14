@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use GuzzleHttp\Client as HttpClient;
 use GuzzleHttp\Cookie\CookieJar;
+use GuzzleHttp\Cookie\SetCookie;
 use GuzzleHttp\Promise\Utils;
 use GuzzleHttp\Psr7\Request as HttpRequest;
 use Psr\Http\Message\ResponseInterface;
@@ -78,17 +79,14 @@ function freeLocalPort(): int
 function startHttpFlowServer(int $port, array $environment): Process
 {
     $process = new Process([PHP_BINARY, '-S', "127.0.0.1:{$port}", 'tests/Http/Server/index.php'], dirname(__DIR__, 2), $environment);
-    $process->setTimeout(null);
+    $process->setTimeout(10);
     $process->start();
-    $deadline = microtime(true) + 10;
 
-    while (@fsockopen('127.0.0.1', $port) === false) {
-        if (microtime(true) > $deadline || ! $process->isRunning()) {
-            throw new RuntimeException('php -S did not start: '.$process->getErrorOutput());
-        }
-
-        usleep(50_000);
+    if (! $process->waitUntil(static fn (string $type, string $output): bool => str_contains($output, 'Development Server') && str_contains($output, 'started'))) {
+        throw new RuntimeException('php -S did not start: '.$process->getErrorOutput());
     }
+
+    $process->setTimeout(null);
 
     return $process;
 }
@@ -168,13 +166,14 @@ function httpFlowAuthorizeUrl(string $baseUrl, string $clientId, string $redirec
  * @param  list<string>  $additionalResources
  * @return array{access_token: string, refresh_token: string, client_id: string, scope: string}
  */
-function obtainHttpFlowTokens(string $baseUrl, string $redirectUri = HTTP_FLOW_REDIRECT_URI, ?string $clientId = null, array $additionalResources = []): array
+function obtainHttpFlowTokens(string $baseUrl, string $redirectUri = HTTP_FLOW_REDIRECT_URI, ?string $clientId = null, array $additionalResources = [], ?string $displayedClientHost = null): array
 {
     $client = httpFlowClient($baseUrl);
     $clientId ??= registerHttpFlowClient($client, $redirectUri);
     $authorizeUrl = httpFlowAuthorizeUrl($baseUrl, $clientId, $redirectUri, $additionalResources);
     $displayedResources = $additionalResources === [] ? [] : ["{$baseUrl}/mcp", ...$additionalResources];
-    $approval = $client->post('/oauth/authorize', ['form_params' => prepareHttpFlowConsent($client, $authorizeUrl, $displayedResources)]);
+    $displayedTexts = $displayedClientHost === null ? $displayedResources : [...$displayedResources, $displayedClientHost];
+    $approval = $client->post('/oauth/authorize', ['form_params' => prepareHttpFlowConsent($client, $authorizeUrl, $displayedTexts)]);
     parse_str((string) parse_url($approval->getHeaderLine('Location'), PHP_URL_QUERY), $redirectParameters);
 
     expect($approval->getStatusCode())->toBe(302)
@@ -199,10 +198,10 @@ function obtainHttpFlowTokens(string $baseUrl, string $redirectUri = HTTP_FLOW_R
 }
 
 /**
- * @param  list<string>  $displayedResources
+ * @param  list<string>  $displayedTexts
  * @return array{_token: string, auth_token: string, scopes: list<string>, role: string, resources: list<string>}
  */
-function prepareHttpFlowConsent(HttpClient $client, string $authorizeUrl, array $displayedResources = []): array
+function prepareHttpFlowConsent(HttpClient $client, string $authorizeUrl, array $displayedTexts = []): array
 {
     expect($client->get($authorizeUrl)->getHeaderLine('Location'))->toEndWith('/login');
 
@@ -216,8 +215,8 @@ function prepareHttpFlowConsent(HttpClient $client, string $authorizeUrl, array 
 
     expect($tokens)->toHaveCount(3);
 
-    foreach ($displayedResources as $resource) {
-        expect($consentPage)->toContain($resource);
+    foreach ($displayedTexts as $displayedText) {
+        expect($consentPage)->toContain($displayedText);
     }
 
     return [
@@ -279,6 +278,80 @@ it('runs consent, code, token and tools/list end to end (step 3)', function () u
 
     expect($unauthenticated->getStatusCode())->toBe(401)
         ->and($unauthenticated->getHeaderLine('WWW-Authenticate'))->toContain("resource_metadata=\"{$baseUrl}/.well-known/oauth-protected-resource/mcp\"");
+});
+
+/** Stores only what a browser stores: RFC 6265 §6.1 lets it drop a cookie over 4,096 bytes, and Chrome does. */
+final class BrowserLimitedCookieJar extends CookieJar
+{
+    public function setCookie(SetCookie $cookie): bool
+    {
+        if (strlen($cookie->getName()) + strlen((string) $cookie->getValue()) > 4096) {
+            return false;
+        }
+
+        return parent::setCookie($cookie);
+    }
+}
+
+/** The bytes a browser stores for the jar's largest cookie: with the cookie driver, the session payload. */
+function largestCookieBytes(CookieJar $cookieJar): int
+{
+    return max(array_map(static fn (SetCookie $cookie): int => strlen($cookie->getName()) + strlen((string) $cookie->getValue()), iterator_to_array($cookieJar)));
+}
+
+it('keeps the cookie session small through consent, preview and Connect', function () use (&$httpFlowServer): void {
+    $baseUrl = $httpFlowServer['baseUrl'];
+    $cookieJar = new BrowserLimitedCookieJar;
+    $client = httpFlowClient($baseUrl, $cookieJar);
+    $authorizeUrl = httpFlowAuthorizeUrl($baseUrl, registerHttpFlowClient($client), HTTP_FLOW_REDIRECT_URI);
+
+    expect($client->get($authorizeUrl)->getHeaderLine('Location'))->toEndWith('/login');
+    $loginCsrfToken = preg_replace('/^.*name="_token" value="([^"]+)".*$/s', '$1', (string) $client->get('/login')->getBody());
+    $login = $client->post('/login', ['form_params' => ['_token' => $loginCsrfToken, 'user_id' => 1]]);
+    $signedInBytes = largestCookieBytes($cookieJar);
+    $consentPage = (string) $client->get($login->getHeaderLine('Location'))->getBody();
+    preg_match('/name="_token" value="([^"]+)".*name="auth_token" value="([^"]+)"/s', $consentPage, $tokens);
+
+    // The session gains Passport's auth token and Laravel's previous URL (the authorize URL), about 600 bytes
+    // encrypted; with the serialized request in the session it grew by about 3,000 and a product's own session
+    // data then pushed it past the 4,096-byte limit.
+    expect($tokens)->toHaveCount(3)
+        ->and(largestCookieBytes($cookieJar) - $signedInBytes)->toBeLessThan(1024);
+
+    $preview = $client->get('/oauth/authorize/effective-access?'.http_build_query(['scopes' => ['mcp:read'], 'role' => 'editor', 'resources' => ['news']]));
+    expect($preview->getStatusCode())->toBe(200)
+        ->and(jsonOf($preview)['scopes'])->toBe(['mcp:read']);
+
+    $approval = $client->post('/oauth/authorize', ['form_params' => ['_token' => $tokens[1], 'auth_token' => $tokens[2], 'scopes' => ['mcp:read'], 'role' => 'editor', 'resources' => ['news']]]);
+    parse_str((string) parse_url($approval->getHeaderLine('Location'), PHP_URL_QUERY), $redirectParameters);
+
+    expect($approval->getStatusCode())->toBe(302)
+        ->and($redirectParameters)->toHaveKey('code');
+});
+
+it('preserves managed signing keys for another replica and a newly started HTTP server', function () use (&$httpFlowServer): void {
+    withHttpFlowFlags($httpFlowServer['storage'], [HttpFlowServiceProvider::MANAGED_KEYS_FLAG], function () use ($httpFlowServer): void {
+        $issuer = $httpFlowServer['baseUrl'];
+        $replica = $httpFlowServer['secondBaseUrl'];
+        ['access_token' => $accessToken] = obtainHttpFlowTokens($issuer);
+        $discovery = httpFlowClient($issuer)->get('/oauth/jwks');
+        expect($discovery->getStatusCode())->toBe(200);
+        $keySet = jsonOf($discovery);
+
+        expect(jsonOf(httpFlowClient($replica)->get('/oauth/jwks')))->toBe($keySet)
+            ->and(listMcpTools($replica, $accessToken)->getStatusCode())->toBe(200);
+
+        $newPort = freeLocalPort();
+        $newServer = startHttpFlowServer($newPort, $httpFlowServer['environment']);
+
+        try {
+            $newReplica = "http://127.0.0.1:{$newPort}";
+            expect(jsonOf(httpFlowClient($newReplica)->get('/oauth/jwks')))->toBe($keySet)
+                ->and(listMcpTools($newReplica, $accessToken)->getStatusCode())->toBe(200);
+        } finally {
+            $newServer->stop();
+        }
+    });
 });
 
 it('rotates a refresh token, then revokes the family on reuse (step 4)', function () use (&$httpFlowServer): void {
@@ -360,7 +433,7 @@ it('runs consent, token exchange, refresh and the bearer check using a CIMD URL 
         expect($discovery->getStatusCode())->toBe(200);
         expect(jsonOf($discovery)['client_id_metadata_document_supported'])->toBeTrue();
 
-        $tokens = obtainHttpFlowTokens($baseUrl, clientId: HttpFlowServiceProvider::CIMD_CLIENT_IDENTIFIER);
+        $tokens = obtainHttpFlowTokens($baseUrl, clientId: HttpFlowServiceProvider::CIMD_CLIENT_IDENTIFIER, displayedClientHost: 'client.example');
         $rotation = refreshHttpFlowTokens($client, $baseUrl, $tokens['client_id'], $tokens['refresh_token']);
 
         expect($rotation->getStatusCode())->toBe(200)
@@ -516,6 +589,67 @@ it('CMP3: races one refresh on two database connections across both audiences', 
     });
 });
 
+it('preserves the prior grant and tokens when re-consent cannot issue a code', function () use (&$httpFlowServer): void {
+    $baseUrl = $httpFlowServer['baseUrl'];
+    $tokens = obtainHttpFlowTokens($baseUrl);
+    $browser = httpFlowClient($baseUrl);
+    $authorizeUrl = httpFlowAuthorizeUrl($baseUrl, $tokens['client_id'], HTTP_FLOW_REDIRECT_URI);
+    $consentForm = prepareHttpFlowConsent($browser, $authorizeUrl);
+
+    withHttpFlowFlags($httpFlowServer['storage'], [HttpFlowServiceProvider::AUTH_CODE_FAILURE_FLAG], static function () use ($browser, $consentForm): void {
+        $failure = $browser->post('/oauth/authorize', ['form_params' => $consentForm]);
+
+        expect($failure->getStatusCode())->toBe(500)
+            ->and(jsonOf($failure)['error'])->toBe('server_error');
+    });
+
+    expect(listMcpTools($baseUrl, $tokens['access_token'])->getStatusCode())->toBe(200);
+    $retry = $browser->post('/oauth/authorize', ['form_params' => $consentForm]);
+    parse_str((string) parse_url($retry->getHeaderLine('Location'), PHP_URL_QUERY), $redirect);
+    expect($retry->getStatusCode())->toBe(302)
+        ->and($redirect)->toHaveKey('code')
+        ->and(listMcpTools($baseUrl, $tokens['access_token'])->getStatusCode())->toBe(401);
+});
+
+it('records one decision when one consent form is submitted twice in parallel', function (string $secondMethod) use (&$httpFlowServer): void {
+    $baseUrl = $httpFlowServer['baseUrl'];
+    $storage = $httpFlowServer['storage'];
+    $cookieJar = new CookieJar;
+    $browser = httpFlowClient($baseUrl, $cookieJar);
+    $consentForm = prepareHttpFlowConsent($browser, httpFlowAuthorizeUrl($baseUrl, registerHttpFlowClient($browser), HTTP_FLOW_REDIRECT_URI));
+    // The cookie session holds the pending request, so each post carries it.
+    $cookieHeader = $cookieJar->withCookieHeader(new HttpRequest('POST', $baseUrl.'/oauth/authorize'))->getHeaderLine('Cookie');
+
+    withHttpFlowFlags($storage, [HttpFlowServiceProvider::CONSENT_DOUBLE_SUBMIT_FLAG], static function () use ($httpFlowServer, $storage, $browser, $consentForm, $cookieHeader, $secondMethod): void {
+        foreach (['first', 'second'] as $participant) {
+            if (is_file($storage.'/consent-arrived-'.$participant)) {
+                unlink($storage.'/consent-arrived-'.$participant);
+            }
+        }
+
+        $submissions = [
+            'first' => [$httpFlowServer['baseUrl'], 'POST'],
+            'second' => [$httpFlowServer['secondBaseUrl'], $secondMethod],
+        ];
+        // Both workers pass the pending check before either one decides.
+        $responses = Utils::unwrap(array_map(
+            static fn (array $submission, string $participant) => $browser->postAsync($submission[0].'/oauth/authorize', [
+                'cookies' => false,
+                'headers' => ['Cookie' => $cookieHeader, 'X-Consent-Race' => $participant],
+                'form_params' => [...$consentForm, '_method' => $submission[1]],
+            ]),
+            $submissions,
+            array_keys($submissions),
+        ));
+        $statuses = array_map(static fn (ResponseInterface $response): int => $response->getStatusCode(), $responses);
+        sort($statuses);
+
+        expect(is_file($storage.'/consent-arrived-first'))->toBeTrue()
+            ->and(is_file($storage.'/consent-arrived-second'))->toBeTrue()
+            ->and($statuses)->toBe([302, 403]);
+    });
+})->with(['approve twice' => 'POST', 'approve and deny' => 'DELETE']);
+
 it('races two installation approvals on independent database connections', function (string $secondInstallId, int $expectedActive) use (&$httpFlowServer): void {
     $baseUrl = $httpFlowServer['baseUrl'];
     $storage = $httpFlowServer['storage'];
@@ -533,10 +667,12 @@ it('races two installation approvals on independent database connections', funct
         $forms = [];
 
         foreach ($targets as $participant => $target) {
-            $marker = $storage.'/consent-arrived-'.$participant;
+            foreach (['consent-arrived-', 'consent-committed-'] as $prefix) {
+                $marker = $storage.'/'.$prefix.$participant;
 
-            if (is_file($marker)) {
-                unlink($marker);
+                if (is_file($marker)) {
+                    unlink($marker);
+                }
             }
 
             $cookieJar = new CookieJar;
@@ -548,7 +684,7 @@ it('races two installation approvals on independent database connections', funct
             $approvalUrl = $target['origin'].'/oauth/authorize';
             $consentForm = prepareHttpFlowConsent($browser, $authorizeUrl, ["{$baseUrl}/mcp", $companionResource]);
             $cookieHeader = $cookieJar->withCookieHeader(new HttpRequest('POST', $approvalUrl))->getHeaderLine('Cookie');
-            $forms[] = [$approvalUrl, [
+            $forms[$participant] = [$approvalUrl, [
                 'cookies' => false,
                 'headers' => ['Cookie' => $cookieHeader, 'X-Consent-Race' => $participant],
                 'form_params' => $consentForm,
@@ -560,15 +696,20 @@ it('races two installation approvals on independent database connections', funct
             static fn (array $form) => $transport->postAsync($form[0], $form[1]),
             $forms,
         ));
+        $activeGrantIds = json_decode(runHttpFlowCommand($httpFlowServer, 'active-installation-grants', $clientId), true, flags: JSON_THROW_ON_ERROR);
         expect(is_file($storage.'/consent-arrived-first'))->toBeTrue()
             ->and(is_file($storage.'/consent-arrived-second'))->toBeTrue()
-            ->and(trim(runHttpFlowCommand($httpFlowServer, 'count-active-installations', $clientId)))->toBe((string) $expectedActive);
+            ->and(is_file($storage.'/consent-committed-first'))->toBeTrue()
+            ->and(is_file($storage.'/consent-committed-second'))->toBeTrue()
+            ->and($activeGrantIds)->toHaveCount($expectedActive);
         $successfulExchanges = 0;
 
-        foreach ($approvals as $approval) {
+        foreach ($approvals as $participant => $approval) {
             expect($approval->getStatusCode())->toBe(302);
             parse_str((string) parse_url($approval->getHeaderLine('Location'), PHP_URL_QUERY), $redirect);
             expect($redirect)->toHaveKey('code');
+            $grantId = file_get_contents($storage.'/consent-committed-'.$participant);
+            expect($grantId)->toBeString()->not->toBeEmpty();
             $exchange = $transport->post('/oauth/token', ['form_params' => [
                 'grant_type' => 'authorization_code',
                 'client_id' => $clientId,
@@ -578,11 +719,14 @@ it('races two installation approvals on independent database connections', funct
                 'resource' => "{$baseUrl}/mcp",
             ]]);
 
-            if ($exchange->getStatusCode() === 200) {
+            if (in_array($grantId, $activeGrantIds, true)) {
+                expect($exchange->getStatusCode())->toBe(200);
                 $mcpTokens = jsonOf($exchange);
                 $companion = refreshHttpFlowTokens($transport, $baseUrl, $clientId, $mcpTokens['refresh_token'], $companionResource);
-                expect($companion->getStatusCode())->toBe(200)
-                    ->and(requestCompanion($transport, jsonOf($companion)['access_token'])->getStatusCode())->toBe(200)
+                expect($companion->getStatusCode())->toBe(200);
+                $companionResponse = requestCompanion($transport, jsonOf($companion)['access_token']);
+                expect($companionResponse->getStatusCode())->toBe(200)
+                    ->and(jsonOf($companionResponse)['grant_id'])->toBe($grantId)
                     ->and(listMcpTools($baseUrl, $mcpTokens['access_token'])->getStatusCode())->toBe(200);
                 $successfulExchanges++;
             } else {
@@ -616,10 +760,10 @@ it('refuses an existing token once its redirect host is blocked (step 5)', funct
     }
 });
 
-it('switched off by the admin or by config, answers 404 on OAuth and keeps API keys (step 6)', function (string $flag) use (&$httpFlowServer): void {
+it('switched off by the admin, answers 404 on OAuth and keeps API keys (step 6)', function () use (&$httpFlowServer): void {
     $baseUrl = $httpFlowServer['baseUrl'];
 
-    withHttpFlowFlags($httpFlowServer['storage'], [$flag], static function () use ($baseUrl): void {
+    withHttpFlowFlags($httpFlowServer['storage'], [HttpFlowServiceProvider::ADMIN_SWITCH_OFF_FLAG], static function () use ($baseUrl): void {
         $client = httpFlowClient($baseUrl);
 
         expect($client->get('/.well-known/oauth-authorization-server')->getStatusCode())->toBe(404)
@@ -628,10 +772,7 @@ it('switched off by the admin or by config, answers 404 on OAuth and keeps API k
             ->and($client->post('/oauth/token', ['form_params' => ['grant_type' => 'refresh_token']])->getStatusCode())->toBe(404)
             ->and(listMcpTools($baseUrl, 'ak_valid')->getStatusCode())->toBe(200);
     });
-})->with([
-    'the admin switch' => [HttpFlowServiceProvider::ADMIN_SWITCH_OFF_FLAG],
-    'the config gate' => [HttpFlowServiceProvider::CONFIG_OFF_FLAG],
-]);
+});
 
 it('with the Passport keys missing, answers 503 to OAuth and keeps API keys (step 7)', function () use (&$httpFlowServer): void {
     $baseUrl = $httpFlowServer['baseUrl'];

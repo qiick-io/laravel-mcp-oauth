@@ -7,9 +7,10 @@ namespace Qiick\McpOAuth\Models;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 use LogicException;
+use Qiick\McpOAuth\Models\Concerns\StoresUtcDatesTrait;
 
 /**
- * Append-only consent evidence row (S4). No updated_at; the model refuses
+ * Append-only consent evidence row. No updated_at; the model refuses
  * update and delete to protect the audit trail. The retention and erasure
  * operations use the query builder for their limited writes.
  *
@@ -18,10 +19,10 @@ use LogicException;
 final class OAuthConsentRecord extends Model
 {
     use HasUuids;
+    use StoresUtcDatesTrait;
 
-    // PCOV has no line coverage for a declared property's initializer.
-    // @pest-mutate-ignore: FalseToTrue
-    public $timestamps = false;
+    /** Evidence is written once: no updated_at column. */
+    public const null UPDATED_AT = null;
 
     protected $table = 'oauth_consent_records';
 
@@ -34,9 +35,13 @@ final class OAuthConsentRecord extends Model
         'client_id',
         'user_identifier',
         'grant_id',
+        'organisation_id',
+        'principal_id',
         'decision',
         'redirect_uri',
         'redirect_host',
+        'client_name',
+        'metadata_document_host',
         'resource',
         'resource_scopes',
         'requested_scopes',
@@ -58,7 +63,7 @@ final class OAuthConsentRecord extends Model
 
     /**
      * The redirect host the grant was approved for, named by the audit entry
-     * of its revoke (S78); null once its evidence is purged or for a grant
+     * of its revoke; null once its evidence is purged or for a grant
      * the package did not approve.
      */
     public static function redirectHostOfGrant(string $grantId): ?string
@@ -98,7 +103,6 @@ final class OAuthConsentRecord extends Model
             'retention_until' => 'datetime',
             'metadata' => 'array',
             'schema_version' => 'integer',
-            'created_at' => 'datetime',
         ];
     }
 }

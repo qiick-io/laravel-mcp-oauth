@@ -6,7 +6,8 @@ namespace Qiick\McpOAuth\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Carbon;
-use Qiick\McpOAuth\Traits\UsesPassportConnectionTrait;
+use Qiick\McpOAuth\Models\Concerns\StoresUtcDatesTrait;
+use Qiick\McpOAuth\Models\Concerns\UsesPassportConnectionTrait;
 
 /**
  * The grant an authorization code was consumed under, so a code presented
@@ -17,19 +18,21 @@ use Qiick\McpOAuth\Traits\UsesPassportConnectionTrait;
  *
  * @property string $auth_code_id
  * @property string $grant_id
+ * @property string|null $organisation_id
  * @property Carbon|null $expires_at Pending codes carry their expiry. Consumed codes carry null.
  * @property array<string, mixed>|null $metadata
  * @property int $schema_version
+ * @property Carbon $created_at
  *
  * @internal
  */
 final class OAuthAuthCodeExchange extends Model
 {
+    use StoresUtcDatesTrait;
     use UsesPassportConnectionTrait;
 
-    // PCOV has no line coverage for a declared property's initializer.
-    // @pest-mutate-ignore: FalseToTrue
-    public $timestamps = false;
+    /** The row records when it was written; it has no updated_at column. */
+    public const null UPDATED_AT = null;
 
     // PCOV has no line coverage for a declared property's initializer.
     // @pest-mutate-ignore: FalseToTrue
@@ -46,7 +49,7 @@ final class OAuthAuthCodeExchange extends Model
     /**
      * @var list<string>
      */
-    protected $fillable = ['auth_code_id', 'grant_id', 'user_identifier', 'metadata', 'expires_at'];
+    protected $fillable = ['auth_code_id', 'grant_id', 'user_identifier', 'organisation_id', 'metadata', 'expires_at'];
 
     /**
      * `schema_version` is an int on every engine (PostgreSQL and MySQL drivers

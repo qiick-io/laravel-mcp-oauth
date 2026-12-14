@@ -10,10 +10,11 @@ use Illuminate\Http\Request;
 use Laravel\Passport\Client;
 use Laravel\Passport\Scope;
 use LogicException;
-use Qiick\McpOAuth\Contracts\ConsentProvider;
-use Qiick\McpOAuth\Contracts\ConsentView;
-use Qiick\McpOAuth\Data\ClientInfo;
-use Qiick\McpOAuth\Data\ConsentPage;
+use Qiick\McpOAuth\Contracts\ConsentProviderContract;
+use Qiick\McpOAuth\Contracts\ConsentViewContract;
+use Qiick\McpOAuth\Data\ClientInfoData;
+use Qiick\McpOAuth\Data\ConsentOptionsData;
+use Qiick\McpOAuth\Data\ConsentPageData;
 use Qiick\McpOAuth\Data\GrantInstallationData;
 use Qiick\McpOAuth\McpOAuthServer;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
@@ -22,17 +23,17 @@ use Symfony\Component\HttpFoundation\Response;
 
 /**
  * Builds the consent page from Passport's authorization view parameters and
- * hands it to the product's {@see ConsentView} (design §8.3 step 3, S44).
+ * hands it to the product's {@see ConsentViewContract}.
  *
  * The client name is the client's own claim, so the page always carries the
  * host the grant returns to: the request's `redirect_uri` (already checked by
  * ValidateAuthorizationRequestMiddleware), or the client's only URI.
- * ConsentProvider and ConsentView are resolved per render, so a product that
+ * ConsentProviderContract and ConsentViewContract are resolved per render, so a product that
  * has not bound them yet still boots while OAuth is off.
  *
- * What the page shows (consent text version, locale, resource) is stored in
- * the session beside Passport's `authToken`, so approve and deny record the
- * page the user saw (PendingAuthorizationRequestService).
+ * What the page shows (consent text version, locale, resource) is stored with
+ * the pending request in the application cache, tied to Passport's `authToken`,
+ * so approve and deny record the page the user saw (PendingAuthorizationRequestService).
  *
  * @internal
  */
@@ -51,14 +52,23 @@ final class ConsentPageService
      */
     public function render(array $parameters): Response
     {
-        $redirectUri = $parameters['request']->query('redirect_uri');
+        $request = $parameters['request'];
+        $redirectUri = $request->query('redirect_uri');
+        /** @var list<string> $requestedProductScopes captured by the authorization middleware */
+        $requestedProductScopes = $request->attributes->get(ClientInfoData::REQUESTED_PRODUCT_SCOPES_ATTRIBUTE, []);
         $clientInfo = $this->clientInfo($parameters['client'], is_string($redirectUri) ? $redirectUri : null);
+        $metadataDocumentHost = $clientInfo->registrationSource === 'cimd' && $clientInfo->metadataDocumentUrl !== null
+            ? $this->redirectUriGuard->displayHostOf($clientInfo->metadataDocumentUrl)
+            : '';
 
-        $consentOptions = $this->container->make(ConsentProvider::class)
-            ->options($parameters['request'], $parameters['user'], $clientInfo);
+        $consentOptions = $this->options($request, $parameters['user'], $clientInfo);
+        // Resolve unknown tokens once, while the full vocabulary is available.
+        // Approval must retain this ceiling even if supported levels change.
+        $requestedProductScopes = array_values(array_intersect($requestedProductScopes, array_column($consentOptions->scopes, 'value')));
+        $consentOptions = $consentOptions->limitScopesTo($requestedProductScopes);
         /** @var array<string, string> $resourceScopes validated by the authorization middleware */
-        $resourceScopes = $parameters['request']->attributes->get(ResourceIndicatorsService::REQUEST_ATTRIBUTE, []);
-        $installation = $parameters['request']->attributes->get(GrantInstallationData::REQUEST_ATTRIBUTE);
+        $resourceScopes = $request->attributes->get(ResourceIndicatorsService::REQUEST_ATTRIBUTE, []);
+        $installation = $request->attributes->get(GrantInstallationData::REQUEST_ATTRIBUTE);
         $resource = array_key_first($resourceScopes) ?? $this->mcpOAuthServer->resourceIdentifier();
         $locale = app()->getLocale();
 
@@ -76,6 +86,7 @@ final class ConsentPageService
             'consentVersion' => $consentOptions->consentVersion,
             'locale' => $locale,
             'resource' => $resource,
+            'requestedProductScopes' => $requestedProductScopes,
         ];
 
         if ($resourceScopes !== []) {
@@ -86,15 +97,16 @@ final class ConsentPageService
             $renderedConsent['installation'] = ['installId' => $installation->installId, 'keyThumbprint' => $installation->keyThumbprint];
         }
 
-        $parameters['request']->session()->put(PendingAuthorizationRequestService::RENDERED_CONSENT_SESSION_KEY, $renderedConsent);
+        $this->container->make(PendingAuthorizationRequestService::class)->remember($request, $parameters['user'], $renderedConsent);
 
-        $consentPage = new ConsentPage(
+        $consentPage = new ConsentPageData(
             client: [
                 'id' => $clientInfo->id,
                 'name' => $clientInfo->name,
                 'redirectHost' => $clientInfo->redirectHost,
-                'nameIsSelfAsserted' => $clientInfo->nameIsSelfAsserted,
+                'isNameSelfAsserted' => $clientInfo->isNameSelfAsserted,
                 'isRedirectLoopback' => $clientInfo->isRedirectLoopback,
+                ...($metadataDocumentHost === '' ? [] : ['metadataDocumentHost' => $metadataDocumentHost]),
                 ...($clientInfo->operatorName === null ? [] : ['operatorName' => $clientInfo->operatorName]),
             ],
             authToken: $parameters['authToken'],
@@ -106,15 +118,27 @@ final class ConsentPageService
             ),
             resourceScopes: $resourceScopes,
             isInstallationPairing: $installation instanceof GrantInstallationData,
+            requestedProductScopes: $requestedProductScopes,
         );
 
-        return $this->container->make(ConsentView::class)->render($parameters, $consentPage);
+        return $this->container->make(ConsentViewContract::class)->render($parameters, $consentPage);
+    }
+
+    /**
+     * Recompute grantability against the recognized request saved at render.
+     */
+    public function options(Request $request, Authenticatable $user, ClientInfoData $client): ConsentOptionsData
+    {
+        $options = $this->container->make(ConsentProviderContract::class)->options($request, $user, $client);
+
+        return $options->limitScopesTo($client->requestedProductScopes);
     }
 
     /**
      * @param  string|null  $redirectUri  the request's validated URI; null uses the client's first
+     * @param  list<string>  $requestedProductScopes
      */
-    public function clientInfo(Client $client, ?string $redirectUri): ClientInfo
+    public function clientInfo(Client $client, ?string $redirectUri, array $requestedProductScopes = []): ClientInfoData
     {
         // Passport casts redirect_uris to a list of strings; DCR stores at least one.
         /** @var non-empty-list<string> $registeredRedirectUris */
@@ -134,7 +158,7 @@ final class ConsentPageService
             ? $this->mcpOAuthServer->companionClientFor($registered['metadata_document_url'])?->operatorName
             : null;
 
-        return new ClientInfo(
+        return new ClientInfoData(
             id: $clientId,
             name: $clientName,
             redirectHost: $this->redirectUriGuard->displayHostOf($redirectUri ?? $registeredRedirectUris[0]),
@@ -149,41 +173,42 @@ final class ConsentPageService
             softwareVersion: $registered['software_version'],
             metadataDocumentUrl: $registered['metadata_document_url'],
             // The callback this approval returns to, not the whole registration:
-            // a client with an https and a loopback callback still warns (S3).
+            // a client with an https and a loopback callback still warns.
             isRedirectLoopback: $this->redirectUriGuard->isLoopbackRedirectUri($redirectUri ?? $registeredRedirectUris[0]),
-            nameIsSelfAsserted: $operator === null,
+            isNameSelfAsserted: $operator === null,
             operatorName: $operator,
+            requestedProductScopes: $requestedProductScopes,
         );
     }
 
     /**
-     * The page's Advanced section (closed by default, standards review §4):
+     * The page's Advanced section (closed by default):
      * the resource and the callback this approval returns to, then what the
      * client registered, each row only when it has a value.
      *
-     * @return list<array{label: string, value: string}>
+     * @return list<array{key: string, label: string, value: string}>
      */
-    private static function advancedRows(ClientInfo $clientInfo, string $resource, string $returnUri): array
+    private static function advancedRows(ClientInfoData $clientInfo, string $resource, string $returnUri): array
     {
         $software = trim(($clientInfo->softwareId ?? '').' '.($clientInfo->softwareVersion ?? ''));
         $rows = [
-            'Client ID' => $clientInfo->metadataDocumentUrl ?? $clientInfo->id,
-            'Registered through' => $clientInfo->registrationSource,
-            'Resource' => $resource,
-            'Returns to' => $returnUri,
-            'Callbacks' => implode(', ', $clientInfo->redirectUris),
-            'Website' => $clientInfo->clientUri,
-            'Terms' => $clientInfo->tosUri,
-            'Privacy policy' => $clientInfo->policyUri,
-            'Contacts' => implode(', ', $clientInfo->contacts),
-            'Software' => $software,
+            'client_id' => ['Client ID', $clientInfo->metadataDocumentUrl ?? $clientInfo->id],
+            'registered_through' => ['Registered through', $clientInfo->registrationSource],
+            'resource' => ['Resource', $resource],
+            'returns_to' => ['Returns to', $returnUri],
+            'callbacks' => ['Callbacks', implode(', ', $clientInfo->redirectUris)],
+            'website' => ['Website', $clientInfo->clientUri],
+            'terms' => ['Terms', $clientInfo->tosUri],
+            'privacy_policy' => ['Privacy policy', $clientInfo->policyUri],
+            'contacts' => ['Contacts', implode(', ', $clientInfo->contacts)],
+            'software' => ['Software', $software],
         ];
 
         $advancedRows = [];
 
-        foreach ($rows as $label => $value) {
+        foreach ($rows as $key => [$label, $value]) {
             if ($value !== null && $value !== '') {
-                $advancedRows[] = ['label' => $label, 'value' => $value];
+                $advancedRows[] = ['key' => $key, 'label' => $label, 'value' => $value];
             }
         }
 

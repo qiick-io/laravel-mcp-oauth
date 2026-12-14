@@ -11,7 +11,7 @@ use Qiick\McpOAuth\McpOAuthServer;
 use ReflectionMethod;
 
 /**
- * S21 / design §5.6: token JSON must name the issued wire scope(s).
+ * Token JSON must name the issued wire scope(s).
  */
 it('adds a space-separated scope field from the access token scopes', function (): void {
     $accessToken = new AccessToken(

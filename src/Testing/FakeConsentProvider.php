@@ -7,42 +7,42 @@ namespace Qiick\McpOAuth\Testing;
 use Closure;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Http\Request;
-use Qiick\McpOAuth\Contracts\ConsentProvider;
-use Qiick\McpOAuth\Data\ClientInfo;
-use Qiick\McpOAuth\Data\ConsentDecision;
-use Qiick\McpOAuth\Data\ConsentOptions;
+use Qiick\McpOAuth\Contracts\ConsentProviderContract;
+use Qiick\McpOAuth\Data\ClientInfoData;
+use Qiick\McpOAuth\Data\ConsentDecisionData;
+use Qiick\McpOAuth\Data\ConsentOptionsData;
 
 /**
- * {@see ConsentProvider} with fixed options for package tests and product
+ * {@see ConsentProviderContract} with fixed options for package tests and product
  * fakes. Records every client it was asked about and every decision it
  * validated; an optional rejector closure plays the product's own refusal.
  *
  * @api
  */
-final class FakeConsentProvider implements ConsentProvider
+final class FakeConsentProvider implements ConsentProviderContract
 {
-    /** @var list<ClientInfo> */
+    /** @var list<ClientInfoData> */
     public array $askedClients = [];
 
-    /** @var list<ConsentDecision> */
+    /** @var list<ConsentDecisionData> */
     public array $validatedDecisions = [];
 
     /**
-     * @param  (Closure(ConsentDecision): void)|null  $rejectDecision  throws to refuse
+     * @param  (Closure(ConsentDecisionData): void)|null  $rejectDecision  throws to refuse
      */
     public function __construct(
-        private readonly ConsentOptions $consentOptions,
+        private readonly ConsentOptionsData $consentOptions,
         private readonly ?Closure $rejectDecision = null,
     ) {}
 
-    public function options(Request $request, Authenticatable $user, ClientInfo $client): ConsentOptions
+    public function options(Request $request, Authenticatable $user, ClientInfoData $client): ConsentOptionsData
     {
         $this->askedClients[] = $client;
 
         return $this->consentOptions;
     }
 
-    public function validate(Request $request, Authenticatable $user, ConsentDecision $decision): void
+    public function validate(Request $request, Authenticatable $user, ConsentDecisionData $decision): void
     {
         $this->validatedDecisions[] = $decision;
 

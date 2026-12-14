@@ -16,8 +16,7 @@ use Throwable;
 /**
  * Redirect URI and blocked-host rules: League Uri only, ASCII registered hosts,
  * UTS #46 nontransitional STD3 for admin input, exact or subdomain block.
- * One canonical parse feeds registration, scheme, hostOf, blocklist and exact
- * equality checks so those paths cannot diverge. Fragment, backslash and
+ * One canonical parse feeds registration, scheme, hostOf and blocklist checks. Fragment, backslash and
  * userinfo are refused.
  * http(s) always requires a non-empty authority host; IP hosts are canonicalised
  * (IPv6 via inet_pton/ntop, ::ffff: unmapped) and non-dotted-decimal IPv4 forms
@@ -27,22 +26,13 @@ use Throwable;
  */
 final class RedirectUriGuard
 {
+    private const int MAX_HTTP_PORT = 65535;
+
     public function __construct(
         private readonly BlockedHostCatalog $blockedHosts = new BlockedHostCatalog,
     ) {}
 
     public function isAcceptableForRegistration(string $redirectUri): bool
-    {
-        try {
-            $parsed = $this->parseCanonical($redirectUri);
-        } catch (InvalidArgumentException) {
-            return false;
-        }
-
-        return $this->isSchemeAllowedForParsed($parsed);
-    }
-
-    public function isAllowedScheme(string $redirectUri): bool
     {
         try {
             $parsed = $this->parseCanonical($redirectUri);
@@ -95,42 +85,48 @@ final class RedirectUriGuard
     }
 
     /**
-     * Exact match of two redirect URIs under the same canonical parse as
-     * registration (scheme and host case-folded / normalised, port / path /
-     * query compared as parsed). Unparsable either side is not equal.
+     * RFC 8252 §§7.3 and 8.4 allow a native client to choose its HTTP loopback
+     * port at authorization. Compare everything else as registered, including
+     * the literal host, path and query. Code exchange also checks the URI
+     * bound to the code, including its port, under RFC 6749 §4.1.3.
+     *
+     * @internal
+     *
+     * @param  array<mixed>  $registeredRedirectUris
      */
-    public function areExactlyEqual(string $left, string $right): bool
+    public function hasRegisteredRedirectUri(array $registeredRedirectUris, string $redirectUri): bool
     {
-        try {
-            $parsedLeft = $this->parseCanonical($left);
-            $parsedRight = $this->parseCanonical($right);
-        } catch (InvalidArgumentException) {
+        if (in_array($redirectUri, $registeredRedirectUris, true)) {
+            return true;
+        }
+
+        $loopbackUri = $this->withoutLoopbackPort($redirectUri);
+
+        if ($loopbackUri === null) {
             return false;
         }
 
-        return $parsedLeft->scheme === $parsedRight->scheme
-            && $parsedLeft->normalizedHost === $parsedRight->normalizedHost
-            && $parsedLeft->port === $parsedRight->port
-            && $parsedLeft->path === $parsedRight->path
-            && $parsedLeft->query === $parsedRight->query;
-    }
-
-    /**
-     * Whether any of the client's stored redirect_uris matches $redirectUri
-     * under {@see areExactlyEqual()}.
-     */
-    public function clientHasExactRedirectUri(Client $client, string $redirectUri): bool
-    {
-        /** @var array<mixed> $redirectUris Passport's redirectUris accessor always returns an array */
-        $redirectUris = $client->getAttribute('redirect_uris');
-
-        foreach ($redirectUris as $registeredUri) {
-            if (is_string($registeredUri) && $this->areExactlyEqual($registeredUri, $redirectUri)) {
+        foreach ($registeredRedirectUris as $registeredUri) {
+            if (is_string($registeredUri) && $loopbackUri === $this->withoutLoopbackPort($registeredUri)) {
                 return true;
             }
         }
 
         return false;
+    }
+
+    /** Drop only the decimal port from the original authority without normalizing the URI. */
+    private function withoutLoopbackPort(string $redirectUri): ?string
+    {
+        if (preg_match('~\A(http://(?:localhost|127\.0\.0\.1|\[::1\]))(?::([0-9]+))?(?=[/?]|\z)~i', $redirectUri, $matches) !== 1) {
+            return null;
+        }
+
+        if (isset($matches[2]) && (int) $matches[2] > self::MAX_HTTP_PORT) {
+            return null;
+        }
+
+        return $matches[1].substr($redirectUri, strlen($matches[0]));
     }
 
     public function displayHostOf(string $redirectUri): string
@@ -160,19 +156,12 @@ final class RedirectUriGuard
             return true;
         }
 
-        foreach ($this->blockedHosts->all() as $blockedHost) {
-            // An empty or malformed row cannot normalise and is skipped.
-            try {
-                $normalizedBlocked = $this->normalizeHost($blockedHost->host);
-            } catch (InvalidArgumentException) {
-                continue;
-            }
-
-            if ($normalizedHost === $normalizedBlocked) {
+        foreach ($this->blockedHosts->all($this->normalizeHost(...)) as $blockedHost) {
+            if ($normalizedHost === $blockedHost->host) {
                 return true;
             }
 
-            if ($blockedHost->shouldMatchSubdomains && str_ends_with($normalizedHost, '.'.$normalizedBlocked)) {
+            if ($blockedHost->shouldMatchSubdomains && str_ends_with($normalizedHost, '.'.$blockedHost->host)) {
                 return true;
             }
         }
@@ -204,7 +193,7 @@ final class RedirectUriGuard
     /**
      * Loopback http (RFC 8252 §7.3): the code reaches whatever listens on
      * that port of the user's machine, so a client registered with only such
-     * redirects gets a warning on the consent page (S3). An unparseable URI
+     * redirects gets a warning on the consent page. An unparseable URI
      * is not loopback.
      */
     public function isLoopbackRedirectUri(string $redirectUri): bool

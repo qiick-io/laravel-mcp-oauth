@@ -8,6 +8,266 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Root `llms.txt` and a README "what / who / not for" section so agents, GitHub and Packagist share one description.
+
+### Changed
+
+- `MCP_OAUTH_COMPANION_ENABLED` and `MCP_OAUTH_REVOCATION_ENABLED` are removed.
+  Products bind the new `CompanionSwitchContract` and `RevocationSwitchContract`
+  to audited admin settings. Unbound, the config defaults apply (Companion off,
+  revocation on). `oauth/revoke` is always registered and answers 404 for every
+  method, before the rate limiter, while revocation is off. Rebuild the config
+  and route caches when upgrading. See
+  [UPGRADING](./UPGRADING.md#companion-and-revocation-switches-admin-settings-not-env).
+
+### Fixed
+
+- The pending authorization request no longer lives in the session. With the
+  `cookie` session driver, the serialized request made the encrypted session
+  cookie larger than the 4,096-byte browser limit (RFC 6265 §6.1), so the
+  browser kept the previous cookie and the consent preview and Connect answered
+  403. The session now holds only Passport's `authToken`. The request and the
+  record of the rendered page are cached per user, encrypted with the
+  application key, under a hash of that token, for ten minutes. A
+  decision, a refusal or logout forgets its page; `McpOAuthEraser` forgets all
+  of the person's (`cache:pending-authorization`). Every write and the erasure take a
+  per-user cache lock, so an update in flight cannot write an erased entry
+  back. A write already in flight when the eraser returns can still store one
+  encrypted entry; no read uses it once the user row is deleted, and it expires
+  within ten minutes. The cache store must be shared by every web replica and
+  support locks.
+  A parallel decision
+  that loses the claim no longer deletes the pending request the claimant may
+  still release.
+
+- Every `oauth/*` route also answers 404 to Laravel 13's `QUERY` method while OAuth
+  (or, for `oauth/revoke`, revocation) is off, instead of a 405 that revealed the
+  disabled endpoint. With it on, `QUERY` gets the same 405 as the other methods.
+- The optional consent preview (`oauth/authorize/effective-access`) answers 404 to
+  every method while OAuth is off, like the other `oauth/*` routes. Before, the
+  router answered `QUERY` with 405 and synthesized an `OPTIONS` response with
+  `Allow`, both before the off-gate. With OAuth on, methods other than GET and
+  HEAD get 405.
+- Connect on the default Inertia consent page works when the product shares
+  deferred props. Inertia loaded them with a second `GET /oauth/authorize`,
+  which started a new pending request, so the approval was refused with 403.
+  The consent page now carries no deferred or live reload metadata, wherever
+  those props sit.
+- A browser navigation (`Sec-Fetch-Dest: document`) to a refused
+  authorization request gets the product's error page instead of a JSON body,
+  and an Inertia visit gets a full page load of it. Other clients keep the
+  JSON error.
+- Approve and Deny claim the pending request atomically, so two parallel
+  posts of one consent page cannot both record a decision. Once the decision
+  has committed the claim stays used, even if a consent event listener throws.
+- The admin, CIMD, Companion and revocation switches are resolved from the
+  current request's container, so a scoped product binding is honoured in a
+  long-lived worker (Octane) instead of the container the server was built in.
+- `mcp_enabled` is parsed as a boolean: `off`, `no` and `false` are off.
+- A refused CIMD refetch (any non-200, wrong media type, invalid document)
+  suspends the client instead of revoking every user's grant. A refetched
+  document that changes its callbacks or grant types revokes through the
+  grant store and the audit log (`cause` on `oauth_cimd_credentials_revoked`),
+  and so does one naming another `client_id` (CIMD draft §6.1). An outage
+  never lifts the suspension; only a valid document does.
+- CIMD client names follow the DCR name rule, so a blank-looking name falls
+  back to the document host. Consent records keep the shown `client_name` and
+  `metadata_document_host`.
+- A CIMD client can revoke its own tokens while CIMD is switched off.
+- Switching OAuth on is refused while the product flag is off or the schema
+  check fails; the readiness probe reports `issuer`. `mcp-oauth:check` warns
+  when the CIMD fetcher is not the package's guarded one.
+- Blocking a client, reassigning its organisation and the CIMD credential
+  sweep call `GrantStoreContract::revokeAllForClient()` right after the
+  client's metadata lock, before any Passport row is written. A product that
+  locks its grant rows and then deletes Passport rows (an account erasure) now
+  takes the shared rows in the same order, so the two can no longer deadlock.
+  A grant store that commits on its own can leave grants revoked when a later
+  step fails; the action is idempotent and a retry completes it.
+- Revoking a Connected app (by the user or on installation expiry) calls
+  `GrantStoreContract::revoke()` right after the client's lock, before any
+  binding, token, code or audit write, in the same order as account erasure.
+  It first claims the grant's operation in the new `oauth_pending_revocations`
+  table (run the migration): one per grant, under the client's lock, only
+  while the grant is active, with a five-minute lease. Should a grant store that
+  commits on its own keep the grant revoked while a later step fails, the
+  package completes the revoke from the claim at once or, once the lease ran
+  out, in the new `mcp-oauth:complete-revocations` command (scheduled every five
+  minutes). A grant revoked with the operation's reason gets exactly one audit
+  entry for a sink on Passport's connection; one revoked for another reason or
+  gone gets none. `find()` must return the reason a revoked grant was given.
+  `mcp-oauth:prune-revoked` keeps the grants revoked since the oldest open
+  operation. The entry gains `operation_id`. A client without metadata is now
+  locked through its lock row in that table instead of its `oauth_clients` row,
+  which account erasure reads with shared locks after locking the product grant.
+- The two hand-built 429s, the `/mcp` failure brake and the CIMD registration
+  quota, send `RateLimit-Policy` and `RateLimit`
+  (draft-ietf-httpapi-ratelimit-headers-12; policies `"mcp-auth-failures"` and
+  `"mcp-oauth-cimd-registration"`) next to `Retry-After`. Bodies are unchanged.
+- Revoking an access token with managed signing keys revokes it; the
+  verifier refused the token without its `Bearer` scheme and the endpoint
+  answered 200 without revoking.
+- A non-UUID Passport client id no longer reaches PostgreSQL's uuid
+  `oauth_client_metadata.client_id` column when a token is issued or bound.
+- Connected apps disconnects revoke Passport access and refresh tokens even
+  when the grant or binding bookkeeping fails and must be retried.
+- `mcp-oauth:check` rejects incompatible package tables and checks the Access
+  schema, Passport connection and binding column, and integer session user keys
+  when OAuth is on.
+- Composer requires Laravel Access and Outbound `^1.0`.
+- CIMD registration returns HTTP 429 with `Retry-After` when a caller exceeds
+  the daily address quota.
+- Redirect host blocks affect only package-registered clients. Authorization,
+  token and revocation limits are scoped by caller address and client.
+- Consent writes use the Passport session guard. Grant binding checks use
+  the primary database.
+- Readiness checks installed package column types and declared lengths,
+  including the host schema when OAuth is disabled.
+- OAuth events expose the JWT subject pseudonym for users and actors.
+- RFC 7009 and token or code reuse revoke the product grant before writing
+  the binding and Passport tokens.
+- Bound the daily scan of open approvals, remove client lock rows with pruned
+  clients, and reuse blocklist and key reads within MCP authentication.
+- Return 404 for malformed admin route IDs and test PostgreSQL 18 in CI.
+- Add signing key timestamps and schema versions for signing keys and pending
+  revocations through additive migrations.
+- Authorization, consent, token exchange, refresh and revocation read client
+  and credential state from the primary so replica lag cannot serve stale state.
+
+### Removed
+
+- Remove `OAuthUserResolverContract` and the redundant or deprecated
+  `RedirectUriGuard` methods `isAllowedScheme()`, `areExactlyEqual()` and
+  `clientHasExactRedirectUri()`.
+- Retired OAuth, CIMD and client organisation trigger environment switches
+  stop boot with upgrade instructions.
+
+### Added
+
+- Provision encrypted Passport signing keys in the shared database when no
+  external keys are configured. `mcp-oauth:check` verifies key usability, and
+  `mcp-oauth:rotate-keys` rotates with a public JWKS overlap for issued tokens.
+- `Export\McpOAuthExporter` answers GDPR access and portability requests
+  (fleet F37): `export($userId, $userPublicId, $publicIds)` returns the rows
+  the eraser would change, per store, with its GDPR basis (`observed` for all), without
+  credential ids or internal keys; a host block the person only authored is
+  exported as a reference (public id, action, time). The eraser and the exporter share one
+  subject selection, and an export conformance test (X1–X6) keeps them in step.
+- Consent records store the fleet request id (the http-basics `request_id`
+  context) in `correlation_id`; an id longer than 128 characters is left out,
+  never cut.
+
+### Changed
+
+- `GrantStoreContract::revoke()` returns `bool`: whether this call moved the
+  grant from active to revoked, decided by the write itself. Implementations
+  declaring `: void` must change (see UPGRADING). A Connected apps revoke records
+  its entry only for a transition it made, and rolls the entry back when an
+  erasure deleted its operation before the commit.
+- MCP access tokens follow RFC 9068: header `typ` `at+jwt`, `iss`, `aud` set to
+  the selected resource, a pseudonymous `sub`, `client_id` and `scope`, in
+  every signing key mode. `AccessTokenAuthenticator` refuses a token whose
+  `typ`, `iss` or `aud` does not match, so tokens issued before the upgrade
+  must be refreshed. `client_id` is a CIMD or Companion client's URL. Passport's
+  `api` guard refuses MCP tokens, old and new, with MCP OAuth on or off.
+  Revocation matches the client on the token row and still accepts a
+  pre-upgrade token.
+- **Breaking:** `MCP_OAUTH_ENABLED` and the `enabled` config key are removed.
+  OAuth is on by default and only the product admin setting behind
+  `AdminSwitchContract` turns it off (`true` while unset, `false` when
+  unreadable or throwing; unbound counts as on). The binding is resolved on
+  every read. Until the product sets `mcp_enabled`, the package stays inert.
+  `mcp-oauth:check` reports the setting and warns while it is unbound or a
+  published config still sets `enabled`.
+- **Beta reset required.** Recreate the package tables from the create
+  migrations and have clients consent again. The create migration owns the
+  optional organisation guard and there is no forward beta migration. See
+  [the upgrade instructions](UPGRADING.md).
+- Package timestamps are stored in UTC. Grant bindings now carry a row
+  version, optional metadata, a retirement reason and an update timestamp.
+  Companion adapters receive an algorithm-tagged key thumbprint.
+- Consent rows carry translation keys. The page receives pairing and operator
+  information as structured props. Public booleans and the default Passport
+  binding column were renamed as documented in the upgrade instructions.
+- Client ownership transfers record an audit entry with the actor when supplied
+  and emit a UUID-only event after commit. DCR and CIMD registration apply
+  daily address quotas.
+- **Breaking (schema, pre-release):** every date column is `dateTime`, past
+  events and `created_at` / `updated_at` included (MySQL `TIMESTAMP` ends in
+  2038). `oauth_consent_records.created_at` and
+  `oauth_auth_code_exchanges.created_at` have no database default: the models
+  write them in UTC. `correlation_id` widens to 128 characters. The
+  identifier columns `user_identifier`, `correlation_id`, `auth_code_id`, the
+  blocked `host` and the client metadata URL digest take a binary NO PAD
+  collation on MySQL and MariaDB. `created_at` and
+  `updated_at` of `oauth_client_metadata` and `oauth_blocked_redirect_hosts`
+  are NOT NULL. `oauth_consent_records` gains an indexed, nullable
+  `organisation_id`, written from the organisation chosen at approval when it
+  is a UUID. The `create_` migrations are edited in place; see UPGRADING.md.
+- **Breaking:** `MCP_OAUTH_LOAD_MIGRATIONS` becomes `MCP_OAUTH_MIGRATIONS_LOAD`
+  (the fleet `<PACKAGE>_MIGRATIONS_LOAD` form; the config key stays
+  `migrations.load`), and `mcp-oauth:purge-revoked` becomes
+  `mcp-oauth:prune-revoked` (the fleet retention verb). No aliases: the old
+  variable, if still set, stops the config from loading with an error.
+- **Breaking:** the package's own route names move from `mcp.oauth.*` (the
+  laravel/mcp namespace) to `mcp-oauth.*`: `mcp-oauth.register`,
+  `mcp-oauth.revoke`, `mcp-oauth.authorization-server[.mcp]` and
+  `mcp-oauth.protected-resource[.mcp]`. Paths and `passport.*` names are unchanged.
+- **Breaking:** `GrantStoreContract::revokeAllForClient()` takes a third
+  argument, `RevocationReasonEnum $reason` (`Admin` when a client is blocked),
+  like `revoke()`.
+- **Breaking:** `McpRevokedRecordsPurgedEvent` and `McpUnusedClientsPrunedEvent`
+  carry `\DateTimeImmutable $cutoff` instead of `string $cutoffIso8601`.
+- `mcp-oauth:prune-unused-clients` also deletes client metadata whose Passport
+  client was deleted outside the package, with that client's Passport codes
+  and tokens, never the client row, and each delete only while the client
+  is still absent (the cascade; no foreign key is possible because a published
+  Passport migration runs after the package's), and `mcp-oauth:check` reports
+  how many such rows exist, or that it cannot tell before the tables exist.
+- Export and erasure act on one user provider (`mcp-oauth.subject_provider`,
+  else `auth.guards.api.provider`) and throw
+  `AmbiguousSubjectAttributionException` before touching anything while the
+  Passport clients do not tie a user key to one person; `mcp-oauth:check`
+  reports why. They cover the person's credentials of every existing client,
+  registered or not, one statement per table (the export flags
+  `client_registered`), and compare keys and token links exactly on SQLite.
+- Credentials whose client row is gone are attributed to no one:
+  `mcp-oauth:prune-unused-clients` deletes them, and with erasure the refresh
+  tokens Passport's purge detached from their access token (the
+  `detached:<table>` store).
+- Export and erasure match a Passport user key byte for byte on MySQL and
+  MariaDB, in utf8mb4 whatever the column's character set, and a grant id no
+  longer finds a consent or exchange row that names another owner.
+- **Breaking (schema, pre-release):** `oauth_client_metadata.metadata_document_url_sha256`
+  becomes `metadata_document_url_digest`, a format-tagged digest
+  (`sha256:<hex>`, string(160)); the unused `metadata_document_sha256`,
+  `registration_access_token_hash` and `registration_access_token_expires_at`
+  columns are dropped (RFC 7592 support will add its own, tagged format).
+- The CIMD retry cache key gains a version segment (`mcp-oauth:v1:cimd:…`).
+- `docs/public-api.md` lists `retention.schedule` / `MCP_OAUTH_RETENTION_SCHEDULE`,
+  marks every contract as implemented by the product, and states that adding
+  a method or parameter to one is a breaking change.
+- Require PHP 8.4 or later.
+- Requires `qiick/laravel-outbound` 0.2.0-beta.5 or later: the client metadata
+  fetcher imports its renamed `HostResolverContract` and `UnsafeUrlException`.
+- **Breaking:** every public type carries its role suffix: the nine contracts
+  end with `Contract` (`ApiKeyDoor` becomes `ApiKeyAuthenticatorContract`), the
+  DTOs in `Data\` end with `Data`, and `RevocationReason` moves to
+  `Enums\RevocationReasonEnum`. `McpBearerDoorMiddleware` becomes
+  `McpBearerAuthenticationMiddleware`, the provider moves to
+  `Laravel\McpOAuthServiceProvider`, the commands move to `Console\Commands`
+  (`McpOAuthCheckCommand` becomes `CheckMcpOAuthCommand`) and the trait to
+  `Models\Concerns`. Routes, payloads, events and Artisan names are unchanged;
+  UPGRADING.md maps every name (#99).
+- Client registration, consent approval, the refresh-token family revoke and
+  the provider are split into named steps. `RegisterClientController` takes
+  `McpOAuthServer` through its constructor instead of `app()`. Size limits are
+  named, and comments give the reason instead of a private design id; the
+  Signaculum-guard error no longer cites one. No behaviour changes (#99).
+- Pint now requires a blank line before control-flow statements (#99).
+
 ## [1.0.0-beta.2] - 2026-11-28
 
 ### Added

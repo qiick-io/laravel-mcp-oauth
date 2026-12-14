@@ -10,20 +10,21 @@ use Illuminate\Testing\TestResponse;
 use Laravel\Passport\Client;
 use Laravel\Passport\Passport;
 use League\OAuth2\Server\CryptTrait;
-use Qiick\McpOAuth\Data\RevocationReason;
+use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Events\McpRefreshTokenReusedEvent;
 use Qiick\McpOAuth\Events\McpTokenRevokedEvent;
 use Qiick\McpOAuth\McpOAuthRoutes;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
+use Qiick\McpOAuth\Services\GrantBindingsService;
 use Qiick\McpOAuth\Tests\Support\AuthorizeFlowTestCase;
 
 uses(AuthorizeFlowTestCase::class);
 
 /**
- * `POST oauth/revoke` (RFC 7009; standards review Resolved #5 and S1, with
+ * `POST oauth/revoke` (RFC 7009, with
  * the 2026-11-23 decision on access tokens):
  *
- * - a refresh token revokes its family and the grant (RevocationReason::Client);
+ * - a refresh token revokes its family and the grant (RevocationReasonEnum::Client);
  * - an access token revokes itself and the refresh tokens issued with it, not
  *   the grant;
  * - always 200 for a token that is unknown, already dead or another client's;
@@ -76,11 +77,11 @@ function refreshWith(AuthorizeFlowTestCase $testCase, Client $client, string $re
     ]);
 }
 
-// --- Route (design §4.2) -------------------------------------------------------
+// --- Route -------------------------------------------------------
 
 it('with OAuth off matches an unregistered /oauth/revoke on every method', function (string $method): void {
     config()->set('app.debug', false);
-    config()->set('mcp-oauth.enabled', false);
+    $this->unwireProduct();
     $unregisteredResponse = $this->call($method, '/oauth/revoke', ['token' => 'x'], server: ['HTTP_ACCEPT' => 'application/json']);
 
     McpOAuthRoutes::register();
@@ -90,7 +91,20 @@ it('with OAuth off matches an unregistered /oauth/revoke on every method', funct
     expect($gatedResponse->getStatusCode())->toBe(404)
         ->and($gatedResponse->headers->get('Allow'))->toBe($unregisteredResponse->headers->get('Allow'))
         ->and($gatedResponse->getContent())->toBe($unregisteredResponse->getContent());
-})->with(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']);
+})->with(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'QUERY']);
+
+it('with OAuth off matches an unregistered /oauth/jwks on QUERY, which Laravel 13 routes', function (): void {
+    config()->set('app.debug', false);
+    $this->unwireProduct();
+    $unregisteredResponse = $this->call('QUERY', '/oauth/jwks', server: ['HTTP_ACCEPT' => 'application/json']);
+
+    McpOAuthRoutes::register();
+
+    $gatedResponse = $this->call('QUERY', '/oauth/jwks', server: ['HTTP_ACCEPT' => 'application/json']);
+
+    expect($gatedResponse->getStatusCode())->toBe(404)
+        ->and($gatedResponse->getContent())->toBe($unregisteredResponse->getContent());
+});
 
 it('answers 405 with Allow: POST on other methods when OAuth is on', function (string $method): void {
     $this->enableOAuth();
@@ -101,10 +115,10 @@ it('answers 405 with Allow: POST on other methods when OAuth is on', function (s
         ->assertHeader('Allow', 'POST');
 })->with(['GET', 'HEAD', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']);
 
-it('is named mcp.oauth.revoke, stateless and throttled with mcp-oauth-revoke', function (): void {
+it('is named mcp-oauth.revoke, stateless and throttled with mcp-oauth-revoke', function (): void {
     $this->enableOAuth();
     McpOAuthRoutes::register();
-    $route = app('router')->getRoutes()->getByName('mcp.oauth.revoke');
+    $route = app('router')->getRoutes()->getByName('mcp-oauth.revoke');
 
     expect($route)->not->toBeNull()
         ->and($route->uri())->toBe('oauth/revoke')
@@ -112,7 +126,28 @@ it('is named mcp.oauth.revoke, stateless and throttled with mcp-oauth-revoke', f
         ->and($route->gatherMiddleware())->not->toContain('web');
 });
 
-// --- Refresh tokens: family and grant (Resolved #5) --------------------------
+// --- Refresh tokens: family and grant --------------------------
+
+it('revokes a refresh token while the replica is missing its newly registered client', function (): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+
+    $this->withLaggingReadReplica(
+        function (): array {
+            $client = $this->createClient();
+
+            return [(string) $client->getKey(), tokensFor($this, $client)['refresh_token']];
+        },
+        function (array $credentials): void {
+            [$clientId, $refreshToken] = $credentials;
+
+            postRevoke($this, ['client_id' => $clientId, 'token' => $refreshToken])->assertOk();
+        },
+    );
+
+    expect(DB::table('oauth_access_tokens')->where('revoked', false)->exists())->toBeFalse()
+        ->and(DB::table('oauth_refresh_tokens')->exists())->toBeFalse();
+});
 
 it('revokes a refresh token with its family and grant', function (): void {
     Event::fake([McpTokenRevokedEvent::class, McpRefreshTokenReusedEvent::class]);
@@ -129,14 +164,15 @@ it('revokes a refresh token with its family and grant', function (): void {
     expect($response->getContent())->toBe('')
         ->and(DB::table('oauth_access_tokens')->where('revoked', false)->count())->toBe(0)
         ->and(DB::table('oauth_refresh_tokens')->count())->toBe(0)
-        ->and($this->grantStore()->find($grant->id)?->revoked)->toBeTrue()
+        ->and($this->grantStore()->find($grant->id)?->isRevoked)->toBeTrue()
+        ->and(GrantBindingsService::query()->where('grant_id', $grant->id)->value('revoked_at'))->not->toBeNull()
         ->and(collect($this->grantStore()->revocations)->last())->toMatchArray([
             'grantId' => $grant->id,
-            'reason' => RevocationReason::Client,
+            'reason' => RevocationReasonEnum::Client,
         ]);
 
     Event::assertDispatched(McpTokenRevokedEvent::class, static fn (McpTokenRevokedEvent $event): bool => $event->clientId === (string) $client->getKey()
-        && $event->userIdentifier === $tokens['user_id']
+        && $event->userIdentifier === hash_hmac('sha256', 'mcp-oauth:access-token-subject:'.($tokens['user_id']), (string) config('app.key'))
         && $event->grantId === $grant->id
         && $event->tokenType === 'refresh_token'
         && $event->revokedTokenCount === 3);
@@ -144,10 +180,42 @@ it('revokes a refresh token with its family and grant', function (): void {
     // Presented again, it is unknown: refused, never read as reuse.
     refreshWith($this, $client, (string) $rotated->json('refresh_token'))->assertStatus(400)->assertJsonPath('error', 'invalid_grant');
     Event::assertNotDispatched(McpRefreshTokenReusedEvent::class);
-    expect(collect($this->grantStore()->revocations)->pluck('reason'))->not->toContain(RevocationReason::Reuse);
+    expect(collect($this->grantStore()->revocations)->pluck('reason'))->not->toContain(RevocationReasonEnum::Reuse);
+});
+
+it('revokes an unbound refresh token and its access token without changing the product grant', function (): void {
+    Event::fake([McpTokenRevokedEvent::class]);
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    $client = $this->createClient();
+    $tokens = tokensFor($this, $client);
+    $grant = $this->grantStore()->activeFor((string) $client->getKey(), $tokens['user_id']);
+    Passport::token()->newQuery()->update(['grant_binding_id' => null]);
+
+    postRevoke($this, ['token' => $tokens['refresh_token'], 'client_id' => (string) $client->getKey()])->assertOk();
+
+    expect($this->grantStore()->find($grant->id)?->isRevoked)->toBeFalse()
+        ->and(Passport::token()->newQuery()->where('revoked', false)->count())->toBe(0)
+        ->and(Passport::refreshToken()->newQuery()->exists())->toBeFalse();
+    Event::assertDispatched(McpTokenRevokedEvent::class, static fn (McpTokenRevokedEvent $event): bool => $event->grantId === null);
 });
 
 // --- Access tokens: the token and its refresh tokens, not the grant ---------
+
+it('revokes a remaining access token without attributing it to a previously revoked grant', function (): void {
+    Event::fake([McpTokenRevokedEvent::class]);
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    $client = $this->createClient();
+    $tokens = tokensFor($this, $client);
+    $grant = $this->grantStore()->activeFor((string) $client->getKey(), $tokens['user_id']);
+    $this->grantStore()->revoke($grant->id, null, RevocationReasonEnum::Client);
+
+    postRevoke($this, ['token' => $tokens['access_token'], 'client_id' => (string) $client->getKey()])->assertOk();
+
+    Event::assertDispatched(McpTokenRevokedEvent::class, static fn (McpTokenRevokedEvent $event): bool => $event->tokenType === 'access_token'
+        && $event->grantId === null);
+});
 
 it('revokes an access token and its refresh token, but not the grant', function (): void {
     Event::fake([McpTokenRevokedEvent::class, McpRefreshTokenReusedEvent::class]);
@@ -162,7 +230,8 @@ it('revokes an access token and its refresh token, but not the grant', function 
 
     expect(DB::table('oauth_access_tokens')->where('revoked', false)->count())->toBe(0)
         ->and(DB::table('oauth_refresh_tokens')->count())->toBe(0)
-        ->and($this->grantStore()->find($grant->id)?->revoked)->toBeFalse();
+        ->and($this->grantStore()->find($grant->id)?->isRevoked)->toBeFalse()
+        ->and(GrantBindingsService::query()->where('grant_id', $grant->id)->value('revoked_at'))->toBeNull();
 
     Event::assertDispatched(McpTokenRevokedEvent::class, static fn (McpTokenRevokedEvent $event): bool => $event->tokenType === 'access_token'
         && $event->grantId === $grant->id
@@ -171,7 +240,7 @@ it('revokes an access token and its refresh token, but not the grant', function 
     // The refresh token issued with it is refused alone: no family, no reuse.
     refreshWith($this, $client, $tokens['refresh_token'])->assertStatus(400)->assertJsonPath('error', 'invalid_grant');
     Event::assertNotDispatched(McpRefreshTokenReusedEvent::class);
-    expect($this->grantStore()->find($grant->id)?->revoked)->toBeFalse()
+    expect($this->grantStore()->find($grant->id)?->isRevoked)->toBeFalse()
         ->and($this->grantStore()->revocations)->toBe([]);
 });
 
@@ -349,7 +418,7 @@ it('never revokes a newer consent when a token of an older one is revoked', func
 
     postRevoke($this, ['token' => (string) $olderTokens->json('refresh_token'), 'client_id' => (string) $client->getKey()])->assertOk();
 
-    expect($this->grantStore()->find($newerGrant->id)?->revoked)->toBeFalse()
+    expect($this->grantStore()->find($newerGrant->id)?->isRevoked)->toBeFalse()
         ->and(DB::table('oauth_access_tokens')->where('revoked', false)->count())->toBe(1);
     // The re-consent revoked that older refresh token, so it comes back as
     // reuse of the older family, as at the token endpoint; the newer consent stays.
@@ -364,7 +433,7 @@ it('names no grant when the revoked token is bound to none that is active', func
     $client = $this->createClient();
     $tokens = tokensFor($this, $client);
     $grant = $this->grantStore()->activeFor((string) $client->getKey(), $tokens['user_id']);
-    $this->grantStore()->revoke($grant->id, $tokens['user_id'], RevocationReason::User);
+    $this->grantStore()->revoke($grant->id, $tokens['user_id'], RevocationReasonEnum::User);
 
     postRevoke($this, ['token' => $tokens['access_token'], 'client_id' => (string) $client->getKey()])->assertOk();
 
@@ -447,11 +516,24 @@ it('treats a rotated refresh token as reuse, as the token endpoint does (B1)', f
         ->assertOk();
 
     // A theft signal, never the client's own revocation.
-    expect(collect($this->grantStore()->revocations)->pluck('reason')->all())->toBe([RevocationReason::Reuse])
-        ->and($this->grantStore()->find($grant->id)?->revoked)->toBeTrue()
+    expect(collect($this->grantStore()->revocations)->pluck('reason')->all())->toBe([RevocationReasonEnum::Reuse])
+        ->and($this->grantStore()->find($grant->id)?->isRevoked)->toBeTrue()
         ->and(DB::table('oauth_access_tokens')->where('revoked', false)->count())->toBe(0);
     Event::assertDispatched(McpRefreshTokenReusedEvent::class);
     Event::assertNotDispatched(McpTokenRevokedEvent::class);
+});
+
+it('accepts revocation of a rotated refresh token whose access token was already purged', function (): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    $client = $this->createClient();
+    $tokens = tokensFor($this, $client);
+    Passport::refreshToken()->newQuery()->update(['revoked' => true]);
+    Passport::token()->newQuery()->delete();
+
+    postRevoke($this, ['token' => $tokens['refresh_token'], 'client_id' => (string) $client->getKey()])->assertOk();
+
+    expect(Passport::refreshToken()->newQuery()->where('revoked', true)->count())->toBe(1);
 });
 
 it('changes nothing for an expired or already revoked refresh token (RFC 7009 §2.2)', function (string $case): void {
@@ -505,7 +587,7 @@ it('changes nothing for a refresh token whose access token was purged', function
 
     postRevoke($this, ['token' => $tokens['refresh_token'], 'client_id' => (string) $client->getKey()])->assertOk();
 
-    expect($this->grantStore()->find($grant->id)?->revoked)->toBeFalse()
+    expect($this->grantStore()->find($grant->id)?->isRevoked)->toBeFalse()
         ->and($this->grantStore()->revocations)->toBe([])
         ->and(DB::table('oauth_refresh_tokens')->count())->toBe(1);
     Event::assertNotDispatched(McpTokenRevokedEvent::class);

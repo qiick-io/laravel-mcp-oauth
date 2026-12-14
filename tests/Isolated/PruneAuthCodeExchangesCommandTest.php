@@ -2,8 +2,8 @@
 
 declare(strict_types=1);
 
-use Qiick\McpOAuth\Data\GrantRecord;
-use Qiick\McpOAuth\Data\RevocationReason;
+use Qiick\McpOAuth\Data\GrantRecordData;
+use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Models\OAuthAuthCodeExchange;
 use Qiick\McpOAuth\Tests\Support\AuthorizeFlowTestCase;
 
@@ -12,7 +12,7 @@ uses(AuthorizeFlowTestCase::class);
 /**
  * `mcp-oauth:prune-auth-code-exchanges`: a row is kept only while its grant is
  * active. Once the grant is revoked or gone, every token bound to it is
- * refused at use (design §8.5), so a replayed code has nothing left to
+ * refused at use, so a replayed code has nothing left to
  * revoke. Age alone is no rule: refresh rotation keeps a grant's tokens alive
  * past any fixed window.
  */
@@ -21,18 +21,18 @@ function seedExchangesForEveryGrantState(AuthorizeFlowTestCase $testCase): void
     foreach (['active', 'revoked'] as $grantState) {
         $grantId = $grantState === 'active' ? '0195f0a0-0000-7000-8000-0000000000a1' : '0195f0a0-0000-7000-8000-0000000000a2';
 
-        $testCase->grantStore()->seed(new GrantRecord(
+        $testCase->grantStore()->seed(new GrantRecordData(
             id: $grantId,
             clientId: '0195f0a0-0000-7000-8000-00000000c11e',
             userIdentifier: '1',
-            revoked: false,
+            isRevoked: false,
             scopes: ['mcp:read'],
             authorizedAt: null,
             lastUsedAt: null,
         ));
 
         if ($grantState === 'revoked') {
-            $testCase->grantStore()->revoke($grantId, null, RevocationReason::User);
+            $testCase->grantStore()->revoke($grantId, null, RevocationReasonEnum::User);
         }
 
         OAuthAuthCodeExchange::query()->create(['auth_code_id' => "code-of-{$grantState}-grant", 'grant_id' => $grantId]);

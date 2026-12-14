@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Qiick\McpOAuth\Services;
 
-use Qiick\McpOAuth\Data\GrantRecord;
+use Qiick\McpOAuth\Data\GrantRecordData;
 use Qiick\McpOAuth\McpOAuthServer;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
 
@@ -94,29 +94,7 @@ final readonly class ResourceIndicatorsService
         return $resourceScopes;
     }
 
-    /**
-     * @param  array<string, string>  $resourceScopes
-     */
-    public function allowsRequestedScope(?string $requestedScope, array $resourceScopes): bool
-    {
-        if ($requestedScope === null) {
-            return true;
-        }
-
-        $isLegacyAudience = $resourceScopes === [$this->server->resourceIdentifier() => McpOAuthServer::WIRE_SCOPE];
-        $supportedScopes = $this->server->scopeDescriptions();
-
-        foreach (explode(' ', $requestedScope) as $scope) {
-            // The legacy audience still ignores scopes it never advertised.
-            if (! in_array($scope, $resourceScopes, true) && (! $isLegacyAudience || isset($supportedScopes[$scope]))) {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    public function scopeInGrant(GrantRecord $grant, string $resource): ?string
+    public function scopeInGrant(GrantRecordData $grant, string $resource): ?string
     {
         if ($grant->resourceScopes === [] && $resource === $this->server->resourceIdentifier()) {
             return McpOAuthServer::WIRE_SCOPE;

@@ -12,7 +12,7 @@ use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Qiick\McpOAuth\Models\OAuthConsentRecord;
 
 /**
- * Red-first schema gates for standards review MUST/SHOULD table items.
+ * Schema checks for the installed package tables.
  * Each test name cites the checklist id it proves.
  */
 
@@ -41,9 +41,8 @@ it('M3: oauth_client_metadata has every RFC 7591, CIMD, PAR/DPoP and retention c
         'software_id', 'software_version', 'software_statement',
         'token_endpoint_auth_method', 'jwks_uri', 'jwks',
         'client_id_issued_at', 'first_authorized_at', 'client_secret_expires_at',
-        'registration_access_token_hash', 'registration_access_token_expires_at',
-        'metadata_document_url', 'metadata_document_url_sha256', 'metadata_document',
-        'metadata_document_sha256', 'metadata_document_etag',
+        'metadata_document_url', 'metadata_document_url_digest', 'metadata_document',
+        'metadata_document_etag',
         'metadata_document_fetched_at', 'metadata_document_expires_at',
         'metadata_document_status', 'metadata_document_error',
         'require_pushed_authorization_requests', 'dpop_bound_access_tokens',
@@ -59,8 +58,7 @@ it('M3: oauth_client_metadata has every RFC 7591, CIMD, PAR/DPoP and retention c
     }
 
     expect(tableHasUniqueIndexCovering('oauth_client_metadata', ['client_id']))->toBeTrue()
-        ->and(tableHasUniqueIndexCovering('oauth_client_metadata', ['registration_access_token_hash']))->toBeTrue()
-        ->and(tableHasUniqueIndexCovering('oauth_client_metadata', ['metadata_document_url_sha256']))->toBeTrue();
+        ->and(tableHasUniqueIndexCovering('oauth_client_metadata', ['metadata_document_url_digest']))->toBeTrue();
 });
 
 it('M3: token_endpoint_auth_method is nullable with no database default', function (): void {
@@ -182,9 +180,9 @@ it('S4: oauth_consent_records is append-only evidence with every consent column'
     expect(Schema::hasColumn('oauth_consent_records', 'updated_at'))->toBeFalse();
 });
 
-it('records the grant each authorization code was consumed under', function (): void {
+it('records the grant and organisation each authorization code was issued for', function (): void {
     expect(Schema::hasTable('oauth_auth_code_exchanges'))->toBeTrue()
-        ->and(Schema::getColumnListing('oauth_auth_code_exchanges'))->toEqualCanonicalizing(['auth_code_id', 'grant_id', 'expires_at', 'user_identifier', 'metadata', 'schema_version', 'created_at']);
+        ->and(Schema::getColumnListing('oauth_auth_code_exchanges'))->toEqualCanonicalizing(['auth_code_id', 'grant_id', 'expires_at', 'user_identifier', 'organisation_id', 'metadata', 'schema_version', 'created_at']);
 });
 
 it('keeps package model insert fields and key behavior aligned with the create migrations', function (
@@ -204,8 +202,8 @@ it('keeps package model insert fields and key behavior aligned with the create m
 })->with([
     'client metadata' => [OAuthClientMetadata::class, ['id', 'created_at', 'updated_at'], 'id', false, true],
     'blocked redirect hosts' => [OAuthBlockedRedirectHost::class, ['id', 'created_at', 'updated_at'], 'id', true, true],
-    'consent evidence' => [OAuthConsentRecord::class, ['id'], 'id', false, false],
-    'consumed authorization codes' => [OAuthAuthCodeExchange::class, ['created_at', 'schema_version'], 'auth_code_id', false, false],
+    'consent evidence' => [OAuthConsentRecord::class, ['id'], 'id', false, true],
+    'consumed authorization codes' => [OAuthAuthCodeExchange::class, ['created_at', 'schema_version'], 'auth_code_id', false, true],
 ]);
 
 it('hydrates package records with the documented types across database drivers', function (
@@ -242,7 +240,7 @@ it('hydrates package records with the documented types across database drivers',
     'client metadata' => [
         OAuthClientMetadata::class,
         ['contacts', 'jwks', 'metadata_document', 'metadata'],
-        ['client_id_issued_at', 'first_authorized_at', 'client_secret_expires_at', 'registration_access_token_expires_at',
+        ['client_id_issued_at', 'first_authorized_at', 'client_secret_expires_at',
             'metadata_document_fetched_at', 'metadata_document_expires_at', 'revoked_at', 'retention_until'],
         ['require_pushed_authorization_requests', 'dpop_bound_access_tokens', 'has_per_install_grants'],
     ],
@@ -253,7 +251,7 @@ it('hydrates package records with the documented types across database drivers',
         ['retention_until', 'created_at'],
         ['all_resources'],
     ],
-    'consumed authorization codes' => [OAuthAuthCodeExchange::class, ['metadata'], ['expires_at'], []],
+    'consumed authorization codes' => [OAuthAuthCodeExchange::class, ['metadata'], ['expires_at', 'created_at'], []],
 ]);
 
 it('M7: an auth-code exchange carries metadata and schema_version 1, keyed by the code id instead of a UUID', function (): void {
@@ -290,27 +288,30 @@ it('creates the tables its Passport-connection models use on passport.connection
         'prefix' => '',
         'foreign_key_constraints' => true,
     ]);
+    $previousPassport = config('passport.connection');
     config()->set('passport.connection', 'passport_second');
     $migration = require __DIR__.'/../../../database/migrations/'.$migrationFile;
 
     // The migrator runs a migration on the connection the migration names, as `php artisan migrate` does.
-    (fn (object $migrationToRun) => $this->runMigration($migrationToRun, 'up'))->call(app('migrator'), $migration);
-
-    expect(Schema::connection('passport_second')->hasTable($table))->toBeTrue();
+    try {
+        (fn (object $migrationToRun) => $this->runMigration($migrationToRun, 'up'))->call(app('migrator'), $migration);
+        expect(Schema::connection('passport_second')->hasTable($table))->toBeTrue();
+    } finally {
+        config()->set('passport.connection', $previousPassport);
+    }
 })->with([
     'client metadata' => ['2026_11_22_100000_create_oauth_client_metadata_table.php', 'oauth_client_metadata'],
     'auth-code exchanges' => ['2026_11_23_100300_create_oauth_auth_code_exchanges_table.php', 'oauth_auth_code_exchanges'],
 ]);
 
-it('S2: CIMD runtime is off by default while schema columns exist', function (): void {
-    expect(config('mcp-oauth.cimd.enabled'))->toBeFalse()
-        ->and(Schema::hasColumn('oauth_client_metadata', 'metadata_document_url'))->toBeTrue()
-        ->and(Schema::hasColumn('oauth_client_metadata', 'metadata_document_url_sha256'))->toBeTrue();
+it('provides storage for validated CIMD client metadata', function (): void {
+    expect(Schema::hasColumn('oauth_client_metadata', 'metadata_document_url'))->toBeTrue()
+        ->and(Schema::hasColumn('oauth_client_metadata', 'metadata_document_url_digest'))->toBeTrue();
 });
 
 it('loads core migrations by default and keeps the mcp-oauth-migrations publish tag', function (): void {
     $providerSource = file_get_contents(
-        dirname(__DIR__, 3).'/src/McpOAuthServiceProvider.php',
+        dirname(__DIR__, 3).'/src/Laravel/McpOAuthServiceProvider.php',
     );
 
     expect(config('mcp-oauth.migrations.load'))->toBeTrue()

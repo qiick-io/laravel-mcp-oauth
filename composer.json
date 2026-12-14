@@ -23,7 +23,7 @@
         "source": "https://github.com/qiick-io/laravel-mcp-oauth"
     },
     "require": {
-        "php": "^8.3",
+        "php": "^8.4",
         "ext-intl": "*",
         "ext-openssl": "*",
         "illuminate/console": "^12.41.1 || ^13.0",
@@ -35,7 +35,8 @@
         "laravel/mcp": "^1.2",
         "laravel/passport": "^13.12",
         "league/uri": "^7.8",
-        "qiick/laravel-outbound": "^0.2.0-beta.4 || ^1.0"
+        "qiick/laravel-access": "^1.0",
+        "qiick/laravel-outbound": "^1.0"
     },
     "require-dev": {
         "inertiajs/inertia-laravel": "^3.0",
@@ -48,12 +49,12 @@
         "phpstan/phpstan": "^2.1"
     },
     "suggest": {
-        "inertiajs/inertia-laravel": "Default ConsentView (^3.0)"
+        "inertiajs/inertia-laravel": "Default ConsentViewContract (^3.0)"
     },
     "extra": {
         "laravel": {
             "providers": [
-                "Qiick\\McpOAuth\\McpOAuthServiceProvider"
+                "Qiick\\McpOAuth\\Laravel\\McpOAuthServiceProvider"
             ]
         }
     },
@@ -78,6 +79,6 @@
         },
         "sort-packages": true
     },
-    "minimum-stability": "stable",
+    "minimum-stability": "RC",
     "prefer-stable": true
 }

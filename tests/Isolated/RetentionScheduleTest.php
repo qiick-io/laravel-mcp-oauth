@@ -5,7 +5,7 @@ declare(strict_types=1);
 use Illuminate\Console\Scheduling\Event as ScheduledEvent;
 use Illuminate\Console\Scheduling\Schedule;
 use Qiick\McpOAuth\Exceptions\InvalidMcpOAuthConfigException;
-use Qiick\McpOAuth\McpOAuthServiceProvider;
+use Qiick\McpOAuth\Laravel\McpOAuthServiceProvider;
 use Qiick\McpOAuth\Tests\Support\AuthorizeFlowTestCase;
 
 uses(AuthorizeFlowTestCase::class);
@@ -13,7 +13,7 @@ uses(AuthorizeFlowTestCase::class);
 /**
  * The package schedules its own retention commands (fleet convention F9):
  * on one server, never overlapping, behind `mcp-oauth.retention.schedule`,
- * and only while `mcp-oauth.enabled` is on (F3: off registers nothing).
+ * and only once the product sets mcp_enabled (F3: unset registers nothing).
  */
 
 /**
@@ -35,13 +35,14 @@ function scheduledRetentionCommands(): array
 }
 
 it('schedules every retention command on one server, without overlapping', function (): void {
-    config()->set('mcp-oauth.enabled', true);
+    $this->wireProduct();
 
     $scheduledCommands = scheduledRetentionCommands();
 
-    expect(array_keys($scheduledCommands))->toBe(['mcp-oauth:prune-auth-code-exchanges', 'mcp-oauth:prune-unused-clients', 'mcp-oauth:purge-revoked'])
+    expect(array_keys($scheduledCommands))->toBe(['mcp-oauth:complete-revocations', 'mcp-oauth:prune-auth-code-exchanges', 'mcp-oauth:prune-revoked', 'mcp-oauth:prune-unused-clients'])
+        ->and($scheduledCommands['mcp-oauth:complete-revocations']->expression)->toBe('*/5 * * * *')
         ->and($scheduledCommands['mcp-oauth:prune-auth-code-exchanges']->expression)->toBe('0 0 * * *')
-        ->and($scheduledCommands['mcp-oauth:purge-revoked']->expression)->toBe('0 0 * * *')
+        ->and($scheduledCommands['mcp-oauth:prune-revoked']->expression)->toBe('0 0 * * *')
         ->and($scheduledCommands['mcp-oauth:prune-unused-clients']->expression)->toBe('0 * * * *');
 
     foreach ($scheduledCommands as $scheduledCommand) {
@@ -51,25 +52,25 @@ it('schedules every retention command on one server, without overlapping', funct
 });
 
 it('schedules them from a config published before the retention key existed (F1)', function (): void {
-    config()->set('mcp-oauth.enabled', true);
+    $this->wireProduct();
     $publishedConfig = config('mcp-oauth');
     unset($publishedConfig['retention']);
     config()->set('mcp-oauth', $publishedConfig);
 
-    expect(scheduledRetentionCommands())->toHaveCount(3);
+    expect(scheduledRetentionCommands())->toHaveCount(4);
 });
 
-it('schedules nothing while OAuth is off in config (F3) or the product schedules them itself', function (bool $isEnabled, bool $shouldSchedule): void {
-    config()->set('mcp-oauth.enabled', $isEnabled);
+it('schedules nothing while the product has not set mcp_enabled (F3) or schedules them itself', function (bool $isProductWired, bool $shouldSchedule): void {
+    $isProductWired ? $this->wireProduct() : $this->unwireProduct();
     config()->set('mcp-oauth.retention.schedule', $shouldSchedule);
 
     expect(scheduledRetentionCommands())->toBe([]);
 })->with([
-    'OAuth off' => [false, true],
+    'mcp_enabled unset' => [false, true],
     'schedule switched off' => [true, false],
 ]);
 
-it('hands the raw switch to boot validation instead of casting it (F1, Codex review of #65)', function (): void {
+it('hands the raw switch to boot validation instead of casting it (F1)', function (): void {
     putenv('MCP_OAUTH_RETENTION_SCHEDULE=flase');
     $_ENV['MCP_OAUTH_RETENTION_SCHEDULE'] = 'flase';
     $_SERVER['MCP_OAUTH_RETENTION_SCHEDULE'] = 'flase';
@@ -84,7 +85,7 @@ it('hands the raw switch to boot validation instead of casting it (F1, Codex rev
     }
 });
 
-it('refuses to boot with a retention switch that is not a boolean (F1, Codex review of #65)', function (mixed $invalidValue): void {
+it('refuses to boot with a retention switch that is not a boolean (F1)', function (mixed $invalidValue): void {
     config(['mcp-oauth.retention.schedule' => $invalidValue]);
 
     expect(fn () => (new McpOAuthServiceProvider($this->app))->boot())
@@ -97,7 +98,7 @@ it('boots with every spelling of the switch Laravel reads as a boolean', functio
 
     (new McpOAuthServiceProvider($this->app))->boot();
 
-    expect(scheduledRetentionCommands())->toHaveCount($shouldSchedule ? 3 : 0);
+    expect(scheduledRetentionCommands())->toHaveCount($shouldSchedule ? 4 : 0);
 })->with([
     'true' => [true, true],
     'false' => [false, false],

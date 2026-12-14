@@ -11,6 +11,7 @@ use Laravel\Mcp\Server\Http\Controllers\OAuthRegisterController;
 use Laravel\Mcp\Server\Middleware\AddAuthorizationFramingHeaders;
 use LogicException;
 use Qiick\McpOAuth\Http\Controllers\ApproveClientController;
+use Qiick\McpOAuth\Http\Controllers\AuthorizationServerJwksController;
 use Qiick\McpOAuth\Http\Controllers\AuthorizationServerMetadataController;
 use Qiick\McpOAuth\Http\Controllers\AuthorizeClientController;
 use Qiick\McpOAuth\Http\Controllers\DenyClientController;
@@ -19,36 +20,40 @@ use Qiick\McpOAuth\Http\Controllers\ProtectedResourceMetadataController;
 use Qiick\McpOAuth\Http\Controllers\RegisterClientController;
 use Qiick\McpOAuth\Http\Controllers\RevokeTokenController;
 use Qiick\McpOAuth\Http\Middleware\EnsureMcpOAuthEnabledMiddleware;
+use Qiick\McpOAuth\Http\Middleware\EnsureRevocationEnabledMiddleware;
+use Qiick\McpOAuth\Http\Middleware\UsePrimaryPassportConnectionMiddleware;
 use Qiick\McpOAuth\Http\Middleware\ValidateAuthorizationRequestMiddleware;
 use Qiick\McpOAuth\Http\Middleware\ValidateTokenRequestMiddleware;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 use Symfony\Component\HttpKernel\Exception\MethodNotAllowedHttpException;
 
 /**
- * Registers the package OAuth HTTP surface the product calls from routes/mcp.php
- * (design §5.2): DCR, the token, revocation and authorization endpoints with
+ * Registers the package OAuth HTTP surface the product calls from routes/mcp.php:
+ * DCR, the token, revocation and authorization endpoints with
  * consent, and the RFC 8414 / RFC 9728 discovery documents. It replaces
  * `Mcp::oauthRoutes()`; the product does not call that. Throws when a foreign `passport.*` route is
- * already present (Signaculum guard, design §3.3).
+ * already present.
  *
  * Every route, every HTTP method of `oauth/*` included, sits behind
  * {@see EnsureMcpOAuthEnabledMiddleware} so that, with OAuth off, the path is
- * indistinguishable from a route that was never registered (design §4.2).
+ * indistinguishable from a route that was never registered.
  *
  * @api
  */
 final class McpOAuthRoutes
 {
-    public static function register(): void
+    /** @param  class-string|null  $consentPreviewController  a product's read-only effective access endpoint */
+    public static function register(?string $consentPreviewController = null): void
     {
         self::assertNoForeignPassportRoutes();
 
-        Route::middleware([EnsureMcpOAuthEnabledMiddleware::class])->group(static function (): void {
+        Route::middleware([EnsureMcpOAuthEnabledMiddleware::class])->group(static function () use ($consentPreviewController): void {
             // Non-POST methods share the off-gate. When OAuth is on they 405;
             // when off the middleware already answered the router's 404.
-            // The router adds HEAD to every GET route.
+            // The router adds HEAD to every GET route. QUERY is listed because Laravel 13
+            // routes it; unlisted, it would answer 405 and reveal a path that is off.
             Route::match(
-                ['GET', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+                ['GET', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'QUERY'],
                 'oauth/register',
                 static function (): never {
                     throw new MethodNotAllowedHttpException(['POST']);
@@ -57,16 +62,20 @@ final class McpOAuthRoutes
 
             Route::post('oauth/register', RegisterClientController::class)
                 ->middleware('throttle:mcp-oauth-register')
-                ->name('mcp.oauth.register');
+                ->name('mcp-oauth.register');
 
             self::registerTokenRoutes();
 
-            if (app(McpOAuthServer::class)->revocationEndpointUrl() !== null) {
-                self::registerRevocationRoutes();
-            }
+            // Always registered: the controller answers 404 while the product setting has revocation off.
+            self::registerRevocationRoutes();
 
-            self::registerAuthorizationRoutes();
+            self::registerAuthorizationRoutes($consentPreviewController);
             self::registerDiscoveryRoutes();
+
+            Route::get('oauth/jwks', AuthorizationServerJwksController::class)->name('mcp-oauth.jwks');
+            Route::match(['POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'QUERY'], 'oauth/jwks', static function (): never {
+                throw new MethodNotAllowedHttpException(['GET', 'HEAD']);
+            });
         });
 
         // ->name() is applied after addRoute; rebuild so Route::has() sees it.
@@ -74,38 +83,38 @@ final class McpOAuthRoutes
     }
 
     /**
-     * Token endpoint (design §5.2 item 6). Stateless: no `web` group, so no
+     * Token endpoint. Stateless: no `web` group, so no
      * session and no CSRF, as RFC 6749 §3.2 expects of a client-facing API.
      * The throttle runs before the request checks, so refusals count too.
      */
     private static function registerTokenRoutes(): void
     {
-        Route::match(['GET', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'], 'oauth/token', static function (): never {
+        Route::match(['GET', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'QUERY'], 'oauth/token', static function (): never {
             throw new MethodNotAllowedHttpException(['POST']);
         });
 
         Route::post('oauth/token', [IssueTokenController::class, 'issueToken'])
-            ->middleware(['throttle:mcp-oauth-token', ValidateTokenRequestMiddleware::class])
+            ->middleware(['throttle:mcp-oauth-token', UsePrimaryPassportConnectionMiddleware::class, ValidateTokenRequestMiddleware::class])
             ->name('passport.token');
     }
 
     /**
-     * RFC 7009 revocation (standards review S1). Stateless like the token
+     * RFC 7009 revocation. Stateless like the token
      * endpoint, with its own `mcp-oauth-revoke` limiter.
      */
     private static function registerRevocationRoutes(): void
     {
-        Route::match(['GET', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'], 'oauth/revoke', static function (): never {
+        Route::match(['GET', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'QUERY'], 'oauth/revoke', static function (): never {
             throw new MethodNotAllowedHttpException(['POST']);
-        });
+        })->middleware(EnsureRevocationEnabledMiddleware::class);
 
         Route::post('oauth/revoke', RevokeTokenController::class)
-            ->middleware('throttle:mcp-oauth-revoke')
-            ->name('mcp.oauth.revoke');
+            ->middleware([EnsureRevocationEnabledMiddleware::class, 'throttle:mcp-oauth-revoke', UsePrimaryPassportConnectionMiddleware::class])
+            ->name('mcp-oauth.revoke');
     }
 
     /**
-     * RFC 8414 and RFC 9728 documents (design §5.2 items 2–4). They replace
+     * RFC 8414 and RFC 9728 documents. They replace
      * `Mcp::oauthRoutes()`, which a product must not call: its documents are
      * built from the request Host and sit outside the off-gate. The root
      * serves the MCP defaults. Each registered resource gets its own nested
@@ -117,24 +126,24 @@ final class McpOAuthRoutes
         $mcpPath = Str::after($mcpOAuthServer->resourceIdentifier(), $mcpOAuthServer->issuer().'/');
 
         Route::get('.well-known/oauth-authorization-server', AuthorizationServerMetadataController::class)
-            ->name('mcp.oauth.authorization-server');
+            ->name('mcp-oauth.authorization-server');
 
         // Some MCP clients look for it under the resource path; any other path
         // would name an issuer that is not this one (RFC 8414 §3.3).
         Route::get('.well-known/oauth-authorization-server/'.$mcpPath, AuthorizationServerMetadataController::class)
-            ->name('mcp.oauth.authorization-server.mcp');
+            ->name('mcp-oauth.authorization-server.mcp');
 
         Route::get('.well-known/oauth-protected-resource', ProtectedResourceMetadataController::class)
-            ->name('mcp.oauth.protected-resource');
+            ->name('mcp-oauth.protected-resource');
 
-        // Not named `mcp.oauth.protected-resource.nested`: laravel/mcp's
+        // Never laravel/mcp's `mcp.oauth.protected-resource.nested` name: its
         // AddWwwAuthenticateHeader adds a `resource_metadata` pointer to the
         // /mcp 401 as soon as a route has that name, built from the request
         // host and shown even while OAuth is off (when it would lead to a 404).
-        // The package's own challenge comes with the /mcp door; until then
+        // The package's own challenge comes with the /mcp Bearer authentication; until then
         // clients find these documents at the well-known paths.
         Route::get('.well-known/oauth-protected-resource/'.$mcpPath, ProtectedResourceMetadataController::class)
-            ->name('mcp.oauth.protected-resource.mcp');
+            ->name('mcp-oauth.protected-resource.mcp');
 
         foreach ($mcpOAuthServer->registeredResources() as $resource) {
             $resourcePath = Str::after($resource->identifier, $mcpOAuthServer->issuer().'/');
@@ -144,40 +153,57 @@ final class McpOAuthRoutes
     }
 
     /**
-     * Authorization endpoint and consent (design §5.2 item 7). Inside the
+     * Authorization endpoint and consent. Inside the
      * off-gate, so `web` (session, CSRF) and the framing headers only run once
      * OAuth is on: off, the path answers exactly like a missing route.
      * AddAuthorizationFramingHeaders sets `X-Frame-Options: DENY` and
      * `frame-ancestors 'none'` on the `passport.authorizations.*` names,
      * error responses included.
      */
-    private static function registerAuthorizationRoutes(): void
+    private static function registerAuthorizationRoutes(?string $consentPreviewController): void
     {
         // Framing outside `web`, so a CSRF 419 thrown inside `web` carries it too.
         Route::middleware([AddAuthorizationFramingHeaders::class, 'web', 'throttle:mcp-oauth-authorize'])
-            ->group(static function (): void {
+            ->group(static function () use ($consentPreviewController): void {
                 // Named under passport.authorizations.* so the framing middleware covers it.
-                Route::match(['PUT', 'PATCH', 'OPTIONS'], 'oauth/authorize', static function (): never {
+                Route::match(['PUT', 'PATCH', 'OPTIONS', 'QUERY'], 'oauth/authorize', static function (): never {
                     throw new MethodNotAllowedHttpException(['GET', 'HEAD', 'POST', 'DELETE']);
                 })->name('passport.authorizations.unsupported-method');
 
+                if ($consentPreviewController !== null) {
+                    // Every other method, so the router cannot answer 405 or a synthesized OPTIONS before the off-gate.
+                    Route::match(['POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'QUERY'], 'oauth/authorize/effective-access', static function (): never {
+                        throw new MethodNotAllowedHttpException(['GET', 'HEAD']);
+                    })->name('passport.authorizations.effective-access-unsupported-method');
+                }
+
                 Route::get('oauth/authorize', [AuthorizeClientController::class, 'authorize'])
-                    ->middleware(ValidateAuthorizationRequestMiddleware::class)
+                    ->middleware([UsePrimaryPassportConnectionMiddleware::class, ValidateAuthorizationRequestMiddleware::class])
                     ->name('passport.authorizations.authorize');
 
-                Route::middleware(['auth', 'verified'])->group(static function (): void {
+                $guard = config('passport.guard');
+                $authentication = is_string($guard) && $guard !== '' ? 'auth:'.$guard : 'auth';
+
+                Route::middleware([$authentication, 'verified', UsePrimaryPassportConnectionMiddleware::class])->group(static function () use ($consentPreviewController): void {
                     Route::post('oauth/authorize', ApproveClientController::class)
                         ->name('passport.authorizations.approve');
 
                     Route::delete('oauth/authorize', DenyClientController::class)
                         ->name('passport.authorizations.deny');
+
+                    if ($consentPreviewController !== null) {
+                        Route::get('oauth/authorize/effective-access', $consentPreviewController)
+                            ->withoutMiddleware('throttle:mcp-oauth-authorize')
+                            ->middleware('throttle:mcp-oauth-consent-preview')
+                            ->name('passport.authorizations.effective-access');
+                    }
                 });
             });
     }
 
     /**
      * What stops the package from serving the endpoints its metadata
-     * advertises (design §4.3), for switch-on and `mcp-oauth:check`. Each
+     * advertises, for switch-on and `mcp-oauth:check`. Each
      * advertised URL (authorize, approve, deny, token, register, revoke when
      * it is advertised, both metadata documents, and the nested protected
      * resource URL of the WWW-Authenticate challenge) is matched against the live
@@ -213,6 +239,10 @@ final class McpOAuthRoutes
             ['GET', $mcpOAuthServer->protectedResourceMetadataUrl(), ProtectedResourceMetadataController::class],
         ];
         $revocationEndpoint = $mcpOAuthServer->revocationEndpointUrl();
+
+        if (isset($metadata['jwks_uri'])) {
+            $advertisedEndpoints[] = ['GET', $issuer.'/oauth/jwks', AuthorizationServerJwksController::class];
+        }
 
         foreach ($mcpOAuthServer->registeredResources() as $resource) {
             $resourcePath = Str::after($resource->identifier, $issuer.'/');
@@ -254,9 +284,9 @@ final class McpOAuthRoutes
      * laravel/mcp's own OAuth routes (`Mcp::oauthRoutes()`): its nested
      * discovery documents build every endpoint and the resource from the
      * request Host, and its registration has none of the package's guards.
-     * The package's routes replace them (design §5.2, S13), so beside OAuth
-     * they must not be mounted. The root documents share the package's names
-     * and are skipped by laravel/mcp once the package registered them.
+     * The package's routes replace them, so beside OAuth
+     * they must not be mounted. laravel/mcp skips its root documents once the
+     * package registered those paths.
      *
      * @return list<string>
      */
@@ -277,8 +307,8 @@ final class McpOAuthRoutes
     }
 
     /**
-     * `passport.*` routes registered by someone else, such as a Passport IdP
-     * (design §3.3), for `mcp-oauth:check`.
+     * `passport.*` routes registered by someone else, such as a Passport IdP,
+     * for `mcp-oauth:check`.
      *
      * @return list<string>
      */
@@ -292,6 +322,8 @@ final class McpOAuthRoutes
             'passport.authorizations.authorize',
             'passport.authorizations.approve',
             'passport.authorizations.deny',
+            'passport.authorizations.effective-access',
+            'passport.authorizations.effective-access-unsupported-method',
             'passport.authorizations.unsupported-method',
         ];
         $foreignRouteNames = [];
@@ -310,7 +342,7 @@ final class McpOAuthRoutes
     /**
      * Until this package registers its own `passport.*` names (token /
      * authorize / revoke), any existing `passport.*` route means a foreign
-     * Passport IdP is already wired (Signaculum guard, design §3.3).
+     * Passport IdP is already wired.
      *
      * @throws LogicException
      */
@@ -325,7 +357,7 @@ final class McpOAuthRoutes
 
             throw new LogicException(
                 "McpOAuthRoutes::register() refuses to run beside foreign Passport route [{$routeName}]. ".
-                'This package is not an adopter for Signaculum-style Passport IdPs (design §3.3).',
+                'This package requires exclusive ownership of the Passport OAuth routes.',
             );
         }
     }

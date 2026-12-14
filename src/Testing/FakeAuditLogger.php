@@ -5,16 +5,16 @@ declare(strict_types=1);
 namespace Qiick\McpOAuth\Testing;
 
 use Illuminate\Contracts\Auth\Authenticatable;
-use Qiick\McpOAuth\Contracts\AuditLogger;
+use Qiick\McpOAuth\Contracts\AuditLoggerContract;
 use Qiick\McpOAuth\Internal\PassportUserIdentifier;
 
 /**
- * In-memory {@see AuditLogger} for package tests and product fakes: keeps
+ * In-memory {@see AuditLoggerContract} for package tests and product fakes: keeps
  * every entry, the causer as its user identifier.
  *
  * @api
  */
-final class FakeAuditLogger implements AuditLogger
+final class FakeAuditLogger implements AuditLoggerContract
 {
     /** @var list<array{event: string, causer: string|null, grantId: string|null, properties: array<string, scalar|list<scalar>|null>}> */
     public array $entries = [];

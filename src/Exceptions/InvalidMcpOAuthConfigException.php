@@ -73,7 +73,7 @@ final class InvalidMcpOAuthConfigException extends InvalidArgumentException
     public static function invalidGrantBindingColumn(): self
     {
         return new self(
-            'mcp-oauth config [grant_binding_column] must name the oauth_access_tokens column that holds GrantStore::bindingKey().',
+            'mcp-oauth config [grant_binding_column] must name the oauth_access_tokens column that holds GrantStoreContract::bindingKey().',
         );
     }
 

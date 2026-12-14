@@ -22,12 +22,13 @@ commands are public by name and signature (below), not as PHP classes.
 - `McpOAuthReadiness` (class)
 - `McpOAuthRoutes` (class)
 - `McpOAuthServer` (class)
-- `McpOAuthServiceProvider` (class)
 - `McpOAuthSettingsRoutes` (class)
 - `RedirectUriGuard` (class)
 
 ### `Qiick\McpOAuth\Actions`
 
+- `ReassignClientOrganisationAction` (class)
+- `RetireGrantBindingAction` (class)
 - `SwitchMcpOAuthAction` (class)
 
 ### `Qiick\McpOAuth\Bridge`
@@ -36,47 +37,65 @@ commands are public by name and signature (below), not as PHP classes.
 
 ### `Qiick\McpOAuth\Contracts`
 
-- `AdminSwitch` (interface)
-- `ApiKeyDoor` (interface)
-- `AuditLogger` (interface)
+Products can implement these contracts. `AdminSwitchContract` is the
+instance admin setting and the only OAuth on/off switch: it returns `true`
+while unset and `false` when unreadable. Unbound counts as on, and the
+package resolves the binding on every read.
+`AuditLoggerContract`, `ClientMetadataDocumentFetcherContract` and
+`ConsentViewContract` have package defaults the product may replace.
+`ClientMetadataDocumentSwitchContract` reads the product's instance setting
+and is required to serve fetched clients. `CompanionSwitchContract` and
+`RevocationSwitchContract` read the product's instance settings for Companion
+clients and RFC 7009 revocation; unbound, the package uses the config defaults
+`companion.enabled` (off) and `revocation_enabled` (on). See the deprecation
+policy for how the contracts may change.
+
+- `AdminSwitchContract` (interface)
+- `ApiKeyAuthenticatorContract` (interface)
+- `AuditLoggerContract` (interface)
 - `ClientMetadataDocumentFetcherContract` (interface)
-- `ConsentProvider` (interface)
-- `ConsentView` (interface)
-- `GrantAuthorizer` (interface)
-- `GrantStore` (interface)
+- `ClientMetadataDocumentSwitchContract` (interface)
+- `CompanionSwitchContract` (interface)
+- `ConsentProviderContract` (interface)
+- `ConsentViewContract` (interface)
+- `GrantAuthorizerContract` (interface)
+- `GrantCeilingContract` (interface)
+- `GrantStoreContract` (interface)
 - `InstallationGrantStoreContract` (interface)
-- `McpCredentialBinder` (interface)
-- `OAuthUserResolver` (interface)
+- `RevocationSwitchContract` (interface)
+- `McpCredentialBinderContract` (interface)
 
 ### `Qiick\McpOAuth\Data`
 
-- `AuthorizationDecision` (class)
-- `ClientInfo` (class)
+- `AuthorizationDecisionData` (class)
+- `ClientInfoData` (class)
 - `ClientMetadataDocumentData` (class)
 - `CompanionClientDefinitionData` (class)
-- `ConsentDecision` (class)
-- `ConsentOption` (class)
-- `ConsentOptions` (class)
-- `ConsentPage` (class)
+- `ConsentDecisionData` (class)
+- `ConsentOptionData` (class)
+- `ConsentOptionsData` (class)
+- `ConsentPageData` (class)
+- `GrantBindingData` (class)
 - `GrantInstallationData` (class)
-- `GrantRecord` (class)
+- `GrantOperationData` (class)
+- `GrantRecordData` (class)
 - `GrantReplacementData` (class)
 - `ProtectedResourceDefinitionData` (class)
-- `RevocationReason` (enum)
 
 ### `Qiick\McpOAuth\Enums`
 
 - `ClientMetadataFetchStatusEnum` (enum)
+- `RevocationReasonEnum` (enum)
 
 ### `Qiick\McpOAuth\Erasure`
 
 - `ErasureReport` (class)
 - `McpOAuthEraser` (class)
-- `OrganisationScopeUnsupportedException` (class)
 
 ### `Qiick\McpOAuth\Events`
 
 - `McpClientBlockedEvent` (class)
+- `McpClientOrganisationReassignedEvent` (class)
 - `McpClientRegisteredEvent` (class)
 - `McpConsentApprovedEvent` (class)
 - `McpConsentDeniedEvent` (class)
@@ -92,24 +111,39 @@ commands are public by name and signature (below), not as PHP classes.
 - `McpUnusedClientsPrunedEvent` (class)
 - `SubjectErasedEvent` (class)
 
+### `Qiick\McpOAuth\Export`
+
+- `McpOAuthExporter` (class)
+
 ### `Qiick\McpOAuth\Exceptions`
 
+- `AmbiguousSubjectAttributionException` (class)
 - `InvalidMcpOAuthConfigException` (class)
 - `McpOAuthCannotBeEnabledException` (class)
 - `MissingPassportKeysException` (class)
 
 ### `Qiick\McpOAuth\Http\Middleware`
 
-- `McpBearerDoorMiddleware` (class)
+- `McpBearerAuthenticationMiddleware` (class)
 - `McpChallengeMiddleware` (class)
+
+### `Qiick\McpOAuth\Laravel`
+
+- `McpOAuthServiceProvider` (class)
+
+### `Qiick\McpOAuth\Services`
+
+- `ConsentPreviewService` (class)
 
 ### `Qiick\McpOAuth\Testing`
 
 - `FakeAdminSwitch` (class)
-- `FakeApiKeyDoor` (class)
+- `FakeClientMetadataDocumentSwitch` (class)
+- `FakeApiKeyAuthenticator` (class)
 - `FakeAuditLogger` (class)
 - `FakeConsentProvider` (class)
 - `FakeGrantAuthorizer` (class)
+- `FakeGrantCeiling` (class)
 - `FakeGrantStore` (class)
 - `FakeMcpCredentialBinder` (class)
 
@@ -126,23 +160,110 @@ slash and preserves path case. Responses and grant records use the canonical
 registered identifier.
 
 Products that enable an additional resource persist
-`ConsentDecision::resourceScopes` unchanged and return it in
-`GrantRecord::resourceScopes` on all reads. Legacy MCP-only grants may
-return an empty map. Use `AccessTokenAuthenticator::authenticate()` with the
-registered identifier as its second argument at the product endpoint.
+`ConsentDecisionData::resourceScopes` unchanged and return it in
+`GrantRecordData::resourceScopes` on all reads. Legacy MCP-only grants may
+return an empty map. At the product endpoint, pass the registered identifier
+and the server-selected operation to `AccessTokenAuthenticator::authenticate()`.
 
 ## Server metadata builders
 
 `McpOAuthServer::authorizationServerMetadata()` and
 `McpOAuthServer::protectedResourceMetadata()` build the discovery documents
 served by the package controllers. Their issuer comes from the configured
-`APP_URL`. The protected-resource builder accepts a registered identifier and
+`APP_URL`. OAuth requires an HTTPS origin. HTTP is allowed only for `localhost`,
+`127.0.0.1` and `[::1]`. The protected-resource builder accepts a registered identifier and
 defaults to the MCP resource.
 
 `specRevision()` returns the configured MCP revision stamped on new client
 registrations. `revocationEndpointUrl()` returns the RFC 7009 endpoint while
 enabled and null otherwise. `supportsClientIdMetadataDocuments()` reports
-whether live CIMD discovery is enabled and has a fetcher.
+whether live CIMD discovery is available. It requires a fetcher, a
+`ClientMetadataDocumentSwitchContract` that enables the feature at runtime,
+and a product declaration that consent renders the metadata document host.
+A failed prerequisite or settings read suspends fetched clients. The
+`mcp-oauth:check` command reports the reason.
+
+## Access ceilings
+
+OAuth requires integer user identifiers and the default database connection
+for the package, Passport and Laravel Access. The package reads this Access
+schema from Access 1.x on the primary:
+
+- `principals` uses `id`, `type`, `user_id`, `organisation_id`,
+  `owner_principal_id`, `deactivated_at` and `expires_at`.
+- `resource_grants` uses `principal_id`, `subject_kind`, `organisation_id`,
+  `effect`, `revoked_at`, `starts_at` and `expires_at`.
+
+Organisations are selected and compared by their immutable UUID. Run
+`mcp-oauth:check` to verify the Access columns, the Passport connection and
+the Eloquent session user key type before deploying.
+
+Bind `GrantCeilingContract` to a product adapter that creates a dedicated
+ceiling principal and grants through Laravel Access when consent is approved.
+Implement `isCeilingForDecision()` by reading the persisted Access grants on
+the primary in the same approval transaction. Compare the effective terms with
+the approved scopes, role, resource selection and audience scope pairs. Return
+false for a different profile or any unapproved privilege. The package checks
+the organisation, human owner and liveness and rolls back approval when the
+stored profile differs. Only explicit owner-approved or protected issuance can
+create the reserved `access.owner-equivalent` profile.
+
+`AccessTokenAuthenticator` passes the verified `GrantRecordData::binding` to
+`GrantAuthorizerContract` and the MCP credential binder. The authorizer receives
+`GrantOperationData` with the verified audience, wire scope and operation selected
+by the product. A null operation means the MCP transport is admitting a request
+before tool dispatch. Each tool must authorize its concrete operation against
+the verified grant before touching protected data. Build the
+`PerimeterActorData` with the binding's `principalId`, `organisationId`,
+and `ceilingPrincipalId`, and set `isCredential` and `isDelegated` to true.
+Supply the actor's current verified guard and audiences from the product.
+Use this local witness with the Access actor:
+
+```php
+new ResourceCredentialWitnessData(
+    table: GrantBindingData::TABLE,
+    credentialId: $binding->grantId,
+    version: $binding->ceilingVersion,
+    idColumn: 'grant_id',
+    organisationColumn: $binding->organisationId === null ? null : 'organisation_id',
+);
+```
+
+Access intersects the live actor relation with the ceiling relation inside the
+protected query. The witness ties that query to the same durable binding
+verified at the HTTP boundary. Use the same primary connection for Passport,
+the grant store, and Access. A product-initiated revocation calls
+`RetireGrantBindingAction::execute($grantId)` before updating the product grant in
+the same transaction. Use that action in the transaction that edits a bound
+Access ceiling. It advances the witness version once, clears the principal
+references and retires the grant binding. Fresh consent gets a new grant UUID
+and ceiling profile. [Laravel Access credential contract](https://github.com/qiick-io/laravel-access/blob/develop/docs/resource-grants.md#live-subjects-tenant-boundary-and-credentials)
+
+Products authorize and then call
+`ReassignClientOrganisationAction::execute($clientId, $organisationId, actor: $actor)` to
+change a client's owner. Pass null for a global client. The ownership audit
+record identifies the actor when supplied. The action retires
+all prior grant bindings and revokes their product grants, authorization codes,
+access tokens and refresh tokens in the ownership transaction. The grant store
+and Passport models must use the same primary connection. A retry for the same
+owner preserves approvals issued since the transfer. Model updates to ownership
+require the action. The optional database trigger also rejects direct SQL updates
+while an unretired binding exists.
+
+In product tests, bind `FakeGrantCeiling` with a ceiling principal seeded by your
+Access fixtures. It records the approved decision and lets you set the verified
+organisation used for denials.
+
+Install order: `oauth_grant_bindings` carries `principal_id` and `ceiling_principal_id` foreign keys to laravel-access's `principals.id`. Install and migrate laravel-access (its `principals` and `resource_grants` tables) before the mcp-oauth binding migration; the binding migration constrains `principals` and fails without it. Passport's own tables are never altered.
+
+OAuth events identify users and actors with a lowercase hexadecimal HMAC-SHA256
+pseudonym under the instance's `APP_KEY`. `userIdentifier` and
+`actorIdentifier` match the user's JWT `sub` and change when the application
+key changes. A system action without a user has a null actor. `clientId`
+identifies the Passport client and `grantId` identifies the public product
+grant. Audit adapters that receive an authenticated user still receive its model.
+
+Products without laravel-access principals cannot adopt the grant binding or ceiling feature: both `oauth_grant_bindings` foreign keys reference `principals.id`.
 
 ## Companion installation grants
 
@@ -157,21 +278,32 @@ requests for the identity. The shipped definition remains reserved.
 
 An enrolled per-install client sends its random `install_id` as a UUIDv4 and
 `companion_jkt` as the 43-character base64url SHA-256 JWK thumbprint. The
-package normalizes the UUID to lowercase. After consent,
-`ConsentDecision::installation` includes the organisation chosen by the user.
+package normalizes the UUID to lowercase and prefixes the stored thumbprint
+with `sha256:`. After consent,
+`ConsentDecisionData::installation` includes the organisation chosen by the user.
 
 Products opt in by binding an `InstallationGrantStoreContract` as their
-`GrantStore`. Its replacement method atomically re-consents the exact
+`GrantStoreContract`. Its replacement method atomically re-consents the exact
 client, user, organisation and installation tuple. The new grant carries
 the same installation and the consent time. Return the prior grant when
 present so the package can retire its credentials. Ordinary clients keep
-the existing `GrantStore::replace()` contract.
+the existing `GrantStoreContract::replace()` contract.
 
 After the absolute grant deadline, the first attempted bearer or refresh use
-revokes the installation grant and its credentials with `RevocationReason::Expired`.
+revokes the installation grant and its credentials with `RevocationReasonEnum::Expired`.
 Return that stored reason on reads of revoked installation grants.
 
 ## Config keys and environment variables
+
+Client-specific limiters on authorize, token and revoke are scoped to one
+caller address. DCR has separate per-minute and daily address quotas. Fresh
+CIMD registrations use the same configured daily maximum in a separate
+address quota. The default is 120 attempts per day for each registration path.
+A caller that exhausts this quota receives HTTP 429 with `Retry-After`,
+`RateLimit-Policy: "mcp-oauth-cimd-registration";q=<quota>;w=86400` and
+`RateLimit: "mcp-oauth-cimd-registration";a=0;w=<Retry-After>`
+(draft-ietf-httpapi-ratelimit-headers-12). The `/mcp` failure brake answers
+its 429 the same way, with the policy `"mcp-auth-failures"` and `w=60`.
 
 Every key of `config/mcp-oauth.php` (published with the `mcp-oauth-config` tag),
 with the variable that sets it where there is one:
@@ -181,52 +313,76 @@ A present invalid value stops boot with an error naming the key.
 
 | Key | Variable |
 | --- | --- |
-| `enabled` | `MCP_OAUTH_ENABLED` |
 | `mcp_enabled` | none: the product's own MCP flag |
 | `mcp_path` | none |
 | `access_token_ttl_minutes` | `MCP_OAUTH_ACCESS_TOKEN_TTL_MINUTES` |
 | `refresh_token_ttl_days` | `MCP_OAUTH_REFRESH_TOKEN_TTL_DAYS` |
 | `auth_code_ttl_minutes` | `MCP_OAUTH_AUTH_CODE_TTL_MINUTES` |
-| `companion.enabled` | `MCP_OAUTH_COMPANION_ENABLED` (false by default) |
+| `companion.enabled` | none: the default (false) while `CompanionSwitchContract` is unbound |
 | `companion.grant_max_age_days` | `MCP_OAUTH_COMPANION_GRANT_MAX_AGE_DAYS` (180 by default, 1–3650) |
 | `registrations_per_minute` | `MCP_OAUTH_REGISTRATIONS_PER_MINUTE` |
+| `registrations_per_day` | `MCP_OAUTH_REGISTRATIONS_PER_DAY` (120 by default, 1–100000) |
 | `authorize_requests_per_minute` | `MCP_OAUTH_AUTHORIZE_REQUESTS_PER_MINUTE` |
 | `authorize_requests_per_client_per_minute` | `MCP_OAUTH_AUTHORIZE_REQUESTS_PER_CLIENT_PER_MINUTE` |
 | `token_requests_per_minute` | `MCP_OAUTH_TOKEN_REQUESTS_PER_MINUTE` |
 | `token_requests_per_client_per_minute` | `MCP_OAUTH_TOKEN_REQUESTS_PER_CLIENT_PER_MINUTE` |
 | `revoke_requests_per_minute` | `MCP_OAUTH_REVOKE_REQUESTS_PER_MINUTE` |
 | `revoke_requests_per_client_per_minute` | `MCP_OAUTH_REVOKE_REQUESTS_PER_CLIENT_PER_MINUTE` |
-| `revocation_enabled` | `MCP_OAUTH_REVOCATION_ENABLED` |
+| `revocation_enabled` | none: the default (true) while `RevocationSwitchContract` is unbound |
 | `registrations_global_cap` | `MCP_OAUTH_REGISTRATIONS_GLOBAL_CAP` |
 | `unused_client_retention_hours` | `MCP_OAUTH_UNUSED_CLIENT_RETENTION_HOURS` |
 | `revoked_retention_days` | `MCP_OAUTH_REVOKED_RETENTION_DAYS` |
+| `retention.schedule` | `MCP_OAUTH_RETENTION_SCHEDULE` (true by default, raw boolean) |
 | `mcp_auth_failures_per_minute` | `MCP_OAUTH_MCP_AUTH_FAILURES_PER_MINUTE` |
 | `host_block_chunk_size` | none |
 | `spec_revision` | `MCP_OAUTH_SPEC_REVISION` |
-| `cimd.enabled` | `MCP_OAUTH_CIMD_ENABLED` |
+| `cimd.consent_displays_metadata_document_host` | none. Defaults to false. The product declares this once its consent page renders `metadataDocumentHost` |
 | `cimd.max_document_bytes` | `MCP_OAUTH_CIMD_MAX_DOCUMENT_BYTES` |
 | `cimd.timeout_seconds` | `MCP_OAUTH_CIMD_TIMEOUT_SECONDS` |
 | `cimd.cache_min_seconds` | `MCP_OAUTH_CIMD_CACHE_MIN_SECONDS` |
 | `cimd.cache_max_seconds` | `MCP_OAUTH_CIMD_CACHE_MAX_SECONDS` |
 | `grant_binding_column` | none |
 | `user_model` | none |
-| `migrations.load` | `MCP_OAUTH_LOAD_MIGRATIONS` |
+| `subject_provider` | `MCP_OAUTH_SUBJECT_PROVIDER` (null: `auth.guards.api.provider`) |
+| `migrations.load` | `MCP_OAUTH_MIGRATIONS_LOAD` |
+| `migrations.client_organisation_trigger` | none (default true). Set in the product config. |
 
 ## Commands
 
-- `mcp-oauth:check` reports the switch, issuer, resource, keys and routes. It
+- `mcp-oauth:check` reports the admin setting (`on`, `off`, `unreadable` or
+  `unbound (on)`), issuer, resource, keys and routes, and warns while
+  `AdminSwitchContract` is unbound. It provisions the managed signing key on a migrated
+  database when no external keys are configured and `mcp_enabled` is set. It verifies an
+  external RSA pair is usable, including whether the two keys match. It
   exits 1 beside a foreign Passport or laravel/mcp OAuth route, or when
   enabled OAuth is unready or unavailable at the origin. With Companion
   enabled, it exits 1 and warns when a shipped definition is missing,
-  blocked by a host rule or its host policy cannot be read.
+  blocked by a host rule or its host policy cannot be read. It also prints
+  how many client metadata rows have no Passport client left. It checks the
+  live package tables, column types, declared lengths, nullability, indexes,
+  grant foreign keys and client ownership trigger when configured. With the
+  package tables installed, it also checks the configured Passport binding
+  column and required Access column types and minimum declared string
+  widths, including while OAuth is off.
+  Schema problems cause exit 1. An off installation before any package
+  migration can still report healthy.
+  `mcp-oauth:prune-unused-clients` deletes orphaned rows.
+- `mcp-oauth:complete-revocations` completes leased Connected apps revocations
+  after their lease expires. The package schedules it every five minutes.
+- `mcp-oauth:rotate-keys` rotates a managed signing key. The previous public
+  key remains valid for 24 hours. An external key or an active overlap blocks
+  the command.
+- `mcp-oauth:revoke-cimd-clients` revokes the existing grants and credentials of
+  fetched CIMD clients while preserving their registrations. It refuses to run
+  while CIMD is on.
 - `mcp-oauth:prune-auth-code-exchanges {--dry-run}`
 - `mcp-oauth:prune-unused-clients {--dry-run}`
-- `mcp-oauth:purge-revoked {--dry-run}`
+- `mcp-oauth:prune-revoked {--dry-run}`
 
 ## Events
 
 Every class in `Qiick\McpOAuth\Events` above. The audit entry names written
-through `AuditLogger` (`oauth_consent_approved`, `oauth_grant_revoked`, …) are
+through `AuditLoggerContract` (`oauth_consent_approved`, `oauth_grant_revoked`, …) are
 public too; `docs/audit.md` lists them with their properties.
 
 ## Routes
@@ -236,13 +392,16 @@ every `GET`; `{mcp_path}` is `mcp-oauth.mcp_path`):
 
 | Method | URI | Name |
 | --- | --- | --- |
-| `GET` | `/.well-known/oauth-authorization-server` and `/.well-known/oauth-authorization-server/{mcp_path}` | `mcp.oauth.authorization-server`, `mcp.oauth.authorization-server.mcp` |
-| `GET` | `/.well-known/oauth-protected-resource` and `/.well-known/oauth-protected-resource/{mcp_path}` | `mcp.oauth.protected-resource`, `mcp.oauth.protected-resource.mcp` |
-| `POST` | `/oauth/register` | `mcp.oauth.register` |
+| `GET` | `/.well-known/oauth-authorization-server` and `/.well-known/oauth-authorization-server/{mcp_path}` | `mcp-oauth.authorization-server`, `mcp-oauth.authorization-server.mcp` |
+| `GET` | `/.well-known/oauth-protected-resource` and `/.well-known/oauth-protected-resource/{mcp_path}` | `mcp-oauth.protected-resource`, `mcp-oauth.protected-resource.mcp` |
+| `POST` | `/oauth/register` | `mcp-oauth.register` |
 | `GET`, `POST`, `DELETE` | `/oauth/authorize` | `passport.authorizations.authorize`, `.approve`, `.deny` |
-| `PUT`, `PATCH`, `OPTIONS` | `/oauth/authorize` (answers 405) | `passport.authorizations.unsupported-method` |
+| `PUT`, `PATCH`, `OPTIONS`, `QUERY` | `/oauth/authorize` (answers 405) | `passport.authorizations.unsupported-method` |
+| `GET` | `/oauth/authorize/effective-access` (only when `register()` gets a consent preview controller) | `passport.authorizations.effective-access` |
+| `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS`, `QUERY` | `/oauth/authorize/effective-access` (with the preview; answers 405) | `passport.authorizations.effective-access-unsupported-method` |
 | `POST` | `/oauth/token` | `passport.token` |
-| `POST` | `/oauth/revoke` (when `revocation_enabled`) | `mcp.oauth.revoke` |
+| `POST` | `/oauth/revoke` (always registered; 404 for every method while revocation is off) | `mcp-oauth.revoke` |
+| `GET` | `/oauth/jwks` (managed signing keys only, advertised as `jwks_uri`) | `mcp-oauth.jwks` |
 
 `McpOAuthAdminRoutes::register($permissionMiddleware)` mounts, inside the
 product's group, under `mcp-oauth-clients` with names `mcp-oauth.admin.*`:
@@ -257,10 +416,14 @@ product's group, under `mcp-oauth-clients` with names `mcp-oauth.admin.*`:
 ## Tables
 
 The package's migrations create `oauth_client_metadata`,
-`oauth_blocked_redirect_hosts`, `oauth_consent_records` and
-`oauth_auth_code_exchanges`, with the columns in `docs/reference-schema.md`.
+`oauth_blocked_redirect_hosts`, `oauth_consent_records`,
+`oauth_auth_code_exchanges`, `oauth_grant_bindings`, `oauth_pending_revocations` and `oauth_signing_keys`, with the columns in
+`docs/reference-schema.md`.
 Passport's own tables stay as Passport publishes them, plus the product's grant
 binding column on `oauth_access_tokens` (`grant_binding_column`).
+`vendor:publish --tag=mcp-oauth-binding-stub` publishes bigint and UUID
+blueprints into `database/stubs/mcp-oauth` for the
+[host-owned binding columns](reference-schema.md#passport-token-binding).
 
 ## Error codes
 
@@ -278,9 +441,12 @@ missing.
 
 The token and revocation error descriptions are league's fixed strings. On
 `/mcp`, `insufficient_scope` carries the description the product's
-`GrantAuthorizer` returns.
+`GrantAuthorizerContract` returns.
 
 ## Deprecation policy
+
+A minor release may add backed enum cases. Use a default arm when matching a
+public enum such as `RevocationReasonEnum`.
 
 This package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html):
 
@@ -291,6 +457,12 @@ This package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html):
   release.
 - **Removal in major releases only:** nothing public is removed or changed
   incompatibly within a major version; removals wait for the next major.
+- **Contracts the product implements:** adding a method to one, or a
+  parameter to one of its methods (even an optional one), breaks every
+  implementation, so it is a breaking change and waits for a major release.
+  A minor release adds a capability as a new interface the product may
+  implement in addition, as `InstallationGrantStoreContract` extends
+  `GrantStoreContract`, and the package checks for it with `instanceof`.
 - **Before 1.0.0:** a minor or a pre-release may break; every break is in
   `UPGRADING.md` before the tag. From `1.0.0` on, the API and the migrations are
   frozen and follow SemVer.

@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Qiick\McpOAuth\Actions;
 
-use Qiick\McpOAuth\Contracts\GrantStore;
+use Qiick\McpOAuth\Contracts\GrantStoreContract;
 use Qiick\McpOAuth\Models\OAuthAuthCodeExchange;
 
 /**
@@ -18,7 +18,7 @@ use Qiick\McpOAuth\Models\OAuthAuthCodeExchange;
 final class PruneAuthCodeExchangesAction
 {
     public function __construct(
-        private readonly GrantStore $grantStore,
+        private readonly GrantStoreContract $grantStore,
     ) {}
 
     /**
@@ -31,10 +31,10 @@ final class PruneAuthCodeExchangesAction
     {
         $prunedCount = 0;
 
-        foreach (OAuthAuthCodeExchange::query()->lazyById(column: 'auth_code_id') as $exchange) {
+        foreach (OAuthAuthCodeExchange::query()->useWritePdo()->lazyById(column: 'auth_code_id') as $exchange) {
             $shouldKeep = $exchange->expires_at !== null
                 ? $exchange->expires_at->isFuture()
-                : $this->grantStore->find($exchange->grant_id)?->revoked === false;
+                : $this->grantStore->find($exchange->grant_id)?->isRevoked === false;
 
             if ($shouldKeep) {
                 continue;

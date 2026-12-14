@@ -8,17 +8,23 @@ use Closure;
 use Illuminate\Contracts\Validation\Factory as ValidationFactory;
 use Illuminate\Contracts\Validation\Validator;
 use Illuminate\Http\Request;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
-use Qiick\McpOAuth\Data\ConsentDecision;
-use Qiick\McpOAuth\Data\ConsentOption;
-use Qiick\McpOAuth\Data\ConsentOptions;
+use Qiick\McpOAuth\Contracts\ConsentProviderContract;
+use Qiick\McpOAuth\Data\ClientInfoData;
+use Qiick\McpOAuth\Data\ConsentDecisionData;
+use Qiick\McpOAuth\Data\ConsentOptionData;
+use Qiick\McpOAuth\Data\ConsentOptionsData;
 use Qiick\McpOAuth\Data\GrantInstallationData;
 use Qiick\McpOAuth\Data\PendingAuthorizationRequestData;
+use Qiick\McpOAuth\Internal\PassportUserIdentifier;
+use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
+use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
 
 /**
- * Turns the posted consent form into a {@see ConsentDecision}, judged against
- * the {@see ConsentOptions} the product offered for this user and client,
- * never against what the form claims (design §8.3 step 4, S46–S48):
+ * Turns the posted consent form into a {@see ConsentDecisionData}, judged against
+ * the {@see ConsentOptionsData} the product offered for this user and client,
+ * never against what the form claims:
  *
  * - `scopes[]`: at least one, each offered and grantable;
  * - `role`: required and grantable when roles are offered, refused otherwise;
@@ -26,14 +32,13 @@ use Qiick\McpOAuth\Data\PendingAuthorizationRequestData;
  *   product requires a choice, an empty list counts only with an explicit
  *   `all_resources` (silence never means "all");
  * - `organisation`: with more than one organisation the user must pick a
- *   grantable one; with exactly one it is used without asking (instituta,
- *   decision 2026-11-22); with none it is refused. It reaches the grant as
- *   `attributes['organisation']`.
+ *   grantable UUID. With exactly one it is selected automatically. The grant
+ *   records the immutable ID in `organisationId` and the audit attributes.
  *
  * The resource, consent text version and locale are those of the rendered
  * page, never read again on submit.
  *
- * The product's own checks run afterwards in ConsentProvider::validate().
+ * The product's own checks run afterwards in ConsentProviderContract::validate().
  *
  * @internal
  */
@@ -41,12 +46,36 @@ final class ConsentDecisionService
 {
     public function __construct(
         private readonly ValidationFactory $validationFactory,
+        private readonly ConsentPageService $consentPages,
+        private readonly ConsentProviderContract $consentProvider,
     ) {}
+
+    /** Recheck the live product perimeter before approval or an access preview. */
+    public function validate(Request $request, PendingAuthorizationRequestData $pending, ClientInfoData $client): ConsentDecisionData
+    {
+        $options = $this->consentPages->options($request, $pending->user, $client);
+
+        if (! $options->canGrant) {
+            throw new AccessDeniedHttpException('You may not grant access to this client.');
+        }
+
+        if ($options->consentVersion !== $pending->renderedConsentVersion) {
+            throw new ConflictHttpException('The consent text changed after this page was shown. Start the authorization again.');
+        }
+
+        $decision = $this->fromRequest(
+            $request, $options, $pending, $client->id, PassportUserIdentifier::of($pending->user),
+            $pending->authorizationRequest->getRedirectUri() ?? $client->redirectUris[0],
+        );
+        $this->consentProvider->validate($request, $pending->user, $decision);
+
+        return $decision;
+    }
 
     /**
      * @throws ValidationException 422 field errors
      */
-    public function fromRequest(Request $request, ConsentOptions $consentOptions, PendingAuthorizationRequestData $pendingAuthorizationRequest, string $clientId, string $userIdentifier, string $redirectUri): ConsentDecision
+    public function fromRequest(Request $request, ConsentOptionsData $consentOptions, PendingAuthorizationRequestData $pendingAuthorizationRequest, string $clientId, string $userIdentifier, string $redirectUri): ConsentDecisionData
     {
         $organisations = $consentOptions->organisations;
         // Closure rules compare strictly against the grantable values, so they
@@ -68,11 +97,11 @@ final class ConsentDecisionService
         $validator->after(function (Validator $afterValidator) use ($request, $consentOptions, $organisations): void {
             $hasChosenResources = ! empty($request->input('resources'));
 
-            if ($consentOptions->resourcesRequired && ! $request->boolean('all_resources') && ! $hasChosenResources) {
+            if ($consentOptions->isResourceSelectionRequired && ! $request->boolean('all_resources') && ! $hasChosenResources) {
                 $afterValidator->errors()->add('resources', 'Select at least one resource, or explicitly allow every resource.');
             }
 
-            if (count($organisations) === 1 && ! $organisations[0]->grantable) {
+            if (count($organisations) === 1 && ! $organisations[0]->isGrantable) {
                 $afterValidator->errors()->add('organisation', 'You cannot grant access for this organisation.');
             }
         });
@@ -82,17 +111,23 @@ final class ConsentDecisionService
 
         $isAllResources = $request->boolean('all_resources');
         $organisation = count($organisations) === 1 ? $organisations[0]->value : ($validated['organisation'] ?? null);
+        $organisationId = $organisation === null ? null : strtolower($organisation);
+
+        if ($organisationId !== null && ! Str::isUuid($organisationId)) {
+            throw ValidationException::withMessages(['organisation' => 'The organisation must have a UUID.']);
+        }
+
         $pendingInstallation = $pendingAuthorizationRequest->installation;
 
-        return new ConsentDecision(
+        return new ConsentDecisionData(
             clientId: $clientId,
             userIdentifier: $userIdentifier,
             redirectUri: $redirectUri,
             scopes: $validated['scopes'],
             role: $validated['role'] ?? null,
             resources: $isAllResources ? [] : ($validated['resources'] ?? []),
-            allResources: $isAllResources,
-            attributes: $organisation === null ? [] : ['organisation' => $organisation],
+            hasAllResources: $isAllResources,
+            attributes: $organisationId === null ? [] : ['organisation' => $organisationId],
             // The request's resource was checked against the server's exactly (RFC 8707).
             resource: $pendingAuthorizationRequest->renderedResource,
             consentVersion: $pendingAuthorizationRequest->renderedConsentVersion,
@@ -100,19 +135,20 @@ final class ConsentDecisionService
             resourceScopes: $pendingAuthorizationRequest->resourceScopes,
             installation: $pendingInstallation === null
                 ? null
-                : new GrantInstallationData($pendingInstallation->installId, $pendingInstallation->keyThumbprint, $organisation),
+                : new GrantInstallationData($pendingInstallation->installId, $pendingInstallation->keyThumbprint, $organisationId),
+            organisationId: $organisationId,
         );
     }
 
     /**
-     * @param  list<ConsentOption>  $offeredOptions
+     * @param  list<ConsentOptionData>  $offeredOptions
      * @return Closure(string, mixed, Closure(string): mixed): void
      */
     private function mustBeGrantable(array $offeredOptions): Closure
     {
         $grantableValues = array_map(
-            static fn (ConsentOption $consentOption): string => $consentOption->value,
-            array_filter($offeredOptions, static fn (ConsentOption $consentOption): bool => $consentOption->grantable),
+            static fn (ConsentOptionData $consentOption): string => $consentOption->value,
+            array_filter($offeredOptions, static fn (ConsentOptionData $consentOption): bool => $consentOption->isGrantable),
         );
 
         return static function (string $attribute, mixed $value, Closure $fail) use ($grantableValues): void {

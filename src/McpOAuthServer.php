@@ -5,18 +5,23 @@ declare(strict_types=1);
 namespace Qiick\McpOAuth;
 
 use DateInterval;
+use Illuminate\Container\Container as ContainerInstance;
 use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Contracts\Container\Container;
 use InvalidArgumentException;
 use Laravel\Mcp\Server\Registrar;
 use Laravel\Passport\Passport;
 use League\Uri\UriString;
-use Qiick\McpOAuth\Contracts\AdminSwitch;
+use Qiick\McpOAuth\Contracts\AdminSwitchContract;
 use Qiick\McpOAuth\Contracts\ClientMetadataDocumentFetcherContract;
+use Qiick\McpOAuth\Contracts\ClientMetadataDocumentSwitchContract;
+use Qiick\McpOAuth\Contracts\CompanionSwitchContract;
+use Qiick\McpOAuth\Contracts\RevocationSwitchContract;
 use Qiick\McpOAuth\Data\CompanionClientDefinitionData;
 use Qiick\McpOAuth\Data\ProtectedResourceDefinitionData;
 use Qiick\McpOAuth\Exceptions\InvalidMcpOAuthConfigException;
 use Qiick\McpOAuth\Internal\BoundedPositiveInt;
+use Qiick\McpOAuth\Services\ManagedSigningKeysService;
 use Throwable;
 
 /**
@@ -64,7 +69,36 @@ final class McpOAuthServer
     /** @internal Applies only to first-party Companion identities. */
     public function isCompanionClientEnabled(): bool
     {
-        return filter_var($this->config->get('mcp-oauth.companion.enabled', false), FILTER_VALIDATE_BOOLEAN);
+        return $this->productSwitch(CompanionSwitchContract::class, 'mcp-oauth.companion.enabled', false);
+    }
+
+    /** @internal RFC 7009 revocation: the product setting, else `revocation_enabled`. */
+    public function isRevocationEnabled(): bool
+    {
+        return $this->productSwitch(RevocationSwitchContract::class, 'mcp-oauth.revocation_enabled', true);
+    }
+
+    /**
+     * The product's bound admin setting, resolved on every read; unbound, the config default.
+     * A binding that throws reads as `$default`, the safe state of that switch.
+     *
+     * @param  class-string<CompanionSwitchContract|RevocationSwitchContract>  $contract
+     */
+    private function productSwitch(string $contract, string $configKey, bool $default): bool
+    {
+        $container = $this->currentContainer();
+
+        if ($container === null || ! $container->bound($contract)) {
+            return filter_var($this->config->get($configKey, $default), FILTER_VALIDATE_BOOLEAN);
+        }
+
+        try {
+            $switch = $container->make($contract);
+
+            return $switch instanceof $contract ? $switch->isEnabled() : $default;
+        } catch (Throwable) {
+            return $default;
+        }
     }
 
     /**
@@ -87,62 +121,176 @@ final class McpOAuthServer
         return ['S256'];
     }
 
+    /**
+     * Resolve the server from the container: the constructor is not part of
+     * the public API, and its test-only parameters may change.
+     *
+     * @internal
+     *
+     * @param  ?AdminSwitchContract  $adminSwitch  a fixed switch for tests; null (the
+     *                                             provider's choice) resolves the product binding on every read
+     */
     public function __construct(
         private readonly ConfigRepository $config,
-        private readonly AdminSwitch $adminSwitch,
+        private readonly ?AdminSwitchContract $adminSwitch = null,
         private readonly bool $skipUnixKeyModes = PHP_OS_FAMILY === 'Windows',
         private readonly ?Container $container = null,
     ) {}
 
-    public function isEnabled(): bool
+    /**
+     * Whether the product declared its MCP flag (`mcp_enabled` not null). Until
+     * it does the package stays inert: no adapter check, no Passport changes,
+     * no managed keys. Read from config, never from the admin setting.
+     *
+     * @internal
+     */
+    public function hasProductMcpFlag(): bool
     {
-        if (! $this->config->get('mcp-oauth.enabled', false)) {
-            return false;
+        return $this->config->get('mcp-oauth.mcp_enabled') !== null;
+    }
+
+    /**
+     * The admin setting as mcp-oauth:check reports it: unbound counts as on.
+     *
+     * @return 'unbound (on)'|'on'|'off'|'unreadable'
+     *
+     * @internal
+     */
+    public function adminSwitchState(): string
+    {
+        try {
+            $adminSwitch = $this->adminSwitch();
+
+            if ($adminSwitch === null) {
+                return 'unbound (on)';
+            }
+
+            return $adminSwitch->isEnabled() ? 'on' : 'off';
+        } catch (Throwable) {
+            return 'unreadable';
+        }
+    }
+
+    /**
+     * Resolved on every read, like the CIMD switch, so a scoped or per-request
+     * binding is honoured and a throwing factory stays inside the caller's
+     * exception boundary. Null means the product has not bound one.
+     */
+    private function adminSwitch(): ?AdminSwitchContract
+    {
+        if ($this->adminSwitch !== null) {
+            return $this->adminSwitch;
         }
 
-        // Design §4.2 / S11: a throwing admin switch counts as OFF, never 500.
+        $container = $this->currentContainer();
+
+        if ($container === null || ! $container->bound(AdminSwitchContract::class)) {
+            return null;
+        }
+
+        return $container->make(AdminSwitchContract::class);
+    }
+
+    /**
+     * The container of the current request. This server is a singleton built at boot, and a
+     * long-lived worker (Octane) runs each request in its own container, so the switches are
+     * resolved from the current instance, never from the boot container kept here.
+     */
+    private function currentContainer(): ?Container
+    {
+        return $this->container === null ? null : ContainerInstance::getInstance();
+    }
+
+    public function isEnabled(): bool
+    {
+        return $this->hasAbsoluteIssuer() && $this->isConfiguredEnabled();
+    }
+
+    /** Whether the administrator and the product have allowed OAuth, independent of issuer readiness. */
+    public function isConfiguredEnabled(): bool
+    {
+        // Unreadable product settings fail closed.
         try {
-            if (! $this->adminSwitch->enabled()) {
+            if ($this->adminSwitch()?->isEnabled() === false) {
                 return false;
             }
         } catch (Throwable) {
             return false;
         }
 
-        return $this->productMcpEnabled();
+        return $this->isProductMcpEnabled();
     }
 
     public function hasPassportKeys(): bool
     {
-        $privateKey = $this->config->get('passport.private_key');
-        $publicKey = $this->config->get('passport.public_key');
-        $hasPrivateEnv = is_string($privateKey) && $privateKey !== '';
-        $hasPublicEnv = is_string($publicKey) && $publicKey !== '';
+        return match ($this->passportKeySource()) {
+            'managed' => $this->hasManagedPassportKeys(),
+            'env' => $this->hasConfiguredKey('private') && $this->hasConfiguredKey('public'),
+            'file' => $this->keyFileIsUsable(Passport::keyPath('oauth-private.key'))
+                && $this->keyFileIsUsable(Passport::keyPath('oauth-public.key')),
+        };
+    }
 
-        if ($hasPrivateEnv || $hasPublicEnv) {
-            return $hasPrivateEnv && $hasPublicEnv;
+    /**
+     * A partial external configuration is authoritative and fails closed.
+     *
+     * @return 'env'|'file'|'managed'
+     *
+     * @internal
+     */
+    public function passportKeySource(): string
+    {
+        if ($this->hasConfiguredKey('private') || $this->hasConfiguredKey('public')) {
+            return 'env';
         }
 
-        $privatePath = Passport::keyPath('oauth-private.key');
-        $publicPath = Passport::keyPath('oauth-public.key');
+        if ($this->container === null || Passport::$keyPath !== null
+            || self::hasKeyFile('oauth-private.key') || self::hasKeyFile('oauth-public.key')) {
+            return 'file';
+        }
 
-        return $this->keyFileIsUsable($privatePath) && $this->keyFileIsUsable($publicPath);
+        return 'managed';
+    }
+
+    /** @param 'private'|'public' $type */
+    private function hasConfiguredKey(string $type): bool
+    {
+        $configuredKey = $this->config->get("passport.{$type}_key");
+
+        return is_string($configuredKey) && $configuredKey !== '';
+    }
+
+    private static function hasKeyFile(string $name): bool
+    {
+        $path = Passport::keyPath($name);
+
+        // A broken secret mount must fail closed instead of creating another issuer key.
+        return file_exists($path) || is_link($path);
+    }
+
+    private function hasManagedPassportKeys(): bool
+    {
+        // Never provision an issuer key for a product that has not wired the package.
+        if (! $this->hasProductMcpFlag()) {
+            return false;
+        }
+
+        try {
+            return $this->container?->make(ManagedSigningKeysService::class)->keys() !== null;
+        } catch (Throwable) {
+            return false;
+        }
     }
 
     public function isReady(): bool
     {
-        if (! $this->isEnabled() || ! $this->hasPassportKeys()) {
-            return false;
-        }
-
-        return $this->hasAbsoluteIssuer();
+        return $this->isEnabled() && $this->hasPassportKeys();
     }
 
     /**
-     * APP_URL is an issuer RFC 8414 §2 accepts: an http(s) URL with a host,
-     * a usable port if any (1 to 65535), no path, and no userinfo, query or
-     * fragment. Every document and challenge is built from it, so OAuth
-     * cannot serve without one.
+     * The issuer is an HTTPS origin. Allow HTTP only for local development on
+     * localhost, 127.0.0.1 and [::1]. RFC 8414 metadata uses the configured
+     * origin, with a usable port if specified, and no path, userinfo, query or fragment.
      */
     public function hasAbsoluteIssuer(): bool
     {
@@ -152,8 +300,11 @@ final class McpOAuthServer
             return false;
         }
 
-        return in_array(strtolower((string) $issuerParts['scheme']), ['http', 'https'], true)
-            && (string) $issuerParts['host'] !== ''
+        $scheme = strtolower((string) $issuerParts['scheme']);
+        $host = strtolower((string) $issuerParts['host']);
+
+        return ($scheme === 'https' || ($scheme === 'http' && in_array($host, ['localhost', '127.0.0.1', '[::1]'], true)))
+            && $host !== ''
             && ($issuerParts['port'] === null || $this->hasPlainPort($issuerParts['port']))
             && $issuerParts['user'] === null
             // Origin only: every endpoint is the issuer plus /oauth/…, and the
@@ -185,6 +336,10 @@ final class McpOAuthServer
      */
     public function hasUsablePassportKeyPair(): bool
     {
+        if ($this->passportKeySource() === 'managed') {
+            return $this->hasManagedPassportKeys();
+        }
+
         // Missing keys read as empty material or an absent file: both fail to parse.
         $privateKey = openssl_pkey_get_private($this->passportKeyMaterial('private'));
         $publicKey = openssl_pkey_get_public($this->passportKeyMaterial('public'));
@@ -241,9 +396,11 @@ final class McpOAuthServer
     {
         $issuerPrefix = $this->issuer().'/';
         $identifier = $resource->identifier;
+        // The `resource` parameter clients send back must fit the columns that store it.
+        $maximumIdentifierLength = 512;
         $resourcePath = substr($identifier, strlen($issuerPrefix));
 
-        if (! str_starts_with($identifier, $issuerPrefix) || strlen($identifier) > 512
+        if (! str_starts_with($identifier, $issuerPrefix) || strlen($identifier) > $maximumIdentifierLength
             || preg_match('~\A[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*\z~', $resourcePath) !== 1
             || $this->acceptsResource($identifier) || isset($this->registeredResources[$identifier])) {
             throw new InvalidArgumentException('A protected resource needs a distinct canonical path under the issuer.');
@@ -280,7 +437,7 @@ final class McpOAuthServer
     }
 
     /**
-     * The MCP authorization spec revision this server implements (M8), a
+     * The MCP authorization spec revision this server implements, a
      * `YYYY-MM-DD` date. Fails closed on anything else rather than stamp a
      * client row with a revision nobody can compare.
      *
@@ -298,32 +455,69 @@ final class McpOAuthServer
     }
 
     /**
-     * RFC 7009 endpoint, or null when `revocation_enabled` reads as false:
-     * then McpOAuthRoutes registers no `oauth/revoke` and the metadata does
-     * not advertise it (M2). A boolean, read like PHP's FILTER_VALIDATE_BOOLEAN:
-     * `true`, `1`, `on` and `yes` are on. The provider validates the switch at
-     * boot. A config file without the key keeps revocation on.
+     * RFC 7009 endpoint, or null when revocation is off ({@see isRevocationEnabled()}):
+     * then `oauth/revoke` answers 404 and the metadata does not advertise it.
+     * Read per request, so an administrator's change applies without a deploy.
      */
     public function revocationEndpointUrl(): ?string
     {
-        if (! filter_var($this->config->get('mcp-oauth.revocation_enabled', true), FILTER_VALIDATE_BOOLEAN)) {
+        if (! $this->isRevocationEnabled()) {
             return null;
         }
 
         return $this->issuer().'/oauth/revoke';
     }
 
-    /** Whether this issuer actually has a handler for a CIMD URL client ID (S2). */
+    /** Whether this issuer actually has a handler for a CIMD URL client ID. */
     public function supportsClientIdMetadataDocuments(): bool
     {
-        return filter_var($this->config->get('mcp-oauth.cimd.enabled', false), FILTER_VALIDATE_BOOLEAN)
-            && $this->container?->bound(ClientMetadataDocumentFetcherContract::class) === true;
+        return $this->clientMetadataDocumentReadinessProblems() === [];
+    }
+
+    /**
+     * The same activation checks gate discovery, credential use and the operator report.
+     *
+     * @return list<string>
+     *
+     * @internal
+     */
+    public function clientMetadataDocumentReadinessProblems(): array
+    {
+        if ($this->container === null) {
+            return ['The product service container is unavailable.'];
+        }
+
+        $problems = [];
+
+        if (! $this->container->bound(ClientMetadataDocumentSwitchContract::class)) {
+            $problems[] = 'Bind ClientMetadataDocumentSwitchContract to the product admin setting.';
+        }
+
+        if ($this->config->get('mcp-oauth.cimd.consent_displays_metadata_document_host') !== true) {
+            $problems[] = 'Declare that the product consent page displays metadataDocumentHost.';
+        }
+
+        if (! $this->container->bound(ClientMetadataDocumentFetcherContract::class)) {
+            $problems[] = 'Bind ClientMetadataDocumentFetcherContract to the guarded fetcher.';
+        }
+
+        if ($problems !== []) {
+            return $problems;
+        }
+
+        try {
+            return ContainerInstance::getInstance()->make(ClientMetadataDocumentSwitchContract::class)->isEnabled()
+                ? []
+                : ['CIMD is disabled by the product admin setting.'];
+        } catch (Throwable) {
+            return ['The product CIMD admin setting could not be read.'];
+        }
     }
 
     /**
      * RFC 8414 authorization server metadata, served at the root and nested
      * well-known paths. Every URL comes from the issuer (APP_URL), never the
-     * request Host, and only what is switched on is advertised (M2).
+     * request Host, and only what is switched on is advertised.
      *
      * @return array<string, mixed>
      */
@@ -355,6 +549,10 @@ final class McpOAuthServer
 
         if ($this->supportsClientIdMetadataDocuments()) {
             $metadata['client_id_metadata_document_supported'] = true;
+        }
+
+        if ($this->passportKeySource() === 'managed') {
+            $metadata['jwks_uri'] = $issuer.'/oauth/jwks';
         }
 
         return $metadata;
@@ -447,25 +645,36 @@ final class McpOAuthServer
         ) ?? $uri;
     }
 
-    private function productMcpEnabled(): bool
+    /**
+     * The product's own MCP flag, parsed (gate 3).
+     *
+     * @internal
+     */
+    public function isProductMcpEnabled(): bool
     {
         $mcpEnabled = $this->config->get('mcp-oauth.mcp_enabled');
 
         if ($mcpEnabled instanceof \Closure) {
-            return (bool) $mcpEnabled();
+            return self::isExplicitlyTrue($mcpEnabled());
         }
 
         // An empty key names no config entry, so it reads the `false` default.
         if (is_string($mcpEnabled)) {
-            return (bool) $this->config->get($mcpEnabled, false);
-        }
-
-        if (is_bool($mcpEnabled)) {
-            return $mcpEnabled;
+            return self::isExplicitlyTrue($this->config->get($mcpEnabled, false));
         }
 
         // Null / unset: gate 3 fails closed (OAuth cannot be on).
-        return false;
+        return $mcpEnabled === true;
+    }
+
+    /**
+     * Parsed, never cast: `(bool) 'off'` is true. Only a recognised true value
+     * (true, 1, '1', 'true', 'on', 'yes') counts; anything else is off.
+     */
+    private static function isExplicitlyTrue(mixed $value): bool
+    {
+        return (is_bool($value) || is_int($value) || is_string($value))
+            && filter_var($value, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE) === true;
     }
 
     /**

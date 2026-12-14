@@ -1,0 +1,4 @@
+# Testbench supplies its own Access schema fixtures. The stand-alone Larastan
+# app has no product providers to bind Access's required contracts.
+dont-discover:
+  - qiick/laravel-access

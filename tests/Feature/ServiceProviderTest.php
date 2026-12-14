@@ -2,14 +2,20 @@
 
 declare(strict_types=1);
 
+use Illuminate\Support\Facades\File;
 use Illuminate\Support\ServiceProvider;
+use Illuminate\Support\Str;
+use Laravel\Passport\Bridge\AccessTokenRepository;
 use Qiick\McpOAuth\Contracts\ClientMetadataDocumentFetcherContract;
 use Qiick\McpOAuth\Exceptions\InvalidMcpOAuthConfigException;
 use Qiick\McpOAuth\Internal\OutboundClientMetadataDocumentFetcher;
-use Qiick\McpOAuth\McpOAuthServiceProvider;
+use Qiick\McpOAuth\Laravel\McpOAuthServiceProvider;
+use Qiick\McpOAuth\McpOAuthServer;
 
 it('merges the package defaults into the mcp-oauth config', function (): void {
-    expect(config('mcp-oauth.enabled'))->toBeFalse();
+    // No deployment switch: OAuth follows the product admin setting alone; the
+    // removed one is read only so a leftover off fails safe.
+    expect(config('mcp-oauth.enabled'))->toBeNull();
     expect(config('mcp-oauth.mcp_enabled'))->toBeNull();
     expect(config('mcp-oauth.mcp_path'))->toBe('mcp');
     expect(config('mcp-oauth.access_token_ttl_minutes'))->toBe('60');
@@ -26,29 +32,25 @@ it('merges the package defaults into the mcp-oauth config', function (): void {
     expect(config('mcp-oauth.unused_client_retention_hours'))->toBe('24');
     expect(config('mcp-oauth.revoked_retention_days'))->toBe('90');
     expect(config('mcp-oauth.spec_revision'))->toBe('2026-07-28');
-    expect(config('mcp-oauth.cimd.enabled'))->toBeFalse();
+    expect(config('mcp-oauth.cimd.consent_displays_metadata_document_host'))->toBeFalse();
     expect(config('mcp-oauth.cimd.max_document_bytes'))->toBe('65536');
     expect(config('mcp-oauth.mcp_auth_failures_per_minute'))->toBe('20');
     expect(config('mcp-oauth.host_block_chunk_size'))->toBe(100);
-    expect(config('mcp-oauth.grant_binding_column'))->toBe('api_key_id');
+    expect(config('mcp-oauth.grant_binding_column'))->toBe('grant_binding_id');
     expect(config('mcp-oauth.user_model'))->toBeNull();
     expect(config('mcp-oauth.migrations.load'))->toBeTrue();
 });
 
-it('binds the isolated Outbound fetcher only when CIMD is enabled', function (): void {
-    expect(app()->bound(ClientMetadataDocumentFetcherContract::class))->toBeFalse();
-
-    config()->set('mcp-oauth.cimd.enabled', true);
-    (new McpOAuthServiceProvider($this->app))->boot();
-
-    expect(app(ClientMetadataDocumentFetcherContract::class))->toBeInstanceOf(OutboundClientMetadataDocumentFetcher::class);
+it('provides the isolated Outbound fetcher while leaving CIMD off until the product is ready', function (): void {
+    expect(app(ClientMetadataDocumentFetcherContract::class))->toBeInstanceOf(OutboundClientMetadataDocumentFetcher::class)
+        ->and(app(McpOAuthServer::class)->supportsClientIdMetadataDocuments())->toBeFalse();
 });
 
-it('refuses to boot with an invalid CIMD switch', function (): void {
-    config()->set('mcp-oauth.cimd.enabled', 'invalid');
+it('refuses to boot with an invalid CIMD consent declaration', function (): void {
+    config()->set('mcp-oauth.cimd.consent_displays_metadata_document_host', 'invalid');
 
     expect(fn () => (new McpOAuthServiceProvider($this->app))->boot())
-        ->toThrow(InvalidMcpOAuthConfigException::class, 'cimd.enabled');
+        ->toThrow(InvalidMcpOAuthConfigException::class, 'cimd.consent_displays_metadata_document_host');
 });
 
 it('lets an app publish the config file', function (): void {
@@ -60,17 +62,45 @@ it('lets an app publish the config file', function (): void {
         ->and((string) array_key_first($publishedFiles))->toBeFile();
 });
 
-it('lets an app publish migrations under mcp-oauth-migrations', function (): void {
-    $this->artisan('vendor:publish', ['--tag' => 'mcp-oauth-migrations', '--force' => true])
-        ->assertSuccessful();
+it('lets an app publish all create migrations under mcp-oauth-migrations', function (): void {
+    $previousDatabasePath = database_path();
+    $databasePath = sys_get_temp_dir().'/mcp-oauth-publish-'.Str::random(12);
+    $this->app->useDatabasePath($databasePath);
 
-    $published = database_path('migrations');
-    $migrationFiles = glob($published.'/*_create_oauth_*_table.php') ?: [];
+    try {
+        (new McpOAuthServiceProvider($this->app))->boot();
+        $this->artisan('vendor:publish', ['--tag' => 'mcp-oauth-migrations'])->assertSuccessful();
 
-    expect($migrationFiles)->toHaveCount(4);
+        $published = File::files(database_path('migrations'));
+        $migrationNames = array_map(static fn (SplFileInfo $migration): string => substr($migration->getFilename(), 18), $published);
 
-    foreach ($migrationFiles as $migrationFile) {
-        unlink($migrationFile);
+        expect($migrationNames)->toEqualCanonicalizing([
+            'create_oauth_auth_code_exchanges_table.php',
+            'create_oauth_blocked_redirect_hosts_table.php',
+            'create_oauth_client_metadata_table.php',
+            'create_oauth_consent_records_table.php',
+            'create_oauth_grant_bindings_table.php',
+            'create_oauth_signing_keys_table.php',
+            'create_oauth_pending_revocations_table.php',
+            'add_bookkeeping_to_oauth_signing_keys_table.php',
+            'add_schema_version_to_oauth_pending_revocations_table.php',
+        ]);
+    } finally {
+        $this->app->useDatabasePath($previousDatabasePath);
+        File::deleteDirectory($databasePath);
+    }
+});
+
+it('publishes both Passport binding variants outside the migration directory', function (): void {
+    $publishedFiles = ServiceProvider::pathsToPublish(McpOAuthServiceProvider::class, 'mcp-oauth-binding-stub');
+
+    expect(array_values($publishedFiles))->toBe([
+        database_path('stubs/mcp-oauth/passport-token-binding-bigint.php.stub'),
+        database_path('stubs/mcp-oauth/passport-token-binding-uuid.php.stub'),
+    ]);
+
+    foreach (array_keys($publishedFiles) as $stub) {
+        expect($stub)->toBeFile();
     }
 });
 
@@ -86,3 +116,46 @@ it('pins laravel/mcp\'s authorization server to the issuer, unless the product s
     'unset' => [null, 'https://mcp-oauth.test'],
     'set by the product' => ['https://auth.example', 'https://auth.example'],
 ]);
+
+it('reads the migration switch from MCP_OAUTH_MIGRATIONS_LOAD and refuses the pre-1.0 name', function (): void {
+    $configFile = dirname(__DIR__, 2).'/config/mcp-oauth.php';
+    $loadConfig = static fn (): array => require $configFile;
+
+    try {
+        putenv('MCP_OAUTH_MIGRATIONS_LOAD=false');
+        expect($loadConfig()['migrations']['load'])->toBeFalse();
+
+        foreach (['false', 'null', '(null)', ''] as $legacyValue) {
+            putenv("MCP_OAUTH_LOAD_MIGRATIONS={$legacyValue}");
+            expect($loadConfig)->toThrow(InvalidArgumentException::class, 'MCP_OAUTH_LOAD_MIGRATIONS was renamed MCP_OAUTH_MIGRATIONS_LOAD');
+        }
+    } finally {
+        putenv('MCP_OAUTH_MIGRATIONS_LOAD');
+        putenv('MCP_OAUTH_LOAD_MIGRATIONS');
+    }
+});
+
+it('refuses to load config while a retired environment switch is present', function (string $switch, string $replacement): void {
+    $configFile = dirname(__DIR__, 2).'/config/mcp-oauth.php';
+    $loadConfig = static fn (): array => require $configFile;
+
+    try {
+        foreach (['true', 'false', '(null)', ''] as $value) {
+            putenv("{$switch}={$value}");
+            expect($loadConfig)->toThrow(InvalidArgumentException::class, "{$switch} was removed. {$replacement}");
+        }
+    } finally {
+        putenv($switch);
+    }
+})->with([
+    ['MCP_OAUTH_ENABLED', 'Use the product OAuth admin setting'],
+    ['MCP_OAUTH_CIMD_ENABLED', 'Use the product CIMD admin setting'],
+    ['MCP_OAUTH_MIGRATIONS_CLIENT_ORGANISATION_TRIGGER', 'Set mcp-oauth.migrations.client_organisation_trigger in the product config'],
+]);
+
+it('keeps the host access token repository when the OAuth deployment gate is off', function (): void {
+    $hostRepository = Mockery::mock(AccessTokenRepository::class);
+    app()->bind(AccessTokenRepository::class, static fn (): AccessTokenRepository => $hostRepository);
+
+    expect(app(AccessTokenRepository::class))->toBe($hostRepository);
+});

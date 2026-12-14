@@ -16,14 +16,13 @@ use Qiick\McpOAuth\McpOAuthServer;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
- * Turns a decided authorization request into the redirect back to the client
- * (design §8.3 steps 4–5):
+ * Turns a decided authorization request into the redirect back to the client:
  *
  * - approved: league issues the code; denied: league's `access_denied`;
- * - every redirect to the client carries `iss` = the issuer (RFC 9207 §2,
- *   standards review M1), error redirects included;
+ * - every redirect to the client carries `iss` = the issuer (RFC 9207 §2),
+ *   error redirects included;
  * - an Inertia visit gets a 409 `X-Inertia-Location` so the browser leaves
- *   for the client's origin with a full page load (S51), without the package
+ *   for the client's origin with a full page load, without the package
  *   depending on Inertia.
  *
  * @internal
@@ -38,22 +37,28 @@ final class AuthorizationResponseService
     ) {}
 
     /**
-     * Side effect: an approved request persists a new auth code (league).
+     * An approved request persists a code inside the caller's transaction.
+     *
+     * @throws OAuthServerException The caller renders the response after any rollback.
      */
     public function complete(Request $request, AuthorizationRequestInterface $authorizationRequest): Response
     {
         /** @var ResponseInterface $psrResponse */
         $psrResponse = app(ResponseInterface::class);
 
-        try {
-            $clientRedirect = $this->convertResponse(
-                $this->authorizationServer->completeAuthorizationRequest($authorizationRequest, $psrResponse),
-            );
-        } catch (OAuthServerException $exception) {
-            $clientRedirect = $this->convertResponse($exception->generateHttpResponse($psrResponse));
-        }
+        $clientRedirect = $this->convertResponse(
+            $this->authorizationServer->completeAuthorizationRequest($authorizationRequest, $psrResponse),
+        );
 
         return $this->forClient($request, $clientRedirect);
+    }
+
+    public function forError(Request $request, OAuthServerException $exception): Response
+    {
+        /** @var ResponseInterface $psrResponse */
+        $psrResponse = app(ResponseInterface::class);
+
+        return $this->forClient($request, $this->convertResponse($exception->generateHttpResponse($psrResponse)));
     }
 
     /**

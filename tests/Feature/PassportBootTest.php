@@ -6,11 +6,11 @@ use Carbon\CarbonInterval;
 use Laravel\Passport\Passport;
 use Qiick\McpOAuth\Exceptions\InvalidMcpOAuthConfigException;
 use Qiick\McpOAuth\Internal\BoundedPositiveInt;
-use Qiick\McpOAuth\McpOAuthServiceProvider;
+use Qiick\McpOAuth\Laravel\McpOAuthServiceProvider;
 
 /**
- * S4 / design §5.6: Passport routes stay off, device grant stays off, TTLs
- * follow mcp-oauth config and fail closed on invalid values (design §6).
+ * Passport routes stay off, device grant stays off, TTLs
+ * follow mcp-oauth config and fail closed on invalid values.
  */
 it('S4: always ignores Passport routes so Passport never registers /oauth/*', function (): void {
     expect(Passport::$registersRoutes)->toBeFalse();

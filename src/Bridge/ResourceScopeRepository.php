@@ -9,9 +9,8 @@ use Laravel\Passport\ClientRepository;
 use League\OAuth2\Server\Entities\ClientEntityInterface;
 use League\OAuth2\Server\Entities\ScopeEntityInterface;
 use League\OAuth2\Server\Exception\OAuthServerException;
-use Qiick\McpOAuth\Contracts\GrantStore;
+use Qiick\McpOAuth\Contracts\GrantStoreContract;
 use Qiick\McpOAuth\Data\TokenResourceSelectionData;
-use Qiick\McpOAuth\McpOAuthServer;
 use Qiick\McpOAuth\Models\OAuthAuthCodeExchange;
 use Qiick\McpOAuth\Services\ResourceIndicatorsService;
 
@@ -25,7 +24,6 @@ final class ResourceScopeRepository extends ScopeRepository
 {
     public function __construct(
         ClientRepository $clients,
-        private readonly McpOAuthServer $server,
         private readonly ResourceIndicatorsService $resourceIndicators,
     ) {
         parent::__construct($clients);
@@ -44,7 +42,8 @@ final class ResourceScopeRepository extends ScopeRepository
         ?string $userIdentifier = null,
         ?string $authCodeId = null,
     ): array {
-        $finalizedScopes = array_values(parent::finalizeScopes($scopes, $grantType, $clientEntity, $userIdentifier, $authCodeId));
+        /** @var list<ScopeEntityInterface> $finalizedScopes Passport reindexes the filtered scopes. */
+        $finalizedScopes = parent::finalizeScopes($scopes, $grantType, $clientEntity, $userIdentifier, $authCodeId);
         $request = request();
         $selection = TokenResourceSelectionData::from($request);
 
@@ -53,17 +52,10 @@ final class ResourceScopeRepository extends ScopeRepository
         }
 
         if ($grantType === 'authorization_code' && $authCodeId !== null) {
-            $exchange = OAuthAuthCodeExchange::query()->find($authCodeId);
-            $grant = $exchange === null ? null : app(GrantStore::class)->find($exchange->grant_id);
+            $exchange = OAuthAuthCodeExchange::query()->useWritePdo()->find($authCodeId);
+            $grant = $exchange === null ? null : app(GrantStoreContract::class)->find($exchange->grant_id);
 
-            if ($grant === null && $selection->identifier === $this->server->resourceIdentifier()
-                && $finalizedScopes === $scopes && count($scopes) === 1
-                && $scopes[0]->getIdentifier() === $selection->scope) {
-                // The legacy bridge issues an immediately revoked token if consent vanished during exchange.
-                return $finalizedScopes;
-            }
-
-            if ($grant === null || $grant->revoked || $grant->clientId !== $clientEntity->getIdentifier()
+            if ($grant === null || $grant->isRevoked || $grant->clientId !== $clientEntity->getIdentifier()
                 || $grant->userIdentifier !== $userIdentifier
                 || $this->resourceIndicators->scopeInGrant($grant, $selection->identifier) !== $selection->scope) {
                 throw new OAuthServerException('The resource was not approved.', 0, 'invalid_target');

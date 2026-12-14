@@ -2,40 +2,70 @@
 
 declare(strict_types=1);
 
+use Illuminate\Container\Container;
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
 use Laravel\Passport\Passport;
+use Qiick\McpOAuth\Contracts\AdminSwitchContract;
+use Qiick\McpOAuth\Contracts\CompanionSwitchContract;
+use Qiick\McpOAuth\Contracts\RevocationSwitchContract;
 use Qiick\McpOAuth\Exceptions\InvalidMcpOAuthConfigException;
 use Qiick\McpOAuth\McpOAuthReadiness;
 use Qiick\McpOAuth\McpOAuthServer;
 use Qiick\McpOAuth\Testing\FakeAdminSwitch;
 
-function makeServer(bool $configEnabled, bool $adminEnabled, mixed $mcpEnabled = true): McpOAuthServer
+function makeServer(bool $adminEnabled, mixed $mcpEnabled = true): McpOAuthServer
 {
-    config()->set('mcp-oauth.enabled', $configEnabled);
     config()->set('mcp-oauth.mcp_enabled', $mcpEnabled);
     config()->set('app.url', 'https://mcp-oauth.test');
 
     return new McpOAuthServer(config(), new FakeAdminSwitch($adminEnabled));
 }
 
-it('is off unless config, admin switch and product MCP flag are all true', function (): void {
-    expect(makeServer(false, true)->isEnabled())->toBeFalse()
+it('is off unless the admin switch and product MCP flag are both true', function (): void {
+    expect(makeServer(false)->isEnabled())->toBeFalse()
         ->and(makeServer(true, false)->isEnabled())->toBeFalse()
-        ->and(makeServer(true, true, false)->isEnabled())->toBeFalse()
-        ->and(makeServer(true, true, true)->isEnabled())->toBeTrue()
-        ->and(makeServer(true, true, null)->isEnabled())->toBeFalse();
+        ->and(makeServer(true)->isEnabled())->toBeTrue()
+        ->and(makeServer(true, null)->isEnabled())->toBeFalse();
 });
 
-it('stays off when the product has no admin switch adapter', function (): void {
-    config()->set('mcp-oauth.enabled', true);
+it('is on by default when the product has not bound an admin switch', function (): void {
     config()->set('mcp-oauth.mcp_enabled', true);
+    app()->offsetUnset(AdminSwitchContract::class);
 
-    expect(app(McpOAuthServer::class)->isEnabled())->toBeFalse();
+    expect(app(McpOAuthServer::class)->isEnabled())->toBeTrue()
+        ->and(app(McpOAuthServer::class)->adminSwitchState())->toBe('unbound (on)');
+});
+
+it('follows the bound switch on every read, without a server reset', function (): void {
+    config()->set('mcp-oauth.mcp_enabled', true);
+    $server = app(McpOAuthServer::class);
+    $isAdminSettingOn = false;
+    app()->bind(AdminSwitchContract::class, static function () use (&$isAdminSettingOn): FakeAdminSwitch {
+        return new FakeAdminSwitch($isAdminSettingOn);
+    });
+
+    expect($server->isEnabled())->toBeFalse();
+
+    $isAdminSettingOn = true;
+    expect($server->isEnabled())->toBeTrue();
+
+    $isAdminSettingOn = false;
+    expect($server->isEnabled())->toBeFalse()
+        ->and(app(McpOAuthServer::class))->toBe($server);
+});
+
+it('treats a throwing switch factory as off and unreadable, never a 500', function (): void {
+    config()->set('mcp-oauth.mcp_enabled', true);
+    app()->bind(AdminSwitchContract::class, static function (): never {
+        throw new RuntimeException('settings store unavailable');
+    });
+
+    expect(app(McpOAuthServer::class)->isEnabled())->toBeFalse()
+        ->and(app(McpOAuthServer::class)->adminSwitchState())->toBe('unreadable');
 });
 
 it('treats an unreadable admin switch store as off', function (): void {
-    config()->set('mcp-oauth.enabled', true);
     config()->set('mcp-oauth.mcp_enabled', true);
 
     $server = new McpOAuthServer(
@@ -47,7 +77,6 @@ it('treats an unreadable admin switch store as off', function (): void {
 });
 
 it('treats a throwing admin switch as off (S11)', function (): void {
-    config()->set('mcp-oauth.enabled', true);
     config()->set('mcp-oauth.mcp_enabled', true);
 
     $server = new McpOAuthServer(
@@ -62,12 +91,12 @@ it('treats a half-set env key pair as missing', function (): void {
     config()->set('passport.private_key', "-----BEGIN RSA PRIVATE KEY-----\nenv\n-----END RSA PRIVATE KEY-----");
     config()->set('passport.public_key', null);
 
-    expect(makeServer(true, true)->hasPassportKeys())->toBeFalse();
+    expect(makeServer(true)->hasPassportKeys())->toBeFalse();
 
     config()->set('passport.private_key', null);
     config()->set('passport.public_key', "-----BEGIN PUBLIC KEY-----\nenv\n-----END PUBLIC KEY-----");
 
-    expect(makeServer(true, true)->hasPassportKeys())->toBeFalse();
+    expect(makeServer(true)->hasPassportKeys())->toBeFalse();
 
     config()->set('passport.private_key', null);
     config()->set('passport.public_key', null);
@@ -86,7 +115,7 @@ it('treats world-readable key files as missing', function (): void {
     chmod($publicPath, 0644);
 
     try {
-        expect(makeServer(true, true)->hasPassportKeys())->toBeFalse();
+        expect(makeServer(true)->hasPassportKeys())->toBeFalse();
     } finally {
         @unlink($privatePath);
         @unlink($publicPath);
@@ -94,7 +123,7 @@ it('treats world-readable key files as missing', function (): void {
 });
 
 it('builds issuer and resource from APP_URL, never the request Host', function (): void {
-    $server = makeServer(true, true);
+    $server = makeServer(true);
     Request::create('https://evil.example/mcp', 'GET', server: ['HTTP_HOST' => 'evil.example']);
 
     expect($server->issuer())->toBe('https://mcp-oauth.test')
@@ -109,22 +138,26 @@ it('builds issuer and resource from APP_URL, never the request Host', function (
 it('normalises a trailing slash in mcp_path', function (): void {
     config()->set('mcp-oauth.mcp_path', '/mcp/');
 
-    expect(makeServer(true, true)->resourceIdentifier())->toBe('https://mcp-oauth.test/mcp');
+    expect(makeServer(true)->resourceIdentifier())->toBe('https://mcp-oauth.test/mcp');
 });
 
-it('reports passport_keys only while OAuth is enabled', function (): void {
-    $off = makeServer(false, false);
+it('reports the issuer and passport_keys only while OAuth is enabled', function (): void {
+    $off = makeServer(false);
     expect((new McpOAuthReadiness($off))->checks())->toBe([]);
 
     config()->set('passport.private_key', null);
     config()->set('passport.public_key', null);
-    $failing = makeServer(true, true);
-    expect((new McpOAuthReadiness($failing))->checks())->toBe(['passport_keys' => 'fail']);
+    $failing = makeServer(true);
+    expect((new McpOAuthReadiness($failing))->checks())->toBe(['issuer' => 'ok', 'passport_keys' => 'fail']);
 
     config()->set('passport.private_key', "-----BEGIN RSA PRIVATE KEY-----\na\n-----END RSA PRIVATE KEY-----");
     config()->set('passport.public_key', "-----BEGIN PUBLIC KEY-----\nb\n-----END PUBLIC KEY-----");
-    $ready = makeServer(true, true);
-    expect((new McpOAuthReadiness($ready))->checks())->toBe(['passport_keys' => 'ok']);
+    $ready = makeServer(true);
+    expect((new McpOAuthReadiness($ready))->checks())->toBe(['issuer' => 'ok', 'passport_keys' => 'ok']);
+
+    config()->set('app.url', 'http://mcp-oauth.test');
+    expect((new McpOAuthReadiness($ready))->checks())->toBe(['issuer' => 'fail', 'passport_keys' => 'ok']);
+    config()->set('app.url', 'https://mcp-oauth.test');
 
     config()->set('passport.private_key', null);
     config()->set('passport.public_key', null);
@@ -133,11 +166,11 @@ it('reports passport_keys only while OAuth is enabled', function (): void {
 it('accepts a complete env key pair and rejects empty strings', function (): void {
     config()->set('passport.private_key', "-----BEGIN RSA PRIVATE KEY-----\na\n-----END RSA PRIVATE KEY-----");
     config()->set('passport.public_key', "-----BEGIN PUBLIC KEY-----\nb\n-----END PUBLIC KEY-----");
-    expect(makeServer(true, true)->hasPassportKeys())->toBeTrue();
+    expect(makeServer(true)->hasPassportKeys())->toBeTrue();
 
     config()->set('passport.private_key', '');
     config()->set('passport.public_key', '');
-    expect(makeServer(true, true)->hasPassportKeys())->toBeFalse();
+    expect(makeServer(true)->hasPassportKeys())->toBeFalse();
 
     config()->set('passport.private_key', null);
     config()->set('passport.public_key', null);
@@ -145,25 +178,25 @@ it('accepts a complete env key pair and rejects empty strings', function (): voi
 
 it('resolves mcp_enabled from a config key string or a closure', function (): void {
     config()->set('product.mcp', true);
-    expect(makeServer(true, true, 'product.mcp')->isEnabled())->toBeTrue();
+    expect(makeServer(true, 'product.mcp')->isEnabled())->toBeTrue();
 
     config()->set('product.mcp', false);
-    expect(makeServer(true, true, 'product.mcp')->isEnabled())->toBeFalse();
+    expect(makeServer(true, 'product.mcp')->isEnabled())->toBeFalse();
 
-    expect(makeServer(true, true, static fn (): bool => true)->isEnabled())->toBeTrue()
-        ->and(makeServer(true, true, static fn (): bool => false)->isEnabled())->toBeFalse();
+    expect(makeServer(true, static fn (): bool => true)->isEnabled())->toBeTrue()
+        ->and(makeServer(true, static fn (): bool => false)->isEnabled())->toBeFalse();
 });
 
 it('is ready only when enabled, keys exist and app.url is absolute', function (): void {
     config()->set('passport.private_key', null);
     config()->set('passport.public_key', null);
-    expect(makeServer(true, true)->isReady())->toBeFalse();
+    expect(makeServer(true)->isReady())->toBeFalse();
 
     config()->set('passport.private_key', "-----BEGIN RSA PRIVATE KEY-----\na\n-----END RSA PRIVATE KEY-----");
     config()->set('passport.public_key', "-----BEGIN PUBLIC KEY-----\nb\n-----END PUBLIC KEY-----");
-    $ready = makeServer(true, true);
+    $ready = makeServer(true);
     expect($ready->isReady())->toBeTrue()
-        ->and(makeServer(false, true)->isReady())->toBeFalse();
+        ->and(makeServer(false)->isReady())->toBeFalse();
 
     config()->set('app.url', 'mcp-oauth.test');
     expect($ready->isReady())->toBeFalse();
@@ -174,7 +207,7 @@ it('is ready only when enabled, keys exist and app.url is absolute', function ()
 });
 
 it('exposes wire scope, grant types, challenge methods and TTLs', function (): void {
-    $server = makeServer(true, true);
+    $server = makeServer(true);
 
     expect($server::WIRE_SCOPE)->toBe('mcp:use')
         ->and($server::supportedGrantTypes())->toBe(['authorization_code', 'refresh_token'])
@@ -199,7 +232,7 @@ it('accepts mode-600, 440 and 660 key files as usable', function (int $mode): vo
     chmod($publicPath, $mode);
 
     try {
-        expect(makeServer(true, true)->hasPassportKeys())->toBeTrue();
+        expect(makeServer(true)->hasPassportKeys())->toBeTrue();
     } finally {
         @chmod($privatePath, 0600);
         @chmod($publicPath, 0600);
@@ -213,7 +246,7 @@ it('accepts mode-600, 440 and 660 key files as usable', function (int $mode): vo
 ]);
 
 it('compares the resource path exactly and scheme and host case-insensitively (RFC 8707, MCP)', function (): void {
-    $server = makeServer(true, true);
+    $server = makeServer(true);
     config()->set('app.url', 'https://mcp.example/API');
     config()->set('mcp-oauth.mcp_path', 'MCP');
 
@@ -234,7 +267,7 @@ it('compares the resource path exactly and scheme and host case-insensitively (R
 });
 
 it('accepts the lower-case host when APP_URL spells it in upper case', function (): void {
-    $server = makeServer(true, true);
+    $server = makeServer(true);
     config()->set('app.url', 'https://MCP.Example');
 
     expect($server->acceptsResource('https://mcp.example/mcp'))->toBeTrue()
@@ -242,7 +275,7 @@ it('accepts the lower-case host when APP_URL spells it in upper case', function 
 });
 
 it('falls back to the default path when mcp_path is only slashes', function (): void {
-    $server = makeServer(true, true);
+    $server = makeServer(true);
     config()->set('mcp-oauth.mcp_path', '/');
 
     expect($server->resourceIdentifier())->toBe('https://mcp-oauth.test/mcp')
@@ -252,7 +285,7 @@ it('falls back to the default path when mcp_path is only slashes', function (): 
 // --- M9: the contract the discovery documents and adopters read ------------
 
 it('pins the MCP authorization spec revision from config (M8, M9)', function (): void {
-    $server = makeServer(true, true);
+    $server = makeServer(true);
 
     expect($server->specRevision())->toBe('2026-07-28');
 
@@ -262,7 +295,7 @@ it('pins the MCP authorization spec revision from config (M8, M9)', function ():
 });
 
 it('fails closed on a spec revision that is not a date', function (mixed $specRevision): void {
-    $server = makeServer(true, true);
+    $server = makeServer(true);
     config()->set('mcp-oauth.spec_revision', $specRevision);
 
     expect(fn (): string => $server->specRevision())
@@ -277,19 +310,19 @@ it('fails closed on a spec revision that is not a date', function (mixed $specRe
 ]);
 
 it('advertises the revocation endpoint from APP_URL and no client ID metadata documents', function (): void {
-    $server = makeServer(true, true);
+    $server = makeServer(true);
 
     expect($server->revocationEndpointUrl())->toBe('https://mcp-oauth.test/oauth/revoke')
         ->and($server->supportsClientIdMetadataDocuments())->toBeFalse();
 
-    config()->set('mcp-oauth.cimd.enabled', true);
+    config()->set('mcp-oauth.cimd.consent_displays_metadata_document_host', true);
 
-    // No fetcher yet: switching CIMD on must not make the metadata claim it.
+    // A declaration alone cannot make CIMD available without the product adapters.
     expect($server->supportsClientIdMetadataDocuments())->toBeFalse();
 });
 
 it('builds the RFC 8414 and RFC 9728 documents from APP_URL', function (): void {
-    $server = makeServer(true, true);
+    $server = makeServer(true);
     config()->set('mcp-oauth.mcp_path', 'api/mcp');
     $clientAuthenticationMethods = ['none', 'client_secret_basic', 'client_secret_post'];
 
@@ -314,8 +347,40 @@ it('builds the RFC 8414 and RFC 9728 documents from APP_URL', function (): void 
     ]);
 });
 
+it('reads Companion clients from the bound product setting, off when unbound or unreadable', function (): void {
+    config()->set('mcp-oauth.companion.enabled', true);
+    $server = new McpOAuthServer(config(), new FakeAdminSwitch(true), container: app());
+
+    $shipped = require dirname(__DIR__, 2).'/config/mcp-oauth.php';
+    expect($shipped['companion']['enabled'])->toBeFalse()
+        ->and(file_get_contents(dirname(__DIR__, 2).'/config/mcp-oauth.php'))->not->toContain('MCP_OAUTH_COMPANION_ENABLED')
+        ->and($server->isCompanionClientEnabled())->toBeTrue();
+
+    app()->bind(CompanionSwitchContract::class, static fn (): CompanionSwitchContract => new class implements CompanionSwitchContract
+    {
+        public function isEnabled(): bool
+        {
+            return false;
+        }
+    });
+    expect($server->isCompanionClientEnabled())->toBeFalse();
+
+    config()->set('mcp-oauth.companion.enabled', false);
+    app()->bind(CompanionSwitchContract::class, static fn (): CompanionSwitchContract => new class implements CompanionSwitchContract
+    {
+        public function isEnabled(): bool
+        {
+            return true;
+        }
+    });
+    expect($server->isCompanionClientEnabled())->toBeTrue();
+
+    app()->bind(CompanionSwitchContract::class, static fn (): never => throw new RuntimeException('settings store down'));
+    expect($server->isCompanionClientEnabled())->toBeFalse();
+});
+
 it('serves no revocation endpoint when revocation_enabled reads as false', function (mixed $isRevocationEnabled): void {
-    $server = makeServer(true, true);
+    $server = makeServer(true);
     config()->set('mcp-oauth.revocation_enabled', $isRevocationEnabled);
 
     expect($server->revocationEndpointUrl())->toBeNull()
@@ -333,7 +398,7 @@ it('serves no revocation endpoint when revocation_enabled reads as false', funct
 ]);
 
 it('serves the revocation endpoint when revocation_enabled reads as true, or is unset (#33 review N1)', function (mixed $isRevocationEnabled): void {
-    $server = makeServer(true, true);
+    $server = makeServer(true);
     config()->set('mcp-oauth.revocation_enabled', $isRevocationEnabled);
 
     // A config file published before the key existed.
@@ -351,14 +416,14 @@ it('serves the revocation endpoint when revocation_enabled reads as true, or is 
     'unset' => ['unset'],
 ]);
 
-it('accepts an issuer with a host, a port and a path', function (string $appUrl): void {
-    $server = makeServer(true, true);
+it('accepts an HTTPS origin or an HTTP loopback origin', function (string $appUrl): void {
+    $server = makeServer(true);
     config()->set('app.url', $appUrl);
 
     expect($server->hasAbsoluteIssuer())->toBeTrue();
-})->with(['https://app.example', 'http://127.0.0.1:8000', 'https://app.example:65535', 'https://app.example:1', 'https://app.example/', 'HTTPS://APP.EXAMPLE']);
+})->with(['https://app.example', 'http://localhost', 'HTTP://LOCALHOST:8000', 'http://127.0.0.1:8000', 'http://[::1]:8000', 'https://app.example:65535', 'https://app.example:1', 'https://app.example/', 'HTTPS://APP.EXAMPLE']);
 
-// --- A key pair Passport's signer can use (Codex review of #44) -----------------
+// --- A key pair Passport's signer can use -----------------
 
 /**
  * @param  array<string, int|string>  $keyOptions
@@ -376,7 +441,7 @@ function generatedKeyPair(array $keyOptions = ['private_key_bits' => 2048, 'priv
 }
 
 it('accepts a matching RSA pair of at least 2048 bits, from env PEM with \n escapes or from files', function (string $source): void {
-    $server = makeServer(true, true);
+    $server = makeServer(true);
     $keyPair = generatedKeyPair();
 
     if ($source === 'env') {
@@ -405,7 +470,7 @@ it('accepts a matching RSA pair of at least 2048 bits, from env PEM with \n esca
 })->with(['env', 'files']);
 
 it('refuses keys the signer cannot use', function (string $case): void {
-    $server = makeServer(true, true);
+    $server = makeServer(true);
     $keyPair = generatedKeyPair();
     $keyPairs = [
         'missing' => ['private' => '', 'public' => ''],
@@ -414,21 +479,24 @@ it('refuses keys the signer cannot use', function (string $case): void {
         'two different pairs' => ['private' => $keyPair['private'], 'public' => generatedKeyPair()['public']],
         'an EC pair' => generatedKeyPair(['private_key_type' => OPENSSL_KEYTYPE_EC, 'curve_name' => 'prime256v1']),
         'RSA under 2048 bits' => generatedKeyPair(['private_key_bits' => 1024, 'private_key_type' => OPENSSL_KEYTYPE_RSA]),
+        'RSA just under 2048 bits' => generatedKeyPair(['private_key_bits' => 2047, 'private_key_type' => OPENSSL_KEYTYPE_RSA]),
     ];
     config()->set('passport.private_key', $keyPairs[$case]['private']);
     config()->set('passport.public_key', $keyPairs[$case]['public']);
     Passport::loadKeysFrom(sys_get_temp_dir().'/mcp-oauth-no-keys-'.uniqid());
 
     expect($server->hasUsablePassportKeyPair())->toBeFalse();
-})->with(['missing', 'the private key corrupt', 'the public key corrupt', 'two different pairs', 'an EC pair', 'RSA under 2048 bits']);
+})->with(['missing', 'the private key corrupt', 'the public key corrupt', 'two different pairs', 'an EC pair', 'RSA under 2048 bits', 'RSA just under 2048 bits']);
 
 it('refuses an issuer without an authority or with an unusable port', function (string $appUrl): void {
-    $server = makeServer(true, true);
+    $server = makeServer(true);
     config()->set('app.url', $appUrl);
 
     expect($server->hasAbsoluteIssuer())->toBeFalse();
 })->with([
     'no authority' => ['http:/path'],
+    'public HTTP' => ['http://app.example'],
+    'private LAN HTTP' => ['http://192.168.0.100'],
     'port 0' => ['https://app.example:0'],
     'port above 65535' => ['https://app.example:65536'],
     'a non-numeric port' => ['https://app.example:https'],
@@ -437,3 +505,42 @@ it('refuses an issuer without an authority or with an unusable port', function (
     'a path, where no package route is served' => ['https://app.example/base'],
     'a port with a leading space' => ['https://app.example: 80'],
 ]);
+
+it('reads every product switch from the current request container in a long-lived worker', function (): void {
+    config()->set('mcp-oauth.mcp_enabled', true);
+    $server = app(McpOAuthServer::class);
+    $bootContainer = Container::getInstance();
+
+    try {
+        // Octane runs each request in a clone of the boot application and makes it the current instance.
+        foreach ([false, true, false] as $isSettingOn) {
+            $requestContainer = clone app();
+            Container::setInstance($requestContainer);
+            $requestContainer->instance(AdminSwitchContract::class, new FakeAdminSwitch($isSettingOn));
+            $requestContainer->instance(CompanionSwitchContract::class, new readonly class($isSettingOn) implements CompanionSwitchContract
+            {
+                public function __construct(private bool $isOn) {}
+
+                public function isEnabled(): bool
+                {
+                    return $this->isOn;
+                }
+            });
+            $requestContainer->instance(RevocationSwitchContract::class, new readonly class($isSettingOn) implements RevocationSwitchContract
+            {
+                public function __construct(private bool $isOn) {}
+
+                public function isEnabled(): bool
+                {
+                    return $this->isOn;
+                }
+            });
+
+            expect($server->isConfiguredEnabled())->toBe($isSettingOn)
+                ->and($server->isCompanionClientEnabled())->toBe($isSettingOn)
+                ->and($server->isRevocationEnabled())->toBe($isSettingOn);
+        }
+    } finally {
+        Container::setInstance($bootContainer);
+    }
+});

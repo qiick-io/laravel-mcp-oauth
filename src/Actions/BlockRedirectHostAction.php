@@ -9,20 +9,20 @@ use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Support\Collection;
 use InvalidArgumentException;
 use Laravel\Passport\Client;
-use Laravel\Passport\Passport;
-use Qiick\McpOAuth\Contracts\AuditLogger;
+use Qiick\McpOAuth\Contracts\AuditLoggerContract;
 use Qiick\McpOAuth\Events\McpRedirectHostBlockedEvent;
 use Qiick\McpOAuth\Internal\BoundedPositiveInt;
 use Qiick\McpOAuth\Internal\PassportUserIdentifier;
 use Qiick\McpOAuth\Models\OAuthBlockedRedirectHost;
 use Qiick\McpOAuth\RedirectUriGuard;
+use Qiick\McpOAuth\Services\ClientAdminService;
 
 /**
- * An admin blocks a redirect host (design §8.2, S39). The host is normalised
+ * An admin blocks a redirect host. The host is normalised
  * to ASCII (UTS #46; Unicode input accepted) and stored once; blocking it
  * again keeps the first row, its match mode and reason included: unblock,
  * then block again, to change them. Then, outside any transaction, so a large client
- * table never holds a lock open, every non-revoked client whose redirect URIs
+ * table never holds a lock open, every non-revoked package client whose redirect URIs
  * the block now matches is blocked with {@see BlockClientAction}, in chunks
  * of `host_block_chunk_size`.
  *
@@ -40,7 +40,7 @@ final class BlockRedirectHostAction
         private readonly RedirectUriGuard $redirectUriGuard,
         private readonly BlockClientAction $blockClientAction,
         private readonly ConfigRepository $config,
-        private readonly AuditLogger $auditLogger,
+        private readonly AuditLoggerContract $auditLogger,
     ) {}
 
     /**
@@ -50,7 +50,7 @@ final class BlockRedirectHostAction
     {
         $normalizedHost = $this->redirectUriGuard->normalizeHost($host);
 
-        // One short transaction for the row and its audit entry (design §8.2).
+        // One short transaction for the row and its audit entry.
         /** @var OAuthBlockedRedirectHost $blockedHost Laravel 12 types transaction() as mixed */
         $blockedHost = OAuthBlockedRedirectHost::query()->getConnection()->transaction(function () use ($normalizedHost, $host, $actor, $isSubdomainMatched, $reason): OAuthBlockedRedirectHost {
             $blockedHost = OAuthBlockedRedirectHost::query()->firstOrCreate(['host' => $normalizedHost], [
@@ -64,7 +64,7 @@ final class BlockRedirectHostAction
             return $blockedHost;
         });
 
-        event(new McpRedirectHostBlockedEvent($normalizedHost, $actor === null ? null : PassportUserIdentifier::of($actor)));
+        event(new McpRedirectHostBlockedEvent($normalizedHost, $actor === null ? null : PassportUserIdentifier::pseudonym(PassportUserIdentifier::of($actor))));
 
         $chunkSize = BoundedPositiveInt::require(
             $this->config->get('mcp-oauth.host_block_chunk_size'),
@@ -72,7 +72,7 @@ final class BlockRedirectHostAction
             BoundedPositiveInt::HOST_BLOCK_CHUNK_SIZE_MAX,
         );
 
-        Passport::client()->newQuery()
+        ClientAdminService::packageClients()->useWritePdo()
             ->where('revoked', false)
             ->chunkById($chunkSize, function (Collection $clients) use ($actor): void {
                 /** @var Client $client */

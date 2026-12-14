@@ -9,7 +9,7 @@ use Qiick\McpOAuth\Http\Controllers\ClientAdminController;
 use Qiick\McpOAuth\Http\Controllers\PruneUnusedClientsController;
 
 /**
- * The admin routes for MCP clients and blocked hosts (design §5.2). The
+ * The admin routes for MCP clients and blocked hosts. The
  * product calls this inside its own admin group (`web`, `auth`, …) and names
  * the permission middleware every route also needs. They stay up while OAuth
  * is off, so an admin can still clean up.
@@ -25,8 +25,8 @@ final class McpOAuthAdminRoutes
             Route::post('bulk-block', [ClientAdminController::class, 'bulkBlock'])->name('bulk-block');
             Route::post('prune-unused', PruneUnusedClientsController::class)->name('prune-unused');
             Route::post('blocked-hosts', [ClientAdminController::class, 'blockHost'])->name('blocked-hosts.store');
-            Route::delete('blocked-hosts/{blockedHostId}', [ClientAdminController::class, 'unblockHost'])->name('blocked-hosts.destroy');
-            Route::post('{clientId}/block', [ClientAdminController::class, 'block'])->name('block');
+            Route::delete('blocked-hosts/{blockedHostId}', [ClientAdminController::class, 'unblockHost'])->whereUuid('blockedHostId')->name('blocked-hosts.destroy');
+            Route::post('{clientId}/block', [ClientAdminController::class, 'block'])->whereUuid('clientId')->name('block');
         });
     }
 }

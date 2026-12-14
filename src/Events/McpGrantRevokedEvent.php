@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Qiick\McpOAuth\Events;
 
-use Qiick\McpOAuth\Data\RevocationReason;
+use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 
 /**
  * Dispatched after commit when a grant is revoked.
@@ -18,7 +18,7 @@ final readonly class McpGrantRevokedEvent
         public string $clientId,
         public string $userIdentifier,
         public ?string $actorIdentifier,
-        public RevocationReason $reason,
+        public RevocationReasonEnum $reason,
         public ?string $installId = null,
     ) {}
 }

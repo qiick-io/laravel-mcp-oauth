@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Qiick\McpOAuth\Actions;
 
 use Illuminate\Contracts\Auth\Authenticatable;
-use Qiick\McpOAuth\Contracts\AuditLogger;
+use Qiick\McpOAuth\Contracts\AuditLoggerContract;
 use Qiick\McpOAuth\Events\McpRedirectHostUnblockedEvent;
 use Qiick\McpOAuth\Internal\PassportUserIdentifier;
 use Qiick\McpOAuth\Models\OAuthBlockedRedirectHost;
@@ -21,7 +21,7 @@ use Qiick\McpOAuth\Models\OAuthBlockedRedirectHost;
 final class UnblockRedirectHostAction
 {
     public function __construct(
-        private readonly AuditLogger $auditLogger,
+        private readonly AuditLoggerContract $auditLogger,
     ) {}
 
     public function execute(OAuthBlockedRedirectHost $blockedHost, ?Authenticatable $actor): void
@@ -32,6 +32,6 @@ final class UnblockRedirectHostAction
             $this->auditLogger->record('oauth_redirect_host_unblocked', $actor, null, ['host' => $blockedHost->host]);
         });
 
-        event(new McpRedirectHostUnblockedEvent($blockedHost->host, $actor === null ? null : PassportUserIdentifier::of($actor)));
+        event(new McpRedirectHostUnblockedEvent($blockedHost->host, $actor === null ? null : PassportUserIdentifier::pseudonym(PassportUserIdentifier::of($actor))));
     }
 }

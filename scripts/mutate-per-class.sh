@@ -54,13 +54,23 @@ case "${SCOPE}" in
 esac
 
 # Long-running classes keep their dedicated jobs. Other full-run paths are
-# distributed in stable order over the remaining shards.
+# distributed in stable order over the remaining shards. An entry may name a
+# mutator subset after "|": the provider alone came near the job timeout,
+# so its two jobs split the default mutators between them.
+PROVIDER_MUTATORS=SetRemoval,SetReturn,SetArray
 DEDICATED_FILES=(
   src/RedirectUriGuard.php
   src/McpOAuthServer.php
   src/McpOAuthRoutes.php
-  src/McpOAuthServiceProvider.php
+  "src/Laravel/McpOAuthServiceProvider.php|--mutator=${PROVIDER_MUTATORS}"
+  "src/Laravel/McpOAuthServiceProvider.php|--except=${PROVIDER_MUTATORS}"
   src/Services/ClientMetadataRegistryService.php
+  src/Services/ConsentPageService.php
+  # Request validation and resource indicators each took 8–12 minutes
+  # per class in recent full mutation runs.
+  src/Http/Middleware/ValidateAuthorizationRequestMiddleware.php
+  src/Http/Middleware/ValidateTokenRequestMiddleware.php
+  src/Services/ResourceIndicatorsService.php
 )
 DEDICATED_COUNT="${#DEDICATED_FILES[@]}"
 
@@ -83,9 +93,11 @@ while IFS= read -r file; do
   fi
 
   if [[ "${SCOPE}" == all ]] && (( SHARDS > 1 )); then
-    if [[ " ${DEDICATED_FILES[*]} " == *" ${file} "* ]]; then
-      continue
-    fi
+    for dedicated in "${DEDICATED_FILES[@]}"; do
+      if [[ "${dedicated%%|*}" == "${file}" ]]; then
+        continue 2
+      fi
+    done
   fi
 
   FILES+=("${file}")
@@ -96,7 +108,7 @@ if (( SHARDS == 1 )); then
   SELECTED=("${FILES[@]}")
 elif [[ "${SCOPE}" == all ]] && (( SHARD <= DEDICATED_COUNT )); then
   SELECTED=("${DEDICATED_FILES[SHARD - 1]}")
-  if [[ ! -f "${SELECTED[0]}" ]]; then
+  if [[ ! -f "${SELECTED[0]%%|*}" ]]; then
     echo "Missing dedicated mutation path: ${SELECTED[0]}" >&2
     exit 1
   fi
@@ -128,11 +140,61 @@ if [[ "${MUTATE_LIST:-}" == 1 ]]; then
   exit 0
 fi
 
+# CI uses isolated SQLite databases so Pest can run mutants concurrently.
+parallel_log=""
+if [[ "${MUTATE_PARALLEL:-}" == 1 ]]; then
+  parallel_log="$(mktemp)"
+  trap 'rm -f -- "${parallel_log}"' EXIT
+fi
+
+# Pest counts timeouts as kills, and the faster parallel baseline shortens its
+# per-mutant timeout. Use the original serial gate when this could decide the score.
+needs_serial_confirmation() {
+  awk -v minimum="${MIN}" '
+    { gsub(/\033\[[0-9;]*m/, "") }
+    /^[[:space:]]*Mutations:/ {
+      has_summary = 1
+      for (field = 2; field < NF; field += 2) {
+        count = $field
+        gsub(/,/, "", count)
+        result = $(field + 1)
+        sub(/,$/, "", result)
+        total += count
+        if (result == "tested") tested += count
+        if (result == "timeout") timed_out += count
+      }
+    }
+    END { exit !( !has_summary || (timed_out > 0 && 100 * tested < minimum * total)) }
+  ' "${parallel_log}"
+}
+
+run_mutation() {
+  if [[ -z "${parallel_log}" ]]; then
+    "$@"
+    return
+  fi
+
+  if ! "$@" --parallel | tee "${parallel_log}"; then
+    return 1
+  fi
+
+  if needs_serial_confirmation; then
+    echo "Confirming the mutation score with serial Pest."
+    "$@"
+  fi
+}
+
 status=0
-for file in "${SELECTED[@]}"; do
-  echo "==> mutate ${file} (min=${MIN}, shard ${SHARD}/${SHARDS})"
+for entry in "${SELECTED[@]}"; do
+  file="${entry%%|*}"
+  mutator_options=()
+  if [[ "${entry}" == *"|"* ]]; then
+    mutator_options=("${entry#*|}")
+  fi
+
+  echo "==> mutate ${entry} (min=${MIN}, shard ${SHARD}/${SHARDS})"
   # Marker classes, constructor-only DTOs and case-only enums can have zero mutants.
-  if ! vendor/bin/pest --mutate --min="${MIN}" --path="${file}" --ignore-min-score-on-zero-mutations; then
+  if ! run_mutation vendor/bin/pest --mutate --min="${MIN}" --path="${file}" --ignore-min-score-on-zero-mutations "${mutator_options[@]}"; then
     status=1
   fi
 done

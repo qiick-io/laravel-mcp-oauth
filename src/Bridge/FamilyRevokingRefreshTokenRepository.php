@@ -7,25 +7,30 @@ namespace Qiick\McpOAuth\Bridge;
 use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 use Laravel\Passport\Bridge\RefreshTokenRepository;
 use Laravel\Passport\Passport;
 use Laravel\Passport\RefreshToken;
 use Laravel\Passport\Token;
 use League\OAuth2\Server\Exception\OAuthServerException;
 use Qiick\McpOAuth\Actions\RevokeConnectedAppAction;
-use Qiick\McpOAuth\Contracts\GrantStore;
-use Qiick\McpOAuth\Data\GrantRecord;
-use Qiick\McpOAuth\Data\RevocationReason;
+use Qiick\McpOAuth\Contracts\GrantStoreContract;
+use Qiick\McpOAuth\Data\GrantRecordData;
+use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Events\McpRefreshTokenReusedEvent;
 use Qiick\McpOAuth\Internal\ConsumedAuthCodeGrant;
+use Qiick\McpOAuth\Internal\GrantBindingColumn;
+use Qiick\McpOAuth\Internal\PassportUserIdentifier;
+use Qiick\McpOAuth\Services\GrantBindingsService;
 use Qiick\McpOAuth\Services\InstallationGrantLifetimeService;
+use Qiick\McpOAuth\Services\PendingRevocationsService;
 
 /**
- * Passport refresh-token bridge with atomic reuse detection (design §8.4).
+ * Passport refresh-token bridge with atomic reuse detection.
  *
  * A successful rotation updates `revoked = false → true` (one row) under
  * `SELECT … FOR UPDATE`. Zero rows means reuse or a race loser: the family
- * (access + refresh + grant) is revoked with {@see RevocationReason::Reuse},
+ * (access + refresh + grant) is revoked with {@see RevocationReasonEnum::Reuse},
  * then this method throws {@see OAuthServerException::invalidRefreshToken()}
  * so League’s RefreshTokenGrant cannot issue a new AT/RT pair afterward.
  * After a CAS win, the bound grant is re-checked (ignoring the AT revoked
@@ -33,7 +38,7 @@ use Qiick\McpOAuth\Services\InstallationGrantLifetimeService;
  * issuance the same way. Client-facing hints stay opaque (same as League’s
  * “Token has been revoked”); path details go to logs and audit events only.
  * {@see isRefreshTokenRevoked()} also refuses a live refresh whose access
- * token has no active bound grant (S59).
+ * token has no active bound grant.
  *
  * @api
  */
@@ -48,8 +53,9 @@ final class FamilyRevokingRefreshTokenRepository extends RefreshTokenRepository
 
     public function __construct(
         Dispatcher $events,
-        private readonly GrantStore $grantStore,
+        private readonly GrantStoreContract $grantStore,
         private readonly ConfigRepository $config,
+        private readonly GrantBindingsService $grantBindings,
     ) {
         parent::__construct($events);
     }
@@ -88,7 +94,7 @@ final class FamilyRevokingRefreshTokenRepository extends RefreshTokenRepository
 
         $grant = $grantId === null ? null : $this->grantStore->find($grantId);
 
-        if ($grantId !== null && $grant?->revoked !== false) {
+        if ($grantId !== null && $grant?->isRevoked !== false) {
             Log::warning('MCP OAuth refresh refused: bound grant already revoked.');
 
             throw OAuthServerException::invalidRefreshToken(self::CLIENT_INVALID_REFRESH_HINT);
@@ -101,6 +107,13 @@ final class FamilyRevokingRefreshTokenRepository extends RefreshTokenRepository
                 throw OAuthServerException::invalidRefreshToken(self::CLIENT_INVALID_REFRESH_HINT);
             }
 
+        }
+
+        if ($grant !== null) {
+            if ($this->grantBindings->activeFor($grant) === null) {
+                throw OAuthServerException::invalidRefreshToken(self::CLIENT_INVALID_REFRESH_HINT);
+            }
+
             app(ConsumedAuthCodeGrant::class)->record($grant->id);
         }
     }
@@ -109,12 +122,12 @@ final class FamilyRevokingRefreshTokenRepository extends RefreshTokenRepository
      * {@inheritdoc}
      *
      * Missing → true. Already revoked, or an access token without an active
-     * bound grant (S59) → family revoke, then true.
+     * bound grant → family revoke, then true.
      */
     public function isRefreshTokenRevoked(string $tokenId): bool
     {
         /** @var RefreshToken|null $refreshToken */
-        $refreshToken = Passport::refreshToken()->newQuery()->whereKey($tokenId)->first();
+        $refreshToken = Passport::refreshToken()->newQuery()->useWritePdo()->whereKey($tokenId)->first();
 
         if ($refreshToken === null) {
             return true;
@@ -136,7 +149,7 @@ final class FamilyRevokingRefreshTokenRepository extends RefreshTokenRepository
             return true;
         }
 
-        return false;
+        return $this->grantBindings->activeFor($grant) === null;
     }
 
     /**
@@ -148,7 +161,7 @@ final class FamilyRevokingRefreshTokenRepository extends RefreshTokenRepository
     public function revokeFamilyForRefreshToken(string $refreshTokenId): void
     {
         /** @var RefreshToken|null $refreshToken */
-        $refreshToken = Passport::refreshToken()->newQuery()->whereKey($refreshTokenId)->first();
+        $refreshToken = Passport::refreshToken()->newQuery()->useWritePdo()->whereKey($refreshTokenId)->first();
 
         if ($refreshToken === null) {
             return;
@@ -164,7 +177,7 @@ final class FamilyRevokingRefreshTokenRepository extends RefreshTokenRepository
         }
 
         /** @var Token|null $accessToken */
-        $accessToken = Passport::token()->newQuery()->whereKey($accessTokenId)->first();
+        $accessToken = Passport::token()->newQuery()->useWritePdo()->whereKey($accessTokenId)->first();
 
         if ($accessToken === null) {
             Passport::refreshToken()->newQuery()
@@ -181,7 +194,7 @@ final class FamilyRevokingRefreshTokenRepository extends RefreshTokenRepository
         /** @var int|string|null $userIdentifier */
         $userIdentifier = $accessToken->getAttribute('user_id');
 
-        $familyQuery = Passport::token()->newQuery()
+        $familyQuery = Passport::token()->newQuery()->useWritePdo()
             ->where('client_id', $clientId)
             ->where('user_id', $userIdentifier);
 
@@ -191,66 +204,75 @@ final class FamilyRevokingRefreshTokenRepository extends RefreshTokenRepository
             $familyQuery->where($bindingColumn, $bindingValue);
         }
 
-        // The access token matches its own family query, so the list is never empty.
-        $familyAccessTokenIds = $familyQuery->pluck('id')->all();
+        PendingRevocationsService::ensureClientLock($clientId);
+        $connection = Passport::token()->getConnection();
+        $connection->transaction(function () use ($familyQuery, $bindingValue, $clientId, $userIdentifier, $refreshTokenId, $connection): void {
+            PendingRevocationsService::lockClient($clientId);
 
-        $revokedTokenCount = 0;
-        $passportConnection = Passport::token()->getConnection();
-
-        $passportConnection->transaction(function () use ($familyAccessTokenIds, &$revokedTokenCount): void {
-            $revokedTokenCount += Passport::token()->newQuery()
-                ->whereIn('id', $familyAccessTokenIds)
-                ->where('revoked', false)
-                ->update(['revoked' => true]);
-
-            $revokedTokenCount += Passport::refreshToken()->newQuery()
-                ->whereIn('access_token_id', $familyAccessTokenIds)
-                ->where('revoked', false)
-                ->update(['revoked' => true]);
-        });
-
-        $grantId = $this->grantIdFromBinding($bindingValue);
-
-        if ($grantId !== null) {
-            $grant = $this->grantStore->find($grantId);
-
-            if ($grant?->revocationReason === RevocationReason::Expired) {
+            if (! Passport::refreshToken()->newQuery()->whereKey($refreshTokenId)->exists()) {
                 return;
             }
 
-            $this->grantStore->revoke($grantId, null, RevocationReason::Reuse);
+            $bindingKey = $this->grantIdFromBinding($bindingValue);
+            $grant = $bindingKey === null ? null : $this->grantStore->find($bindingKey);
+            $grantId = $grant->id ?? $bindingKey;
+            $shouldRetireBinding = $bindingKey !== null && $grant?->revocationReason !== RevocationReasonEnum::Expired;
+            $canRevokeGrant = $shouldRetireBinding && $grantId !== null && Str::isUuid($grantId);
 
-            $eventDispatcher = $this->events;
-            $eventUserIdentifier = (string) $userIdentifier;
+            // Take the product grant lock before any writes to bindings or tokens.
+            if ($canRevokeGrant) {
+                $this->grantStore->revoke($grantId, null, RevocationReasonEnum::Reuse);
+            }
 
-            $passportConnection->afterCommit(static function () use (
-                $eventDispatcher,
-                $clientId,
-                $eventUserIdentifier,
-                $grantId,
-                $revokedTokenCount,
-                $grant,
-            ): void {
-                $eventDispatcher->dispatch(new McpRefreshTokenReusedEvent(
+            if ($shouldRetireBinding) {
+                GrantBindingsService::retire(GrantBindingsService::query()->where('passport_binding_key', $bindingKey)
+                    ->where('client_id', $clientId)->where('user_identifier', $userIdentifier), RevocationReasonEnum::Reuse);
+            }
+
+            $familyAccessTokenIds = $familyQuery->pluck('id')->all();
+            $revokedTokenCount = $this->revokeFamilyTokens($familyAccessTokenIds);
+
+            // A purged grant may leave an internal binding key. Only a public grant UUID can enter the event.
+            if ($canRevokeGrant) {
+                $connection->afterCommit(fn () => $this->events->dispatch(new McpRefreshTokenReusedEvent(
                     clientId: $clientId,
-                    userIdentifier: $eventUserIdentifier,
+                    userIdentifier: PassportUserIdentifier::pseudonym((string) $userIdentifier),
                     grantId: $grantId,
                     revokedTokenCount: $revokedTokenCount,
                     installId: $grant?->installation?->installId,
-                ));
-            });
-        }
+                )));
+            }
+        });
     }
 
     /**
-     * S59: refresh is usable only while its access token is live and carries
-     * a binding to a grant that {@see GrantStore::find()} still reports as
+     * Revokes the family's refresh and access tokens under the caller's primary
+     * transaction and returns how many were still live.
+     *
+     * @param  array<array-key, mixed>  $familyAccessTokenIds
+     */
+    private function revokeFamilyTokens(array $familyAccessTokenIds): int
+    {
+        $revokedRefreshTokens = Passport::refreshToken()->newQuery()
+            ->whereIn('access_token_id', $familyAccessTokenIds)
+            ->where('revoked', false)
+            ->update(['revoked' => true]);
+
+        return $revokedRefreshTokens + Passport::token()->newQuery()
+            ->whereIn('id', $familyAccessTokenIds)
+            ->where('revoked', false)
+            ->update(['revoked' => true]);
+    }
+
+    /**
+     * refresh is usable only while its access token is live and carries
+     * a binding to a grant that {@see GrantStoreContract::find()} still reports as
      * not revoked.
      */
-    private function activeBoundGrant(mixed $accessTokenId): ?GrantRecord
+    private function activeBoundGrant(mixed $accessTokenId): ?GrantRecordData
     {
         /** @var Token|null $accessToken */
-        $accessToken = Passport::token()->newQuery()->whereKey($accessTokenId)->first();
+        $accessToken = Passport::token()->newQuery()->useWritePdo()->whereKey($accessTokenId)->first();
 
         if ($accessToken === null || $accessToken->getAttribute('revoked') === true) {
             return null;
@@ -258,8 +280,15 @@ final class FamilyRevokingRefreshTokenRepository extends RefreshTokenRepository
 
         $grantId = $this->grantIdFromBinding($accessToken->getAttribute($this->bindingColumn()));
         $grant = $grantId === null ? null : $this->grantStore->find($grantId);
+        /** @var int|string|null $userIdentifier Passport stores a bigint unless the product overrides it. */
+        $userIdentifier = $accessToken->getAttribute('user_id');
 
-        return $grant?->revoked === false ? $grant : null;
+        if ($grant?->isRevoked !== false || $grant->clientId !== $accessToken->getAttribute('client_id')
+            || $grant->userIdentifier !== (string) $userIdentifier) {
+            return null;
+        }
+
+        return $grant;
     }
 
     /**
@@ -267,24 +296,22 @@ final class FamilyRevokingRefreshTokenRepository extends RefreshTokenRepository
      */
     private function accessTokenForRefreshToken(string $refreshTokenId): ?Token
     {
-        $accessTokenId = Passport::refreshToken()->newQuery()->whereKey($refreshTokenId)->value('access_token_id');
+        $accessTokenId = Passport::refreshToken()->newQuery()->useWritePdo()->whereKey($refreshTokenId)->value('access_token_id');
 
         /** @var Token|null $accessToken */
-        $accessToken = Passport::token()->newQuery()->whereKey($accessTokenId)->first();
+        $accessToken = Passport::token()->newQuery()->useWritePdo()->whereKey($accessTokenId)->first();
 
         return $accessToken;
     }
 
     private function bindingColumn(): string
     {
-        $column = $this->config->get('mcp-oauth.grant_binding_column', 'api_key_id');
-
-        return is_string($column) && $column !== '' ? $column : 'api_key_id';
+        return GrantBindingColumn::from($this->config);
     }
 
     /**
-     * Products write {@see GrantStore::bindingKey()} into the binding column;
-     * that value must be resolvable with {@see GrantStore::find()} (typically
+     * Products write {@see GrantStoreContract::bindingKey()} into the binding column;
+     * that value must be resolvable with {@see GrantStoreContract::find()} (typically
      * the grant's public UUID, or an integer key).
      */
     private function grantIdFromBinding(mixed $bindingValue): ?string

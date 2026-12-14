@@ -12,53 +12,83 @@
 
 PHPStan at `max` and the existing CI checks cover PHP. CodeQL covers GitHub Actions and JavaScript/TypeScript.
 
-> **In development. Not released and not on Packagist yet: do not depend on it.**
+> **Pre-release.** These instructions target `1.0.0-beta.2`, the latest published tag. The first 1.0 release candidate is not tagged yet.
 
-OAuth authorization server for `laravel/mcp` endpoints in qiick Laravel
-products. Consent plumbing, governed dynamic client registration, redirect URI
-rules, refresh-token family revocation, RFC 6750 errors, fail-closed Passport
-keys, and the `/mcp` Bearer door — built on Passport and `laravel/mcp`.
+OAuth authorization server for laravel/mcp endpoints in qiick Laravel products.
 
-Part of the qiick fleet. Binding design:
-`projects/qiick/packages/laravel-mcp-oauth-design.md` in the knowledge base
-(answers: `decisions/2026-11-22-mcp-oauth-and-access-design-answers.md`).
+## What it is / who it is for / not for
+
+**What it is.** An OAuth authorization server for `laravel/mcp` endpoints: consent, governed dynamic client registration, redirect URI rules, refresh-token family revocation, RFC 6750 errors, fail-closed Passport keys, and `/mcp` Bearer authentication — built on Passport and `laravel/mcp`.
+
+**Who it is for.** qiick Laravel products that expose MCP tools and need OAuth in front of those endpoints.
+
+**Who it is not for.** Not a general-purpose OpenID Connect provider (that is Signaculum). Not the MCP protocol itself, and not an OIDC *client* (that is `qiick/laravel-oidc`).
+
+See the [public API](docs/public-api.md) and [security checklist](docs/security-checklist.md) for the package contracts.
 
 ## Status
 
-This guide targets `1.0.0-beta.2`. The public API and migrations may still
-change during the beta. Pin an exact version and check [UPGRADING.md](./UPGRADING.md)
-before updating. Stable `1.0.0` requires an adopter besides externa and the
-maintainer's approval.
+The first 1.0 release candidate freezes the package's create migrations.
+Published betas used disposable schemas and pre-release contracts. Follow
+[the upgrade instructions](./UPGRADING.md) before moving from a beta.
 
 ## Requirements
 
-- PHP `^8.3` with `ext-intl` and `ext-openssl`
+- PHP `^8.4` with `ext-intl` and `ext-openssl`
 - illuminate/console, contracts, database, http, routing, support
   `^12.41.1 \|\| ^13.0` (never `laravel/framework`)
 - `laravel/passport ^13.12`, `laravel/mcp ^1.2`, `league/uri ^7.8`
-- `qiick/laravel-outbound ^0.2.0-beta.4 || ^1.0` for this beta
-- Optional: `inertiajs/inertia-laravel ^3.0` (default `ConsentView`)
+- `qiick/laravel-outbound ^1.0` and `qiick/laravel-access ^1.0`.
+  Bind the product's required Access adapters before boot.
+  Apply the Access principal and resource grant migrations before the OAuth binding migration.
+  `mcp-oauth:check` verifies the required live schema.
+- An integer user key and one default database connection shared by Passport,
+  MCP OAuth and Laravel Access. Use PostgreSQL 14+, MySQL 8.4+, MariaDB
+  10.11+ or SQLite for evaluation and tests.
+- Package dates are persisted in UTC regardless of `app.timezone`. The
+  exporter interprets stock Passport date columns in the host's PHP time
+  zone, then renders those instants in UTC.
+- One private application cache store shared by every web replica, with
+  atomic `add` and locks (database or Redis), written only by the application.
+  Pending consent requests (`mcp-oauth:v1:pending-authorization:*`, encrypted),
+  consent claims and client metadata live there; the `array` store
+  and per-replica `file` stores refuse consent decisions with 403. Any session
+  driver works, `cookie` included: the session holds only Passport's form token.
+- Optional: `inertiajs/inertia-laravel ^3.0` (default `ConsentViewContract`)
 
 ## Install
 
+Use these commands after the release candidate is published.
+
 ```bash
-composer require qiick/laravel-mcp-oauth:1.0.0-beta.2 'qiick/laravel-outbound:@beta'
+composer require qiick/laravel-mcp-oauth:1.0.0-rc.1
 php artisan vendor:publish --tag=mcp-oauth-config
 php artisan vendor:publish --tag=passport-migrations
 php artisan vendor:publish --tag=mcp-oauth-migrations
-php artisan vendor:publish --tag=mcp-oauth-binding-stub
-php artisan passport:keys
 ```
 
-The Outbound argument allows a compatible beta while keeping the project's
-minimum stability. If your project already allows a compatible Outbound
-version, keep its constraint and omit that argument.
-See [Composer stability flags](https://getcomposer.org/doc/04-schema.md#package-links).
+If your app pins Access or Outbound to 0.x, update those Composer constraints
+before installing the release candidate. While a dependency has only an RC,
+opt into that dependency with `^1.0@RC` in the app's root Composer requirements.
+
+Before running `php artisan migrate`, add a migration in the host app for
+[the Passport token binding columns](./docs/reference-schema.md#passport-token-binding).
+Order it after Passport creates `oauth_access_tokens` and use the key type of
+the product's grant table. On `develop`,
+`php artisan vendor:publish --tag=mcp-oauth-binding-stub` copies examples for
+both key types into `database/stubs/mcp-oauth`. Run
+`php artisan mcp-oauth:check` after migrating and wiring the host adapters.
 
 The service provider is auto-discovered. Products implement the contracts
-(`AdminSwitch`, `GrantStore`, `ConsentProvider`, …), call
-`McpOAuthRoutes::register()` from their MCP routes file, and keep OAuth off
-until keys exist and the admin switch is flipped.
+(`AdminSwitchContract`, `GrantStoreContract`, `ConsentProviderContract`, …), call
+`McpOAuthRoutes::register()` from their MCP routes file, and bind
+`AdminSwitchContract` to an admin setting that is on while unset. That setting
+is the only way to turn OAuth off: there is no environment switch. OAuth is on
+by default: an unbound switch counts as on (`mcp-oauth:check` asks for the
+binding), and only an explicit off or an unreadable store turns it off. The
+package reads the binding on every request. Until the product sets
+`mcp_enabled`, the package stays inert (OAuth off, no adapter check, Passport
+left alone).
 
 `McpOAuthRoutes::register()` serves DCR, authorize, token, revocation (RFC 7009)
 and the RFC 8414 / RFC 9728 discovery documents. Do not also call
@@ -74,38 +104,66 @@ product's `config/cors.php`, where Laravel's `HandleCors` answers the preflight
 before routing:
 
 ```php
-'paths' => ['api/*', '.well-known/*', 'oauth/register', 'oauth/token', 'oauth/revoke', 'mcp'],
+'paths' => ['api/*', '.well-known/*', 'oauth/register', 'oauth/token', 'oauth/revoke', 'oauth/jwks', 'mcp'],
 ```
 
 `mcp` is the MCP endpoint itself (`mcp-oauth.mcp_path`): a browser client
 calls it cross-origin with the token it got.
 
-Mount the package's door and challenge on the product's `/mcp` route. The
-door replaces the product's own `/mcp` authentication middleware and sits
+Mount the package's Bearer authentication and challenge on the product's `/mcp` route. It
+replaces the product's own `/mcp` authentication middleware and sits
 before its throttle; the challenge replaces laravel/mcp's
 `AddWwwAuthenticateHeader`, which would overwrite the RFC 6750 error code:
 
 ```php
 Mcp::web('/mcp', ProductServer::class)
     ->withoutMiddleware(AddWwwAuthenticateHeader::class)
-    ->middleware([McpChallengeMiddleware::class, McpBearerDoorMiddleware::class, 'throttle:mcp']);
+    ->middleware([McpChallengeMiddleware::class, McpBearerAuthenticationMiddleware::class, 'throttle:mcp']);
 ```
 
-The door takes an API key through the product's `ApiKeyDoor` and an OAuth
-access token through `AccessTokenAuthenticator` (audience, client, blocked
-hosts, bound grant, `mcp:use`, then the product's `GrantAuthorizer`, on every
-call), binds either through `McpCredentialBinder`, and answers 429 to an address
-that failed `mcp_auth_failures_per_minute` times. With OAuth off it behaves as
+The Bearer authentication takes an API key through the product's `ApiKeyAuthenticatorContract` and an OAuth
+access token through `AccessTokenAuthenticator` (the RFC 9068 `typ`, `iss`
+and `aud`, then audience, client, blocked
+hosts, bound grant, `mcp:use`, then the product's `GrantAuthorizerContract`, on every
+call), binds either through `McpCredentialBinderContract`, and answers 429 to an address
+that reached `mcp_auth_failures_per_minute` 401 or 403 responses within a minute,
+including 403s from the product. Callers sharing an address share the brake,
+and 429 applies before the next credential is read. Configure Laravel's
+trusted proxies so the brake uses the caller's address. With OAuth off it behaves as
 before the package: every Bearer is an API key, and a 401 says
 `Bearer realm="mcp", error="invalid_token"`. With OAuth on, every 401 and 403
 points at the protected resource metadata built from `APP_URL`.
 
+Access tokens issued to the clients the package registers follow RFC 9068:
+header `typ` `at+jwt`, and the claims `iss` (`APP_URL`), `aud` (the MCP
+resource, or the registered resource the token was issued for), `sub`,
+`client_id` (the identifier the client uses: its metadata document URL for
+CIMD and Companion clients, else its UUID), `iat`, `exp`, `jti` and `scope`
+(space-separated). `/mcp` refuses a token missing any of them or carrying
+them with another JSON type (`exp` and `iat` must be numbers). League's
+`scopes` list stays because its validator reads it. `sub` is a pseudonym, an
+HMAC-SHA256 of the Passport user identifier under `APP_KEY`, so the token
+never shows the product's internal user key; nothing reads it back, and it
+changes when `APP_KEY` changes. Tokens of the product's own Passport clients
+keep Passport's claims. Passport's own resource server (the `api` guard and
+Passport's middleware) refuses every token of a client the package
+registered, including tokens issued before this format, with MCP OAuth on or
+off, and every token whose `jti` is not a string or whose `aud` is not a
+string or a list of strings, or that is not sent as `Bearer <token>`. It looks
+up the token's client on every request, as the database resolves the table
+(PostgreSQL `search_path` included). Only a missing package table counts as
+"no MCP tokens"; any other database error fails the request. MCP tokens
+work only on `/mcp`, through `AccessTokenAuthenticator`.
+
 The product's settings page switches OAuth on and off through
 `SwitchMcpOAuthAction`, which refuses to switch on (with a reason to show)
 while OAuth could not serve, and dispatches `McpOAuthEnabledEvent` or
-`McpOAuthDisabledEvent`. The product keeps its own store behind `AdminSwitch`, and
+`McpOAuthDisabledEvent`. The product keeps its own store behind `AdminSwitchContract`, and
 every write to that store must go through the action (behind the product's
-admin permission and CSRF), or the rule can be bypassed:
+admin permission and CSRF). Disabling blocks new authorizations, token exchanges
+and existing OAuth credentials on their next use. Unexpired credentials can
+work again when the setting is re-enabled. Revoke a grant to terminate its
+credentials permanently.
 
 ```php
 try {
@@ -153,36 +211,66 @@ grant and every token bound to it, answering 204 to a JSON call and
 redirecting back otherwise. A grant that is not the user's own active one is a
 404.
 
-The package schedules its retention jobs itself while `mcp-oauth.enabled` is on,
+The package schedules its retention jobs itself once `mcp_enabled` is set,
 on one server and never overlapping. On more than one server, the single-server
 lock needs a cache store every server shares (database, Redis, Memcached,
 DynamoDB); with a local store each server runs the jobs.
 
-- `mcp-oauth:purge-revoked` deletes the clients the package registered and
+- `mcp-oauth:prune-revoked` deletes the clients the package registered and
   revoked more than `revoked_retention_days` (90) ago, reading them 100 at a
   time and deleting each with its tokens and codes; the consent records whose
   own `retention_until` has passed, 100 at a time, each delete checking the
   deadline again; and the product's grants through
-  `GrantStore::purgeRevokedBefore()`, which batches as the product chooses and
-  may keep rows under a legal hold.
+  `GrantStoreContract::purgeRevokedBefore()`, which batches as the product chooses and
+  may keep rows under a legal hold. Each run also checks at most 1,000 open
+  approvals to start retention for revoked or missing grants. The shared cache
+  stores the cursor so the next run continues where this one stopped.
 - `mcp-oauth:prune-unused-clients` deletes the DCR clients nobody authorised
   within `unused_client_retention_hours` (24), reading 100 at a time and
-  deleting one client at a time.
+  deleting one client at a time. It also deletes the metadata rows of
+  Passport clients deleted outside the package: there is no foreign key to
+  `oauth_clients`, because Laravel re-dates a published Passport migration
+  so it runs after this package's, and this cleanup is the cascade instead.
+  That cleanup never deletes an `oauth_clients` row: it deletes the metadata
+  only while `oauth_clients` has no row with that id (checked in the same
+  statement), then every Passport code and access token whose client row is
+  gone, registered or not, then every refresh token whose access token is
+  gone. It reads Passport's tables past any global scope on their models and
+  deletes by subquery, whatever the number of rows.
 - `mcp-oauth:prune-auth-code-exchanges` walks the exchange rows one at a time.
+- `mcp-oauth:complete-revocations` completes the Connected apps revokes whose
+  request failed or stopped (an audit sink down, say), once the operation's
+  five-minute lease ran out: it claims the operation, revokes the grant if it
+  is still active, retires the binding, revokes the tokens and codes, records
+  the one audit entry and dispatches the event. A grant another path revoked
+  or erased gets no entry. It exits 1 while one still fails, and
+  `mcp-oauth:prune-revoked` keeps every grant revoked since the oldest open
+  operation.
 
-Every command takes `--dry-run`.
+Every prune command takes `--dry-run`.
 `mcp-oauth:check` reports whether OAuth is on and ready and exits 1 when it is
 on but not ready. The schedule the package registers:
 
 ```php
 Schedule::command('mcp-oauth:prune-unused-clients')->hourly()->onOneServer()->withoutOverlapping();
-Schedule::command('mcp-oauth:purge-revoked')->daily()->onOneServer()->withoutOverlapping();
+Schedule::command('mcp-oauth:prune-revoked')->daily()->onOneServer()->withoutOverlapping();
 Schedule::command('mcp-oauth:prune-auth-code-exchanges')->daily()->onOneServer()->withoutOverlapping();
+Schedule::command('mcp-oauth:complete-revocations')->everyFiveMinutes()->onOneServer()->withoutOverlapping();
 ```
 
 To schedule them differently, set `MCP_OAUTH_RETENTION_SCHEDULE=false` (then
 `php artisan config:cache` if you cache config) and add your own lines; a value
 that is not a boolean stops the boot.
+
+Behind a reverse proxy, configure Laravel's
+[trusted proxies](https://laravel.com/docs/12.x/requests#configuring-trusted-proxies)
+to trust only your proxy infrastructure. The package uses the resulting
+caller address for throttles and consent evidence. On read/write split
+connections, enable [sticky reads](https://laravel.com/docs/12.x/database#the-sticky-option)
+so the host's ordinary reads see writes in the same request. Authorization
+and consent, token exchange and refresh, credential binding checks and
+revocation selection use the primary.
+Product grant adapters must also read current grant state from the primary.
 
 ## Personal data erasure
 
@@ -193,25 +281,131 @@ product-owned grants. Run this before deleting the user so credential rows
 and replay records can still be found. Pass `McpOAuthEraser::DELETE` or
 `McpOAuthEraser::ANONYMISE` for `$mode`.
 
-Both modes remove the person's MCP auth codes, code exchanges, access tokens
-and refresh tokens. They unlink the author of each affected redirect-host
-block and erase its notes while keeping the block active. Consent decisions
-remain as evidence with identifying fields scrubbed until `retention_until`.
+Both modes remove the person's code exchanges and all of their Passport auth
+codes, access tokens and refresh tokens of existing clients, forget their
+pending consent requests in the cache after commit (`cache:pending-authorization`;
+an organisation-scoped run keeps them as `outside_organisation_scope`; a write
+already in flight can store one more entry, encrypted, unused once the user row
+is gone and expired within ten minutes), one statement
+per table, registered by the package or not (a client whose
+`oauth_client_metadata` row was lost looks exactly like the product's own).
+They unlink the author of each affected redirect-host block and erase its
+notes while keeping the block active. Consent decisions remain as evidence
+with identifying fields scrubbed until `retention_until`.
+
+A Passport user key names a person only within one Laravel user provider:
+`mcp-oauth.subject_provider` (`MCP_OAUTH_SUBJECT_PROVIDER`), or when it is
+null `auth.guards.api.provider`, the provider Passport gives a client without
+one. Export and erasure do not guess: they throw
+`AmbiguousSubjectAttributionException` before touching anything when no
+subject provider is configured, when a Passport client serves another
+provider (names are compared byte for byte, whatever the column collation),
+or when a client without a provider exists and more than one user provider
+is configured. `mcp-oauth:check` reports the same problems with their fix.
+Every subject query also requires the client's provider itself, read on the
+primary in the same transaction as the check, so a client added meanwhile
+cannot slip in.
+
+Operator contract: no Passport row records which provider a providerless
+client's tokens were issued under. Before changing the user provider that
+providerless clients serve (renaming the `api` guard's provider, or replacing
+one provider with another), revoke or prune their existing Passport tokens
+and codes: export and erasure would otherwise attribute them to the new
+provider's people. Restoring a deleted Passport client under its old id is
+not supported either: the prune may already be deleting its credentials.
+
+A credential whose client row is gone names no provider, so export and
+erasure attribute it to no one. `mcp-oauth:prune-unused-clients` deletes every
+such code and access token, registered or not; run it before an erasure if
+those must be gone too. A refresh token whose access token is gone, as
+Passport's `passport:purge` leaves one (it deletes expired access tokens
+first), holds no user key either: erasure deletes all such rows as
+housekeeping and reports them as the `detached:<table>` store, the export
+cannot include them, and the prune deletes them too.
+
 An open consent record starts its configured retention period at erasure.
-The scheduled `mcp-oauth:purge-revoked` job still removes expired evidence.
+The scheduled `mcp-oauth:prune-revoked` job still removes expired evidence.
 
 The package requires its erasure stores to share a database connection so
-all writes can roll back together. Its stores are global, so supplying
-`organisationId` throws `OrganisationScopeUnsupportedException` before any
-writes. Use `dryRun: true` to preview the counts. A real run dispatches
+all writes can roll back together. Supply `organisationId` to erase that
+person's verified grant bindings, consent and code snapshots, and associated
+Passport credentials in one tenant. Unscoped Passport credentials, detached
+refresh tokens and the instance-wide blocklist are outside a scoped run.
+Use `dryRun: true` to preview the counts. A real run dispatches
 `Qiick\McpOAuth\Events\SubjectErasedEvent` after commit with the counts-only
 `ErasureReport`. The product owns the user row, grants and sessions.
+
+## Personal data export
+
+Resolve `Qiick\McpOAuth\Export\McpOAuthExporter` from the container and call
+`export($userId, $userPublicId, $publicIds, $organisationId)` from the product's export
+orchestrator (GDPR Art. 15 and 20, fleet F37). It reads exactly the rows the
+eraser would change, writes nothing, and returns one entry per store:
+
+```php
+['oauth_consent_records' => ['basis' => 'observed', 'rows' => [[...], ...]], ...]
+```
+
+Every store has `basis` `observed`: consent rows mix the person's decision
+with the observed IP address, user agent and request id, so none is wholly
+`provided` (the fleet's conservative floor), and the other stores are
+observed. Records about the person are
+exported in full; a host block the person only authored is a reference
+(`public_id`, `action`, `created_at`), without the host or its notes. Rows
+hold scalars only: JSON columns as their JSON text, instants as RFC 3339 UTC.
+Every Passport credential of the person of an existing client is exported;
+`client_registered` is false where the client has no metadata row.
+Credential ids (code, token and refresh token ids), internal user keys and the
+grant binding column are left out. On MySQL and MariaDB a Passport user key
+is matched after converting the column to utf8mb4 and comparing it byte for
+byte, so the database connection must use utf8mb4 (Laravel's default). Pass
+the person's matching internal and
+public user keys and only grant UUIDs you verified as theirs: a row that names
+another owner is never exported for a grant id, but an unlinked row is. Both
+export and erasure accept an optional `organisationId` to scope the request.
+
+## Keys, digests and rotation
+
+- **Client identifier digests.** `metadata_document_url_digest` carries its
+  format (`sha256:<hex>`). It is a lookup key, not a secret: no key or pepper
+  is involved and nothing needs rotating. Rows in a format the package does
+  not know are never matched.
+- **Passport token encryption.** Authorization codes and refresh tokens are
+  encrypted by League with Passport's single token encryption key
+  (`Passport::tokenEncryptionKey()`, the raw `APP_KEY` by default).
+  `APP_PREVIOUS_KEYS` does not reach them: rotating `APP_KEY` invalidates
+  every outstanding code and refresh token, so clients sign in again. Keep the
+  token encryption key stable across an app-key rotation, or accept that
+  re-authorisation.
+- **Client secrets.** Clients registered by the package are public and have
+  none. A confidential client the product provisions has a Passport secret
+  hashed by Laravel's hasher (bcrypt or Argon2, with the algorithm in the
+  stored string); `mcp-oauth`'s revocation endpoint verifies it with the same
+  hasher. Changing the hashing driver needs a rehash plan or new secrets.
+- **Managed Passport signing keys.** With no configured Passport key files or
+  environment values, OAuth provisions a shared RSA key at first use or during
+  `php artisan mcp-oauth:check`. The package stores the signing key encrypted
+  with Laravel's `APP_KEY` on `passport.connection`. All replicas must share
+  the database and app encryption keys. After an app-key change, retain the
+  old value in `APP_PREVIOUS_KEYS` until the signing ring has been re-encrypted.
+  Run `php artisan mcp-oauth:rotate-keys` to sign with a new key and encrypt the
+  ring with the current app key. `jwks_uri` publishes the current key plus the
+  previous public key for 24 hours, the maximum supported token lifetime.
+  The command waits for that overlap to finish before rotating again.
+- **External Passport keys.** Existing environment keys and files take
+  precedence, in that order. Replace an external RSA pair together and restart
+  workers that hold Passport servers. Issued access tokens stop verifying and
+  clients refresh once. A partial external configuration fails closed.
+- **Companion key thumbprints.** The wire parameter carries an RFC 7638
+  SHA-256 thumbprint. The grant adapter receives it as `sha256:<base64url>`
+  for algorithm-tagged storage.
 
 ## Threat model (short)
 
 | Threat | Mitigation |
 | --- | --- |
-| Public DCR flood / phishing | Off by default (three gates); per-key and global caps; prune; admin block |
+| Public DCR flood / phishing | Address-based limits, a daily registration quota, global cap, retention, admin block and the admin setting that turns OAuth off |
+| Shared proxy addresses | Trust only your reverse proxies so address-based limits and consent evidence use the caller address |
 | Hostile redirect hosts | League URI only; ASCII hosts; UTS #46; exact/subdomain block |
 | Host-header discovery poisoning | Issuer and resource from `APP_URL` only |
 | Refresh-token theft / races | Atomic rotation; family + grant revocation; live binding required |
@@ -220,13 +414,12 @@ writes. Use `dryRun: true` to preview the counts. A real run dispatches
 | Credential guessing at `/mcp` | Per-address failure brake (429 before the credential is read). Clients behind one shared address (carrier NAT, a corporate egress) share the counter: raise `mcp_auth_failures_per_minute` or throttle sharper at the edge |
 | Missing Passport keys | 503 `temporarily_unavailable`; switch refuses to turn on |
 
-Full table: design §16.
+See the [security checklist](docs/security-checklist.md) for tested controls.
 
 ## Public API (contracts and data)
 
-Products implement `Qiick\McpOAuth\Contracts\*` (`AdminSwitch`, `GrantStore`,
-`ConsentProvider`, `GrantAuthorizer`, `ApiKeyDoor`, `McpCredentialBinder`,
-`AuditLogger`, `ConsentView`, `OAuthUserResolver`). Wire and consent shapes are
+Products implement `Qiick\McpOAuth\Contracts\*` (`AdminSwitchContract`, `GrantStoreContract`,
+`ConsentProviderContract`, `GrantCeilingContract`, `GrantAuthorizerContract`, `ApiKeyAuthenticatorContract`, `McpCredentialBinderContract`,
 the `@api` DTOs under `Qiick\McpOAuth\Data` and events under
 `Qiick\McpOAuth\Events`. Package records use UUIDs. CIMD clients use their
 document URL as the OAuth wire identifier.
@@ -242,18 +435,18 @@ The existing `/mcp` configuration works without a definition.
 
 An authorization request may repeat `resource` to ask for several
 audiences. The user sees each audience at consent. The product's
-`GrantStore` copies `ConsentDecision::resourceScopes` to the grant and
-returns the same immutable pairs in `GrantRecord::resourceScopes` on reads.
+`GrantStoreContract` copies `ConsentDecisionData::resourceScopes` to the grant and
+returns the same immutable pairs in `GrantRecordData::resourceScopes` on reads.
 `POST /oauth/token` takes exactly one resource on both the code exchange
 and refresh. A grant may refresh into another approved audience. Rotation
 retires the selected audience's previous access token, and reuse still
 revokes the whole family.
 
-For an additional endpoint, pass its exact registered identifier to
-`AccessTokenAuthenticator::authenticate($request, $resource)`. It verifies
-the audience and scope before calling the product's `GrantAuthorizer`.
-The authorizer re-checks the principal and the bound organisation using
-current product data on every request.
+For an additional endpoint, pass its exact registered identifier and
+the server-selected operation to `AccessTokenAuthenticator::authenticate()`.
+It verifies the audience, wire scope and current client ownership before
+passing the operation to the product's `GrantAuthorizerContract`. The authorizer
+applies the live Access perimeter for that operation.
 
 ## Config
 
@@ -264,16 +457,44 @@ always `APP_URL`.
 
 ### Client ID Metadata Documents
 
-Set `MCP_OAUTH_CIMD_ENABLED=true` to accept public HTTPS `client_id` URLs
-at authorize, token and revocation. The discovery flag is omitted by default.
+Client ID Metadata Documents (CIMD) are on by default once the product is
+ready. The authorization server then advertises
+`client_id_metadata_document_supported: true` and accepts public HTTPS
+`client_id` URLs at authorize, token and revocation.
 The document's `client_id` must match the URL byte for byte. The URL needs a
 non-root path without dot segments. The package resolves it to a Passport UUID internally and
-requires an exact registered callback for CIMD authorization and code exchange.
+requires an exact registered callback for CIMD authorization and code exchange,
+except that an HTTP loopback callback may use any port at authorization
+(RFC 8252 §7.3); the code exchange stays bound to the exact URI, port included.
 Only public clients using authorization code with PKCE are supported. A
 document may omit its authentication method or declare `none`.
 
+Bind `ClientMetadataDocumentSwitchContract` to the product's admin UI setting.
+Its default value is enabled. Once the consent page renders
+`client.metadataDocumentHost` alongside the client name, callback host and
+loopback warning, set `cimd.consent_displays_metadata_document_host` to `true`
+in the product configuration. Until both prerequisites are in place, the
+server omits the discovery flag and refuses fetched clients. Run
+`php artisan mcp-oauth:check` to see which prerequisite is missing.
+See the [consent page interface](docs/consent-page.md).
+
+Switching CIMD off suspends fetched clients and their existing credentials.
+An unexpired refresh token can be used again after re-enabling, subject to
+normal validation. To revoke credentials during an incident, switch CIMD off,
+let in-flight requests finish, and run `php artisan mcp-oauth:revoke-cimd-clients`
+on the instance. The command refuses while CIMD is on. Keep the
+setting off during the sweep. The command revokes existing grants, access
+tokens, refresh tokens and authorization codes for fetched CIMD clients.
+It preserves their registrations so clients can authorize again after
+re-enabling. DCR and shipped Companion clients continue to work.
+
+Dynamic Client Registration (RFC 7591) is deprecated in
+[MCP 2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization#overview).
+The package keeps `/oauth/register` and existing registrations for
+compatibility. New public clients should use CIMD.
+
 CIMD uses an isolated Outbound transport with HTTPS, pinned public DNS answers,
-no redirects, and the timeout and byte ceilings in `cimd.*`. Document
+JSON responses, no redirects, and the timeout and byte ceilings in `cimd.*`. Document
 freshness is bounded by `cache_min_seconds` and `cache_max_seconds`.
 `max-age=0`, `no-cache` and `no-store` all use the minimum interval before the
 next fetch. `no-store` retains only the validated fields needed for the client
@@ -310,8 +531,8 @@ app(McpOAuthServer::class)->registerCompanionClient(new CompanionClientDefinitio
 ));
 ```
 
-Bind an `InstallationGrantStoreContract` and set
-`MCP_OAUTH_COMPANION_ENABLED=true` to enable the client. The reservation holds
+Bind an `InstallationGrantStoreContract`, and bind `CompanionSwitchContract` to an
+audited admin setting (unbound, `companion.enabled` stays off) to enable the client. The reservation holds
 regardless of this setting or the live CIMD switch. The definition validates
 the identifier and HTTPS callback list when constructed. The shipped list
 authorizes exact callbacks for this identity, subject to the instance's host
@@ -344,10 +565,12 @@ The required CI aggregate includes both runs. See the
 [declaration mutation decision](docs/decisions/2026-11-28-declaration-mutation-gate.md).
 Release-preparation changes to the changelog run the full gate on the PR head.
 
-CI runs the PHP 8.3/8.4/8.5 × Laravel 12/13 × lowest/stable matrix, Pint,
+CI runs the PHP 8.4/8.5 × Laravel 12/13 × lowest/stable matrix, Pint,
 PHPStan max, Pest, Composer validation and audit, real HTTP tests, and qiick
-standards drift against app-ui `v0.15.0`. The fleet erasure suite runs on
-SQLite, PostgreSQL, MySQL and MariaDB.
+standards drift against the App UI ref pinned in `qiick-standards.json`.
+The fleet erasure suite runs on SQLite, MySQL, MariaDB and PostgreSQL 17 and
+18. The PostgreSQL provider comparison test uses the ICU collations in the
+official PostgreSQL images.
 
 ## License
 

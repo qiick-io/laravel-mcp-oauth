@@ -6,14 +6,16 @@ namespace Qiick\McpOAuth\Actions;
 
 use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Laravel\Passport\Passport;
-use Qiick\McpOAuth\Contracts\GrantStore;
-use Qiick\McpOAuth\Data\GrantRecord;
+use Qiick\McpOAuth\Contracts\GrantStoreContract;
+use Qiick\McpOAuth\Data\GrantRecordData;
+use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Internal\GrantBindingColumn;
 use Qiick\McpOAuth\Models\OAuthAuthCodeExchange;
+use Qiick\McpOAuth\Services\GrantBindingsService;
 
 /**
  * Revokes every access token bound to a grant (the binding column holds
- * GrantStore::bindingKey()) and the refresh tokens issued with them. The
+ * GrantStoreContract::bindingKey()) and the refresh tokens issued with them. The
  * grant itself is the caller's to revoke, first, so a token still being
  * bound finds it revoked (BindAccessTokenAction).
  *
@@ -22,14 +24,26 @@ use Qiick\McpOAuth\Models\OAuthAuthCodeExchange;
 final class RevokeGrantTokensAction
 {
     public function __construct(
-        private readonly GrantStore $grantStore,
+        private readonly GrantStoreContract $grantStore,
         private readonly ConfigRepository $config,
     ) {}
 
-    public function execute(GrantRecord $grant): void
+    public function execute(GrantRecordData $grant, RevocationReasonEnum $reason): void
+    {
+        GrantBindingsService::retire(GrantBindingsService::query()->where('grant_id', $grant->id), $reason);
+
+        $this->revokePassportTokens($grant);
+
+        Passport::authCode()->newQuery()->whereIn('id', OAuthAuthCodeExchange::query()
+            ->where('grant_id', $grant->id)
+            ->select('auth_code_id'))->update(['revoked' => true]);
+    }
+
+    /** Revokes the token family without relying on the package bookkeeping tables. */
+    public function revokePassportTokens(GrantRecordData $grant): void
     {
         // Ids read first: MySQL refuses an UPDATE whose subquery reads the same table (error 1093).
-        $grantAccessTokenIds = Passport::token()->newQuery()
+        $grantAccessTokenIds = Passport::token()->newQuery()->useWritePdo()
             ->where('client_id', $grant->clientId)
             ->where(GrantBindingColumn::from($this->config), $this->grantStore->bindingKey($grant))
             ->pluck('id')
@@ -37,11 +51,17 @@ final class RevokeGrantTokensAction
 
         Passport::refreshToken()->newQuery()->whereIn('access_token_id', $grantAccessTokenIds)->update(['revoked' => true]);
         Passport::token()->newQuery()->whereIn('id', $grantAccessTokenIds)->update(['revoked' => true]);
+    }
 
-        if ($grant->installation !== null) {
-            Passport::authCode()->newQuery()->whereIn('id', OAuthAuthCodeExchange::query()
-                ->where('grant_id', $grant->id)
-                ->select('auth_code_id'))->update(['revoked' => true]);
-        }
+    /** The caller holds the client metadata lock in a transaction on the Passport primary. */
+    public function revokeForClient(string $clientId, RevocationReasonEnum $reason): void
+    {
+        GrantBindingsService::retire(GrantBindingsService::query()->where('client_id', $clientId), $reason);
+
+        Passport::refreshToken()->newQuery()
+            ->whereIn('access_token_id', Passport::token()->newQuery()->select('id')->where('client_id', $clientId))
+            ->update(['revoked' => true]);
+        Passport::token()->newQuery()->where('client_id', $clientId)->update(['revoked' => true]);
+        Passport::authCode()->newQuery()->where('client_id', $clientId)->update(['revoked' => true]);
     }
 }

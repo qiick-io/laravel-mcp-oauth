@@ -4,9 +4,12 @@ declare(strict_types=1);
 
 namespace Qiick\McpOAuth\Internal;
 
+use Closure;
+use InvalidArgumentException;
 use Qiick\McpOAuth\Data\BlockedRedirectHostData;
 use Qiick\McpOAuth\Models\OAuthBlockedRedirectHost;
 use Qiick\McpOAuth\RedirectUriGuard;
+use Qiick\McpOAuth\Services\McpRequestMemoService;
 
 /**
  * Supplies blocked hosts and their match mode for {@see RedirectUriGuard}.
@@ -27,9 +30,41 @@ final class BlockedHostCatalog
     ) {}
 
     /**
+     * @param  Closure(string): string  $normalize
      * @return list<BlockedRedirectHostData>
      */
-    public function all(): array
+    public function all(Closure $normalize): array
+    {
+        $memo = $this->hosts === null ? McpRequestMemoService::current() : null;
+
+        if ($memo === null) {
+            return $this->normalized($normalize);
+        }
+
+        return $memo->blockedHosts ??= $this->normalized($normalize);
+    }
+
+    /**
+     * @param  Closure(string): string  $normalize
+     * @return list<BlockedRedirectHostData>
+     */
+    private function normalized(Closure $normalize): array
+    {
+        $normalizedHosts = [];
+
+        foreach ($this->load() as $blockedHost) {
+            try {
+                $normalizedHosts[] = new BlockedRedirectHostData($normalize($blockedHost->host), $blockedHost->shouldMatchSubdomains);
+            } catch (InvalidArgumentException) {
+                // A stored host that cannot be normalised cannot match.
+            }
+        }
+
+        return $normalizedHosts;
+    }
+
+    /** @return list<BlockedRedirectHostData> */
+    private function load(): array
     {
         if ($this->hosts !== null) {
             return array_map(
@@ -40,10 +75,10 @@ final class BlockedHostCatalog
             );
         }
 
-        $blockedHostRows = OAuthBlockedRedirectHost::query()
+        $blockedHostRows = OAuthBlockedRedirectHost::query()->useWritePdo()
             ->where(static function ($hostQuery): void {
                 $hostQuery->whereNull('expires_at')
-                    ->orWhere('expires_at', '>', now());
+                    ->orWhere('expires_at', '>', now('UTC'));
             })
             ->get(['host', 'match_mode']);
         $blockedHosts = [];

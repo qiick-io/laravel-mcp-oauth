@@ -27,9 +27,9 @@ concurrency:
 jobs:
   package-matrix:
     # qiick-io/app-ui@v0.15.0
-    uses: qiick-io/app-ui/.github/workflows/package-matrix.yml@0d97ae1429a856411c76e6de1ec258cae0eabab6 # v0.15.0
+    uses: qiick-io/app-ui/.github/workflows/package-matrix.yml@2fa4ea698619ca1e51eb45a616e252af53d3dc45 # develop after #339
     with:
-      app-ui-ref: 0d97ae1429a856411c76e6de1ec258cae0eabab6
+      app-ui-ref: 2fa4ea698619ca1e51eb45a616e252af53d3dc45
 
   tests:
     name: PHP ${{ matrix.php }} Laravel ${{ matrix.laravel }} ${{ matrix.dependency-version }}
@@ -66,7 +66,7 @@ jobs:
           TESTBENCH_MAJOR: ${{ matrix.testbench }}
           DEPENDENCY_VERSION: ${{ matrix.dependency-version }}
         run: |
-          # illuminate floor 12.41.1 matches laravel/mcp 1.2.1 (design §2 / §10).
+          # The Illuminate floor 12.41.1 matches laravel/mcp 1.2.1.
           if [ "${LARAVEL_MAJOR}" = "12" ]; then
             ILLUMINATE='^12.41.1'
           else
@@ -109,7 +109,15 @@ jobs:
         if: ${{ !matrix.skip }}
         run: vendor/bin/pest
 
-  # Score each executable source path at 95 or higher across twenty shards.
+      - name: Pest with Asia/Tokyo application time zone
+        if: ${{ !matrix.skip && matrix.php == '8.5' && matrix.laravel == '13' && matrix.dependency-version == 'stable' }}
+        env:
+          DB_CONNECTION: sqlite
+          DB_DATABASE: ':memory:'
+          MCP_OAUTH_TEST_TIMEZONE: Asia/Tokyo
+        run: vendor/bin/pest
+
+  # Score each executable source path at 95 or higher.
   # Long-running classes keep dedicated jobs. A pull request normally selects
   # its changed source paths.
   # The matrix's mutation plan widens to the whole source when a pull
@@ -157,15 +165,15 @@ jobs:
           echo "Mutation scope: ${scope}"
 
   mutation-shards:
-    name: Mutation (shard ${{ matrix.shard }}/20)
+    name: Mutation (shard ${{ matrix.shard }}/${{ strategy.job-total }})
     needs: [package-matrix, mutation-plan]
     runs-on: ubuntu-latest
-    # Shared shards run the suite for each class and can exceed 30 minutes.
-    timeout-minutes: 45
+    timeout-minutes: 55
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
+        # Ten dedicated jobs and sixteen round-robin jobs.
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26]
     steps:
       - name: Checkout
         if: needs.mutation-plan.outputs.scope == 'all' || needs.mutation-plan.outputs.classes != '[]'
@@ -190,10 +198,13 @@ jobs:
       - name: Pest mutate per class
         if: needs.mutation-plan.outputs.scope == 'all' || needs.mutation-plan.outputs.classes != '[]'
         env:
+          DB_CONNECTION: sqlite
+          DB_DATABASE: ':memory:'
+          MUTATE_PARALLEL: '1'
           MUTATE_SCOPE: ${{ needs.mutation-plan.outputs.scope }}
           MUTATE_CLASSES: ${{ needs.mutation-plan.outputs.classes }}
           MUTATE_SHARD: ${{ matrix.shard }}
-          MUTATE_SHARDS: 20
+          MUTATE_SHARDS: ${{ strategy.job-total }}
         run: bash scripts/mutate-per-class.sh
 
   mutation-declarations:
@@ -295,7 +306,7 @@ jobs:
         run: vendor/bin/pest --group=http --fail-on-empty-test-suite
 
   # The whole suite and the erasure conformance runner on each server engine
-  # of the shared matrix (design §11.3): token, refresh, revocation and consent
+  # of the shared matrix: token, refresh, revocation and consent
   # queries differ by dialect (MySQL refuses an UPDATE whose subquery reads the
   # same table, error 1093). SQLite runs in the test matrix and the erasure job.
   # On every pull request that is not docs only, not on the matrix's
@@ -312,6 +323,30 @@ jobs:
       fail-fast: false
       matrix:
         database: ${{ fromJSON(needs.package-matrix.outputs.databases) }}
+        include:
+          - database:
+              name: PostgreSQL 18
+              connection: pgsql
+              image: postgres:18@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+              port: 5432
+              environment:
+                POSTGRES_DB: qiick_package
+                POSTGRES_PASSWORD: postgres
+              options: --health-cmd="pg_isready -U postgres -d qiick_package" --health-interval=5s --health-timeout=5s --health-retries=20
+              username: postgres
+              password: postgres
+          # Match Access's oldest supported MariaDB LTS for the shared FK.
+          - database:
+              name: MariaDB 10.11
+              connection: mariadb
+              image: mariadb:10.11@sha256:e5fe75b2b9de0eb9f6f9a4d9c97272fb3a7480e389ccd487a786bab2a12cc0d7
+              port: 3306
+              environment:
+                MARIADB_ALLOW_EMPTY_ROOT_PASSWORD: 'yes'
+                MARIADB_DATABASE: qiick_package
+              options: --health-cmd="healthcheck.sh --connect --innodb_initialized" --health-interval=5s --health-timeout=5s --health-retries=20
+              username: root
+              password: ''
     services:
       database:
         # An empty image starts no container on a pull request that does not need it.
@@ -421,11 +456,11 @@ jobs:
         if: needs.package-matrix.outputs.docs-only != 'true'
         run: |
           composer update --no-interaction --prefer-dist --no-dev
-          php -r 'require "vendor/autoload.php"; echo class_exists("Qiick\\McpOAuth\\McpOAuthServiceProvider") ? "ok\n" : exit(1);'
+          php -r 'require "vendor/autoload.php"; echo class_exists("Qiick\McpOAuth\Laravel\McpOAuthServiceProvider") ? "ok\n" : exit(1);'
 
   standards:
     # qiick-io/app-ui@v0.15.0
-    uses: qiick-io/app-ui/.github/workflows/drift-check.yml@0d97ae1429a856411c76e6de1ec258cae0eabab6 # v0.15.0
+    uses: qiick-io/app-ui/.github/workflows/drift-check.yml@7b508f81e9c12b4b1156dc11901090b7703e8b0f # app-ui #360
     with:
       standards: true
       registry: false

@@ -7,9 +7,12 @@ namespace Qiick\McpOAuth\Http\Middleware;
 use Closure;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Str;
 use Laravel\Passport\Client;
 use Laravel\Passport\Passport;
+use Qiick\McpOAuth\ClientThrottleKey;
+use Qiick\McpOAuth\Data\ClientInfoData;
 use Qiick\McpOAuth\Data\GrantInstallationData;
 use Qiick\McpOAuth\Exceptions\ClientMetadataUnavailableException;
 use Qiick\McpOAuth\McpOAuthServer;
@@ -18,10 +21,12 @@ use Qiick\McpOAuth\RedirectUriGuard;
 use Qiick\McpOAuth\Services\ClientMetadataRegistryService;
 use Qiick\McpOAuth\Services\ResourceIndicatorsService;
 use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpKernel\Exception\HttpException;
+use Symfony\Component\HttpKernel\Exception\TooManyRequestsHttpException;
 
 /**
  * What `GET oauth/authorize` requires before Passport and league see the
- * request (design §8.3 step 1, S16, S17, S20, S37):
+ * request:
  *
  * - `response_type=code`, a `code_challenge` and `code_challenge_method=S256`
  *   (OAuth 2.1; `plain` and missing PKCE are refused even for confidential
@@ -30,19 +35,14 @@ use Symfony\Component\HttpFoundation\Response;
  * - the RFC 8707 `resource` names this server's MCP endpoint;
  * - the client is registered by the package through DCR or CIMD, is active
  *   and has no blocked redirect host. Passport only receives its internal UUID;
- * - `redirect_uri` equals one registered URI under
- *   {@see RedirectUriGuard::areExactlyEqual()}, or is omitted while the client
- *   has exactly one. League would accept another port on a loopback URI
- *   (RFC 8252 §7.3); here the port must match too, because DCR clients
- *   register the exact URI they listen on. League then compares the raw
- *   strings, so a host-case or empty-query variant that passes here is still
- *   refused there (as `invalid_client`, without a redirect).
+ * - `redirect_uri` matches one registered URI under
+ *   {@see RedirectUriGuard::hasRegisteredRedirectUri()}, or is omitted while
+ *   the client has exactly one.
  *
- * Refusals are local JSON responses: the redirect URI is not
- * trusted yet, and RFC 6749 §4.1.2.1 forbids redirecting to an unvalidated
- * one. A repeated (array) parameter league reads is refused by league itself
- * as a JSON `invalid_request`. The MCP-only flow drops the requested scope
- * (RFC 6749 §3.3) and lets Passport apply its default, `mcp:use`.
+ * Refusals are local JSON responses, or the product's error page for a
+ * browser: the redirect URI is not trusted yet, and RFC 6749 §4.1.2.1 forbids redirecting to an unvalidated
+ * one. Product scopes go to consent, while Passport receives the wire
+ * scopes for the selected audiences (RFC 6749 §3.3 and RFC 8707 §2.1).
  *
  * @internal
  */
@@ -63,11 +63,34 @@ final class ValidateAuthorizationRequestMiddleware
         $refusal = $this->refusalFor($request);
 
         if ($refusal !== null) {
-            return $refusal;
+            return self::forBrowser($request, $refusal);
         }
 
         /** @var array<string, string>|null $resourceScopes set by registeredResourceRefusal for the additional resources */
         $resourceScopes = $request->attributes->get(ResourceIndicatorsService::REQUEST_ATTRIBUTE);
+        $query = $request->server->get('QUERY_STRING');
+        $requestedScopes = $this->resourceIndicators->parse(
+            is_string($query) ? $query : '',
+            $request->query->all()['scope'] ?? null,
+            'scope',
+        );
+
+        if ($requestedScopes === null || count($requestedScopes) > 1) {
+            return self::forBrowser($request, self::oauthError('invalid_scope', 'Send a single space-delimited scope parameter.'));
+        }
+
+        $requestedScopes = explode(' ', $requestedScopes[0] ?? '');
+        $wireScopes = array_keys($this->mcpOAuthServer->scopeDescriptions());
+        $requestedWireScopes = array_intersect($requestedScopes, $wireScopes);
+
+        if (array_diff($requestedWireScopes, $resourceScopes ?? [McpOAuthServer::WIRE_SCOPE]) !== []) {
+            return self::forBrowser($request, self::oauthError('invalid_scope', 'A requested scope is outside the selected resources.'));
+        }
+
+        $request->attributes->set(
+            ClientInfoData::REQUESTED_PRODUCT_SCOPES_ATTRIBUTE,
+            array_values(array_unique(array_diff($requestedScopes, $wireScopes, ['']))),
+        );
 
         if ($resourceScopes !== null) {
             $request->query->set('scope', implode(' ', $resourceScopes));
@@ -144,7 +167,10 @@ final class ValidateAuthorizationRequestMiddleware
         $isUuid = Str::isUuid($clientId);
 
         try {
-            $client = $isUuid ? $this->activeClient($clientId) : $this->metadataClients->resolve($clientId, canRegister: true);
+            $client = $isUuid ? $this->activeClient($clientId) : $this->metadataClients->resolve($clientId, canRegister: true, registrationAddress: ClientThrottleKey::fromRequest($request));
+        } catch (TooManyRequestsHttpException $rateLimit) {
+            return self::oauthError('temporarily_unavailable', 'Too many requests. Try again later.', Response::HTTP_TOO_MANY_REQUESTS)
+                ->withHeaders($rateLimit->getHeaders());
         } catch (ClientMetadataUnavailableException) {
             return self::oauthError('temporarily_unavailable', 'Client metadata is temporarily unavailable.', 503);
         }
@@ -156,7 +182,7 @@ final class ValidateAuthorizationRequestMiddleware
             return self::oauthError('invalid_client', 'The client is unknown, revoked or blocked on this server.');
         }
 
-        if (! $this->isRegisteredRedirectUri($client, $request->query('redirect_uri'), ! $isUuid)) {
+        if (! $this->isRegisteredRedirectUri($client, $request->query('redirect_uri'))) {
             return self::oauthError('invalid_request', 'The redirect_uri is not registered for this client.');
         }
 
@@ -199,7 +225,7 @@ final class ValidateAuthorizationRequestMiddleware
             return self::oauthError('invalid_request', 'A random UUIDv4 installation id and SHA-256 key thumbprint are required.');
         }
 
-        $request->attributes->set(GrantInstallationData::REQUEST_ATTRIBUTE, new GrantInstallationData(strtolower($installId), $keyThumbprint));
+        $request->attributes->set(GrantInstallationData::REQUEST_ATTRIBUTE, new GrantInstallationData(strtolower($installId), 'sha256:'.$keyThumbprint));
 
         return null;
     }
@@ -218,13 +244,6 @@ final class ValidateAuthorizationRequestMiddleware
 
         if ($resourceScopes === []) {
             return self::oauthError('invalid_target', 'Each resource must be known, unique and available to this client.');
-        }
-
-        $requestedScopes = $this->resourceIndicators->parse($query, $queryParameters['scope'] ?? null, 'scope');
-
-        if ($requestedScopes === null || count($requestedScopes) > 1
-            || ! $this->resourceIndicators->allowsRequestedScope($requestedScopes[0] ?? null, $resourceScopes)) {
-            return self::oauthError('invalid_scope', 'A requested scope is outside the selected resources.');
         }
 
         if ($resourceScopes !== [$this->mcpOAuthServer->resourceIdentifier() => McpOAuthServer::WIRE_SCOPE]) {
@@ -249,7 +268,7 @@ final class ValidateAuthorizationRequestMiddleware
         return $client;
     }
 
-    private function isRegisteredRedirectUri(Client $client, mixed $redirectUri, bool $requiresLiteralMatch): bool
+    private function isRegisteredRedirectUri(Client $client, mixed $redirectUri): bool
     {
         /** @var list<string> $registeredRedirectUris Passport casts the column to a list */
         $registeredRedirectUris = $client->getAttribute('redirect_uris');
@@ -260,9 +279,40 @@ final class ValidateAuthorizationRequestMiddleware
             return count($registeredRedirectUris) === 1;
         }
 
-        return is_string($redirectUri) && ($requiresLiteralMatch
-            ? in_array($redirectUri, $registeredRedirectUris, true)
-            : $this->redirectUriGuard->clientHasExactRedirectUri($client, $redirectUri));
+        return is_string($redirectUri) && $this->redirectUriGuard->hasRegisteredRedirectUri($registeredRedirectUris, $redirectUri);
+    }
+
+    /**
+     * A browser cannot show a JSON body. A document navigation
+     * (`Sec-Fetch-Dest: document`, Fetch Metadata) gets the same status and
+     * headers as an HTTP exception, which the product renders as its own error
+     * page. An Inertia visit gets a 409 `X-Inertia-Location` to this same URL,
+     * so that error page comes from the browser's full page load. Other
+     * requests keep the JSON body, as does a browser that sends no Fetch
+     * Metadata. None is a redirect to the client (RFC 6749 §4.1.2.1): the
+     * location is this request's own path and raw query.
+     */
+    private static function forBrowser(Request $request, JsonResponse $refusal): Response
+    {
+        if ($request->header('X-Inertia') !== null) {
+            return new Response('', Response::HTTP_CONFLICT, [
+                'X-Inertia-Location' => $request->getRequestUri(),
+                'Cache-Control' => 'no-store',
+            ]);
+        }
+
+        if ($request->header('Sec-Fetch-Dest') !== 'document') {
+            return $refusal;
+        }
+
+        /** @var array{error: string, error_description: string} $body set by oauthError() */
+        $body = $refusal->getData(true);
+
+        throw new HttpException(
+            $refusal->getStatusCode(),
+            $body['error_description'],
+            headers: Arr::except($refusal->headers->all(), 'content-type'),
+        );
     }
 
     /**

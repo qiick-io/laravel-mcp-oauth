@@ -2,17 +2,21 @@
 
 declare(strict_types=1);
 
+use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Route;
 use Laravel\Mcp\Server\Middleware\AddWwwAuthenticateHeader;
+use Qiick\McpOAuth\Contracts\AdminSwitchContract;
+use Qiick\McpOAuth\Contracts\RevocationSwitchContract;
 use Qiick\McpOAuth\McpOAuthRoutes;
+use Qiick\McpOAuth\Testing\FakeAdminSwitch;
 use Qiick\McpOAuth\Tests\Support\AuthorizeFlowTestCase;
 
 uses(AuthorizeFlowTestCase::class);
 
 /**
- * RFC 8414 and RFC 9728 documents (design §5.2 items 2–4, S13–S15; standards
- * review M1, M2, S1, S6): built from APP_URL only, honest about what is on,
+ * RFC 8414 and RFC 9728 documents: built from APP_URL only, honest about what is on,
  * and gone with OAuth off.
  */
 const AUTHORIZATION_SERVER_METADATA = [
@@ -94,7 +98,7 @@ it('builds every URL from APP_URL, never from the Host header', function (): voi
 
 it('with OAuth off answers every discovery document like a missing route', function (string $path): void {
     config()->set('app.debug', false);
-    config()->set('mcp-oauth.enabled', false);
+    $this->unwireProduct();
     $unregisteredResponse = $this->getJson($path);
 
     McpOAuthRoutes::register();
@@ -110,6 +114,38 @@ it('with OAuth off answers every discovery document like a missing route', funct
     '/.well-known/oauth-protected-resource/mcp',
 ]);
 
+it('follows the admin setting between requests in the same worker, with no reset', function (): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    $isAdminSettingOn = false;
+    $this->app->bind(AdminSwitchContract::class, static function () use (&$isAdminSettingOn): FakeAdminSwitch {
+        return new FakeAdminSwitch($isAdminSettingOn);
+    });
+
+    $this->getJson('/.well-known/oauth-authorization-server')->assertNotFound();
+
+    $isAdminSettingOn = true;
+    $this->getJson('/.well-known/oauth-authorization-server')->assertOk();
+
+    $isAdminSettingOn = false;
+    $this->getJson('/.well-known/oauth-authorization-server')->assertNotFound();
+
+    $this->app->offsetUnset(AdminSwitchContract::class);
+    $this->getJson('/.well-known/oauth-authorization-server')->assertOk();
+});
+
+it('answers a missing route, not a 500, when the admin switch factory throws', function (): void {
+    config()->set('app.debug', false);
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    $this->app->bind(AdminSwitchContract::class, static function (): never {
+        throw new RuntimeException('settings store unavailable');
+    });
+
+    $this->getJson('/.well-known/oauth-authorization-server')->assertNotFound();
+    $this->postJson('/oauth/register', ['redirect_uris' => ['https://app.example/callback']])->assertNotFound();
+});
+
 it('serves the nested authorization server document only for the MCP path', function (): void {
     $this->enableOAuth();
     McpOAuthRoutes::register();
@@ -122,7 +158,7 @@ it('leaves the /mcp challenge of laravel/mcp as if the package were absent', fun
     if ($isOAuthEnabled) {
         $this->enableOAuth();
     } else {
-        config()->set('mcp-oauth.enabled', false);
+        $this->unwireProduct();
     }
 
     McpOAuthRoutes::register();
@@ -145,6 +181,44 @@ it('neither serves nor advertises revocation when revocation_enabled is off', fu
         ->assertOk()
         ->assertExactJson(Arr::except(AUTHORIZATION_SERVER_METADATA, ['revocation_endpoint', 'revocation_endpoint_auth_methods_supported']));
     $this->postJson('/oauth/revoke', ['token' => 'anything'])->assertNotFound();
+});
 
-    expect(Route::has('mcp.oauth.revoke'))->toBeFalse();
+it('follows the product revocation setting on every request, with no env switch', function (): void {
+    $this->enableOAuth();
+    $setting = new class implements RevocationSwitchContract
+    {
+        public ?bool $isOn = false;
+
+        public function isEnabled(): bool
+        {
+            return $this->isOn ?? throw new RuntimeException('settings store down');
+        }
+    };
+    $this->app->instance(RevocationSwitchContract::class, $setting);
+    McpOAuthRoutes::register();
+
+    $shipped = require dirname(__DIR__, 2).'/config/mcp-oauth.php';
+    expect($shipped['revocation_enabled'])->toBeTrue()
+        ->and(file_get_contents(dirname(__DIR__, 2).'/config/mcp-oauth.php'))->not->toContain('MCP_OAUTH_REVOCATION_ENABLED');
+
+    $this->getJson('/.well-known/oauth-authorization-server')->assertOk()->assertJsonMissingPath('revocation_endpoint');
+    // Absent for every method and before the throttle: a 1/minute limit never answers 429 or 405.
+    RateLimiter::for('mcp-oauth-revoke', static fn (): Limit => Limit::perMinute(1));
+    $this->postJson('/oauth/revoke', ['token' => 'anything'])->assertNotFound();
+    $this->postJson('/oauth/revoke', ['token' => 'anything'])->assertNotFound();
+    $this->getJson('/oauth/revoke')->assertNotFound();
+    $this->call('QUERY', '/oauth/revoke')->assertNotFound();
+    RateLimiter::for('mcp-oauth-revoke', static fn (): Limit => Limit::none());
+
+    $setting->isOn = true;
+    $this->getJson('/oauth/revoke')->assertMethodNotAllowed();
+    $this->call('QUERY', '/oauth/revoke')->assertMethodNotAllowed();
+    $this->getJson('/.well-known/oauth-authorization-server')->assertOk()
+        ->assertJsonPath('revocation_endpoint', 'https://mcp-oauth.test/oauth/revoke');
+    $this->postJson('/oauth/revoke', ['token' => 'anything'])->assertBadRequest(); // reaches RFC 7009 client authentication
+
+    // An unreadable setting keeps revocation, the protective state, available.
+    $setting->isOn = null;
+    $this->getJson('/.well-known/oauth-authorization-server')->assertOk()
+        ->assertJsonPath('revocation_endpoint', 'https://mcp-oauth.test/oauth/revoke');
 });

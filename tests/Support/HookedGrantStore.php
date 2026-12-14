@@ -6,10 +6,10 @@ namespace Qiick\McpOAuth\Tests\Support;
 
 use Closure;
 use Illuminate\Contracts\Auth\Authenticatable;
-use Qiick\McpOAuth\Contracts\GrantStore;
-use Qiick\McpOAuth\Data\ConsentDecision;
-use Qiick\McpOAuth\Data\GrantRecord;
-use Qiick\McpOAuth\Data\RevocationReason;
+use Qiick\McpOAuth\Contracts\GrantStoreContract;
+use Qiick\McpOAuth\Data\ConsentDecisionData;
+use Qiick\McpOAuth\Data\GrantRecordData;
+use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Testing\FakeGrantStore;
 
 /**
@@ -18,11 +18,8 @@ use Qiick\McpOAuth\Testing\FakeGrantStore;
  * right after a code is consumed, a replay of the code while the winner binds
  * its token, or a look at the tokens when a grant is revoked.
  */
-final class HookedGrantStore implements GrantStore
+final class HookedGrantStore implements GrantStoreContract
 {
-    /** Runs once, after the next activeFor(). */
-    public ?Closure $afterNextActiveFor = null;
-
     /** Runs once, before the next find() reads the grant. */
     public ?Closure $beforeNextFind = null;
 
@@ -31,6 +28,9 @@ final class HookedGrantStore implements GrantStore
 
     /** When true, find() answers as if the product had deleted the grant. */
     public bool $isGrantGone = false;
+
+    /** @var array<int|string, string> Passport internal key to product public grant ID. */
+    public array $grantIdsByBindingKey = [];
 
     /** @var Closure(string): void|null runs before every revoke(), with the grant id */
     public ?Closure $beforeRevoke = null;
@@ -42,7 +42,7 @@ final class HookedGrantStore implements GrantStore
         public readonly FakeGrantStore $grantStore,
     ) {}
 
-    public function find(string $grantId): ?GrantRecord
+    public function find(string $grantId): ?GrantRecordData
     {
         $beforeHook = $this->beforeNextFind;
         $this->beforeNextFind = null;
@@ -51,7 +51,7 @@ final class HookedGrantStore implements GrantStore
             $beforeHook();
         }
 
-        $grant = $this->isGrantGone ? null : $this->grantStore->find($grantId);
+        $grant = $this->isGrantGone ? null : $this->grantStore->find($this->grantIdsByBindingKey[$grantId] ?? $grantId);
         $afterHook = $this->afterNextFind;
         $this->afterNextFind = null;
 
@@ -62,23 +62,10 @@ final class HookedGrantStore implements GrantStore
         return $grant;
     }
 
-    public function activeFor(string $clientId, string $userIdentifier): ?GrantRecord
-    {
-        $grant = $this->grantStore->activeFor($clientId, $userIdentifier);
-        $hook = $this->afterNextActiveFor;
-        $this->afterNextActiveFor = null;
-
-        if ($hook !== null) {
-            $hook();
-        }
-
-        return $grant;
-    }
-
     /** Runs once, before the next replace(), inside the approval's transaction. */
     public ?Closure $beforeNextReplace = null;
 
-    public function replace(ConsentDecision $decision): GrantRecord
+    public function replace(ConsentDecisionData $decision): GrantRecordData
     {
         $hook = $this->beforeNextReplace;
         $this->beforeNextReplace = null;
@@ -90,13 +77,13 @@ final class HookedGrantStore implements GrantStore
         return $this->grantStore->replace($decision);
     }
 
-    public function revoke(string $grantId, ?string $actorIdentifier, RevocationReason $reason): void
+    public function revoke(string $grantId, ?string $actorIdentifier, RevocationReasonEnum $reason): bool
     {
         if ($this->beforeRevoke !== null) {
             ($this->beforeRevoke)($grantId);
         }
 
-        $this->grantStore->revoke($grantId, $actorIdentifier, $reason);
+        $isTransitioned = $this->grantStore->revoke($grantId, $actorIdentifier, $reason);
 
         // Once, after the write: a store on its own connection has committed,
         // then the caller's transaction fails (its commit, say).
@@ -105,6 +92,8 @@ final class HookedGrantStore implements GrantStore
             $this->afterNextRevoke = null;
             $afterNextRevoke($grantId);
         }
+
+        return $isTransitioned;
     }
 
     public function purgeRevokedBefore(\DateTimeImmutable $cutoff): int
@@ -112,9 +101,9 @@ final class HookedGrantStore implements GrantStore
         return $this->grantStore->purgeRevokedBefore($cutoff);
     }
 
-    public function revokeAllForClient(string $clientId, ?string $actorIdentifier): void
+    public function revokeAllForClient(string $clientId, ?string $actorIdentifier, RevocationReasonEnum $reason): void
     {
-        $this->grantStore->revokeAllForClient($clientId, $actorIdentifier);
+        $this->grantStore->revokeAllForClient($clientId, $actorIdentifier, $reason);
     }
 
     /** @var list<int> how many client ids each everAuthorized() call was asked about */
@@ -142,8 +131,10 @@ final class HookedGrantStore implements GrantStore
         return $this->grantStore->activeForUser($user);
     }
 
-    public function bindingKey(GrantRecord $grant): string|int
+    public function bindingKey(GrantRecordData $grant): string|int
     {
-        return $this->grantStore->bindingKey($grant);
+        $bindingKey = array_search($grant->id, $this->grantIdsByBindingKey, true);
+
+        return $bindingKey === false ? $this->grantStore->bindingKey($grant) : $bindingKey;
     }
 }

@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Illuminate\Routing\RouteCollection;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Facades\Schema;
 use Laravel\Passport\Passport;
 use Qiick\McpOAuth\Actions\SwitchMcpOAuthAction;
 use Qiick\McpOAuth\Events\McpOAuthDisabledEvent;
@@ -16,13 +17,13 @@ use Qiick\McpOAuth\Tests\Support\AuthorizeFlowTestCase;
 uses(AuthorizeFlowTestCase::class);
 
 /**
- * The admin switch rules (design §4.3): switching on is refused, with a
+ * The admin switch rules: switching on is refused, with a
  * reason, while OAuth could not serve; switching on or off writes the
  * product's store and emits an event. Switching off is always allowed.
  */
 
 /**
- * The product's AdminSwitch store, as the action's persist callback sees it.
+ * The product's AdminSwitchContract store, as the action's persist callback sees it.
  *
  * @return object{writes: list<bool>, persist: Closure(bool): void}
  */
@@ -46,7 +47,7 @@ beforeEach(function (): void {
     McpOAuthRoutes::register();
 });
 
-it('refuses to switch on unless the package itself serves its routes at the origin (Codex review of #62)', function (Closure $mountRoutes, string $problem): void {
+it('refuses to switch on unless the package itself serves its routes at the origin', function (Closure $mountRoutes, string $problem): void {
     Route::setRoutes(new RouteCollection);
     $mountRoutes();
     Route::getRoutes()->refreshNameLookups();
@@ -74,7 +75,7 @@ it('refuses to switch on unless the package itself serves its routes at the orig
     }, 'laravel/mcp OAuth route mcp.oauth.protected-resource.nested'],
 ]);
 
-it('refuses to switch on while a foreign handler answers any advertised URL (Codex review of #62)', function (string $method, string $uri): void {
+it('refuses to switch on while a foreign handler answers any advertised URL', function (string $method, string $uri): void {
     Route::setRoutes(new RouteCollection);
     McpOAuthRoutes::register();
     Route::match([$method], $uri, static fn (): string => 'foreign');
@@ -126,7 +127,7 @@ it('switches on when OAuth can serve, writing the store and telling the product'
     app(SwitchMcpOAuthAction::class)->execute(true, $admin, $store->persist);
 
     expect($store->writes)->toBe([true]);
-    Event::assertDispatched(McpOAuthEnabledEvent::class, static fn (McpOAuthEnabledEvent $event): bool => $event->actorIdentifier === (string) $admin->getKey());
+    Event::assertDispatched(McpOAuthEnabledEvent::class, static fn (McpOAuthEnabledEvent $event): bool => $event->actorIdentifier === hash_hmac('sha256', 'mcp-oauth:access-token-subject:'.((string) $admin->getKey()), (string) config('app.key')));
     Event::assertNotDispatched(McpOAuthDisabledEvent::class);
 });
 
@@ -164,8 +165,8 @@ it('refuses to switch on, with the reason, while OAuth could not serve', functio
     expect($store->writes)->toBe([]);
     Event::assertNotDispatched(McpOAuthEnabledEvent::class);
 })->with([
-    'keys missing' => ['keys missing', 'OAuth cannot be switched on while the Passport keys are missing: run passport:keys.'],
-    'APP_URL not absolute' => ['APP_URL not absolute', 'OAuth cannot be switched on until APP_URL is an absolute http(s) URL.'],
+    'keys missing' => ['keys missing', 'OAuth cannot be switched on while the Passport keys are missing: run mcp-oauth:check.'],
+    'APP_URL not absolute' => ['APP_URL not absolute', 'APP_URL must be an HTTPS origin. HTTP is allowed only on localhost, 127.0.0.1 or [::1].'],
     'keys that are not keys' => ['keys that are not keys', 'OAuth cannot be switched on: the Passport keys are not a usable matching pair.'],
     'keys from two different pairs' => ['keys from two different pairs', 'OAuth cannot be switched on: the Passport keys are not a usable matching pair.'],
     'a foreign Passport route' => ['a foreign Passport route', 'OAuth cannot be switched on until McpOAuthRoutes::register() alone serves the OAuth routes at the origin: foreign Passport route passport.device.'],
@@ -176,15 +177,29 @@ it('refuses to switch on while APP_URL is not a usable issuer', function (string
     $store = switchStore();
 
     expect(fn () => app(SwitchMcpOAuthAction::class)->execute(true, null, $store->persist))
-        ->toThrow(static fn (McpOAuthCannotBeEnabledException $exception) => expect($exception->getMessage())->toBe('OAuth cannot be switched on until APP_URL is an absolute http(s) URL.'));
+        ->toThrow(static fn (McpOAuthCannotBeEnabledException $exception) => expect($exception->getMessage())->toBe('APP_URL must be an HTTPS origin. HTTP is allowed only on localhost, 127.0.0.1 or [::1].'));
 
     expect($store->writes)->toBe([]);
 })->with([
     'no authority, a query' => ['http://?x=1'],
     'no host' => ['http:///path'],
+    'public HTTP' => ['http://app.example'],
     'whitespace for a host' => ['https:// app.example'],
     'a query' => ['https://app.example?x=1'],
     'a fragment' => ['https://app.example#top'],
     'userinfo' => ['https://admin@app.example'],
     'another scheme' => ['ftp://app.example'],
+]);
+
+it('refuses to switch on while the product MCP flag is off or the schema check fails', function (Closure $breakState, string $reason): void {
+    $breakState();
+    $store = switchStore();
+
+    expect(fn () => app(SwitchMcpOAuthAction::class)->execute(true, null, $store->persist))
+        ->toThrow(McpOAuthCannotBeEnabledException::class, $reason);
+
+    expect($store->writes)->toBe([]);
+})->with([
+    'product flag off' => [static fn () => config()->set('mcp-oauth.mcp_enabled', 'off'), 'product MCP flag'],
+    'schema broken' => [static fn () => Schema::drop('oauth_consent_records'), 'schema check'],
 ]);
