@@ -9,6 +9,7 @@ use Illuminate\Database\QueryException;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Auth\User;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Route;
@@ -199,10 +200,14 @@ it('purges a revoked client only once 90 full days have passed', function (int $
 it('asks the product to purge its grants revoked more than 90 days ago', function (int $days, bool $isPurged): void {
     $this->enableOAuth();
     $grant = grantRevokedDaysAgo($this, $days);
+    GrantBindingsService::query()->where('grant_id', $grant->id)->update(['revoked_at' => now('UTC')->subDays($days)]);
 
-    $this->artisan('mcp-oauth:prune-revoked')->assertSuccessful();
+    $this->artisan('mcp-oauth:prune-revoked')
+        ->expectsOutput('Purged '.(int) $isPurged.' grant bindings.')
+        ->assertSuccessful();
 
-    expect($this->grantStore()->find($grant->id) === null)->toBe($isPurged);
+    expect($this->grantStore()->find($grant->id) === null)->toBe($isPurged)
+        ->and(GrantBindingsService::query()->where('grant_id', $grant->id)->exists())->toBe(! $isPurged);
 })->with([
     '89 days' => [89, false],
     '90 days' => [90, false],
@@ -211,7 +216,8 @@ it('asks the product to purge its grants revoked more than 90 days ago', functio
 
 it('purges consent evidence past its retention and starts the clock for a grant no longer active', function (): void {
     $this->enableOAuth();
-    $activeGrant = grantRevokedDaysAgo($this, 0);
+    $revokedGrant = grantRevokedDaysAgo($this, 3);
+    $oldRevokedGrant = grantRevokedDaysAgo($this, 91);
     $this->grantStore()->seed($liveGrant = new GrantRecordData(
         id: (string) Str::uuid7(), clientId: (string) Str::uuid7(), userIdentifier: '1',
         isRevoked: false, scopes: ['mcp:read'], authorizedAt: null, lastUsedAt: null,
@@ -219,15 +225,17 @@ it('purges consent evidence past its retention and starts the clock for a grant 
     $expiredDenial = consentRecord(['decision' => 'denied', 'retention_until' => now('UTC')->subDay()]);
     $keptDenial = consentRecord(['decision' => 'denied', 'retention_until' => now('UTC')->addDay()]);
     $liveApproval = consentRecord(['grant_id' => $liveGrant->id]);
-    $revokedApproval = consentRecord(['grant_id' => $activeGrant->id]);
+    $revokedApproval = consentRecord(['grant_id' => $revokedGrant->id]);
+    $expiredApproval = consentRecord(['grant_id' => $oldRevokedGrant->id]);
     $orphanApproval = consentRecord(['grant_id' => (string) Str::uuid7()]);
 
     $this->artisan('mcp-oauth:prune-revoked')->assertSuccessful();
 
     expect(OAuthConsentRecord::query()->whereKey($expiredDenial->getKey())->exists())->toBeFalse()
         ->and(OAuthConsentRecord::query()->whereKey($keptDenial->getKey())->exists())->toBeTrue()
+        ->and($expiredApproval->fresh())->toBeNull()
         ->and(OAuthConsentRecord::query()->find($liveApproval->getKey())?->retention_until)->toBeNull()
-        ->and(OAuthConsentRecord::query()->find($revokedApproval->getKey())?->retention_until?->toIso8601String())->toBe(now('UTC')->addDays(90)->toIso8601String())
+        ->and(OAuthConsentRecord::query()->find($revokedApproval->getKey())?->retention_until?->toIso8601String())->toBe(now('UTC')->addDays(87)->toIso8601String())
         ->and(OAuthConsentRecord::query()->find($orphanApproval->getKey())?->retention_until?->toIso8601String())->toBe(now('UTC')->addDays(90)->toIso8601String());
 });
 
@@ -266,7 +274,7 @@ it('deletes only the pruned client revocation lock and leaves its pending operat
         ->and($statements[1] ?? null)->toMatch('/^delete from .?oauth_refresh_tokens.? /');
 });
 
-it('bounds open approval lookups, resumes past live grants and cycles back to retire old bindings', function (): void {
+it('reconciles early and late approvals in one run regardless of a legacy cached cursor', function (): void {
     $this->grantStore()->seed($liveGrant = new GrantRecordData(
         id: (string) Str::uuid7(), clientId: (string) Str::uuid7(), userIdentifier: '1',
         isRevoked: false, scopes: ['mcp:read'], authorizedAt: null, lastUsedAt: null,
@@ -292,17 +300,15 @@ it('bounds open approval lookups, resumes past live grants and cycles back to re
     }
 
     $orphan = consentRecord(['grant_id' => (string) Str::uuid7()]);
-    $this->artisan('mcp-oauth:prune-revoked')->assertSuccessful();
-    expect($orphan->fresh()?->retention_until)->toBeNull();
-
-    $this->artisan('mcp-oauth:prune-revoked')->assertSuccessful();
-    expect($orphan->fresh()?->retention_until?->toIso8601String())->toBe(now('UTC')->addDays(90)->toIso8601String());
+    Cache::forever('mcp-oauth:retention:v1:open-approval-cursor', '00000000-0000-7000-8000-000000000500');
 
     $this->grantStore()->revoke($earliestGrant->id, null, RevocationReasonEnum::User);
     $this->artisan('mcp-oauth:prune-revoked')->assertSuccessful();
 
     $earliest = OAuthConsentRecord::query()->where('grant_id', $earliestGrant->id)->sole();
     expect($earliest->retention_until?->toIso8601String())->toBe(now('UTC')->addDays(90)->toIso8601String())
+        ->and($orphan->fresh()?->retention_until?->toIso8601String())->toBe(now('UTC')->addDays(90)->toIso8601String())
+        ->and($openApproval->fresh()?->retention_until)->toBeNull()
         ->and(GrantBindingsService::query()->where('grant_id', $earliestGrant->id)->value('revocation_reason'))->toBe(RevocationReasonEnum::User->value);
 });
 

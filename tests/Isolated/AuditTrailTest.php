@@ -107,6 +107,21 @@ it('records a client block, a host block and an unblock', function (): void {
     ]);
 });
 
+it('starts consent retention only for the blocked client', function (): void {
+    $this->freezeSecond();
+    $blockedClient = $this->createClient();
+    $otherClient = $this->createClient();
+    $this->obtainAuthorizationCode($blockedClient);
+    $otherApproval = OAuthConsentRecord::query()->sole()->replicate();
+    $otherApproval->forceFill(['client_id' => $otherClient->getKey(), 'grant_id' => (string) Str::uuid7()])->save();
+
+    app(BlockClientAction::class)->execute($blockedClient, $this->createUser());
+
+    expect(OAuthConsentRecord::query()->where('client_id', $blockedClient->getKey())->sole()->retention_until?->toDateTimeString())
+        ->toBe(now('UTC')->addDays(90)->toDateTimeString())
+        ->and(OAuthConsentRecord::query()->where('client_id', $otherClient->getKey())->sole()->retention_until)->toBeNull();
+});
+
 it('records a revoke from Connected apps', function (): void {
     $user = $this->createUser();
     $client = $this->createClient();
@@ -468,6 +483,7 @@ it('takes the approval lock before blocking or pruning a client', function (stri
 })->with(['block', 'prune']);
 
 it('takes the approval lock and writes the grant before revocation writes any credential row', function (string $path, bool $hasMetadata): void {
+    $this->freezeSecond();
     $client = $this->createClient();
     ['refresh_token' => $refreshToken, 'user_id' => $userIdentifier] = auditedTokensFor($this, $client);
     $grant = $this->grantStore()->activeFor((string) $client->getKey(), $userIdentifier);
@@ -526,11 +542,15 @@ it('takes the approval lock and writes the grant before revocation writes any cr
     }
 
     $writes = array_values(array_filter($statementsInTransaction, static fn (string $statement): bool => $statement === 'product grant write'
-        || preg_match('/^(?:update|delete from) .?oauth_(?:grant_bindings|access_tokens|refresh_tokens|auth_codes)\b/', $statement) === 1));
+        || preg_match('/^(?:update|delete from) .?oauth_(?:grant_bindings|access_tokens|refresh_tokens|auth_codes|consent_records)\b/', $statement) === 1));
+    $consentDeadline = now('UTC')->addDays(90)->toDateTimeString();
+
     expect($this->grantStore()->find($grant->id)?->isRevoked)->toBeTrue()
         ->and($writes[0] ?? null)->toBe('product grant write')
         ->and($writes[1] ?? null)->toMatch('/^update .?oauth_grant_bindings.? /')
-        ->and($writes[2] ?? null)->toMatch('/^(?:update|delete from) .?oauth_refresh_tokens.? /');
+        ->and($writes[2] ?? null)->toMatch('/^(?:update|delete from) .?oauth_refresh_tokens.? /')
+        ->and(end($writes))->toMatch('/^update .?oauth_consent_records.? /')
+        ->and(OAuthConsentRecord::query()->where('grant_id', $grant->id)->sole()->retention_until?->toDateTimeString())->toBe($consentDeadline);
 })->with([
     'Connected apps' => ['Connected apps', true],
     'RFC 7009' => ['RFC 7009', true],

@@ -26,6 +26,7 @@ final class RevokeGrantTokensAction
     public function __construct(
         private readonly GrantStoreContract $grantStore,
         private readonly ConfigRepository $config,
+        private readonly StartConsentRetentionAction $startConsentRetention,
     ) {}
 
     public function execute(GrantRecordData $grant, RevocationReasonEnum $reason): void
@@ -37,6 +38,8 @@ final class RevokeGrantTokensAction
         Passport::authCode()->newQuery()->whereIn('id', OAuthAuthCodeExchange::query()
             ->where('grant_id', $grant->id)
             ->select('auth_code_id'))->update(['revoked' => true]);
+
+        $this->startConsentRetention->execute($grant->id, $grant->revokedAt);
     }
 
     /** Revokes the token family without relying on the package bookkeeping tables. */
@@ -63,5 +66,7 @@ final class RevokeGrantTokensAction
             ->update(['revoked' => true]);
         Passport::token()->newQuery()->where('client_id', $clientId)->update(['revoked' => true]);
         Passport::authCode()->newQuery()->where('client_id', $clientId)->update(['revoked' => true]);
+
+        $this->startConsentRetention->forClient($clientId);
     }
 }
