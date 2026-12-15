@@ -26,6 +26,7 @@ use Qiick\McpOAuth\Data\GrantRecordData;
 use Qiick\McpOAuth\Data\PendingAuthorizationRequestData;
 use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Events\McpConsentApprovedEvent;
+use Qiick\McpOAuth\Internal\BrowserAuthorizationService;
 use Qiick\McpOAuth\Internal\PassportUserIdentifier;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Qiick\McpOAuth\Services\AuthorizationResponseService;
@@ -91,7 +92,7 @@ final class ApproveConsentAction
     public function execute(Request $request, PendingAuthorizationRequestData $pendingAuthorizationRequest): Response
     {
         if (app()->bound(ConsentStepUpContract::class)) {
-            if ($request->headers->has('Authorization')) {
+            if (! BrowserAuthorizationService::hasAllowedHeaders($request->headers->all('Authorization'))) {
                 throw new AccessDeniedHttpException('Grant approval requires a signed-in browser.');
             }
 
@@ -132,6 +133,9 @@ final class ApproveConsentAction
                 ...($grant->installation === null ? [] : ['install_id' => $grant->installation->installId]),
             ]);
 
+            // A stalled approval may outlive its short lock lease. Recheck before commit.
+            $this->pendingAuthorizationRequests->requireCurrentAccountVersion($request, $decision->userIdentifier);
+
             return [$grant, $response];
         };
         $approval = $this->pendingAuthorizationRequests->duringGrantLifecycle($decision->userIdentifier, function () use ($request, $connection, $decision, $approve): array {
@@ -141,7 +145,7 @@ final class ApproveConsentAction
             $approval = $connection->transaction($approve);
 
             return $approval;
-        });
+        }, isApproval: true);
         [$grant, $response] = $approval;
         $this->pendingAuthorizationRequests->consume($request);
 

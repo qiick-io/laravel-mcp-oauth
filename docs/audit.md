@@ -22,11 +22,14 @@ before the change's event:
   with a five-minute lease, committed on its own. Then, holding the client's
   lock again, it writes the product's `GrantStoreContract`, the binding, token
   and code changes and the entry, and deletes the operation in the same
-  commit. A second request for the same grant while the lease runs records
-  nothing and leaves the revoke to the claim.
+  commit. If another request finds a still-active grant held by a live claim,
+  it immediately disables the binding, Passport tokens and unexchanged codes
+  under the same client lock. The interactive routes return 409 while the
+  original claim retains the responsibility for product bookkeeping and audit.
   A `GrantStoreContract` on Passport's connection rolls back with a failing
-  sink, so the grant stays active, the claim is released and a retry starts
-  over. A store that commits on its own keeps the grant revoked: the package
+  sink, so the grant stays active and the claim is released for a retry. The
+  package independently revokes the existing Passport tokens and unexchanged
+  codes. A store that commits on its own keeps the grant revoked: the package
   revokes the tokens at once and completes the revoke from the claim; if that
   fails too, `mcp-oauth:complete-revocations` (scheduled every five minutes)
   takes over the operation once its lease ran out and completes it. The
@@ -107,17 +110,25 @@ activity writer. [RFC 9700 §4.14.2](https://www.rfc-editor.org/rfc/rfc9700.html
 After the product commits a global sign-out, a two-factor reset or disable,
 or an administrator session revocation, call
 `RevokeUserOAuthGrantsAction::execute($subject, $reason)` synchronously for
-the account across all its organisations. Use `SignedOutEverywhere`,
+the account across all its organisations and installations. Implement
+`AccountGrantStoreContract` on the same bound grant store. Its dedicated
+account-wide query runs on the primary and must include grants outside the
+selected organisation. Use `SignedOutEverywhere`,
 `TwoFactorReset`, `TwoFactorDisabled` or `SessionsRevoked` respectively. The
 product's session and factor actions remain responsible for invalidating the
 sessions and step-up state. Call from the trusted server-side mutation flow
-and handle a failure as incomplete cleanup. Retrying is safe. The package
+and handle a failure as incomplete cleanup. The action attempts every grant
+and throws `AccountGrantRevocationException` with failures and pending grant
+IDs if any remain. Report the incomplete cleanup and retry. The package
 clears pending consents and revokes each active grant, its access and refresh
 tokens, and unused authorization codes. A short-lived cache version prevents
 an in-flight approval from issuing credentials after the account change. Full
-account erasure clears this version with the pending requests. A single-browser sign-out stays
-separate. Record the product's initiating actor on the session or factor
-activity entry.
+account erasure clears this version with the pending requests. Approval holds
+the account lock for up to 30 seconds if left by a crashed process. The
+account-wide action keeps a longer lease to process multiple grants. A
+single-browser sign-out stays separate. The product authorizes account-wide
+session revocation, including protected users, and records the initiating
+actor on the session or factor activity entry.
 
 The administrator grant route writes `admin_grant` and the current actor.
 If the existing durable revoke operation is recovered by the maintenance

@@ -24,8 +24,9 @@ normal package upgrade. There is no data migration for these features.
   component before marking scopes sensitive. Copy the approved sensitive subset
   through the product grant store, including on reads of revoked grants.
   [Consent page contract](docs/consent-page.md#browser-and-confirmation-protections)
-- Wire the account revocation action and the existing-event audit listener in
-  the product. Map the new reasons wherever the product displays audit events.
+- Implement `AccountGrantStoreContract` and wire the account revocation action
+  and existing-event audit listener in the product. Handle incomplete account
+  revocation and pending per-grant responses. Map the new audit reasons.
   [Account cleanup and auditing](docs/audit.md#account-and-administrator-revocation)
 - Implement the optional history and admin adapters before enabling those
   views. [Grant administration](docs/public-api.md#grant-administration)

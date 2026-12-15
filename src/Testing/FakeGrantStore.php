@@ -10,9 +10,9 @@ use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Str;
 use LogicException;
+use Qiick\McpOAuth\Contracts\AccountGrantStoreContract;
 use Qiick\McpOAuth\Contracts\GrantStoreContract;
 use Qiick\McpOAuth\Contracts\InstallationGrantStoreContract;
-use Qiick\McpOAuth\Contracts\RevokedGrantHistoryContract;
 use Qiick\McpOAuth\Data\ConsentDecisionData;
 use Qiick\McpOAuth\Data\GrantRecordData;
 use Qiick\McpOAuth\Data\GrantReplacementData;
@@ -24,7 +24,7 @@ use Qiick\McpOAuth\Internal\PassportUserIdentifier;
  *
  * @api
  */
-final class FakeGrantStore implements InstallationGrantStoreContract, RevokedGrantHistoryContract
+final class FakeGrantStore implements AccountGrantStoreContract, InstallationGrantStoreContract
 {
     /** @var array<string, GrantRecordData> */
     private array $grantsById = [];
@@ -219,6 +219,12 @@ final class FakeGrantStore implements InstallationGrantStoreContract, RevokedGra
         return $grant->id;
     }
 
+    public function activeAcrossOrganisationsForUser(Authenticatable $user): array
+    {
+        return $this->activeForUser($user);
+    }
+
+    /** @return list<GrantRecordData> */
     public function revokedForUserSince(Authenticatable $user, DateTimeImmutable $cutoff): array
     {
         $userIdentifier = PassportUserIdentifier::of($user);

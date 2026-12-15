@@ -6,10 +6,14 @@ namespace Qiick\McpOAuth\Actions;
 
 use Illuminate\Contracts\Auth\Authenticatable;
 use InvalidArgumentException;
+use LogicException;
+use Qiick\McpOAuth\Contracts\AccountGrantStoreContract;
 use Qiick\McpOAuth\Contracts\GrantStoreContract;
 use Qiick\McpOAuth\Enums\RevocationReasonEnum;
+use Qiick\McpOAuth\Exceptions\AccountGrantRevocationException;
 use Qiick\McpOAuth\Internal\PassportUserIdentifier;
 use Qiick\McpOAuth\Services\PendingAuthorizationRequestService;
+use Throwable;
 
 /** Invalidates a user's pending consents and OAuth grants after an account security change.
  *
@@ -26,19 +30,38 @@ final class RevokeUserOAuthGrantsAction
     /** Call synchronously after committing the product's browser session or factor change. */
     public function execute(Authenticatable $user, RevocationReasonEnum $reason): void
     {
-        if (! in_array($reason, [RevocationReasonEnum::SignedOutEverywhere, RevocationReasonEnum::TwoFactorReset,
-            RevocationReasonEnum::TwoFactorDisabled, RevocationReasonEnum::SessionsRevoked], true)) {
+        if (! $reason->isAccountSecurityChange()) {
             throw new InvalidArgumentException('Use an account security revocation reason.');
         }
 
-        $userIdentifier = PassportUserIdentifier::of($user);
-        $this->pending->duringGrantLifecycle($userIdentifier, function () use ($user, $userIdentifier, $reason): void {
-            $this->pending->invalidateAfterAccountChange($userIdentifier);
+        $grantStore = $this->grants;
 
-            foreach ($this->grants->activeForUser($user) as $grant) {
-                if ($grant->userIdentifier === $userIdentifier) {
-                    $this->revokeGrant->revokeAfterAccountSecurityChange($grant, $reason);
+        if (! $grantStore instanceof AccountGrantStoreContract) {
+            throw new LogicException('Account revocation requires a grant store that reads every organisation.');
+        }
+
+        $userIdentifier = PassportUserIdentifier::of($user);
+        $this->pending->duringGrantLifecycle($userIdentifier, function () use ($user, $userIdentifier, $reason, $grantStore): void {
+            $this->pending->invalidateAfterAccountChange($userIdentifier);
+            $failures = [];
+            $pendingGrantIds = [];
+
+            foreach ($grantStore->activeAcrossOrganisationsForUser($user) as $grant) {
+                try {
+                    if ($grant->userIdentifier !== $userIdentifier) {
+                        throw new LogicException('The account grant store returned a grant for another account.');
+                    }
+
+                    if (! $this->revokeGrant->revokeAfterAccountSecurityChange($grant, $reason)) {
+                        $pendingGrantIds[] = $grant->id;
+                    }
+                } catch (Throwable $failure) {
+                    $failures[$grant->id] = $failure;
                 }
+            }
+
+            if ($failures !== [] || $pendingGrantIds !== []) {
+                throw new AccountGrantRevocationException($failures, $pendingGrantIds);
             }
         });
     }

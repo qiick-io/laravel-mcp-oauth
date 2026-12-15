@@ -28,8 +28,6 @@ use Qiick\McpOAuth\RedirectUriGuard;
  */
 final class ConnectedAppsService
 {
-    public const int HISTORY_DAYS = 30;
-
     public function __construct(
         private readonly GrantStoreContract $grantStore,
         private readonly RedirectUriGuard $redirectUriGuard,
@@ -51,19 +49,27 @@ final class ConnectedAppsService
         }
 
         $now = Date::now('UTC')->toDateTimeImmutable();
-        $cutoff = $now->modify('-'.self::HISTORY_DAYS.' days');
+        $cutoff = $now->modify('-'.self::historyWindowDays().' days');
         $userIdentifier = PassportUserIdentifier::of($user);
-        $grants = array_values(array_filter(
-            $this->grantStore->revokedForUserSince($user, $cutoff),
-            static fn (GrantRecordData $grant): bool => $grant->userIdentifier === $userIdentifier && $grant->isRevoked
-                && $grant->revokedAt !== null && $grant->revokedAt > $cutoff && $grant->revokedAt <= $now,
-        ));
+        $grants = [];
+
+        foreach ($this->grantStore->revokedForUserSince($user, $cutoff) as $grant) {
+            if ($grant->userIdentifier === $userIdentifier && $grant->isRevoked
+                && $grant->revokedAt !== null && $grant->revokedAt > $cutoff && $grant->revokedAt <= $now) {
+                $grants[] = $grant;
+            }
+        }
 
         return array_map(static fn (array $summary, GrantRecordData $grant): array => [
             ...$summary,
             'revokedAt' => $grant->revokedAt?->format(DateTimeInterface::ATOM),
             'revocationReason' => $grant->revocationReason?->value,
         ], $this->summaries($grants), $grants);
+    }
+
+    public static function historyWindowDays(): int
+    {
+        return 30;
     }
 
     /**

@@ -36,6 +36,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Account security revocation attempts every grant and reports incomplete
+  revocations. Held operations disable credentials while bookkeeping finishes.
+- Browser-bound consent gives the rendered page its own decision window and
+  accepts an upstream Basic challenge with a valid application session.
+
 - The pending authorization request no longer lives in the session. With the
   `cookie` session driver, the serialized request made the encrypted session
   cookie larger than the 4,096-byte browser limit (RFC 6265 §6.1), so the

@@ -10,6 +10,7 @@ use Illuminate\Http\Request;
 use Qiick\McpOAuth\Actions\RevokeConnectedAppAction;
 use Qiick\McpOAuth\Services\ConnectedAppsService;
 use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 /**
@@ -42,7 +43,9 @@ final class ConnectedAppsController
         $user = $request->user();
         $grant = $connectedApps->activeGrantOf($user, $grantId) ?? throw new NotFoundHttpException;
 
-        $revokeConnectedApp->execute($grant, $user);
+        if (! $revokeConnectedApp->execute($grant, $user)) {
+            throw new ConflictHttpException('Credentials are disabled. Grant revocation is still pending.');
+        }
 
         return $request->expectsJson() ? response()->noContent() : back();
     }

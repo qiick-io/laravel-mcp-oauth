@@ -31,4 +31,9 @@ enum RevocationReasonEnum: string
     case TwoFactorDisabled = 'two_factor_disabled';
     case SessionsRevoked = 'sessions_revoked';
     case AdminGrant = 'admin_grant';
+
+    public function isAccountSecurityChange(): bool
+    {
+        return in_array($this, [self::SignedOutEverywhere, self::TwoFactorReset, self::TwoFactorDisabled, self::SessionsRevoked], true);
+    }
 }

@@ -62,8 +62,6 @@ final class PendingAuthorizationRequestService
 
     private const string LIFECYCLE_VERSION_ATTRIBUTE = 'mcpOAuthConsentLifecycleVersion';
 
-    private const int PENDING_LIFETIME_MINUTES = 10;
-
     public function __construct(
         private readonly CacheRepository $cache,
         private readonly StringEncrypter $encrypter,
@@ -92,7 +90,7 @@ final class PendingAuthorizationRequestService
         $entry = [
             // As long as an authorization request lasts, not the session: a page an in-flight write
             // stores after an erasure is ciphertext no read can use, gone within ten minutes.
-            'expiresAt' => now()->addMinutes(self::PENDING_LIFETIME_MINUTES)->getTimestamp(),
+            'expiresAt' => $this->browser->deadlineForPage($request, now()->getTimestamp() + ConsentBrowserService::claimLifetimeSeconds()),
             // Base64: a client-controlled `state` need not be valid UTF-8.
             'authRequest' => is_string($authRequest) ? base64_encode($authRequest) : null,
             'renderedConsent' => $renderedConsent,
@@ -127,7 +125,7 @@ final class PendingAuthorizationRequestService
     public function invalidateAfterAccountChange(string $userIdentifier): void
     {
         $this->withUserLock($userIdentifier, function () use ($userIdentifier): void {
-            if (! $this->cache->put(self::lifecycleKey($userIdentifier), (string) Str::uuid7(), now()->addMinutes(self::PENDING_LIFETIME_MINUTES))) {
+            if (! $this->cache->put(self::lifecycleKey($userIdentifier), (string) Str::uuid7(), ConsentBrowserService::claimLifetimeSeconds())) {
                 throw new LogicException('Could not invalidate pending OAuth approvals.');
             }
 
@@ -144,7 +142,7 @@ final class PendingAuthorizationRequestService
      * @param  Closure(): TResult  $callback
      * @return TResult
      */
-    public function duringGrantLifecycle(string $userIdentifier, Closure $callback): mixed
+    public function duringGrantLifecycle(string $userIdentifier, Closure $callback, bool $isApproval = false): mixed
     {
         $store = $this->cache->getStore();
 
@@ -152,13 +150,19 @@ final class PendingAuthorizationRequestService
             throw new LogicException('MCP OAuth needs a cache store with atomic locks for consent and account revocation.');
         }
 
-        $leaseSeconds = PendingRevocationsService::leaseSeconds();
+        $leaseSeconds = $isApproval ? self::approvalLeaseSeconds() : PendingRevocationsService::leaseSeconds();
         $waitSeconds = 10;
         /** @var TResult $result */
         $result = $store->lock('mcp-oauth:grant-lifecycle:v1:'.hash('sha256', $userIdentifier), $leaseSeconds)
             ->block($waitSeconds, $callback);
 
         return $result;
+    }
+
+    /** Approval holds the lock only while its credential transaction runs. */
+    private static function approvalLeaseSeconds(): int
+    {
+        return 30;
     }
 
     /** Forgets the pending request of one consent page, on a decision, a refusal or logout. */

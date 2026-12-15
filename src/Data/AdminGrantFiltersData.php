@@ -10,8 +10,6 @@ namespace Qiick\McpOAuth\Data;
  */
 final readonly class AdminGrantFiltersData
 {
-    public const int PAGE_SIZE = 50;
-
     /** @param  'active'|'revoked'|null  $status */
     public function __construct(
         public ?string $status,
@@ -19,4 +17,15 @@ final readonly class AdminGrantFiltersData
         public ?string $client,
         public int $page,
     ) {}
+
+    public static function pageSize(): int
+    {
+        return 50;
+    }
+
+    /** Bound the offset a product adapter is asked to fetch. */
+    public static function maximumPage(): int
+    {
+        return 1000;
+    }
 }

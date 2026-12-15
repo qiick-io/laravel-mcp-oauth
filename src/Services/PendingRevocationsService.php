@@ -121,6 +121,15 @@ final class PendingRevocationsService
         return self::query()->where('id', $claimId)->whereNotNull('grant_id')->exists();
     }
 
+    /** Under lockClient(): keep the reason of the request that owns the claim. */
+    public static function reasonForGrant(string $grantId): ?RevocationReasonEnum
+    {
+        /** @var string|null $reason */
+        $reason = self::query()->where('grant_id', $grantId)->value('reason');
+
+        return $reason === null ? null : RevocationReasonEnum::from($reason);
+    }
+
     /** @return bool whether the claim was still there to delete */
     public static function close(string $claimId): bool
     {

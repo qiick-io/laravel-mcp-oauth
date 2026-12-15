@@ -71,7 +71,7 @@ final class PurgeRevokedRecordsAction
         // operation opened, so the oldest open operation bounds the cutoff.
         $oldestOperation = PendingRevocationsService::oldestOpenedAt();
         $historyCutoff = $this->grantStore instanceof RevokedGrantHistoryContract
-            ? $now->subDays(max($retentionDays, ConnectedAppsService::HISTORY_DAYS))->toDateTimeImmutable()
+            ? $now->subDays(max($retentionDays, ConnectedAppsService::historyWindowDays()))->toDateTimeImmutable()
             : $cutoff->toDateTimeImmutable();
         $grantCutoff = $oldestOperation === null ? $historyCutoff : min($historyCutoff, $oldestOperation);
         $grantCount = $this->grantStore->purgeRevokedBefore($grantCutoff);

@@ -20,12 +20,15 @@ use Qiick\McpOAuth\Data\AuthorizationDecisionData;
 use Qiick\McpOAuth\Data\GrantRecordData;
 use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Events\McpGrantRevokedEvent;
+use Qiick\McpOAuth\Exceptions\AccountGrantRevocationException;
 use Qiick\McpOAuth\McpOAuthRoutes;
 use Qiick\McpOAuth\McpOAuthSettingsRoutes;
 use Qiick\McpOAuth\Models\OAuthConsentRecord;
 use Qiick\McpOAuth\Services\GrantBindingsService;
+use Qiick\McpOAuth\Services\PendingRevocationsService;
 use Qiick\McpOAuth\Testing\FakeAuditLogger;
 use Qiick\McpOAuth\Tests\Support\AuthorizeFlowTestCase;
+use Qiick\McpOAuth\Tests\Support\ExtendedGrantStore;
 use Qiick\McpOAuth\Tests\Support\HookedGrantStore;
 use Qiick\McpOAuth\Tests\Support\TestUser;
 
@@ -106,6 +109,7 @@ it('returns recent revoked grants only when the user requests connection history
     $this->grantStore()->revoke($recent->id, null, RevocationReasonEnum::Admin);
     $this->grantStore()->revoke($unrelated->id, null, RevocationReasonEnum::Admin);
     $this->travelTo($this->grantStore()->find($old->id)->revokedAt->modify('+30 days'));
+    app()->instance(GrantStoreContract::class, new ExtendedGrantStore($this->grantStore()));
 
     $this->actingAs($user)->getJson('/settings/connected-apps')->assertOk()->assertJsonMissingPath('revokedApps');
     $this->getJson('/settings/connected-apps?include_revoked=1')->assertOk()
@@ -117,10 +121,81 @@ it('returns recent revoked grants only when the user requests connection history
 
 it('preserves the active-only endpoint when the product has no grant history adapter', function (): void {
     $user = $this->createUser();
-    app()->instance(GrantStoreContract::class, new HookedGrantStore($this->grantStore()));
 
     $this->actingAs($user)->getJson('/settings/connected-apps?include_revoked=1')->assertOk()
         ->assertExactJson(['connectedApps' => []]);
+});
+
+it('filters mis-scoped, active and out-of-window history returned by a product', function (): void {
+    $this->freezeSecond();
+    $user = $this->createUser();
+    $userIdentifier = (string) $user->getKey();
+    $client = $this->createClient();
+    $now = now('UTC')->toDateTimeImmutable();
+    $record = static fn (string $owner, bool $isRevoked, ?DateTimeImmutable $revokedAt): GrantRecordData => new GrantRecordData(
+        (string) Str::uuid7(), (string) $client->getKey(), $owner, $isRevoked, [], null, null, revokedAt: $revokedAt,
+    );
+    $recent = $record($userIdentifier, true, $now->modify('-30 days +1 second'));
+    $justRevoked = $record($userIdentifier, true, $now);
+    $adapter = new ExtendedGrantStore($this->grantStore());
+    $adapter->history = [$record((string) $this->createUser()->getKey(), true, $now), $recent,
+        $record($userIdentifier, false, $now), $record($userIdentifier, true, null),
+        $record($userIdentifier, true, $now->modify('-30 days')), $record($userIdentifier, true, $now->modify('+1 second')), $justRevoked];
+    app()->instance(GrantStoreContract::class, $adapter);
+
+    $this->actingAs($user)->getJson('/settings/connected-apps?include_revoked=1')->assertOk()
+        ->assertJsonCount(2, 'revokedApps')->assertJsonPath('revokedApps.0.id', $recent->id)
+        ->assertJsonPath('revokedApps.1.id', $justRevoked->id)->assertJsonPath('revokedApps.1.revocationReason', null);
+});
+
+it('disables credentials for a held grant and reports Connected apps revocation as pending', function (): void {
+    $user = $this->createUser();
+    ['grant' => $grant, 'accessTokenId' => $accessToken] = connectedApp($this, $user);
+    $operation = PendingRevocationsService::claim($grant, RevocationReasonEnum::User, static fn (): bool => true);
+
+    $this->actingAs($user)->deleteJson("/settings/connected-apps/{$grant->id}")->assertConflict();
+    expect(PendingRevocationsService::isClaimed($operation->id))->toBeTrue()
+        ->and($this->grantStore()->find($grant->id)?->isRevoked)->toBeFalse()
+        ->and(DB::table('oauth_access_tokens')->where('id', $accessToken)->value('revoked'))->toBeTruthy()
+        ->and(DB::table('oauth_refresh_tokens')->where('access_token_id', $accessToken)->value('revoked'))->toBeTruthy();
+});
+
+it('blocks an unexchanged code for a grant whose revocation claim is still held', function (): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    $client = $this->createClient();
+    ['code' => $code, 'user' => $user] = $this->obtainAuthorizationCode($client);
+    $grant = $this->grantStore()->activeFor((string) $client->getKey(), (string) $user->getKey());
+    PendingRevocationsService::claim($grant, RevocationReasonEnum::User, static fn (): bool => true);
+
+    $this->actingAs($user)->deleteJson("/settings/connected-apps/{$grant->id}")->assertConflict();
+    $this->postJson('/oauth/token', $this->codeExchange($client, $code))->assertBadRequest()->assertJsonPath('error', 'invalid_grant');
+    expect(GrantBindingsService::query()->where('grant_id', $grant->id)->value('revoked_at'))->not->toBeNull();
+});
+
+it('continues past failed and held grants during account revocation and reports both outcomes', function (): void {
+    $user = $this->createUser();
+    ['grant' => $failing, 'accessTokenId' => $failingToken] = connectedApp($this, $user);
+    ['grant' => $held, 'accessTokenId' => $heldToken] = connectedApp($this, $user);
+    ['grant' => $remaining, 'accessTokenId' => $remainingToken] = connectedApp($this, $user);
+    $store = new ExtendedGrantStore($this->grantStore());
+    $failure = new RuntimeException('Product grant write failed.');
+    $store->beforeRevoke = static function (string $grantId) use ($failing, $failure): void {
+        if ($grantId === $failing->id) {
+            throw $failure;
+        }
+    };
+    app()->instance(GrantStoreContract::class, $store);
+    PendingRevocationsService::claim($held, RevocationReasonEnum::User, static fn (): bool => true);
+
+    expect(fn () => app(RevokeUserOAuthGrantsAction::class)->execute($user, RevocationReasonEnum::SignedOutEverywhere))
+        ->toThrow(function (AccountGrantRevocationException $incomplete) use ($failing, $held, $failure): void {
+            expect($incomplete->failures)->toBe([$failing->id => $failure])->and($incomplete->pendingGrantIds)->toBe([$held->id]);
+        });
+
+    expect($this->grantStore()->find($remaining->id)?->isRevoked)->toBeTrue()
+        ->and(DB::table('oauth_access_tokens')->whereIn('id', [$failingToken, $heldToken, $remainingToken])->where('revoked', true)->count())->toBe(3)
+        ->and(DB::table('oauth_refresh_tokens')->whereIn('access_token_id', [$failingToken, $heldToken, $remainingToken])->where('revoked', true)->count())->toBe(3);
 });
 
 it('revokes all of the subject’s OAuth credentials when a product invalidates account security', function (RevocationReasonEnum $reason): void {
@@ -129,6 +204,9 @@ it('revokes all of the subject’s OAuth credentials when a product invalidates 
     ['grant' => $first, 'accessTokenId' => $firstAccessToken] = connectedApp($this, $user);
     ['grant' => $second, 'accessTokenId' => $secondAccessToken] = connectedApp($this, $user);
     ['accessTokenId' => $otherAccessToken] = connectedApp($this, $this->createUser());
+    $store = new ExtendedGrantStore($this->grantStore());
+    $store->connectedApps = [$first];
+    app()->instance(GrantStoreContract::class, $store);
 
     $action = app(RevokeUserOAuthGrantsAction::class);
     $action->execute($user, $reason);
@@ -146,6 +224,16 @@ it('revokes all of the subject’s OAuth credentials when a product invalidates 
     RevocationReasonEnum::TwoFactorDisabled,
     RevocationReasonEnum::SessionsRevoked,
 ]);
+
+it('refuses an account store that can only list the currently selected organisation', function (): void {
+    $user = $this->createUser();
+    ['grant' => $grant] = connectedApp($this, $user);
+    app()->instance(GrantStoreContract::class, new HookedGrantStore($this->grantStore()));
+
+    expect(fn () => app(RevokeUserOAuthGrantsAction::class)->execute($user, RevocationReasonEnum::SignedOutEverywhere))
+        ->toThrow(LogicException::class, 'Account revocation requires a grant store that reads every organisation.')
+        ->and($this->grantStore()->find($grant->id)?->isRevoked)->toBeFalse();
+});
 
 it('rejects a per-grant reason for a product account security revocation', function (): void {
     $user = $this->createUser();

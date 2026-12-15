@@ -100,7 +100,7 @@ interface GrantStoreContract
     public function everAuthorized(array $clientIds): array;
 
     /**
-     * @return list<GrantRecordData> active grants of this user (Connected apps). For account-wide revocation, read the primary across all of the user's organisations.
+     * @return list<GrantRecordData> active grants of this user (Connected apps)
      */
     public function activeForUser(Authenticatable $user): array;
 

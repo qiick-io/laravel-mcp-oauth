@@ -17,7 +17,7 @@ Passport and this package issue OAuth credentials. Products own browser authenti
 | Protection | Fit and decision |
 | --- | --- |
 | Approval step-up | Approving creates usable credentials. Use the existing fleet browser verifier through an optional product adapter, with the five-minute window, strong methods and impersonation refusal. Deny needs no access elevation. |
-| Browser binding | The single issuer gives the continuation one cookie origin. Bind it and its first decision to a short-lived host-only cookie and the existing atomic cache claim. Keep the new redirect opt-in for existing consent integrations. |
+| Browser binding | The single issuer gives the continuation one cookie origin. Bind the continuation and its first decision to a short-lived host-only cookie and the existing atomic cache claim. The original authorize URL can start a new flow in any browser. The redirect is opt-in and its GETs count toward the authorize rate limits. |
 | Frame check | The product owns the component and the package already sends both anti-framing headers. Ship a top-level render guard as an extra browser-side layer. |
 | Account changes | Global session and factor invalidation should retire independent OAuth credentials. Products call a reasoned action that uses the existing recoverable revocation path. |
 | Refresh reuse audit | The existing post-commit event has the public grant and client IDs and affected row count. Expose a listener for the existing activity sink. |

@@ -14,6 +14,7 @@ use Qiick\McpOAuth\Data\AdminGrantOverviewData;
 use Qiick\McpOAuth\Data\GrantRecordData;
 use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\McpOAuthAdminRoutes;
+use Qiick\McpOAuth\Services\PendingRevocationsService;
 use Qiick\McpOAuth\Testing\FakeAuditLogger;
 use Qiick\McpOAuth\Tests\Support\AuthorizeFlowTestCase;
 use Symfony\Component\HttpKernel\Exception\HttpException;
@@ -50,7 +51,13 @@ it('enforces organisation policy, scoped filters, target protection and step-up 
         {
             $this->filters = $filters;
 
-            return new AdminGrantOverviewData([], 3, active: 2, revoked: 3);
+            $grants = $filters->page === 1 ? [[
+                'id' => $this->grant->id, 'userId' => (string) Str::uuid7(), 'clientId' => $this->grant->clientId,
+                'status' => 'revoked', 'scopes' => ['mcp:read'], 'authorizedAt' => null, 'revokedAt' => null,
+                'revocationReason' => 'two_factor_reset',
+            ]] : [];
+
+            return new AdminGrantOverviewData($grants, 3, active: 2, revoked: 3);
         }
 
         public function findInOrganisation(string $organisationId, string $grantId): ?GrantRecordData
@@ -73,6 +80,12 @@ it('enforces organisation policy, scoped filters, target protection and step-up 
     $this->actingAs($admin)->getJson("/mcp-oauth-organisations/{$foreignOrganisation}/grants")->assertForbidden();
     $this->withToken('mcp-token')->getJson($url)->assertForbidden();
     $this->withoutToken()->getJson("{$url}?status=invalid")->assertUnprocessable();
+    $this->getJson("{$url}?user=bad&client=bad&page=no")->assertJsonValidationErrors(['user', 'client', 'page']);
+    $this->getJson("{$url}?page=0")->assertJsonValidationErrors('page');
+    $this->getJson("{$url}?page=1001")->assertJsonValidationErrors('page');
+    $this->getJson("{$url}?page=1000")->assertOk()->assertJsonPath('page', 1000);
+    $this->getJson($url, ['Authorization' => 'Basic '.base64_encode('preview:password')])->assertOk()
+        ->assertJsonPath('grants.0.revocationReason', 'security')->assertJsonPath('page', 1);
     $this->getJson("{$url}?status=revoked&user={$userId}&client={$grant->clientId}&page=2")->assertOk()
         ->assertHeader('Cache-Control', 'no-store, private')
         ->assertExactJson(['grants' => [], 'total' => 3, 'page' => 2, 'pageSize' => 50, 'counts' => ['active' => 2, 'revoked' => 3]]);
@@ -113,6 +126,10 @@ it('enforces organisation policy, scoped filters, target protection and step-up 
     $this->deleteJson($mutation)->assertForbidden();
     $oversight->isProtected = false;
     $stepUp->afterConfirmation = null;
+    $operation = PendingRevocationsService::claim($grant, RevocationReasonEnum::User, static fn (): bool => true);
+    $this->deleteJson($mutation)->assertConflict();
+    expect(PendingRevocationsService::isClaimed($operation->id))->toBeTrue();
+    PendingRevocationsService::close($operation->id);
     $this->deleteJson($mutation)->assertNoContent();
     expect($this->grantStore()->find($grant->id)?->revocationReason)->toBe(RevocationReasonEnum::AdminGrant)
         ->and($auditLog->entries[0]['causer'])->toBe((string) $admin->getKey());

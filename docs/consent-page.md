@@ -40,15 +40,24 @@ resources, and only the user can choose that again. It is served with
 Enable `mcp-oauth.bind_consent_to_browser` on the product's HTTPS issuer.
 The initial validated authorize GET issues the `__Host-mcp-oauth-consent`
 cookie and redirects to a continuation on the same route. The cookie has
-`Secure`, `HttpOnly`, `SameSite=Lax`, path `/`, no Domain and a ten-minute
-lifetime. Keep it covered by the Laravel `web` group's cookie encryption.
-The continuation preserves repeated RFC 8707 parameters through sign-in.
+`Secure`, `HttpOnly`, `SameSite=Lax`, path `/` and no Domain. Keep it covered
+by the Laravel `web` group's cookie encryption. The continuation preserves
+repeated RFC 8707 parameters through sign-in. It has ten minutes to reach a
+consent page. The first render starts a separate ten-minute decision window
+with the same browser proof. Reloading that page keeps the existing deadline.
 Rendering the page, previewing access and submitting either decision require
 the matching cookie. A local 403 asks the user to start authorization again
 after a forwarded continuation, missing cookie, expiry or replay. A committed
 decision deletes the cookie and consumes its cache claim. Field errors keep
 the pending form available. Starting a new authorization in the same browser
 replaces its consent cookie. `prompt=none` keeps its OAuth error behavior.
+
+Anyone opening the original authorize URL can start a new consent in their
+own browser. The browser check applies to the continuation and its decisions.
+Allow for two authorize GETs for a signed-in user and commonly three for a
+guest going through login. Each GET counts toward the authorize IP and
+per-client limits. Users behind the same address share the applicable client
+bucket. Approve and Deny also use the authorize IP limiter.
 
 Import `vendor/qiick/laravel-mcp-oauth/resources/js/consent-frame.mjs` into the
 product's consent component. Call `canRenderConsentPage()` after mounting.
@@ -73,6 +82,10 @@ and let the user confirm and resubmit the same selection. Keep the proof in
 memory until submission. Keep proofs and pending tokens out of logs.
 [Fleet step-up standard](https://github.com/qiick-io/app-ui/blob/develop/docs/adr/0009-step-up-confirmation-standard.md)
 [App UI integration](https://github.com/qiick-io/app-ui/blob/develop/docs/optional/step-up-confirmation.md)
+
+An upstream HTTP Basic challenge can coexist with the browser session. Its
+header never substitutes for the product session or step-up. Requests carrying
+Bearer or other API authorization headers cannot approve consent.
 
 ## Props
 

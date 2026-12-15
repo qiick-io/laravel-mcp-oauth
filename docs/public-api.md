@@ -52,6 +52,7 @@ clients and RFC 7009 revocation; unbound, the package uses the config defaults
 `companion.enabled` (off) and `revocation_enabled` (on). See the deprecation
 policy for how the contracts may change.
 
+- `AccountGrantStoreContract` (interface)
 - `AdminGrantOversightContract` (interface)
 - `AdminSwitchContract` (interface)
 - `ApiKeyAuthenticatorContract` (interface)
@@ -132,6 +133,8 @@ per distinct grant.
 - `McpOAuthExporter` (class)
 
 ### `Qiick\McpOAuth\Exceptions`
+
+- `AccountGrantRevocationException` (class)
 
 - `AmbiguousSubjectAttributionException` (class)
 - `InvalidMcpOAuthConfigException` (class)
@@ -460,8 +463,9 @@ Each item uses the usual Connected apps fields and adds `revokedAt` (ISO 8601)
 and `revocationReason` (nullable enum value). The list shows only this user's
 grants revoked within the last 30 days, newest first. Existing `connectedApps`
 continues to contain only active grants. The prune command retains product
-grants for at least 30 days for a history-capable store. Erasure still removes
-a subject's applicable grant rows immediately.
+grants for at least 30 days for a history-capable store even if
+`revoked_retention_days` is lower. The default `FakeGrantStore` leaves history
+off. Erasure still removes a subject's applicable grant rows immediately.
 
 In a first-party authenticated `web` group, call
 `McpOAuthAdminRoutes::registerGrantOversight($permissionMiddleware)` and bind
@@ -477,11 +481,13 @@ while MCP OAuth is disabled.
 | `DELETE` | `/mcp-oauth-organisations/{organisationId}/grants/{grantId}` | `mcp-oauth.admin.grants.destroy` |
 
 The JSON list accepts `status=active` or `status=revoked`, `user` (public user
-UUID), `client` (Passport client UUID), and `page` (one-based). It returns
+UUID), `client` (Passport client UUID), and `page` (1–1,000). It returns
 `grants`, `total`, `page`, `pageSize` (50) and `counts.active` and
 `counts.revoked`. `total` matches all filters. Each count matches the
 organisation and user/client filters across all pages. The product supplies a
-consistent ordering within its grant projection.
+consistent ordering within its grant projection. The public organisation view
+reports account-level revocation causes as `security`. Use stable reason codes
+in the adapter and keep private account details in the product audit log.
 
 Both routes check the actor's current organisation permission. For a revoke,
 the package also confirms the exact grant exists within that organisation,
@@ -489,9 +495,12 @@ refuses any protected target (including super-administrators), and requires
 `ConsentStepUpContract` with purpose `mcp-oauth.admin-revoke` and target
 `<organisationId>/<grantId>`. Use the same assurance, freshness and
 impersonation rules as consent approval. Send DELETE with the web group's
-CSRF handling and expect HTTP 204 on acceptance. Use 423 from the confirmation
+CSRF handling and expect HTTP 204 once the revocation completes. A 409 reports
+that the credentials are disabled and the grant update is still pending. The
+user's own Connected apps route reports the same 409 for a held grant. Use 423 from the confirmation
 adapter when confirmation is required. Ordinary users use their own Connected
-apps route.
+apps route. An upstream HTTP Basic challenge can coexist with the required
+application session. Other Authorization schemes are refused.
 
 Use the [account security action and refresh listener](audit.md#refresh-reuse-activity)
 from the product's browser and audit flows.

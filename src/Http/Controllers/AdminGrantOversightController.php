@@ -24,14 +24,14 @@ final class AdminGrantOversightController
             'status' => ['nullable', Rule::in(['active', 'revoked'])],
             'user' => ['nullable', 'uuid'],
             'client' => ['nullable', 'uuid'],
-            'page' => ['nullable', 'integer', 'min:1'],
+            'page' => ['nullable', 'integer', 'min:1', 'max:'.AdminGrantFiltersData::maximumPage()],
         ]);
         $filters = new AdminGrantFiltersData($validated['status'] ?? null, $validated['user'] ?? null, $validated['client'] ?? null, (int) ($validated['page'] ?? 1));
         $overview = $oversight->overview($request, $organisationId, $filters);
 
         return new JsonResponse([
             'grants' => $overview->grants, 'total' => $overview->total, 'page' => $filters->page,
-            'pageSize' => AdminGrantFiltersData::PAGE_SIZE, 'counts' => ['active' => $overview->active, 'revoked' => $overview->revoked],
+            'pageSize' => AdminGrantFiltersData::pageSize(), 'counts' => ['active' => $overview->active, 'revoked' => $overview->revoked],
         ], headers: ['Cache-Control' => 'no-store']);
     }
 

@@ -852,6 +852,7 @@ it('writes only ciphertext of the pending request and its form token to the cach
 it('keys the pending requests by a hash of the user identifier', function (): void {
     expect(PendingAuthorizationRequestService::pendingKey('42'))->toBe('mcp-oauth:v1:pending-authorization:'.hash('sha256', '42'));
     expect(PendingAuthorizationRequestService::pendingLockKey('42'))->toBe('mcp-oauth:v1:pending-authorization-lock:'.hash('sha256', '42'));
+    expect(PendingAuthorizationRequestService::lifecycleKey('42'))->toBe('mcp-oauth:grant-lifecycle-version:v1:'.hash('sha256', '42'));
 });
 
 it('keeps the newest ten pending consent pages of a user', function (): void {
@@ -1038,6 +1039,8 @@ it('refuses a cache store without locks for pending requests', function (): void
 
     expect(fn () => app(PendingAuthorizationRequestService::class)->forgetFor('42'))
         ->toThrow(LogicException::class, 'MCP OAuth needs a cache store with atomic locks for pending consent requests.');
+    expect(fn () => app(PendingAuthorizationRequestService::class)->duringGrantLifecycle('42', static fn (): bool => true))
+        ->toThrow(LogicException::class, 'MCP OAuth needs a cache store with atomic locks for consent and account revocation.');
 });
 
 it('reports a failed cache write with ciphertext only', function (): void {
@@ -1461,7 +1464,7 @@ it('keeps a committed decision consumed when a consent listener throws', functio
     $this->delete('/oauth/authorize', ['auth_token' => $props['authToken']])->assertStatus(403);
 
     expect(OAuthConsentRecord::query()->count())->toBe(1)
-        ->and(Cache::has('mcp-oauth:consent-claim:v1:'.hash('sha256', $props['authToken'])))->toBeTrue();
+        ->and(Cache::get('mcp-oauth:consent-claim:v1:'.hash('sha256', $props['authToken'])))->toBeTrue();
 })->with([
     'approve' => ['POST', McpConsentApprovedEvent::class],
     'deny' => ['DELETE', McpConsentDeniedEvent::class],

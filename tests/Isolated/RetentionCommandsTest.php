@@ -38,6 +38,7 @@ use Qiick\McpOAuth\Services\GrantBindingsService;
 use Qiick\McpOAuth\Services\PendingRevocationsService;
 use Qiick\McpOAuth\Testing\FakeAdminSwitch;
 use Qiick\McpOAuth\Tests\Support\AuthorizeFlowTestCase;
+use Qiick\McpOAuth\Tests\Support\ExtendedGrantStore;
 use Qiick\McpOAuth\Tests\Support\HookedGrantStore;
 use Qiick\McpOAuth\Tests\Support\TestGrantCeiling;
 use Qiick\McpOAuth\Tests\Support\TestUser;
@@ -418,7 +419,7 @@ it('follows revoked_retention_days', function (): void {
     expect(Client::query()->whereKey($client->getKey())->exists())->toBeFalse();
 });
 
-it('retains the thirty-day product history when other revocation records use a shorter policy', function (): void {
+it('keeps thirty-day history only when the product opts its store in', function (bool $hasHistory): void {
     $this->enableOAuth();
     $this->freezeSecond();
     config()->set('mcp-oauth.revoked_retention_days', 7);
@@ -426,12 +427,16 @@ it('retains the thirty-day product history when other revocation records use a s
     $boundary = grantRevokedDaysAgo($this, 30);
     $older = grantRevokedDaysAgo($this, 31);
 
+    if ($hasHistory) {
+        app()->instance(GrantStoreContract::class, new ExtendedGrantStore($this->grantStore()));
+    }
+
     $this->artisan('mcp-oauth:prune-revoked')->assertSuccessful();
 
-    expect($this->grantStore()->find($recent->id))->not->toBeNull()
-        ->and($this->grantStore()->find($boundary->id))->not->toBeNull()
+    expect($this->grantStore()->find($recent->id) !== null)->toBe($hasHistory)
+        ->and($this->grantStore()->find($boundary->id) !== null)->toBe($hasHistory)
         ->and($this->grantStore()->find($older->id))->toBeNull();
-});
+})->with([true, false]);
 
 // --- mcp-oauth:prune-unused-clients ---------------------------------------------
 

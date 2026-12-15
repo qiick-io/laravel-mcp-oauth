@@ -24,9 +24,7 @@ final class BindConsentBrowserMiddleware
     /** @param  Closure(Request): Response  $next */
     public function handle(Request $request, Closure $next): Response
     {
-        $prompt = $request->string('prompt')->explode(' ')->map(static fn (string $prompt): string => trim($prompt));
-
-        if (! ConsentBrowserService::isEnabled() || $prompt->contains('none')) {
+        if (! ConsentBrowserService::isEnabled() || $request->string('prompt')->explode(' ')->contains('none')) {
             return $next($request);
         }
 
@@ -37,6 +35,7 @@ final class BindConsentBrowserMiddleware
         }
 
         $response = $next($request);
+        $this->browser->attachPageCookie($request, $response);
 
         // Laravel normalizes intended URLs. The continuation signs the raw query.
         if ($response->isRedirect() && $request->session()->get('url.intended') === $request->fullUrl()) {

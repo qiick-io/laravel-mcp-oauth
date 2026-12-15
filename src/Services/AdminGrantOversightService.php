@@ -12,7 +12,10 @@ use Qiick\McpOAuth\Contracts\ConsentStepUpContract;
 use Qiick\McpOAuth\Data\AdminGrantFiltersData;
 use Qiick\McpOAuth\Data\AdminGrantOverviewData;
 use Qiick\McpOAuth\Data\GrantRecordData;
+use Qiick\McpOAuth\Enums\RevocationReasonEnum;
+use Qiick\McpOAuth\Internal\BrowserAuthorizationService;
 use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
+use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 /** Applies the live organisation policy before reading or revoking a grant through the admin UI.
@@ -30,7 +33,18 @@ final class AdminGrantOversightService
     {
         $this->actor($request, $organisationId);
 
-        return $this->oversight->forOrganisation($organisationId, $filters);
+        $overview = $this->oversight->forOrganisation($organisationId, $filters);
+        $grants = array_map(static function (array $grant): array {
+            $reason = $grant['revocationReason'] === null ? null : RevocationReasonEnum::tryFrom($grant['revocationReason']);
+
+            if ($reason?->isAccountSecurityChange() === true) {
+                $grant['revocationReason'] = RevocationReasonEnum::Security->value;
+            }
+
+            return $grant;
+        }, $overview->grants);
+
+        return new AdminGrantOverviewData($grants, $overview->total, $overview->active, $overview->revoked);
     }
 
     public function revoke(Request $request, string $organisationId, string $grantId): void
@@ -43,17 +57,21 @@ final class AdminGrantOversightService
         }
 
         app(ConsentStepUpContract::class)->ensureConfirmed($request, $actor, 'mcp-oauth.admin-revoke', $organisationId.'/'.$grant->id);
-        $this->revokeGrant->revokeAsAdministrator($grant, $actor, function () use ($request, $organisationId, $grantId): void {
+        $isRevoked = $this->revokeGrant->revokeAsAdministrator($grant, $actor, function () use ($request, $organisationId, $grantId): void {
             $this->actor($request, $organisationId);
             $this->revocableGrant($organisationId, $grantId);
         });
+
+        if (! $isRevoked) {
+            throw new ConflictHttpException('Credentials are disabled. Grant revocation is still pending.');
+        }
     }
 
     private function actor(Request $request, string $organisationId): Authenticatable
     {
         $actor = $request->user();
 
-        if (! $request->hasSession() || $request->headers->has('Authorization') || $actor === null
+        if (! $request->hasSession() || ! BrowserAuthorizationService::hasAllowedHeaders($request->headers->all('Authorization')) || $actor === null
             || ! $this->oversight->canManageOrganisation($actor, $organisationId)) {
             throw new AccessDeniedHttpException('This organisation requires administrator browser access.');
         }

@@ -10,6 +10,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Str;
 use Symfony\Component\HttpFoundation\Cookie;
 use Symfony\Component\HttpFoundation\RedirectResponse;
+use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 
 /** Binds the consent continuation and its single decision to a separate browser cookie.
@@ -24,7 +25,7 @@ final class ConsentBrowserService
 
     private const string REFERENCE = 'mcp_consent';
 
-    private const int LIFETIME_SECONDS = 600;
+    private const string PAGE_DEADLINE_ATTRIBUTE = 'mcpOAuthConsentPageDeadline';
 
     public function __construct(
         private readonly CacheRepository $cache,
@@ -48,7 +49,7 @@ final class ConsentBrowserService
         $reference = $request->query->all()[self::REFERENCE] ?? null;
 
         if ($reference === null) {
-            $expiresAt = now()->getTimestamp() + self::LIFETIME_SECONDS;
+            $expiresAt = now()->getTimestamp() + self::claimLifetimeSeconds();
             $value = $expiresAt.'.'.Str::random(48);
             // Preserve the wire query, including repeated RFC 8707 resource parameters.
             $url = $endpoint.'?'.$query.'&'.self::REFERENCE.'='.hash_hmac('sha256', $query, $value);
@@ -62,15 +63,15 @@ final class ConsentBrowserService
             self::refuse();
         }
 
-        $value = self::unexpiredCookie($request);
+        $cookie = self::unexpiredCookie($request);
         $suffix = '&'.self::REFERENCE.'='.$reference;
 
-        if ($value === null || ! str_ends_with($query, $suffix)
-            || ! hash_equals(hash_hmac('sha256', substr($query, 0, -strlen($suffix)), $value), $reference)) {
+        if ($cookie === null || ! str_ends_with($query, $suffix)
+            || ! hash_equals(hash_hmac('sha256', substr($query, 0, -strlen($suffix)), $cookie['initialValue']), $reference)) {
             self::refuse();
         }
 
-        $browserHash = hash('sha256', $value);
+        $browserHash = hash('sha256', $cookie['initialValue']);
 
         if ($this->cache->has(self::claimKey($browserHash))) {
             self::refuse();
@@ -87,13 +88,42 @@ final class ConsentBrowserService
             return;
         }
 
-        $value = self::unexpiredCookie($request);
+        $cookie = self::unexpiredCookie($request);
 
-        if ($browserHash === null || $value === null || ! hash_equals($browserHash, hash('sha256', $value))) {
+        if ($browserHash === null || $cookie === null || ! hash_equals($browserHash, hash('sha256', $cookie['initialValue']))) {
             self::refuse();
         }
 
         $request->attributes->set(self::REQUEST_ATTRIBUTE, $browserHash);
+    }
+
+    /** Give the rendered page a fresh decision window while keeping the original browser proof. */
+    public function deadlineForPage(Request $request, int $expiresAt): int
+    {
+        if (! $request->attributes->has(self::REQUEST_ATTRIBUTE)) {
+            return $expiresAt;
+        }
+
+        $cookie = self::parseCookie($request) ?? self::refuse();
+
+        if ($cookie['decisionExpiresAt'] !== null) {
+            return $cookie['decisionExpiresAt'];
+        }
+
+        // The continuation was verified before rendering. Keep the same hash and single-use claim.
+        $request->attributes->set(self::PAGE_DEADLINE_ATTRIBUTE, $expiresAt);
+
+        return $expiresAt;
+    }
+
+    public function attachPageCookie(Request $request, Response $response): void
+    {
+        $expiresAt = $request->attributes->get(self::PAGE_DEADLINE_ATTRIBUTE);
+
+        if ($response->isSuccessful() && is_int($expiresAt)) {
+            $cookie = self::parseCookie($request) ?? self::refuse();
+            $response->headers->setCookie(self::cookie($cookie['initialValue'].'.'.$expiresAt, $expiresAt));
+        }
     }
 
     public static function claimKey(string $browserHash): string
@@ -103,7 +133,7 @@ final class ConsentBrowserService
 
     public static function claimLifetimeSeconds(): int
     {
-        return self::LIFETIME_SECONDS;
+        return 600;
     }
 
     public function expire(Request $request): void
@@ -113,16 +143,30 @@ final class ConsentBrowserService
         }
     }
 
-    private static function unexpiredCookie(Request $request): ?string
+    /** @return array{initialValue: string, initialExpiresAt: int, decisionExpiresAt: int|null}|null */
+    private static function unexpiredCookie(Request $request): ?array
+    {
+        $cookie = self::parseCookie($request);
+
+        return $cookie !== null && ($cookie['decisionExpiresAt'] ?? $cookie['initialExpiresAt']) > now()->getTimestamp()
+            ? $cookie
+            : null;
+    }
+
+    /** @return array{initialValue: string, initialExpiresAt: int, decisionExpiresAt: int|null}|null */
+    private static function parseCookie(Request $request): ?array
     {
         $value = $request->cookie(self::COOKIE);
 
-        if (! is_string($value) || preg_match('/\A([0-9]{1,12})\.[a-zA-Z0-9]{48}\z/', $value, $matches) !== 1
-            || (int) $matches[1] <= now()->getTimestamp()) {
+        if (! is_string($value) || preg_match('/\A(([0-9]{1,12})\.[a-zA-Z0-9]{48})(?:\.([0-9]{1,12}))?\z/', $value, $matches) !== 1) {
             return null;
         }
 
-        return $value;
+        return [
+            'initialValue' => $matches[1],
+            'initialExpiresAt' => (int) $matches[2],
+            'decisionExpiresAt' => isset($matches[3]) ? (int) $matches[3] : null,
+        ];
     }
 
     private static function cookie(string $value, int $expiresAt): Cookie
