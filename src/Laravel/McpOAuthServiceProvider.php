@@ -435,7 +435,7 @@ final class McpOAuthServiceProvider extends ServiceProvider
             }
         }
 
-        foreach (['companion.enabled', 'cimd.consent_displays_metadata_document_host', 'revocation_enabled', 'retention.schedule', 'migrations.load', 'migrations.client_organisation_trigger'] as $key) {
+        foreach (['companion.enabled', 'cimd.consent_displays_metadata_document_host', 'revocation_enabled', 'bind_consent_to_browser', 'retention.schedule', 'migrations.load', 'migrations.client_organisation_trigger'] as $key) {
             $config->set('mcp-oauth.'.$key, self::booleanConfig($config->get('mcp-oauth.'.$key), $key));
         }
     }

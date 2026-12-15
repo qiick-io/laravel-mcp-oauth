@@ -21,7 +21,7 @@ use Qiick\McpOAuth\Models\OAuthClientMetadata;
  *
  * A revoke claims its grant's operation under the client's lock, and only while the grant is
  * active: from then on, no other Connected apps revoke can write that grant (one operation per
- * grant, unique), and only Connected apps writes the reasons `user` and `expired`. So once the
+ * grant, unique), and the claimed revocation paths use exclusive reasons. So once the
  * grant reads revoked with the operation's reason, this operation revoked it, even when a
  * GrantStoreContract committed that on its own while the rest rolled back. The operation is
  * deleted in the commit that records the revoke. A claim is leased: mcp-oauth:complete-revocations
@@ -112,13 +112,22 @@ final class PendingRevocationsService
         $claimId = (string) Str::uuid7();
         self::query()->where('id', $operationId)->update(['id' => $claimId, 'leased_until' => Date::now('UTC')->addSeconds(self::leaseSeconds())]);
 
-        return new PendingRevocationData($claimId, $clientId, $grantId, RevocationReasonEnum::from($expired->reason));
+        return new PendingRevocationData($claimId, $clientId, $grantId, RevocationReasonEnum::from($expired->reason), isNew: false);
     }
 
     /** Under lockClient(): a plain read, so it takes no lock before the grant's. */
     public static function isClaimed(string $claimId): bool
     {
         return self::query()->where('id', $claimId)->whereNotNull('grant_id')->exists();
+    }
+
+    /** Under lockClient(): keep the reason of the request that owns the claim. */
+    public static function reasonForGrant(string $grantId): ?RevocationReasonEnum
+    {
+        /** @var string|null $reason */
+        $reason = self::query()->where('grant_id', $grantId)->value('reason');
+
+        return $reason === null ? null : RevocationReasonEnum::from($reason);
     }
 
     /** @return bool whether the claim was still there to delete */

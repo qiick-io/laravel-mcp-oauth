@@ -69,6 +69,9 @@ it('claims one leased operation per grant, only while the grant is active, and o
     $operation = claimOperation($this, $grant);
 
     expect($operation?->reason)->toBe(RevocationReasonEnum::User)
+        ->and($operation?->isNew)->toBeTrue()
+        ->and(PendingRevocationsService::reasonForGrant($grant->id))->toBe(RevocationReasonEnum::User)
+        ->and(PendingRevocationsService::reasonForGrant($revoked->id))->toBeNull()
         // Another claim while the lease runs gets nothing, and opens no second operation.
         ->and(claimOperation($this, $grant, RevocationReasonEnum::Expired))->toBeNull()
         // A grant already revoked has nothing left for a Connected apps revoke to record.
@@ -102,6 +105,7 @@ it('takes an operation over only once its lease ran out, as a new claim with its
     $takenOver = PendingRevocationsService::takeOver((string) $operation?->id, $grant->clientId, $grant->id);
 
     expect($takenOver?->reason)->toBe(RevocationReasonEnum::Expired)
+        ->and($takenOver?->isNew)->toBeFalse()
         ->and($takenOver?->id)->not->toBe($operation?->id)
         ->and(PendingRevocationsService::isClaimed((string) $operation?->id))->toBeFalse()
         ->and(PendingRevocationsService::isClaimed((string) $takenOver?->id))->toBeTrue()

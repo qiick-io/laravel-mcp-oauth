@@ -34,6 +34,17 @@ final readonly class ConsentOptionsData
         public ?string $effectiveAccessUrl = null,
     ) {}
 
+    /** @return list<string> the sensitive scope choices shown for this request, in canonical order */
+    public function sensitiveScopes(): array
+    {
+        $sensitiveScopes = array_column(array_filter(
+            $this->scopes, static fn (ConsentOptionData $scope): bool => $scope->isSensitive,
+        ), 'value');
+        sort($sensitiveScopes, SORT_STRING);
+
+        return $sensitiveScopes;
+    }
+
     /**
      * Preserve the user's grantability per level. In the product scope
      * vocabulary a write request also allows the user to select read.

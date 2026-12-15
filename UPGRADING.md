@@ -7,6 +7,47 @@ betas used disposable schemas and could change the public API. From
 
 ## Unreleased
 
+Nothing yet.
+
+## 1.0.0-rc.3
+
+Update from `1.0.0-rc.2` with:
+
+```bash
+composer require qiick/laravel-mcp-oauth:1.0.0-rc.3
+```
+
+There is no schema migration for this release. The consent and grant
+protections use the existing OAuth tables and revocation fields.
+
+### Connected apps can report pending revocation
+
+Every product using the package's Connected apps revoke route can receive
+HTTP 409 when an existing revocation is still finishing. Show the user that
+the app's credentials are disabled and its revocation is still pending.
+Keep the grant visible with a pending status, and let the user refresh the
+list to check for completion. Show the completed state once the grant is revoked.
+
+### Adopt the consent and grant protections
+
+Run the normal package upgrade. There is no data migration for these features.
+
+- Adopt the consent page changes and enable `bind_consent_to_browser` on the
+  HTTPS issuer. Restart any already open authorization when turning it on.
+- Bind the product's F-step-up verifier and frame guard. Update the consent
+  component before marking scopes sensitive. Copy the approved sensitive subset
+  through the product grant store, including on reads of revoked grants.
+  [Consent page contract](docs/consent-page.md#browser-and-confirmation-protections)
+- Implement `AccountGrantStoreContract` and wire the account revocation action
+  and existing-event audit listener in the product. Handle incomplete account
+  revocation. Map the new audit reasons.
+  [Account cleanup and auditing](docs/audit.md#account-and-administrator-revocation)
+- Implement the optional history and admin adapters before enabling those
+  views. [Grant administration](docs/public-api.md#grant-administration)
+
+Products still on a beta or an earlier release candidate should apply the
+sections below as well.
+
 The release candidate requires both `qiick/laravel-outbound:^1.0` and
 `qiick/laravel-access:^1.0`. Update any explicit 0.x pins in the product.
 While a dependency is available only as a release candidate, opt into that

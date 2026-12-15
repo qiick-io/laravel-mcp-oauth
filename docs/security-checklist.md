@@ -175,6 +175,19 @@ check for a missing definition or unavailable host policy.
 keys and checks the shipped defaults and existing overrides. It exercises
 invalid sections, switches and adapter values at boot.
 
+## Consent and grant lifecycle protections
+
+| Protection | Verification |
+| --- | --- |
+| Approve checks the product's step-up adapter for the exact pending request and excludes bearer callers. A failed check writes no consent. Deny still works. Product adoption verifies both eligible factor methods, the five-minute boundary and impersonation on the live adapter. | `ConsentProtectionsTest` |
+| A Secure, host-only, HttpOnly, SameSite=Lax cookie binds the continuation and the first decision. Preserve the continuation through login and give the rendered page its own ten-minute decision window. Refuse missing cookies, tampering, malformed prompts and replay locally. | `ConsentProtectionsTest` |
+| Framing headers block embedding. The component helper also withholds consent controls in frames and server rendering. | `AuthorizeConsentRouteTest`, `tests/Browser/consent-frame.test.mjs` |
+| Account security revocation uses the explicit account-wide store, attempts every grant and reports failed or pending revocations. A held claim disables access, refresh and code exchange before returning 409 for an interactive revoke. | `ConnectedAppsTest`, `PendingRevocationsTest` |
+| Refresh reuse emits the existing post-commit family event and the opted-in audit listener records public IDs and the revoked count. | `FamilyRevokingRefreshTokenRepositoryTest` |
+| History lists only the viewer's grants revoked in the last 30 days, with reasons and dates. | `ConnectedAppsTest` |
+| Admin oversight checks organisation permission, bounded filters, first-party browser access, protected subjects and live step-up. It displays account-level revocation causes as `security`. The product tests its real organisation membership and role tables. | `AdminGrantOversightTest` |
+| Sensitive product scopes require explicit agreement between scope fields and preserve the granted subset. | `ConsentProtectionsTest` |
+
 ## Open items
 
 S3 covers the OAuth route gate in this package. The host app must also test

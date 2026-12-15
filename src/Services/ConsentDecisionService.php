@@ -63,6 +63,10 @@ final class ConsentDecisionService
             throw new ConflictHttpException('The consent text changed after this page was shown. Start the authorization again.');
         }
 
+        if ($options->sensitiveScopes() !== $pending->renderedSensitiveScopes) {
+            throw new ConflictHttpException('Sensitive scope choices changed after this page was shown. Start the authorization again.');
+        }
+
         $decision = $this->fromRequest(
             $request, $options, $pending, $client->id, PassportUserIdentifier::of($pending->user),
             $pending->authorizationRequest->getRedirectUri() ?? $client->redirectUris[0],
@@ -83,6 +87,8 @@ final class ConsentDecisionService
         $validator = $this->validationFactory->make($request->all(), [
             'scopes' => ['required', 'list'],
             'scopes.*' => ['distinct', $this->mustBeGrantable($consentOptions->scopes)],
+            'sensitive_scopes' => ['sometimes', 'list'],
+            'sensitive_scopes.*' => ['required', 'string', 'distinct:strict'],
             'role' => $consentOptions->roles === [] ? ['prohibited'] : ['required', $this->mustBeGrantable($consentOptions->roles)],
             'resources' => ['nullable', 'list'],
             'resources.*' => ['distinct', $this->mustBeGrantable($consentOptions->resources)],
@@ -106,8 +112,15 @@ final class ConsentDecisionService
             }
         });
 
-        /** @var array{scopes: list<string>, role?: string|null, resources?: list<string>|null, organisation?: string|null} $validated */
+        /** @var array{scopes: list<string>, sensitive_scopes?: list<string>, role?: string|null, resources?: list<string>|null, organisation?: string|null} $validated */
         $validated = $validator->validate();
+        $sensitiveScopes = array_values(array_intersect($pendingAuthorizationRequest->renderedSensitiveScopes, $validated['scopes']));
+        $optedIn = $validated['sensitive_scopes'] ?? [];
+        sort($optedIn, SORT_STRING);
+
+        if ($sensitiveScopes !== $optedIn) {
+            throw ValidationException::withMessages(['sensitive_scopes' => 'Explicitly select every sensitive scope you want to grant.']);
+        }
 
         $isAllResources = $request->boolean('all_resources');
         $organisation = count($organisations) === 1 ? $organisations[0]->value : ($validated['organisation'] ?? null);
@@ -137,6 +150,7 @@ final class ConsentDecisionService
                 ? null
                 : new GrantInstallationData($pendingInstallation->installId, $pendingInstallation->keyThumbprint, $organisationId),
             organisationId: $organisationId,
+            sensitiveScopes: $sensitiveScopes,
         );
     }
 

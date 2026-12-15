@@ -10,6 +10,7 @@ use Illuminate\Http\Request;
 use Qiick\McpOAuth\Actions\RevokeConnectedAppAction;
 use Qiick\McpOAuth\Services\ConnectedAppsService;
 use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 /**
@@ -28,7 +29,12 @@ final class ConnectedAppsController
         /** @var Authenticatable $user the product's `auth` middleware guarantees one */
         $user = $request->user();
 
-        return new JsonResponse(['connectedApps' => $connectedApps->forUser($user)]);
+        $history = $request->boolean('include_revoked') ? $connectedApps->historyForUser($user) : null;
+
+        return new JsonResponse([
+            'connectedApps' => $connectedApps->forUser($user),
+            ...($history === null ? [] : ['revokedApps' => $history]),
+        ]);
     }
 
     public function destroy(Request $request, string $grantId, ConnectedAppsService $connectedApps, RevokeConnectedAppAction $revokeConnectedApp): Response
@@ -37,7 +43,9 @@ final class ConnectedAppsController
         $user = $request->user();
         $grant = $connectedApps->activeGrantOf($user, $grantId) ?? throw new NotFoundHttpException;
 
-        $revokeConnectedApp->execute($grant, $user);
+        if (! $revokeConnectedApp->execute($grant, $user)) {
+            throw new ConflictHttpException('Credentials are disabled. Grant revocation is still pending.');
+        }
 
         return $request->expectsJson() ? response()->noContent() : back();
     }

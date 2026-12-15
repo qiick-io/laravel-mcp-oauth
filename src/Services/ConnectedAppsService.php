@@ -6,10 +6,13 @@ namespace Qiick\McpOAuth\Services;
 
 use DateTimeInterface;
 use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Support\Facades\Date;
 use Laravel\Passport\Client;
 use Laravel\Passport\Passport;
 use Qiick\McpOAuth\Contracts\GrantStoreContract;
+use Qiick\McpOAuth\Contracts\RevokedGrantHistoryContract;
 use Qiick\McpOAuth\Data\GrantRecordData;
+use Qiick\McpOAuth\Internal\PassportUserIdentifier;
 use Qiick\McpOAuth\RedirectUriGuard;
 
 /**
@@ -17,6 +20,9 @@ use Qiick\McpOAuth\RedirectUriGuard;
  * (GrantStoreContract::activeForUser()), each with the client it was given to. A
  * grant whose client no longer exists is still listed, so the user can
  * revoke it.
+ *
+ * @phpstan-type ConnectedAppRow array{id: string, client: array{id: string, name: string|null, redirectHosts: list<string>}, scopes: list<string>, display: array<string, mixed>, authorizedAt: string|null, lastUsedAt: string|null}
+ * @phpstan-type RevokedAppRow array{id: string, client: array{id: string, name: string|null, redirectHosts: list<string>}, scopes: list<string>, display: array<string, mixed>, authorizedAt: string|null, lastUsedAt: string|null, revokedAt: string|null, revocationReason: string|null}
  *
  * @internal
  */
@@ -28,11 +34,50 @@ final class ConnectedAppsService
     ) {}
 
     /**
-     * @return list<array{id: string, client: array{id: string, name: string|null, redirectHosts: list<string>}, scopes: list<string>, display: array<string, mixed>, authorizedAt: string|null, lastUsedAt: string|null}>
+     * @return list<ConnectedAppRow>
      */
     public function forUser(Authenticatable $user): array
     {
-        $grants = $this->grantStore->activeForUser($user);
+        return $this->summaries($this->grantStore->activeForUser($user));
+    }
+
+    /** @return list<RevokedAppRow>|null null when the product has not adopted history */
+    public function historyForUser(Authenticatable $user): ?array
+    {
+        if (! $this->grantStore instanceof RevokedGrantHistoryContract) {
+            return null;
+        }
+
+        $now = Date::now('UTC')->toDateTimeImmutable();
+        $cutoff = $now->modify('-'.self::historyWindowDays().' days');
+        $userIdentifier = PassportUserIdentifier::of($user);
+        $grants = [];
+
+        foreach ($this->grantStore->revokedForUserSince($user, $cutoff) as $grant) {
+            if ($grant->userIdentifier === $userIdentifier && $grant->isRevoked
+                && $grant->revokedAt !== null && $grant->revokedAt > $cutoff && $grant->revokedAt <= $now) {
+                $grants[] = $grant;
+            }
+        }
+
+        return array_map(static fn (array $summary, GrantRecordData $grant): array => [
+            ...$summary,
+            'revokedAt' => $grant->revokedAt?->format(DateTimeInterface::ATOM),
+            'revocationReason' => $grant->revocationReason?->value,
+        ], $this->summaries($grants), $grants);
+    }
+
+    public static function historyWindowDays(): int
+    {
+        return 30;
+    }
+
+    /**
+     * @param  list<GrantRecordData>  $grants
+     * @return list<ConnectedAppRow>
+     */
+    private function summaries(array $grants): array
+    {
         $clientsById = Passport::client()->newQuery()
             ->whereKey(array_map(static fn (GrantRecordData $grant): string => $grant->clientId, $grants))
             ->get()

@@ -226,8 +226,7 @@ a five-minute lease) before it writes the product's grant, and deletes it in
 the commit that records the revoke, so a row outlives only a revoke that
 failed or stopped. Every claim gives the row a new `id`. Once the lease ran
 out, `mcp-oauth:complete-revocations` claims it and completes the revoke,
-recording the one audit entry for a grant revoked with the row's `reason`
-(only Connected apps revokes with `user` or `expired`), revoking a grant still
+recording the one audit entry for a grant revoked with the row's `reason`, revoking a grant still
 active, and recording nothing for one revoked for another reason or gone.
 `mcp-oauth:prune-revoked` keeps every product grant revoked since the oldest
 row's `created_at`. A row
@@ -243,7 +242,7 @@ grants, in the binding's tenant when scoped.
 | `client_id` | uuid | no | — | |
 | `grant_id` | uuid | yes | null | unique: one operation per grant; null for a lock row |
 | `user_identifier` | string(64), binary collation | yes | null | index; the grant's user, null for a lock row |
-| `reason` | string(32) | yes | null | `user` or `expired`; null for a lock row |
+| `reason` | string(32) | yes | null | `user`, `expired`, `admin_grant`, `signed_out_everywhere`, `two_factor_reset`, `two_factor_disabled` or `sessions_revoked`; null for a lock row |
 | `leased_until` | dateTime | yes | null | index, UTC; the claim's lease; null for a lock row |
 | `created_at` | dateTime | no | — | index, UTC; kept through every claim |
 | `schema_version` | unsignedSmallInteger | no | 1 | — |

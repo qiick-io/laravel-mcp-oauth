@@ -12,11 +12,13 @@ use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\Date;
 use Qiick\McpOAuth\Contracts\BatchGrantLookupContract;
 use Qiick\McpOAuth\Contracts\GrantStoreContract;
+use Qiick\McpOAuth\Contracts\RevokedGrantHistoryContract;
 use Qiick\McpOAuth\Data\RevokedRecordsPurgeData;
 use Qiick\McpOAuth\Events\McpRevokedRecordsPurgedEvent;
 use Qiick\McpOAuth\Internal\BoundedPositiveInt;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Qiick\McpOAuth\Models\OAuthConsentRecord;
+use Qiick\McpOAuth\Services\ConnectedAppsService;
 use Qiick\McpOAuth\Services\GrantBindingsService;
 use Qiick\McpOAuth\Services\PendingRevocationsService;
 
@@ -68,7 +70,10 @@ final class PurgeRevokedRecordsAction
         // Never a grant a Connected apps revoke still has to record: each was revoked after its
         // operation opened, so the oldest open operation bounds the cutoff.
         $oldestOperation = PendingRevocationsService::oldestOpenedAt();
-        $grantCutoff = $oldestOperation === null ? $cutoff->toDateTimeImmutable() : min($cutoff->toDateTimeImmutable(), $oldestOperation);
+        $historyCutoff = $this->grantStore instanceof RevokedGrantHistoryContract
+            ? $now->subDays(max($retentionDays, ConnectedAppsService::historyWindowDays()))->toDateTimeImmutable()
+            : $cutoff->toDateTimeImmutable();
+        $grantCutoff = $oldestOperation === null ? $historyCutoff : min($historyCutoff, $oldestOperation);
         $grantCount = $this->grantStore->purgeRevokedBefore($grantCutoff);
 
         $this->events->dispatch(new McpRevokedRecordsPurgedEvent(

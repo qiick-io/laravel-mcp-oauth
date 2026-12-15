@@ -19,5 +19,6 @@ final readonly class PendingRevocationData
         public string $clientId,
         public string $grantId,
         public RevocationReasonEnum $reason,
+        public bool $isNew = true,
     ) {}
 }

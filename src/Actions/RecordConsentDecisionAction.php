@@ -90,6 +90,7 @@ final class RecordConsentDecisionAction
             'resources' => $decision?->resources,
             'all_resources' => $decision !== null && $decision->hasAllResources,
             'attributes' => $decision?->attributes,
+            ...($decision === null || $decision->sensitiveScopes === [] ? [] : ['metadata' => ['sensitive_scopes' => $decision->sensitiveScopes]]),
             // What the rendered page showed, for an approval and a denial alike.
             'consent_version' => $pendingAuthorizationRequest->renderedConsentVersion,
             'locale' => $pendingAuthorizationRequest->renderedLocale,

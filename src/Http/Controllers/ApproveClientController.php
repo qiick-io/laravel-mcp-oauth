@@ -31,13 +31,13 @@ final class ApproveClientController
 
     public function __invoke(Request $request): Response
     {
-        $pendingAuthorizationRequest = $this->pendingAuthorizationRequests->claim($request);
+        $pendingAuthorizationRequest = $this->pendingAuthorizationRequests->claimApproval($request);
 
         try {
-            $response = $this->approveConsent->execute($request, $pendingAuthorizationRequest);
+            return $this->approveConsent->execute($request, $pendingAuthorizationRequest);
         } catch (ConflictHttpException $consentTextChanged) {
             // A stale page cannot be approved later either.
-            $this->pendingAuthorizationRequests->forget($request);
+            $this->pendingAuthorizationRequests->consume($request);
 
             throw $consentTextChanged;
         } catch (OAuthServerException $issuanceFailure) {
@@ -53,6 +53,5 @@ final class ApproveClientController
             throw $failure;
         }
 
-        return $response;
     }
 }

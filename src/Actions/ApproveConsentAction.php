@@ -16,6 +16,7 @@ use Laravel\Passport\Passport;
 use League\OAuth2\Server\Exception\OAuthServerException;
 use LogicException;
 use Qiick\McpOAuth\Contracts\AuditLoggerContract;
+use Qiick\McpOAuth\Contracts\ConsentStepUpContract;
 use Qiick\McpOAuth\Contracts\GrantCeilingContract;
 use Qiick\McpOAuth\Contracts\GrantStoreContract;
 use Qiick\McpOAuth\Contracts\InstallationGrantStoreContract;
@@ -25,6 +26,7 @@ use Qiick\McpOAuth\Data\GrantRecordData;
 use Qiick\McpOAuth\Data\PendingAuthorizationRequestData;
 use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Events\McpConsentApprovedEvent;
+use Qiick\McpOAuth\Internal\BrowserAuthorizationService;
 use Qiick\McpOAuth\Internal\PassportUserIdentifier;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Qiick\McpOAuth\Services\AuthorizationResponseService;
@@ -89,6 +91,16 @@ final class ApproveConsentAction
      */
     public function execute(Request $request, PendingAuthorizationRequestData $pendingAuthorizationRequest): Response
     {
+        if (app()->bound(ConsentStepUpContract::class)) {
+            if (! BrowserAuthorizationService::hasAllowedHeaders($request->headers->all('Authorization'))) {
+                throw new AccessDeniedHttpException('Grant approval requires a signed-in browser.');
+            }
+
+            app(ConsentStepUpContract::class)->ensureConfirmed(
+                $request, $pendingAuthorizationRequest->user, 'mcp-oauth.approve', $request->string('auth_token')->value(),
+            );
+        }
+
         $authorizationRequest = $pendingAuthorizationRequest->authorizationRequest;
         $client = $this->consentPages->clientInfo(
             $pendingAuthorizationRequest->client, $authorizationRequest->getRedirectUri(),
@@ -106,8 +118,7 @@ final class ApproveConsentAction
 
         // Keep the metadata row locked through code issuance. Re-consent must
         // see the earlier code when it retires that grant and its credentials.
-        /** @var array{GrantRecordData, Response} $approval Laravel 12 types transaction() as mixed */
-        $approval = $connection->transaction(function () use ($request, $pendingAuthorizationRequest, $decision, $client, $redirectHost, $authorizationRequest): array {
+        $approve = function () use ($request, $pendingAuthorizationRequest, $decision, $client, $redirectHost, $authorizationRequest): array {
             $grant = $this->persistApproval($request, $pendingAuthorizationRequest, $decision, $client);
             $request->attributes->set(GrantRecordData::APPROVED_GRANT_ATTRIBUTE, $grant);
             $authorizationRequest->setAuthorizationApproved(true);
@@ -117,12 +128,24 @@ final class ApproveConsentAction
                 'client_id' => $decision->clientId,
                 'redirect_host' => $redirectHost,
                 'scopes' => $decision->scopes,
+                ...($decision->sensitiveScopes === [] ? [] : ['sensitive_scopes' => $decision->sensitiveScopes]),
                 'resources' => $decision->resources,
                 ...($grant->installation === null ? [] : ['install_id' => $grant->installation->installId]),
             ]);
 
+            // A stalled approval may outlive its short lock lease. Recheck before commit.
+            $this->pendingAuthorizationRequests->requireCurrentAccountVersion($request, $decision->userIdentifier);
+
             return [$grant, $response];
-        });
+        };
+        $approval = $this->pendingAuthorizationRequests->duringGrantLifecycle($decision->userIdentifier, function () use ($request, $connection, $decision, $approve): array {
+            $this->pendingAuthorizationRequests->requireCurrentAccountVersion($request, $decision->userIdentifier);
+
+            /** @var array{GrantRecordData, Response} $approval Laravel 12 types transaction() as mixed */
+            $approval = $connection->transaction($approve);
+
+            return $approval;
+        }, isApproval: true);
         [$grant, $response] = $approval;
         $this->pendingAuthorizationRequests->consume($request);
 
@@ -205,6 +228,13 @@ final class ApproveConsentAction
             if ($storedResourceScopes !== $approvedResourceScopes) {
                 throw new LogicException('The GrantStoreContract must preserve the approved resource scopes.');
             }
+        }
+
+        $storedSensitiveScopes = $grant->sensitiveScopes;
+        sort($storedSensitiveScopes, SORT_STRING);
+
+        if ($storedSensitiveScopes !== $decision->sensitiveScopes) {
+            throw new LogicException('The GrantStoreContract must preserve the approved sensitive scopes.');
         }
 
         $this->storeBinding($decision, $grant, $principalId, $ceilingPrincipalId);
