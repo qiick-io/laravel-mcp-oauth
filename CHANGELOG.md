@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-rc.3] - 2026-12-15
+
 ### Added
 
 - Opt-in browser-bound OAuth consent, approval step-up and a top-level frame
@@ -284,6 +286,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   named, and comments give the reason instead of a private design id; the
   Signaculum-guard error no longer cites one. No behaviour changes (#99).
 - Pint now requires a blank line before control-flow statements (#99).
+
+### Upgrade notes
+
+- From `1.0.0-rc.2`, bump the Composer pin to `1.0.0-rc.3` and adopt the
+  consent and grant lifecycle protections (browser-bound consent, sensitive
+  scopes, account revocation, Connected apps history). No schema migration.
+  See [UPGRADING.md](UPGRADING.md#1000-rc3).
+- From a beta, follow the full release-candidate path in
+  [UPGRADING.md](UPGRADING.md) (Access and Outbound `^1.0`, admin switches,
+  Companion and revocation contracts, pending-revocation migration).
 
 ## [1.0.0-beta.2] - 2026-11-28
 
@@ -693,6 +705,7 @@ migrations (`UPGRADING.md`).
   `composer.json` `require` entry with constraint rationale, usage,
   maintainer, license, known risk and an in-package exit plan.
 
-[Unreleased]: https://github.com/qiick-io/laravel-mcp-oauth/compare/v1.0.0-beta.2...develop
+[Unreleased]: https://github.com/qiick-io/laravel-mcp-oauth/compare/v1.0.0-rc.3...develop
+[1.0.0-rc.3]: https://github.com/qiick-io/laravel-mcp-oauth/compare/v1.0.0-rc.2...v1.0.0-rc.3
 [1.0.0-beta.2]: https://github.com/qiick-io/laravel-mcp-oauth/compare/v1.0.0-beta.1...v1.0.0-beta.2
 [1.0.0-beta.1]: https://github.com/qiick-io/laravel-mcp-oauth/releases/tag/v1.0.0-beta.1
