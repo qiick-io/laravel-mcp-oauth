@@ -19,6 +19,7 @@ use Qiick\McpOAuth\Http\Controllers\IssueTokenController;
 use Qiick\McpOAuth\Http\Controllers\ProtectedResourceMetadataController;
 use Qiick\McpOAuth\Http\Controllers\RegisterClientController;
 use Qiick\McpOAuth\Http\Controllers\RevokeTokenController;
+use Qiick\McpOAuth\Http\Middleware\BindConsentBrowserMiddleware;
 use Qiick\McpOAuth\Http\Middleware\EnsureMcpOAuthEnabledMiddleware;
 use Qiick\McpOAuth\Http\Middleware\EnsureRevocationEnabledMiddleware;
 use Qiick\McpOAuth\Http\Middleware\UsePrimaryPassportConnectionMiddleware;
@@ -178,7 +179,7 @@ final class McpOAuthRoutes
                 }
 
                 Route::get('oauth/authorize', [AuthorizeClientController::class, 'authorize'])
-                    ->middleware([UsePrimaryPassportConnectionMiddleware::class, ValidateAuthorizationRequestMiddleware::class])
+                    ->middleware([UsePrimaryPassportConnectionMiddleware::class, ValidateAuthorizationRequestMiddleware::class, BindConsentBrowserMiddleware::class])
                     ->name('passport.authorizations.authorize');
 
                 $guard = config('passport.guard');

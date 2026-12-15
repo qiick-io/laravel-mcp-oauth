@@ -135,12 +135,16 @@ final class ValidateAuthorizationRequestMiddleware
             return;
         }
 
-        $promptValues = array_diff(explode(' ', $prompt), ['login']);
+        $promptValues = array_diff(array_map(trim(...), explode(' ', $prompt)), ['login']);
         $request->query->set('prompt', implode(' ', $promptValues));
     }
 
     private function refusalFor(Request $request): ?JsonResponse
     {
+        if (is_array($request->query->all()['prompt'] ?? null)) {
+            return self::oauthError('invalid_request', 'Send a single space-delimited prompt parameter.');
+        }
+
         if ($request->query('response_type') !== 'code') {
             return self::oauthError('unsupported_response_type', 'Only response_type=code is supported.');
         }

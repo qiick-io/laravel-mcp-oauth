@@ -11,13 +11,16 @@ use Laravel\Passport\Bridge\RefreshTokenRepository as PassportRefreshTokenReposi
 use Laravel\Passport\Passport;
 use League\OAuth2\Server\Exception\OAuthServerException;
 use Qiick\McpOAuth\Bridge\FamilyRevokingRefreshTokenRepository;
+use Qiick\McpOAuth\Contracts\AuditLoggerContract;
 use Qiick\McpOAuth\Contracts\GrantStoreContract;
 use Qiick\McpOAuth\Data\GrantRecordData;
 use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Events\McpRefreshTokenReusedEvent;
 use Qiick\McpOAuth\Exceptions\InvalidMcpOAuthConfigException;
+use Qiick\McpOAuth\Listeners\RecordRefreshTokenReuseListener;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Qiick\McpOAuth\Services\GrantBindingsService;
+use Qiick\McpOAuth\Testing\FakeAuditLogger;
 use Qiick\McpOAuth\Testing\FakeGrantStore;
 use Qiick\McpOAuth\Tests\Support\HookedGrantStore;
 use Qiick\McpOAuth\Tests\Support\PassportBootedTestCase;
@@ -195,6 +198,31 @@ it('revokes the token family and throws invalid_grant when a used refresh token 
             && $event->userIdentifier === hash_hmac('sha256', 'mcp-oauth:access-token-subject:'.('42'), (string) config('app.key'))
             && $event->revokedTokenCount === 3;
     });
+});
+
+it('audits detected refresh reuse through an opted-in product activity sink', function (): void {
+    $auditLog = new FakeAuditLogger;
+    app()->instance(AuditLoggerContract::class, $auditLog);
+    Event::listen(McpRefreshTokenReusedEvent::class, RecordRefreshTokenReuseListener::class);
+    /** @var FakeGrantStore $grantStore */
+    $grantStore = app(GrantStoreContract::class);
+    $family = seedBoundFamily($grantStore);
+    $repository = app(FamilyRevokingRefreshTokenRepository::class);
+
+    $repository->revokeRefreshToken($family['refreshTokenId']);
+    expect($auditLog->entries)->toBe([]);
+    expect(fn () => $repository->revokeRefreshToken($family['refreshTokenId']))->toThrow(OAuthServerException::class);
+
+    expect($auditLog->entries)->toBe([[
+        'event' => 'oauth_refresh_token_reused', 'causer' => null, 'grantId' => $family['grant']->id,
+        'properties' => ['client_id' => $family['grant']->clientId, 'revoked_token_count' => 3],
+    ]]);
+
+    $installId = (string) Str::uuid7();
+    event(new McpRefreshTokenReusedEvent($family['grant']->clientId, 'pseudonym', $family['grant']->id, 2, $installId));
+    expect($auditLog->entries[1]['properties'])->toBe([
+        'client_id' => $family['grant']->clientId, 'revoked_token_count' => 2, 'install_id' => $installId,
+    ]);
 });
 
 it('treats a missing refresh token as revoked without family side effects', function (): void {

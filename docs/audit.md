@@ -22,15 +22,18 @@ before the change's event:
   with a five-minute lease, committed on its own. Then, holding the client's
   lock again, it writes the product's `GrantStoreContract`, the binding, token
   and code changes and the entry, and deletes the operation in the same
-  commit. A second request for the same grant while the lease runs records
-  nothing and leaves the revoke to the claim.
+  commit. If another request finds a still-active grant held by a live claim,
+  it immediately disables the binding, Passport tokens and unexchanged codes
+  under the same client lock. The interactive routes return 409 while the
+  original claim retains the responsibility for product bookkeeping and audit.
   A `GrantStoreContract` on Passport's connection rolls back with a failing
-  sink, so the grant stays active, the claim is released and a retry starts
-  over. A store that commits on its own keeps the grant revoked: the package
+  sink, so the grant stays active and the claim is released for a retry. The
+  package independently revokes the existing Passport tokens and unexchanged
+  codes. A store that commits on its own keeps the grant revoked: the package
   revokes the tokens at once and completes the revoke from the claim; if that
   fails too, `mcp-oauth:complete-revocations` (scheduled every five minutes)
-  takes over the operation once its lease ran out and completes it. Only
-  Connected apps revokes with `user` and `expired`, so a grant revoked with the
+  takes over the operation once its lease ran out and completes it. The
+  claimed revocation paths have exclusive reasons, so a grant revoked with the
   operation's reason was revoked by it and gets the bookkeeping and the entry;
   one still active is revoked then, and one revoked for another reason or gone
   gets no entry. Retention keeps every grant revoked since the oldest open
@@ -67,9 +70,10 @@ callback URL, authorization header or request body. The causer is the
 
 | Event | Causer | `grantId` | Properties |
 | --- | --- | --- | --- |
-| `oauth_consent_approved` | the user | the new grant | `client_id`, `redirect_host`, `scopes`, `resources` |
+| `oauth_consent_approved` | the user | the new grant | `client_id`, `redirect_host`, `scopes`, `resources`, and nonempty `sensitive_scopes` |
 | `oauth_consent_denied` | the user | null | `client_id`, `redirect_host` |
-| `oauth_grant_revoked` | the user (Connected apps) or null (RFC 7009 or expiry) | the grant | `client_id`, `redirect_host` (from the approval's consent record; null once purged), `reason` (`user`, `client` or `expired`); from Connected apps and expiry also `operation_id`, the operation row's id |
+| `oauth_grant_revoked` | the user, the administrator on the interactive request, or null for a client, expiry, an account security change or deferred admin completion | the grant | `client_id`, `redirect_host` (from the approval's consent record), `reason`; claimed revocations include `operation_id` |
+| `oauth_refresh_token_reused` | null | the affected grant | `client_id`, `revoked_token_count`, optional `install_id` |
 | `oauth_client_blocked` | the admin | null | `client_id` |
 | `oauth_cimd_credentials_revoked` | null (the operator command or a refetch) | null | `client_id`, `cause` (`operator`, `metadata_document_changed` when a refetched document changes its callbacks or grant types, `metadata_document_client_id_mismatch` when a refetched document names another `client_id` (CIMD draft §6.1), `companion_definition_changed` when a shipped Companion definition changes) |
 | `oauth_client_organisation_reassigned` | the actor when supplied, otherwise null | null | `client_id`, `previous_organisation_id`, `organisation_id` (null denotes global ownership) |
@@ -83,6 +87,54 @@ entry; `McpTokenRevokedEvent` reports it.
 When consent or a revocation concerns an installation, the audit entry includes
 its `install_id`. The associated Laravel events expose the same identifier as
 `installId`, including the refresh-reuse event.
+
+## Refresh reuse activity
+
+Register `RecordRefreshTokenReuseListener` to send the existing
+`McpRefreshTokenReusedEvent` to the product's `AuditLoggerContract`.
+
+```php
+Event::listen(McpRefreshTokenReusedEvent::class, RecordRefreshTokenReuseListener::class);
+```
+
+The listener runs after refresh reuse has committed the family revocation.
+Log the entry as a security activity whose subject is the public grant ID.
+The count includes access and refresh rows revoked in that detection. A repeated
+presentation can produce a further detection with a count of zero. A sink
+failure can leave an activity entry absent after the credentials are already
+revoked. Products with an existing reuse listener can keep it as their single
+activity writer. [RFC 9700 §4.14.2](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.14.2)
+
+## Account and administrator revocation
+
+After the product commits a global sign-out, a two-factor reset or disable,
+or an administrator session revocation, call
+`RevokeUserOAuthGrantsAction::execute($subject, $reason)` synchronously for
+the account across all its organisations and installations. Implement
+`AccountGrantStoreContract` on the same bound grant store. Its dedicated
+account-wide query runs on the primary and must include grants outside the
+selected organisation. Use `SignedOutEverywhere`,
+`TwoFactorReset`, `TwoFactorDisabled` or `SessionsRevoked` respectively. The
+product's session and factor actions remain responsible for invalidating the
+sessions and step-up state. Call from the trusted server-side mutation flow
+and handle a failure as incomplete cleanup. The action attempts every grant
+and throws `AccountGrantRevocationException` with failures and pending grant
+IDs if any remain. Report the incomplete cleanup and retry. The package
+clears pending consents and revokes each active grant, its access and refresh
+tokens, and unused authorization codes. A short-lived cache version prevents
+an in-flight approval from issuing credentials after the account change. Full
+account erasure clears this version with the pending requests. Approval holds
+the account lock for up to 30 seconds if left by a crashed process. The
+account-wide action keeps a longer lease to process multiple grants. A
+single-browser sign-out stays separate. The product authorizes account-wide
+session revocation, including protected users, and records the initiating
+actor on the session or factor activity entry.
+
+The administrator grant route writes `admin_grant` and the current actor.
+If the existing durable revoke operation is recovered by the maintenance
+command, the completion has a null actor. The operation retains only the
+grant subject and reason. Keep the product's step-up and administrator
+audit entries for attribution in that case.
 
 ## Keeping the 1.5 activity log
 

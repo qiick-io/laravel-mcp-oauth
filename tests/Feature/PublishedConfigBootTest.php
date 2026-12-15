@@ -21,6 +21,7 @@ it('fills missing keys in older published sections and keeps their overrides', f
     $provider->boot();
 
     expect(config('mcp-oauth.cimd.consent_displays_metadata_document_host'))->toBeFalse()
+        ->and(config('mcp-oauth.bind_consent_to_browser'))->toBeFalse()
         ->and(config('mcp-oauth.cimd.max_document_bytes'))->toBe('2048')
         ->and(config('mcp-oauth.cimd.timeout_seconds'))->toBe($shipped['cimd']['timeout_seconds'])
         ->and(config('mcp-oauth.cimd.cache_min_seconds'))->toBe($shipped['cimd']['cache_min_seconds'])
@@ -54,13 +55,14 @@ it('rejects a present invalid boolean by name during boot', function (string $ke
 
     expect(fn () => (new McpOAuthServiceProvider($this->app))->boot())
         ->toThrow(InvalidMcpOAuthConfigException::class, $key);
-})->with(['migrations.load', 'migrations.client_organisation_trigger', 'revocation_enabled', 'retention.schedule', 'cimd.consent_displays_metadata_document_host', 'companion.enabled']);
+})->with(['migrations.load', 'migrations.client_organisation_trigger', 'revocation_enabled', 'bind_consent_to_browser', 'retention.schedule', 'cimd.consent_displays_metadata_document_host', 'companion.enabled']);
 
 it('normalizes supplied boolean switches and preserves product adapters', function (): void {
     $switches = [
         'companion.enabled' => ['0', false],
         'cimd.consent_displays_metadata_document_host' => ['yes', true],
         'revocation_enabled' => ['no', false],
+        'bind_consent_to_browser' => ['yes', true],
         'retention.schedule' => ['on', true],
         'migrations.load' => ['false', false],
         'migrations.client_organisation_trigger' => ['false', false],

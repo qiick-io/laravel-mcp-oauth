@@ -106,10 +106,11 @@ final class McpOAuthEraser
                 ]));
                 $scrubbedConsent = $this->scrubConsent($subjectConsent, $dryRun);
                 $stores[$subjectStores->consentRecordsTable] = self::counts(anonymised: $scrubbedConsent, kept: $scrubbedConsent);
-                // The pending consent request, cached under a key derived from the user. It
-                // belongs to no organisation, so an organisation-scoped run leaves it.
+                // Pending consent and its cancellation version belong to the account, so an
+                // organisation-scoped run leaves both cache keys alone.
                 $pendingKey = PendingAuthorizationRequestService::pendingKey($userId);
-                $pendingCount = $this->cache->has($pendingKey) ? 1 : 0;
+                $lifecycleKey = PendingAuthorizationRequestService::lifecycleKey($userId);
+                $pendingCount = (int) $this->cache->has($pendingKey) + (int) $this->cache->has($lifecycleKey);
                 $isPendingErased = $organisationId === null;
                 $stores['cache:pending-authorization'] = $isPendingErased
                     ? self::counts(deleted: $pendingCount)

@@ -20,6 +20,7 @@ final readonly class ConsentDecisionData
      * @param  string|null  $consentVersion  the version of the consent text the product showed
      * @param  string|null  $locale  the locale the page was shown in
      * @param  array<string, string>  $resourceScopes  approved audience to wire scope pairs, empty for legacy MCP grants
+     * @param  list<string>  $sensitiveScopes  explicitly selected sensitive product scopes, in canonical order
      */
     public function __construct(
         public string $clientId,
@@ -36,5 +37,6 @@ final readonly class ConsentDecisionData
         public array $resourceScopes = [],
         public ?GrantInstallationData $installation = null,
         public ?string $organisationId = null,
+        public array $sensitiveScopes = [],
     ) {}
 }

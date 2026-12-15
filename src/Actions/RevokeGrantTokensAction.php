@@ -31,19 +31,31 @@ final class RevokeGrantTokensAction
 
     public function execute(GrantRecordData $grant, RevocationReasonEnum $reason): void
     {
+        $this->disableCredentials($grant, $reason);
+        $this->startConsentRetention->execute($grant->id, $grant->revokedAt);
+    }
+
+    /** Disable issuance and existing credentials while the caller holds the client lock. */
+    public function disableCredentials(GrantRecordData $grant, RevocationReasonEnum $reason): void
+    {
         GrantBindingsService::retire(GrantBindingsService::query()->where('grant_id', $grant->id), $reason);
 
+        $this->revokePassportCredentials($grant);
+    }
+
+    /** Leaves the grant and its binding alone if bookkeeping could not be completed. */
+    public function revokePassportCredentials(GrantRecordData $grant): void
+    {
         $this->revokePassportTokens($grant);
 
         Passport::authCode()->newQuery()->whereIn('id', OAuthAuthCodeExchange::query()
             ->where('grant_id', $grant->id)
             ->select('auth_code_id'))->update(['revoked' => true]);
 
-        $this->startConsentRetention->execute($grant->id, $grant->revokedAt);
     }
 
     /** Revokes the token family without relying on the package bookkeeping tables. */
-    public function revokePassportTokens(GrantRecordData $grant): void
+    private function revokePassportTokens(GrantRecordData $grant): void
     {
         // Ids read first: MySQL refuses an UPDATE whose subquery reads the same table (error 1093).
         $grantAccessTokenIds = Passport::token()->newQuery()->useWritePdo()

@@ -852,6 +852,7 @@ it('writes only ciphertext of the pending request and its form token to the cach
 it('keys the pending requests by a hash of the user identifier', function (): void {
     expect(PendingAuthorizationRequestService::pendingKey('42'))->toBe('mcp-oauth:v1:pending-authorization:'.hash('sha256', '42'));
     expect(PendingAuthorizationRequestService::pendingLockKey('42'))->toBe('mcp-oauth:v1:pending-authorization-lock:'.hash('sha256', '42'));
+    expect(PendingAuthorizationRequestService::lifecycleKey('42'))->toBe('mcp-oauth:grant-lifecycle-version:v1:'.hash('sha256', '42'));
 });
 
 it('keeps the newest ten pending consent pages of a user', function (): void {
@@ -1038,6 +1039,8 @@ it('refuses a cache store without locks for pending requests', function (): void
 
     expect(fn () => app(PendingAuthorizationRequestService::class)->forgetFor('42'))
         ->toThrow(LogicException::class, 'MCP OAuth needs a cache store with atomic locks for pending consent requests.');
+    expect(fn () => app(PendingAuthorizationRequestService::class)->duringGrantLifecycle('42', static fn (): bool => true))
+        ->toThrow(LogicException::class, 'MCP OAuth needs a cache store with atomic locks for consent and account revocation.');
 });
 
 it('reports a failed cache write with ciphertext only', function (): void {
@@ -1461,7 +1464,7 @@ it('keeps a committed decision consumed when a consent listener throws', functio
     $this->delete('/oauth/authorize', ['auth_token' => $props['authToken']])->assertStatus(403);
 
     expect(OAuthConsentRecord::query()->count())->toBe(1)
-        ->and(Cache::has('mcp-oauth:consent-claim:v1:'.hash('sha256', $props['authToken'])))->toBeTrue();
+        ->and(Cache::get('mcp-oauth:consent-claim:v1:'.hash('sha256', $props['authToken'])))->toBeTrue();
 })->with([
     'approve' => ['POST', McpConsentApprovedEvent::class],
     'deny' => ['DELETE', McpConsentDeniedEvent::class],
@@ -1556,7 +1559,7 @@ it('judges the posted choices against the offered options, never the form', func
     'silence is not every resource' => [['resources' => []], 'resources'],
     'resources omitted' => [['resources' => null], 'resources'],
     'all_resources not a boolean' => [['all_resources' => 'yes'], 'all_resources'],
-    'organisation when none is offered' => [['organisation' => 'acme'], 'organisation'],
+    'organisation when none is offered' => [['organisation' => '0193b6a4-0000-7000-8000-00000000000a'], 'organisation'],
 ]);
 
 it('refuses a role when the product offers no role choice', function (): void {
@@ -1662,7 +1665,7 @@ it('refuses the only organisation when it is not grantable', function (): void {
         resources: $defaultOptions->resources,
         isResourceSelectionRequired: true,
         canGrant: true,
-        organisations: [new ConsentOptionData('acme', 'Acme', isGrantable: false)],
+        organisations: [new ConsentOptionData((string) Str::uuid7(), 'Acme', isGrantable: false)],
     ));
     McpOAuthRoutes::register();
     $client = $this->createClient();
@@ -1670,7 +1673,7 @@ it('refuses the only organisation when it is not grantable', function (): void {
 
     $this->postJson('/oauth/authorize', validApproval($props['authToken']))
         ->assertStatus(422)
-        ->assertJsonValidationErrors(['organisation']);
+        ->assertJsonPath('errors.organisation.0', 'You cannot grant access for this organisation.');
 });
 
 it('lets the product refuse the decision after the package checks', function (): void {

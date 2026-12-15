@@ -18,7 +18,7 @@ use Qiick\McpOAuth\Testing\FakeGrantStore;
  * right after a code is consumed, a replay of the code while the winner binds
  * its token, or a look at the tokens when a grant is revoked.
  */
-final class HookedGrantStore implements GrantStoreContract
+class HookedGrantStore implements GrantStoreContract
 {
     /** Runs once, before the next find() reads the grant. */
     public ?Closure $beforeNextFind = null;

@@ -16,6 +16,7 @@ Format: [MADR-light](https://github.com/adr/madr/blob/main/docs/madr-light/templ
 | 0006 | RFC 7009 revocation semantics | 2026-11-23 | Accepted |
 | 0007 | Revoked credential retention window | 2026-11-22 | Accepted |
 | 0008 | Standard personal-data eraser shape | 2026-11-24 | Accepted |
+| 0009 | Consent and grant lifecycle protections | 2026-12-15 | Accepted |
 
 ## Fleet decisions this package implements
 

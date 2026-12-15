@@ -43,6 +43,48 @@ it('finds the newest active grant and retires it on renewed consent', function (
         ->and($store->replacedDecisions)->toBe([$decision]);
 });
 
+it('replaces only the grant for the consent organisation and preserves its sensitive scopes', function (): void {
+    $store = new FakeGrantStore;
+    $decisionFor = static fn (?string $organisation): ConsentDecisionData => new ConsentDecisionData(
+        'client', 'user', 'https://app.example/callback', ['write'], null, [], false,
+        organisationId: $organisation, sensitiveScopes: ['write'],
+    );
+    $original = $store->replace($decisionFor('selected-organisation'));
+    $unscoped = $store->replace($decisionFor(null));
+    $other = $store->replace($decisionFor('other-organisation'));
+    $replacement = $store->replace($decisionFor('selected-organisation'));
+
+    expect($replacement->metadata)->toBe(['organisation_id' => 'selected-organisation'])
+        ->and($replacement->sensitiveScopes)->toBe(['write'])
+        ->and($store->find($original->id)?->revocationReason)->toBe(RevocationReasonEnum::Reconsent)
+        ->and($store->find($unscoped->id))->toBe($unscoped)
+        ->and($store->find($other->id))->toBe($other);
+});
+
+it('lists dated revoked grants for the requested user newest first and strictly after the cutoff', function (): void {
+    $store = new FakeGrantStore;
+    $user = (new TestUser)->forceFill(['id' => 42]);
+    $cutoff = new DateTimeImmutable('2026-01-01T00:00:00Z');
+    $snapshot = static fn (string $id, bool $isRevoked, ?DateTimeImmutable $revokedAt, string $owner = '42'): GrantRecordData => new GrantRecordData(
+        $id, 'client', $owner, $isRevoked, ['read'], null, null, revokedAt: $revokedAt,
+    );
+    $recent = $snapshot('recent', true, $cutoff->modify('+1 day'));
+    $latest = $snapshot('latest', true, $cutoff->modify('+2 days'));
+
+    foreach ([
+        $recent,
+        $snapshot('at-cutoff', true, $cutoff),
+        $snapshot('without-date', true, null),
+        $snapshot('another-user', true, $cutoff->modify('+1 day'), '43'),
+        $snapshot('active', false, $cutoff->modify('+1 day')),
+        $latest,
+    ] as $grant) {
+        $store->seed($grant);
+    }
+
+    expect($store->revokedForUserSince($user, $cutoff))->toBe([$latest, $recent]);
+});
+
 it('replaces the first matching active installation across all grant dimensions', function (): void {
     $store = new FakeGrantStore;
     $installation = new GrantInstallationData('installation', 'thumbprint', 'organisation');

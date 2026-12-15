@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Qiick\McpOAuth\Actions;
 
+use Closure;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Support\Facades\Auth;
@@ -40,9 +41,9 @@ final class RevokeConnectedAppAction
         private readonly AuditLoggerContract $auditLogger,
     ) {}
 
-    public function execute(GrantRecordData $grant, Authenticatable $user): void
+    public function execute(GrantRecordData $grant, Authenticatable $user): bool
     {
-        $this->revoke($grant, $user, RevocationReasonEnum::User);
+        return $this->revoke($grant, $user, RevocationReasonEnum::User);
     }
 
     /** The caller has checked the absolute lifetime of this installation. */
@@ -51,29 +52,57 @@ final class RevokeConnectedAppAction
         $this->revoke($grant, null, RevocationReasonEnum::Expired);
     }
 
-    private function revoke(GrantRecordData $grant, ?Authenticatable $user, RevocationReasonEnum $reason): void
+    /** The product has invalidated the associated browser sessions or authentication state. */
+    public function revokeAfterAccountSecurityChange(GrantRecordData $grant, RevocationReasonEnum $reason): bool
+    {
+        return $this->revoke($grant, null, $reason);
+    }
+
+    /**
+     * The caller has required step-up. Recheck live authority before accepting the revocation.
+     *
+     * @param  Closure(): void  $authorize
+     */
+    public function revokeAsAdministrator(GrantRecordData $grant, Authenticatable $actor, Closure $authorize): bool
+    {
+        return $this->revoke($grant, $actor, RevocationReasonEnum::AdminGrant, $authorize);
+    }
+
+    /**
+     * @param  (Closure(): void)|null  $authorize
+     * @return bool whether the grant is revoked or gone. Incomplete claims leave credentials disabled.
+     */
+    private function revoke(GrantRecordData $grant, ?Authenticatable $user, RevocationReasonEnum $reason, ?Closure $authorize = null): bool
     {
         $connection = Passport::token()->getConnection();
         PendingRevocationsService::ensureClientLock($grant->clientId);
         // Committed on its own, before the grant write: should a GrantStoreContract that commits on its
         // own keep the grant revoked while the rest rolls back, this claim survives, its lease runs
         // out, and mcp-oauth:complete-revocations completes the revoke from it.
-        $operation = $connection->transaction(function () use ($grant, $reason): ?PendingRevocationData {
+        /** @var PendingRevocationData|bool $operation Laravel 12 types transaction() as mixed */
+        $operation = $connection->transaction(function () use ($grant, $reason, $authorize): PendingRevocationData|bool {
             PendingRevocationsService::lockClient($grant->clientId);
 
-            return PendingRevocationsService::claim($grant, $reason, fn (): bool => $this->hasActiveGrant($grant));
+            $authorize?->__invoke();
+
+            return PendingRevocationsService::claim($grant, $reason, fn (): bool => $this->hasActiveGrant($grant))
+                ?? $this->disableIfActive($grant, $reason);
         });
 
-        // Already revoked, or another request holds this grant's revoke and completes it.
-        if ($operation === null) {
-            return;
+        if (is_bool($operation)) {
+            return $operation;
         }
+
+        $user = $operation->isNew ? $user : null;
 
         try {
             $revokedGrant = $this->complete($operation, $user);
         } catch (Throwable $transactionFailure) {
             // Commit the Passport revocation on its own so the credentials cannot be used meanwhile.
-            $connection->transaction(fn () => $this->revokeGrantTokens->revokePassportTokens($grant));
+            $connection->transaction(function () use ($grant): void {
+                PendingRevocationsService::lockClient($grant->clientId);
+                $this->revokeGrantTokens->revokePassportCredentials($grant);
+            });
 
             // Still active: the grant write rolled back with the rest, or never ran. Release the claim
             // so a retry starts over; a claim left behind is completed once its lease runs out.
@@ -90,8 +119,31 @@ final class RevokeConnectedAppAction
         }
 
         if ($revokedGrant !== null) {
-            $this->announce($revokedGrant, $operation->reason);
+            $this->announce($revokedGrant, $operation->reason, $user);
+
+            return true;
         }
+
+        /** @var bool $isRevoked Laravel 12 types transaction() as mixed */
+        $isRevoked = $connection->transaction(function () use ($grant, $operation): bool {
+            PendingRevocationsService::lockClient($grant->clientId);
+
+            return $this->disableIfActive($grant, $operation->reason);
+        });
+
+        return $isRevoked;
+    }
+
+    /** Check and disable under the client lock, including the grant's witness and unused codes. */
+    private function disableIfActive(GrantRecordData $grant, RevocationReasonEnum $reason): bool
+    {
+        if (! $this->hasActiveGrant($grant)) {
+            return true;
+        }
+
+        $this->revokeGrantTokens->disableCredentials($grant, PendingRevocationsService::reasonForGrant($grant->id) ?? $reason);
+
+        return false;
     }
 
     /**
@@ -131,7 +183,7 @@ final class RevokeConnectedAppAction
             // A grant read active is recorded only if this write moved it: a revoke on another path or
             // an erasure may win between the read and the write.
             $isRevokedHere = $grant !== null && (! $grant->isRevoked
-                ? $this->grantStore->revoke($grant->id, $this->actorOf($grant, $operation->reason), $operation->reason)
+                ? $this->grantStore->revoke($grant->id, $this->actorOf($grant, $operation->reason, $user), $operation->reason)
                 : $grant->revocationReason === $operation->reason);
 
             if (! $isRevokedHere) {
@@ -174,16 +226,25 @@ final class RevokeConnectedAppAction
         return true;
     }
 
-    private function actorOf(GrantRecordData $grant, RevocationReasonEnum $reason): ?string
+    private function actorOf(GrantRecordData $grant, RevocationReasonEnum $reason, ?Authenticatable $actor = null): ?string
     {
-        return $reason === RevocationReasonEnum::User ? $grant->userIdentifier : null;
+        return match ($reason) {
+            RevocationReasonEnum::User => $grant->userIdentifier,
+            RevocationReasonEnum::AdminGrant => $actor === null ? null : PassportUserIdentifier::of($actor),
+            default => null,
+        };
     }
 
-    private function announce(GrantRecordData $grant, RevocationReasonEnum $reason): void
+    private function announce(GrantRecordData $grant, RevocationReasonEnum $reason, ?Authenticatable $actor = null): void
     {
         $userPseudonym = PassportUserIdentifier::pseudonym($grant->userIdentifier);
+        $actorIdentifier = $this->actorOf($grant, $reason, $actor);
 
-        event(new McpGrantRevokedEvent($grant->id, $grant->clientId, $userPseudonym, $reason === RevocationReasonEnum::User ? $userPseudonym : null, $reason, $grant->installation?->installId));
+        event(new McpGrantRevokedEvent(
+            $grant->id, $grant->clientId, $userPseudonym,
+            $actorIdentifier === null ? null : PassportUserIdentifier::pseudonym($actorIdentifier),
+            $reason, $grant->installation?->installId,
+        ));
     }
 
     /** The audit causer of a completion in a later request: the grant's user, from Passport's user provider. */

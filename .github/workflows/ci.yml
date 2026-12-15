@@ -140,9 +140,9 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Verify mutation inventory
+      - name: Verify mutation inventory and consent frame helper
         if: github.event_name == 'pull_request'
-        run: node --test scripts/mutation-inventory.test.mjs
+        run: node --test scripts/mutation-inventory.test.mjs tests/Browser/consent-frame.test.mjs
 
       - name: Plan
         id: plan

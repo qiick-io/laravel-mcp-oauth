@@ -50,6 +50,10 @@ final class InertiaConsentView implements ConsentViewContract
             $properties['isInstallationPairing'] = true;
         }
 
+        if ($page->isApprovalStepUpRequired) {
+            $properties['isApprovalStepUpRequired'] = true;
+        }
+
         $factory = app(ResponseFactory::class);
 
         if ($page->resourceScopes !== []) {

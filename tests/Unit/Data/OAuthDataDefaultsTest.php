@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Illuminate\Http\Request;
 use Qiick\McpOAuth\Data\ClientInfoData;
+use Qiick\McpOAuth\Data\ConsentOptionData;
 use Qiick\McpOAuth\Data\ConsentOptionsData;
 use Qiick\McpOAuth\Data\ConsentPageData;
 use Qiick\McpOAuth\Data\ParsedRedirectUriData;
@@ -19,7 +20,18 @@ it('defaults a client name to self-asserted and its callback to regular HTTPS', 
 it('defaults consent to the regular authorization flow', function (): void {
     $page = new ConsentPageData([], 'pending-auth', new ConsentOptionsData([], [], [], false, true));
 
-    expect($page->isInstallationPairing)->toBeFalse();
+    expect($page->isInstallationPairing)->toBeFalse()
+        ->and($page->isApprovalStepUpRequired)->toBeFalse();
+});
+
+it('extracts sensitive consent scopes in canonical order', function (): void {
+    $options = new ConsentOptionsData([
+        new ConsentOptionData('z:write', 'Write Z', true, isSensitive: true),
+        new ConsentOptionData('z:read', 'Read Z', true),
+        new ConsentOptionData('a:write', 'Write A', true, isSensitive: true),
+    ], [], [], false, true);
+
+    expect($options->sensitiveScopes())->toBe(['a:write', 'z:write']);
 });
 
 it('defaults the parsed redirect to no path and a DNS host', function (): void {

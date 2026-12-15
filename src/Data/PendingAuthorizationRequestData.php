@@ -22,6 +22,7 @@ final readonly class PendingAuthorizationRequestData
     /**
      * @param  array<string, string>  $resourceScopes
      * @param  list<string>  $requestedProductScopes
+     * @param  list<string>  $renderedSensitiveScopes
      */
     public function __construct(
         public AuthorizationRequestInterface $authorizationRequest,
@@ -33,5 +34,6 @@ final readonly class PendingAuthorizationRequestData
         public array $resourceScopes = [],
         public ?GrantInstallationData $installation = null,
         public array $requestedProductScopes = [],
+        public array $renderedSensitiveScopes = [],
     ) {}
 }
