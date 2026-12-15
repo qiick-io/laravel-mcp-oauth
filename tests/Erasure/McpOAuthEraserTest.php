@@ -24,6 +24,32 @@ it('refuses an invalid organisation before erasure', function (): void {
         ->toThrow(InvalidArgumentException::class, 'Invalid MCP OAuth erasure organisation identifier.');
 });
 
+it('locks the subject bindings before erasing refresh tokens and preserves them until credential attribution is finished', function (bool $isScoped): void {
+    $user = TestUser::query()->create();
+    $organisationId = $isScoped ? (string) Str::uuid() : null;
+    $queries = [];
+    DB::listen(static function (QueryExecuted $query) use (&$queries): void {
+        if (preg_match('/^(?:select .* from .?oauth_grant_bindings|delete from .?oauth_(?:refresh_tokens|grant_bindings))\b/', $query->sql) === 1) {
+            $queries[] = $query->sql;
+        }
+    });
+
+    app(McpOAuthEraser::class)->erase((string) $user->getKey(), (string) Str::uuid(), McpOAuthEraser::DELETE, organisationId: $organisationId);
+
+    expect($queries[0] ?? null)->toMatch('/^select .* from .?oauth_grant_bindings.? where .?user_identifier.? = /')
+        ->toMatch('/order by .?grant_id.? asc/')
+        ->and($queries[1] ?? null)->toMatch('/^delete from .?oauth_refresh_tokens.? /')
+        ->and(end($queries))->toMatch('/^delete from .?oauth_grant_bindings.? /');
+
+    if ($isScoped) {
+        expect($queries[0])->toContain('organisation_id');
+    }
+
+    if (DB::connection()->getDriverName() !== 'sqlite') {
+        expect($queries[0])->toEndWith('for update');
+    }
+})->with(['full erasure' => false, 'tenant erasure' => true]);
+
 it('retains the decision through its existing or newly started retention window', function (): void {
     $this->freezeSecond();
     $user = TestUser::query()->create();

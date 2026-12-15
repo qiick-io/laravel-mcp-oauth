@@ -21,6 +21,7 @@ use Qiick\McpOAuth\Data\CompanionClientDefinitionData;
 use Qiick\McpOAuth\Data\ProtectedResourceDefinitionData;
 use Qiick\McpOAuth\Exceptions\InvalidMcpOAuthConfigException;
 use Qiick\McpOAuth\Internal\BoundedPositiveInt;
+use Qiick\McpOAuth\Internal\PassportUserIdentifier;
 use Qiick\McpOAuth\Services\ManagedSigningKeysService;
 use Throwable;
 
@@ -121,6 +122,12 @@ final class McpOAuthServer
         return ['S256'];
     }
 
+    /** Derives the event user or actor identifier and JWT subject from a known Passport user key. */
+    public static function userPseudonym(#[\SensitiveParameter] string|int $passportUserIdentifier): string
+    {
+        return PassportUserIdentifier::pseudonym((string) $passportUserIdentifier);
+    }
+
     /**
      * Resolve the server from the container: the constructor is not part of
      * the public API, and its test-only parameters may change.
@@ -146,7 +153,7 @@ final class McpOAuthServer
      */
     public function hasProductMcpFlag(): bool
     {
-        return $this->config->get('mcp-oauth.mcp_enabled') !== null;
+        return $this->productMcpFlag() !== null;
     }
 
     /**
@@ -652,7 +659,7 @@ final class McpOAuthServer
      */
     public function isProductMcpEnabled(): bool
     {
-        $mcpEnabled = $this->config->get('mcp-oauth.mcp_enabled');
+        $mcpEnabled = $this->productMcpFlag();
 
         if ($mcpEnabled instanceof \Closure) {
             return self::isExplicitlyTrue($mcpEnabled());
@@ -665,6 +672,17 @@ final class McpOAuthServer
 
         // Null / unset: gate 3 fails closed (OAuth cannot be on).
         return $mcpEnabled === true;
+    }
+
+    /**
+     * Product providers can bind the flag after the package registers, so
+     * check the retired switches before reading or evaluating that flag.
+     */
+    private function productMcpFlag(): mixed
+    {
+        return RetiredEnvironmentGuard::presentVariables($this->config) === []
+            ? $this->config->get('mcp-oauth.mcp_enabled')
+            : null;
     }
 
     /**

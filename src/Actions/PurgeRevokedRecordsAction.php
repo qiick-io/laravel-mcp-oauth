@@ -9,8 +9,8 @@ use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Query\Builder;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Date;
+use Qiick\McpOAuth\Contracts\BatchGrantLookupContract;
 use Qiick\McpOAuth\Contracts\GrantStoreContract;
 use Qiick\McpOAuth\Data\RevokedRecordsPurgeData;
 use Qiick\McpOAuth\Events\McpRevokedRecordsPurgedEvent;
@@ -30,8 +30,8 @@ use Qiick\McpOAuth\Services\PendingRevocationsService;
  *   metadata row) is never touched.
  * - **Grants**, through GrantStoreContract::purgeRevokedBefore(): the product deletes
  *   its own rows and may keep those it holds for its own reasons.
- * - **Consent records** past their `retention_until`. An approval whose grant
- *   is revoked or gone gets its clock started when the purge first observes it.
+ * - **Consent records** past their `retention_until`. For approvals still
+ *   open, use the product's revocation time when known.
  *
  * A dry run counts the package's rows and leaves the product's grants alone.
  *
@@ -39,15 +39,12 @@ use Qiick\McpOAuth\Services\PendingRevocationsService;
  */
 final class PurgeRevokedRecordsAction
 {
-    private const int OPEN_APPROVALS_PER_RUN = 1000;
-
-    private const string OPEN_APPROVAL_CURSOR_KEY = 'mcp-oauth:retention:v1:open-approval-cursor';
-
     public function __construct(
         private readonly GrantStoreContract $grantStore,
         private readonly DeleteClientAction $deleteClient,
         private readonly ConfigRepository $config,
         private readonly Dispatcher $events,
+        private readonly StartConsentRetentionAction $startConsentRetention,
     ) {}
 
     public function execute(bool $isDryRun): RevokedRecordsPurgeData
@@ -61,7 +58,7 @@ final class PurgeRevokedRecordsAction
         $cutoff = $now->subDays($retentionDays);
 
         $clientCount = $this->purgeClients($cutoff, $isDryRun);
-        $consentRecordCount = $this->purgeConsentRecords($now, $retentionDays, $isDryRun);
+        $consentRecordCount = $this->purgeConsentRecords($now, $isDryRun);
         $bindingCount = $this->purgeBindings($cutoff->utc(), $isDryRun);
 
         if ($isDryRun) {
@@ -128,7 +125,7 @@ final class PurgeRevokedRecordsAction
         return $deletedCount;
     }
 
-    private function purgeConsentRecords(CarbonImmutable $now, int $retentionDays, bool $isDryRun): int
+    private function purgeConsentRecords(CarbonImmutable $now, bool $isDryRun): int
     {
         // Mass queries: the model refuses update and delete, which guard the evidence from app code.
         $expiredRecords = OAuthConsentRecord::query()->where('retention_until', '<', $now);
@@ -137,6 +134,7 @@ final class PurgeRevokedRecordsAction
             return $expiredRecords->count();
         }
 
+        $this->startRetentionForInactiveGrants($now);
         $expiredCount = 0;
 
         $rowsPerChunk = 100;
@@ -152,47 +150,41 @@ final class PurgeRevokedRecordsAction
                 ->delete();
         });
 
-        $this->startRetentionForInactiveGrants($now, $retentionDays);
-
         return $expiredCount;
     }
 
-    /** Advance through open approvals across runs so active grants cannot starve later ones. */
-    private function startRetentionForInactiveGrants(CarbonImmutable $now, int $retentionDays): void
+    /** Reconcile every grant with an open approval in bounded pages. */
+    private function startRetentionForInactiveGrants(CarbonImmutable $now): void
     {
-        $cursor = Cache::get(self::OPEN_APPROVAL_CURSOR_KEY);
-        $openApprovals = OAuthConsentRecord::query()
+        $openGrantIds = OAuthConsentRecord::query()->useWritePdo()
             ->where('decision', 'approved')
             ->whereNull('retention_until')
-            ->whereNotNull('grant_id')
-            ->orderBy('id')
-            ->limit(self::OPEN_APPROVALS_PER_RUN);
+            ->whereNotNull('grant_id');
 
-        if (is_string($cursor)) {
-            $openApprovals->where('id', '>', $cursor);
+        // Keep a fixed upper bound so new grants cannot extend this pass.
+        $lastGrantId = (clone $openGrantIds)->orderByDesc('grant_id')->value('grant_id');
+
+        if ($lastGrantId === null) {
+            return;
         }
 
-        $approvals = $openApprovals->get(['id', 'grant_id']);
+        // Page by distinct grant ID so approvals for the same grant share a lookup.
+        $grantsPerPage = 1000;
+        $openGrantIds->where('grant_id', '<=', $lastGrantId)->select('grant_id')->distinct()
+            ->chunkById($grantsPerPage, function (Collection $page) use ($now): void {
+                /** @var list<string> $grantIds the query keeps approvals with a grant */
+                $grantIds = $page->pluck('grant_id')->all();
+                $grants = $this->grantStore instanceof BatchGrantLookupContract ? $this->grantStore->findMany($grantIds) : [];
 
-        foreach ($approvals as $approval) {
-            /** @var string $grantId the query keeps approvals with a grant */
-            $grantId = $approval->getAttribute('grant_id');
+                foreach ($grantIds as $grantId) {
+                    // Confirm a batch miss before treating the grant as missing.
+                    $grant = $grants[$grantId] ?? $this->grantStore->find($grantId);
 
-            $grant = $this->grantStore->find($grantId);
-
-            if ($grant?->isRevoked !== false) {
-                GrantBindingsService::retire(GrantBindingsService::query()->where('grant_id', $grantId), $grant?->revocationReason);
-                OAuthConsentRecord::query()->whereKey($approval->getKey())->whereNull('retention_until')
-                    ->update(['retention_until' => $now->addDays($retentionDays)]);
-            }
-        }
-
-        $lastApprovalId = $approvals->last()?->getKey();
-
-        if ($approvals->count() === self::OPEN_APPROVALS_PER_RUN && is_string($lastApprovalId)) {
-            Cache::forever(self::OPEN_APPROVAL_CURSOR_KEY, $lastApprovalId);
-        } else {
-            Cache::forget(self::OPEN_APPROVAL_CURSOR_KEY);
-        }
+                    if ($grant?->isRevoked !== false) {
+                        GrantBindingsService::retire(GrantBindingsService::query()->where('grant_id', $grantId), $grant?->revocationReason);
+                        $this->startConsentRetention->execute($grantId, $grant->revokedAt ?? $now);
+                    }
+                }
+            }, column: 'grant_id');
     }
 }

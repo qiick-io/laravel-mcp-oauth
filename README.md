@@ -222,9 +222,11 @@ DynamoDB); with a local store each server runs the jobs.
   own `retention_until` has passed, 100 at a time, each delete checking the
   deadline again; and the product's grants through
   `GrantStoreContract::purgeRevokedBefore()`, which batches as the product chooses and
-  may keep rows under a legal hold. Each run also checks at most 1,000 open
-  approvals to start retention for revoked or missing grants. The shared cache
-  stores the cursor so the next run continues where this one stopped.
+  may keep rows under a legal hold. Package grant revocations set the consent
+  deadline immediately. The daily purge checks each distinct grant with open
+  approvals and uses the product's recorded revocation time when available.
+  A grant store implementing `BatchGrantLookupContract` can check up to 1,000
+  grants in one call. Other stores receive one `find()` call per distinct grant.
 - `mcp-oauth:prune-unused-clients` deletes the DCR clients nobody authorised
   within `unused_client_retention_hours` (24), reading 100 at a time and
   deleting one client at a time. It also deletes the metadata rows of

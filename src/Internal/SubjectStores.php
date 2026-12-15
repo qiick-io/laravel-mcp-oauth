@@ -158,10 +158,11 @@ final readonly class SubjectStores
                 ->whereColumn(new ExactTextColumnExpression("{$accessTokenTable}.{$bindingColumn}", $engine), GrantBindingData::TABLE.'.passport_binding_key'));
         }
 
+        // Use the revocation write order even when a retired binding cannot serialize a retry.
         $passportCredentials = [
             $refreshToken->getTable() => $refreshTokensOf($subjectTokens),
-            $authCode->getTable() => $subjectCodes,
             $accessToken->getTable() => $subjectTokens,
+            $authCode->getTable() => $subjectCodes,
         ];
         $exchangeRows = [$exchange->getTable() => $subjectExchanges];
         // Full erasure still reads legacy exchange attribution through Passport.

@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Exceptions;
@@ -14,7 +15,10 @@ use Qiick\McpOAuth\Contracts\GrantStoreContract;
 use Qiick\McpOAuth\Data\GrantRecordData;
 use Qiick\McpOAuth\Data\PendingRevocationData;
 use Qiick\McpOAuth\Enums\RevocationReasonEnum;
+use Qiick\McpOAuth\Erasure\McpOAuthEraser;
 use Qiick\McpOAuth\Events\McpGrantRevokedEvent;
+use Qiick\McpOAuth\McpOAuthRoutes;
+use Qiick\McpOAuth\Services\GrantBindingsService;
 use Qiick\McpOAuth\Services\PendingRevocationsService;
 use Qiick\McpOAuth\Testing\FakeAuditLogger;
 use Qiick\McpOAuth\Tests\Support\AuthorizeFlowTestCase;
@@ -205,6 +209,40 @@ it('completes nothing for a claim that was taken over', function (): void {
     expect(app(RevokeConnectedAppAction::class)->complete($staleClaim ?? throw new LogicException))->toBeNull()
         ->and(array_column($auditLogger->entries, 'event'))->toBe(['oauth_grant_revoked']);
     Event::assertDispatchedTimes(McpGrantRevokedEvent::class, 1);
+});
+
+it('writes Passport credentials in the same order during erasure and a retry with a retired binding', function (): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    $client = $this->createClient();
+    ['code' => $code, 'user' => $user] = $this->obtainAuthorizationCode($client);
+    $this->withHeaders(['Accept' => 'application/json'])->post('/oauth/token', $this->codeExchange($client, $code))->assertOk();
+    $userId = (string) $user->getKey();
+    $grant = $this->grantStore()->activeFor((string) $client->getKey(), $userId);
+    claimOperation($this, $grant);
+    $this->grantStore()->revoke($grant->id, $userId, RevocationReasonEnum::User);
+    $binding = GrantBindingsService::query()->where('grant_id', $grant->id);
+    GrantBindingsService::retire(clone $binding, RevocationReasonEnum::User);
+    $retiredVersion = (clone $binding)->value('ceiling_version');
+    $this->travel(301)->seconds();
+
+    $writes = [];
+    DB::listen(static function (QueryExecuted $query) use (&$writes): void {
+        if (preg_match('/^(?:update|delete from) .?oauth_(refresh_tokens|access_tokens|auth_codes)\b/', $query->sql, $matches) === 1) {
+            $writes[] = $matches[1];
+        }
+    });
+
+    $this->artisan('mcp-oauth:complete-revocations')->expectsOutput('Completed 1 revocations.')->assertSuccessful();
+    expect((clone $binding)->value('ceiling_version'))->toBe($retiredVersion)
+        ->and($writes)->toBe(['refresh_tokens', 'access_tokens', 'auth_codes']);
+
+    $writes = [];
+    $report = app(McpOAuthEraser::class)->erase($userId, (string) Str::uuid(), McpOAuthEraser::DELETE);
+
+    expect($writes)->toBe(['refresh_tokens', 'refresh_tokens', 'access_tokens', 'auth_codes'])
+        ->and($report->stores['oauth_access_tokens']['deleted'])->toBe(1)
+        ->and($report->stores['oauth_auth_codes']['deleted'])->toBe(1);
 });
 
 it('keeps every grant revoked since the oldest open operation through retention', function (): void {

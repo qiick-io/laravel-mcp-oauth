@@ -22,6 +22,19 @@ function makeServer(bool $adminEnabled, mixed $mcpEnabled = true): McpOAuthServe
     return new McpOAuthServer(config(), new FakeAdminSwitch($adminEnabled));
 }
 
+it('derives the existing event pseudonym for string and integer Passport keys', function (): void {
+    config()->set('app.key', 'example-test-key');
+    $expected = hash_hmac('sha256', 'mcp-oauth:access-token-subject:42', 'example-test-key');
+
+    expect(McpOAuthServer::userPseudonym(42))->toBe($expected)
+        ->and(McpOAuthServer::userPseudonym('42'))->toBe($expected)
+        ->and(McpOAuthServer::userPseudonym('042'))->not->toBe($expected);
+
+    config()->set('app.key', 'different-test-key');
+
+    expect(McpOAuthServer::userPseudonym(42))->not->toBe($expected);
+});
+
 it('is off unless the admin switch and product MCP flag are both true', function (): void {
     expect(makeServer(false)->isEnabled())->toBeFalse()
         ->and(makeServer(true, false)->isEnabled())->toBeFalse()

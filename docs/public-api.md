@@ -24,6 +24,7 @@ commands are public by name and signature (below), not as PHP classes.
 - `McpOAuthServer` (class)
 - `McpOAuthSettingsRoutes` (class)
 - `RedirectUriGuard` (class)
+- `RetiredEnvironmentGuard` (class)
 
 ### `Qiick\McpOAuth\Actions`
 
@@ -53,6 +54,7 @@ policy for how the contracts may change.
 - `AdminSwitchContract` (interface)
 - `ApiKeyAuthenticatorContract` (interface)
 - `AuditLoggerContract` (interface)
+- `BatchGrantLookupContract` (interface)
 - `ClientMetadataDocumentFetcherContract` (interface)
 - `ClientMetadataDocumentSwitchContract` (interface)
 - `CompanionSwitchContract` (interface)
@@ -64,6 +66,14 @@ policy for how the contracts may change.
 - `InstallationGrantStoreContract` (interface)
 - `RevocationSwitchContract` (interface)
 - `McpCredentialBinderContract` (interface)
+
+Products can implement `BatchGrantLookupContract` on their existing
+`GrantStoreContract` binding to read grants in bulk during consent retention.
+`findMany()` receives a page of at most 1,000 distinct public grant IDs and
+returns fresh records from the primary, keyed by requested ID. Include active
+and revoked grants and omit missing grants. The sweep confirms each batch miss
+with `find()`. A store using the original contract receives one `find()` call
+per distinct grant.
 
 ### `Qiick\McpOAuth\Data`
 
@@ -263,6 +273,10 @@ key changes. A system action without a user has a null actor. `clientId`
 identifies the Passport client and `grantId` identifies the public product
 grant. Audit adapters that receive an authenticated user still receive its model.
 
+Use `McpOAuthServer::userPseudonym($user->getAuthIdentifier())` to derive the
+same pseudonym from a known Passport user key. It accepts a string or integer
+and uses the instance's current application key.
+
 Products without laravel-access principals cannot adopt the grant binding or ceiling feature: both `oauth_grant_bindings` foreign keys reference `principals.id`.
 
 ## Companion installation grants
@@ -292,6 +306,20 @@ the existing `GrantStoreContract::replace()` contract.
 After the absolute grant deadline, the first attempted bearer or refresh use
 revokes the installation grant and its credentials with `RevocationReasonEnum::Expired`.
 Return that stored reason on reads of revoked installation grants.
+
+## Retired environment switches
+
+`MCP_OAUTH_ENABLED`, `MCP_OAUTH_CIMD_ENABLED` and
+`MCP_OAUTH_MIGRATIONS_CLIENT_ORGANISATION_TRIGGER` are refused at boot. Ordinary
+HTTP, queue, scheduler and token-issuing Artisan processes throw. Build and
+maintenance commands listed by `RetiredEnvironmentGuard` continue with a
+stderr warning on the PHP CLI and PHP debugger. The package checks both the
+environment and the recorded switch names in cached configuration before
+booting or enabling OAuth, including when a product binds `mcp_enabled` at
+runtime. Clear and rebuild the cache after removing the switches. Products
+register extra allow-listed commands with `RetiredEnvironmentGuard::allowCommands(...)` from
+`beforeBootstrapping(RegisterProviders::class)`. Fleet `<app>:upgrade`
+commands are allow-listed by the `:upgrade` suffix.
 
 ## Config keys and environment variables
 

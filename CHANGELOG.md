@@ -11,6 +11,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Root `llms.txt` and a README "what / who / not for" section so agents, GitHub and Packagist share one description.
+- `RetiredEnvironmentGuard` allow-lists build and maintenance Artisan commands
+  (`package:discover`, config / optimize / view / route / event cache clears,
+  `migrate:status`, `*:upgrade`, plus `allowCommands()`) while retired
+  `MCP_OAUTH_*` switches remain set, so Composer `post-autoload-dump` and
+  product upgrades can run. Ordinary boots still refuse; OAuth stays forced
+  off until the variables are removed.
 
 ### Changed
 

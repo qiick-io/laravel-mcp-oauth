@@ -74,6 +74,7 @@ use Qiick\McpOAuth\McpOAuthReadiness;
 use Qiick\McpOAuth\McpOAuthRoutes;
 use Qiick\McpOAuth\McpOAuthServer;
 use Qiick\McpOAuth\RedirectUriGuard;
+use Qiick\McpOAuth\RetiredEnvironmentGuard;
 use Qiick\McpOAuth\Services\ConsentPageService;
 use Qiick\McpOAuth\Services\GrantBindingsService;
 use Qiick\McpOAuth\Services\InstallationGrantLifetimeService;
@@ -107,7 +108,12 @@ final class McpOAuthServiceProvider extends ServiceProvider
 
     public function register(): void
     {
+        // Check the retired switches before using the package configuration.
+        $config = $this->app->make(ConfigRepository::class);
+        RetiredEnvironmentGuard::assertMayBoot($config);
+
         $this->mergeConfigDefaults();
+        $this->forceOAuthClosedWhileRetiredEnvironmentPresent($config);
 
         // Always, even with OAuth off: the package owns /oauth/*, so Passport must not register its own.
         Passport::ignoreRoutes();
@@ -120,6 +126,20 @@ final class McpOAuthServiceProvider extends ServiceProvider
 
         // Run after Passport registers its factories, before anything resolves them in boot().
         $this->app->booting(fn () => (new PassportSigningServiceProvider($this->app))->register());
+    }
+
+    /**
+     * While a retired switch is still set (maintenance / upgrade only), keep
+     * the product MCP flag unset so Passport stays the host's and OAuth cannot
+     * come up enabled before the operator removes the variable.
+     */
+    private function forceOAuthClosedWhileRetiredEnvironmentPresent(ConfigRepository $config): void
+    {
+        if (RetiredEnvironmentGuard::presentVariables($config) === []) {
+            return;
+        }
+
+        $config->set('mcp-oauth.mcp_enabled', null);
     }
 
     /**
@@ -514,14 +534,12 @@ final class McpOAuthServiceProvider extends ServiceProvider
     }
 
     /**
-     * Whether the product wired the package by declaring `mcp_enabled`, read
-     * from config when a binding resolves: until then the package changes
-     * nothing in Passport. The admin setting is read per request only, by
-     * McpOAuthServer, never here.
+     * Passport stays with the host until the product wires the package and
+     * clears the retired switches. The admin setting is read per request.
      */
     private function isMcpOAuthEnabled(): bool
     {
-        return $this->app->make(ConfigRepository::class)->get('mcp-oauth.mcp_enabled') !== null;
+        return $this->app->make(McpOAuthServer::class)->hasProductMcpFlag();
     }
 
     /**

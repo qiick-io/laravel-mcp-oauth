@@ -137,6 +137,9 @@ it('reads the migration switch from MCP_OAUTH_MIGRATIONS_LOAD and refuses the pr
 
 it('refuses to load config while a retired environment switch is present', function (string $switch, string $replacement): void {
     $configFile = dirname(__DIR__, 2).'/config/mcp-oauth.php';
+    $previousArgv = $_SERVER['argv'] ?? [];
+    // An ordinary command must stay fail-closed; maintenance allow-list is covered separately.
+    $_SERVER['argv'] = ['artisan', 'mcp-oauth:check'];
     $loadConfig = static fn (): array => require $configFile;
 
     try {
@@ -146,6 +149,7 @@ it('refuses to load config while a retired environment switch is present', funct
         }
     } finally {
         putenv($switch);
+        $_SERVER['argv'] = $previousArgv;
     }
 })->with([
     ['MCP_OAUTH_ENABLED', 'Use the product OAuth admin setting'],
