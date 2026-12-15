@@ -13,6 +13,14 @@ While a dependency is available only as a release candidate, opt into that
 dependency's RC in the product's root Composer requirements with `^1.0@RC`.
 Use stable 1.x dependencies for a stable release.
 
+### Connected apps can report pending revocation
+
+Every product using the package's Connected apps revoke route can receive
+HTTP 409 when an existing revocation is still finishing. Show the user that
+the app's credentials are disabled and its revocation is still pending.
+Keep the grant visible with a pending status, and let the user refresh the
+list to check for completion. Show the completed state once the grant is revoked.
+
 ### Adopt the consent and grant protections
 
 These additions use the existing OAuth tables and revocation fields. Run the
@@ -26,7 +34,7 @@ normal package upgrade. There is no data migration for these features.
   [Consent page contract](docs/consent-page.md#browser-and-confirmation-protections)
 - Implement `AccountGrantStoreContract` and wire the account revocation action
   and existing-event audit listener in the product. Handle incomplete account
-  revocation and pending per-grant responses. Map the new audit reasons.
+  revocation. Map the new audit reasons.
   [Account cleanup and auditing](docs/audit.md#account-and-administrator-revocation)
 - Implement the optional history and admin adapters before enabling those
   views. [Grant administration](docs/public-api.md#grant-administration)
