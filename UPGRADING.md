@@ -7,11 +7,18 @@ betas used disposable schemas and could change the public API. From
 
 ## Unreleased
 
-The release candidate requires both `qiick/laravel-outbound:^1.0` and
-`qiick/laravel-access:^1.0`. Update any explicit 0.x pins in the product.
-While a dependency is available only as a release candidate, opt into that
-dependency's RC in the product's root Composer requirements with `^1.0@RC`.
-Use stable 1.x dependencies for a stable release.
+Nothing yet.
+
+## 1.0.0-rc.3
+
+Update from `1.0.0-rc.2` with:
+
+```bash
+composer require qiick/laravel-mcp-oauth:1.0.0-rc.3
+```
+
+There is no schema migration for this release. The consent and grant
+protections use the existing OAuth tables and revocation fields.
 
 ### Connected apps can report pending revocation
 
@@ -23,8 +30,7 @@ list to check for completion. Show the completed state once the grant is revoked
 
 ### Adopt the consent and grant protections
 
-These additions use the existing OAuth tables and revocation fields. Run the
-normal package upgrade. There is no data migration for these features.
+Run the normal package upgrade. There is no data migration for these features.
 
 - Adopt the consent page changes and enable `bind_consent_to_browser` on the
   HTTPS issuer. Restart any already open authorization when turning it on.
@@ -38,6 +44,15 @@ normal package upgrade. There is no data migration for these features.
   [Account cleanup and auditing](docs/audit.md#account-and-administrator-revocation)
 - Implement the optional history and admin adapters before enabling those
   views. [Grant administration](docs/public-api.md#grant-administration)
+
+Products still on a beta or an earlier release candidate should apply the
+sections below as well.
+
+The release candidate requires both `qiick/laravel-outbound:^1.0` and
+`qiick/laravel-access:^1.0`. Update any explicit 0.x pins in the product.
+While a dependency is available only as a release candidate, opt into that
+dependency's RC in the product's root Composer requirements with `^1.0@RC`.
+Use stable 1.x dependencies for a stable release.
 
 ### `GrantStoreContract::revoke()` returns whether it revoked
 
