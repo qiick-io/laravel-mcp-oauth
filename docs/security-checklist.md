@@ -175,6 +175,19 @@ check for a missing definition or unavailable host policy.
 keys and checks the shipped defaults and existing overrides. It exercises
 invalid sections, switches and adapter values at boot.
 
+## Consent and grant lifecycle protections
+
+| Protection | Verification |
+| --- | --- |
+| Approve checks the product's step-up adapter for the exact pending request and excludes bearer callers. A failed check writes no consent. Deny still works. Product adoption verifies both eligible factor methods, the five-minute boundary and impersonation on the live adapter. | `ConsentProtectionsTest` |
+| A Secure, host-only, HttpOnly, SameSite=Lax cookie binds a ten-minute continuation and the first decision. Refuse missing cookies, tampering and replay locally. Preserve the continuation through login. | `ConsentProtectionsTest` |
+| Framing headers block embedding. The component helper also withholds consent controls in frames and server rendering. | `AuthorizeConsentRouteTest`, `tests/Browser/consent-frame.test.mjs` |
+| Account security revocation retires grants and credentials across the subject's account. Retries leave other users alone. | `ConnectedAppsTest`, `PendingRevocationsTest` |
+| Refresh reuse emits the existing post-commit family event and the opted-in audit listener records public IDs and the revoked count. | `FamilyRevokingRefreshTokenRepositoryTest` |
+| History lists only the viewer's grants revoked in the last 30 days, with reasons and dates. | `ConnectedAppsTest` |
+| Admin oversight checks organisation permission, accepted filters, first-party browser access, protected subjects and live step-up before revoking. The product tests isolation against its real organisation membership and role tables. | `AdminGrantOversightTest` |
+| Sensitive product scopes require explicit agreement between scope fields and preserve the granted subset. | `ConsentProtectionsTest` |
+
 ## Open items
 
 S3 covers the OAuth route gate in this package. The host app must also test

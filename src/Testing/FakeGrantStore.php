@@ -12,17 +12,19 @@ use Illuminate\Support\Str;
 use LogicException;
 use Qiick\McpOAuth\Contracts\GrantStoreContract;
 use Qiick\McpOAuth\Contracts\InstallationGrantStoreContract;
+use Qiick\McpOAuth\Contracts\RevokedGrantHistoryContract;
 use Qiick\McpOAuth\Data\ConsentDecisionData;
 use Qiick\McpOAuth\Data\GrantRecordData;
 use Qiick\McpOAuth\Data\GrantReplacementData;
 use Qiick\McpOAuth\Enums\RevocationReasonEnum;
+use Qiick\McpOAuth\Internal\PassportUserIdentifier;
 
 /**
  * In-memory {@see GrantStoreContract} for package tests and product fakes.
  *
  * @api
  */
-final class FakeGrantStore implements InstallationGrantStoreContract
+final class FakeGrantStore implements InstallationGrantStoreContract, RevokedGrantHistoryContract
 {
     /** @var array<string, GrantRecordData> */
     private array $grantsById = [];
@@ -118,6 +120,7 @@ final class FakeGrantStore implements InstallationGrantStoreContract
             metadata: $decision->organisationId === null ? [] : ['organisation_id' => $decision->organisationId],
             resourceScopes: $decision->resourceScopes,
             installation: $decision->installation,
+            sensitiveScopes: $decision->sensitiveScopes,
         );
         $this->grantsById[$grant->id] = $grant;
 
@@ -155,6 +158,7 @@ final class FakeGrantStore implements InstallationGrantStoreContract
             metadata: $existingGrant->metadata,
             resourceScopes: $existingGrant->resourceScopes,
             installation: $existingGrant->installation,
+            sensitiveScopes: $existingGrant->sensitiveScopes,
         );
 
         return true;
@@ -213,5 +217,15 @@ final class FakeGrantStore implements InstallationGrantStoreContract
     public function bindingKey(GrantRecordData $grant): string
     {
         return $grant->id;
+    }
+
+    public function revokedForUserSince(Authenticatable $user, DateTimeImmutable $cutoff): array
+    {
+        $userIdentifier = PassportUserIdentifier::of($user);
+        $grants = array_values(array_filter($this->grantsById, static fn (GrantRecordData $grant): bool => $grant->isRevoked
+            && $grant->userIdentifier === $userIdentifier && $grant->revokedAt !== null && $grant->revokedAt > $cutoff));
+        usort($grants, static fn (GrantRecordData $left, GrantRecordData $right): int => $right->revokedAt <=> $left->revokedAt);
+
+        return $grants;
     }
 }

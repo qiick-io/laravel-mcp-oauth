@@ -25,4 +25,10 @@ enum RevocationReasonEnum: string
 
     /** An automatic revocation for a security reason other than reuse. */
     case Security = 'security';
+
+    case SignedOutEverywhere = 'signed_out_everywhere';
+    case TwoFactorReset = 'two_factor_reset';
+    case TwoFactorDisabled = 'two_factor_disabled';
+    case SessionsRevoked = 'sessions_revoked';
+    case AdminGrant = 'admin_grant';
 }

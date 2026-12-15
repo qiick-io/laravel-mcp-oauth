@@ -14,6 +14,7 @@ use Illuminate\Contracts\Encryption\StringEncrypter;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Date;
+use Illuminate\Support\Str;
 use JsonException;
 use Laravel\Passport\Bridge\Client as BridgeClient;
 use Laravel\Passport\Bridge\Scope as BridgeScope;
@@ -59,28 +60,39 @@ final class PendingAuthorizationRequestService
 {
     private const string DECIDED_ATTRIBUTE = 'mcpOAuthConsentDecided';
 
+    private const string LIFECYCLE_VERSION_ATTRIBUTE = 'mcpOAuthConsentLifecycleVersion';
+
+    private const int PENDING_LIFETIME_MINUTES = 10;
+
     public function __construct(
         private readonly CacheRepository $cache,
         private readonly StringEncrypter $encrypter,
         private readonly RedirectUriGuard $redirectUriGuard,
         private readonly ClientMetadataRegistryService $metadataClients,
         private readonly ResourceIndicatorsService $resourceIndicators,
+        private readonly ConsentBrowserService $browser,
     ) {}
 
     /**
      * Called while the consent page renders, after Passport stored the request.
      *
-     * @param  array{authToken: string, consentVersion: ?string, locale: string, resource: string, requestedProductScopes: list<string>, resourceScopes?: array<string, string>, installation?: array{installId: string, keyThumbprint: string}}  $renderedConsent
+     * @param  array{authToken: string, consentVersion: ?string, locale: string, resource: string, requestedProductScopes: list<string>, resourceScopes?: array<string, string>, installation?: array{installId: string, keyThumbprint: string}, sensitiveScopes?: list<string>}  $renderedConsent
      */
     public function remember(Request $request, Authenticatable $user, array $renderedConsent): void
     {
         $authRequest = $request->session()->pull('authRequest');
         $tokenHash = hash('sha256', $renderedConsent['authToken']);
         unset($renderedConsent['authToken']);
+        $browserHash = $request->attributes->get(ConsentBrowserService::REQUEST_ATTRIBUTE);
+
+        if (is_string($browserHash)) {
+            $renderedConsent['browserHash'] = $browserHash;
+        }
+
         $entry = [
             // As long as an authorization request lasts, not the session: a page an in-flight write
             // stores after an erasure is ciphertext no read can use, gone within ten minutes.
-            'expiresAt' => now()->addMinutes(10)->getTimestamp(),
+            'expiresAt' => now()->addMinutes(self::PENDING_LIFETIME_MINUTES)->getTimestamp(),
             // Base64: a client-controlled `state` need not be valid UTF-8.
             'authRequest' => is_string($authRequest) ? base64_encode($authRequest) : null,
             'renderedConsent' => $renderedConsent,
@@ -105,7 +117,48 @@ final class PendingAuthorizationRequestService
     /** Forgets all of the user's pending requests, on erasure. */
     public function forgetFor(string $userIdentifier): void
     {
-        $this->withUserLock($userIdentifier, fn (): bool => $this->cache->forget(self::pendingKey($userIdentifier)));
+        $this->withUserLock($userIdentifier, function () use ($userIdentifier): void {
+            $this->cache->forget(self::pendingKey($userIdentifier));
+            $this->cache->forget(self::lifecycleKey($userIdentifier));
+        });
+    }
+
+    /** Invalidate approvals already in flight, as well as pages across all browser sessions. */
+    public function invalidateAfterAccountChange(string $userIdentifier): void
+    {
+        $this->withUserLock($userIdentifier, function () use ($userIdentifier): void {
+            if (! $this->cache->put(self::lifecycleKey($userIdentifier), (string) Str::uuid7(), now()->addMinutes(self::PENDING_LIFETIME_MINUTES))) {
+                throw new LogicException('Could not invalidate pending OAuth approvals.');
+            }
+
+            $this->cache->forget(self::pendingKey($userIdentifier));
+        });
+    }
+
+    /**
+     * Serialize approval with a product's account-wide revocation. The lock is outside the
+     * pending-entry lock, so the approval or account change can discard the pending consents.
+     *
+     * @template TResult
+     *
+     * @param  Closure(): TResult  $callback
+     * @return TResult
+     */
+    public function duringGrantLifecycle(string $userIdentifier, Closure $callback): mixed
+    {
+        $store = $this->cache->getStore();
+
+        if (! $store instanceof LockProvider) {
+            throw new LogicException('MCP OAuth needs a cache store with atomic locks for consent and account revocation.');
+        }
+
+        $leaseSeconds = PendingRevocationsService::leaseSeconds();
+        $waitSeconds = 10;
+        /** @var TResult $result */
+        $result = $store->lock('mcp-oauth:grant-lifecycle:v1:'.hash('sha256', $userIdentifier), $leaseSeconds)
+            ->block($waitSeconds, $callback);
+
+        return $result;
     }
 
     /** Forgets the pending request of one consent page, on a decision, a refusal or logout. */
@@ -144,6 +197,8 @@ final class PendingAuthorizationRequestService
         }
 
         $renderedConsent = $entry['renderedConsent'];
+        $browserHash = $renderedConsent['browserHash'] ?? null;
+        $this->browser->requireMatch($request, is_string($browserHash) ? $browserHash : null);
 
         $authorizationRequest = unserialize(base64_decode($entry['authRequest']), ['allowed_classes' => [
             AuthorizationRequest::class,
@@ -189,7 +244,7 @@ final class PendingAuthorizationRequestService
             }
         }
 
-        /** @var array{authToken: string, consentVersion: ?string, locale: string, resource: string, requestedProductScopes: list<string>, resourceScopes?: array<string, string>, installation?: array{installId: string, keyThumbprint: string}} $renderedConsent written by ConsentPageService::render() */
+        /** @var array{consentVersion: ?string, locale: string, resource: string, requestedProductScopes: list<string>, resourceScopes?: array<string, string>, installation?: array{installId: string, keyThumbprint: string}, sensitiveScopes?: list<string>} $renderedConsent written by ConsentPageService::render() */
         $resourceScopes = $renderedConsent['resourceScopes'] ?? [];
         $installation = $renderedConsent['installation'] ?? null;
 
@@ -213,6 +268,7 @@ final class PendingAuthorizationRequestService
             resourceScopes: $resourceScopes,
             installation: $installation === null ? null : new GrantInstallationData($installation['installId'], $installation['keyThumbprint']),
             requestedProductScopes: $renderedConsent['requestedProductScopes'],
+            renderedSensitiveScopes: $renderedConsent['sensitiveScopes'] ?? [],
         );
     }
 
@@ -231,11 +287,43 @@ final class PendingAuthorizationRequestService
         $pendingAuthorizationRequest = $this->peek($request);
 
         // The loser leaves the pending request alone: the claimant may roll back and release it for a retry.
-        if (! $this->cache->add(self::claimKey($request), true, now()->addMinutes(config()->integer('session.lifetime')))) {
+        $expires = $request->attributes->has(ConsentBrowserService::REQUEST_ATTRIBUTE)
+            ? ConsentBrowserService::claimLifetimeSeconds()
+            : now()->addMinutes(config()->integer('session.lifetime'));
+
+        if (! $this->cache->add(self::claimKey($request), true, $expires)) {
             throw new AccessDeniedHttpException('There is no pending authorization request for this user.');
         }
 
         return $pendingAuthorizationRequest;
+    }
+
+    /** Capture the user's revocation version before fetching the pending page. */
+    public function claimApproval(Request $request): PendingAuthorizationRequestData
+    {
+        $user = self::signedInUser($request);
+
+        if ($user === null) {
+            $this->refuse($request);
+        }
+
+        $request->attributes->set(self::LIFECYCLE_VERSION_ATTRIBUTE, $this->cache->get(self::lifecycleKey(PassportUserIdentifier::of($user))));
+
+        return $this->claim($request);
+    }
+
+    /** Check again under the lifecycle lock immediately before the approval transaction. */
+    public function requireCurrentAccountVersion(Request $request, string $userIdentifier): void
+    {
+        if ($request->attributes->get(self::LIFECYCLE_VERSION_ATTRIBUTE) !== $this->cache->get(self::lifecycleKey($userIdentifier))) {
+            $this->refuse($request);
+        }
+    }
+
+    /** The eraser also removes the short-lived account revocation version. */
+    public static function lifecycleKey(string $userIdentifier): string
+    {
+        return 'mcp-oauth:grant-lifecycle-version:v1:'.hash('sha256', $userIdentifier);
     }
 
     /**
@@ -259,6 +347,7 @@ final class PendingAuthorizationRequestService
     public function consume(Request $request): void
     {
         $request->attributes->set(self::DECIDED_ATTRIBUTE, true);
+        $this->browser->expire($request);
         $this->forget($request);
     }
 
@@ -369,6 +458,12 @@ final class PendingAuthorizationRequestService
     /** The posted `auth_token`, which peek() matched with the session's. */
     private static function claimKey(Request $request): string
     {
+        $browserHash = $request->attributes->get(ConsentBrowserService::REQUEST_ATTRIBUTE);
+
+        if (is_string($browserHash)) {
+            return ConsentBrowserService::claimKey($browserHash);
+        }
+
         return 'mcp-oauth:consent-claim:v1:'.hash('sha256', $request->string('auth_token')->value());
     }
 
@@ -379,6 +474,10 @@ final class PendingAuthorizationRequestService
     public function refuse(Request $request): never
     {
         $this->forget($request);
+
+        if (ConsentBrowserService::isEnabled()) {
+            ConsentBrowserService::refuse();
+        }
 
         throw new AccessDeniedHttpException('There is no pending authorization request for this user.');
     }

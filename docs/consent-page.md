@@ -1,6 +1,6 @@
 # Consent page interface
 
-The package renders the OAuth consent screen for `GET /oauth/authorize` and
+The package coordinates the OAuth consent screen for `GET /oauth/authorize` and
 handles the decision on `POST` (approve) and `DELETE` (deny) of the same path.
 The page component itself belongs to the app-ui registry (decision
 2026-11-22); this file is the contract that component implements.
@@ -35,6 +35,45 @@ The page is shown on every authorization: a grant narrows scopes, role and
 resources, and only the user can choose that again. It is served with
 `X-Frame-Options: DENY` and `Content-Security-Policy: frame-ancestors 'none'`.
 
+## Browser and confirmation protections
+
+Enable `mcp-oauth.bind_consent_to_browser` on the product's HTTPS issuer.
+The initial validated authorize GET issues the `__Host-mcp-oauth-consent`
+cookie and redirects to a continuation on the same route. The cookie has
+`Secure`, `HttpOnly`, `SameSite=Lax`, path `/`, no Domain and a ten-minute
+lifetime. Keep it covered by the Laravel `web` group's cookie encryption.
+The continuation preserves repeated RFC 8707 parameters through sign-in.
+Rendering the page, previewing access and submitting either decision require
+the matching cookie. A local 403 asks the user to start authorization again
+after a forwarded continuation, missing cookie, expiry or replay. A committed
+decision deletes the cookie and consumes its cache claim. Field errors keep
+the pending form available. Starting a new authorization in the same browser
+replaces its consent cookie. `prompt=none` keeps its OAuth error behavior.
+
+Import `vendor/qiick/laravel-mcp-oauth/resources/js/consent-frame.mjs` into the
+product's consent component. Call `canRenderConsentPage()` after mounting.
+Keep the form, Approve and Deny controls unmounted until it returns `true`.
+This also keeps an SSR page and its first client render in agreement. If the
+page is framed, show a localized message asking the user to start authorization
+in a top-level browser tab. Leave the top window alone and keep the response
+headers in place. [RFC 9700 §4.16](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.16)
+
+Bind `ConsentStepUpContract` to the product's existing F-step-up verifier.
+When `isApprovalStepUpRequired` is present, let the user confirm through the
+app-ui `StepUpDialog` before posting Approve. The adapter receives the current
+Passport session user, purpose `mcp-oauth.approve` and the pending `auth_token`
+as the server-side target. Validate the product's method-bearing confirmation
+against the same user, session and credential generation. Accept a
+user-verified passkey or password plus TOTP verified less than 300 seconds
+ago. Refuse impersonation even with a previously valid confirmation. Never
+accept a client-provided timestamp, a legacy password confirmation timestamp
+or credentials sent to the OAuth decision route. Deny stays available without
+confirmation. On missing or expired step-up, return the product's 423 response
+and let the user confirm and resubmit the same selection. Keep the proof in
+memory until submission. Keep proofs and pending tokens out of logs.
+[Fleet step-up standard](https://github.com/qiick-io/app-ui/blob/develop/docs/adr/0009-step-up-confirmation-standard.md)
+[App UI integration](https://github.com/qiick-io/app-ui/blob/develop/docs/optional/step-up-confirmation.md)
+
 ## Props
 
 The props mirror `Qiick\McpOAuth\Data\ConsentPageData` one to one. As TypeScript:
@@ -46,6 +85,8 @@ interface ConsentOptionData {
     /** false: show it, disabled, so the user sees what they cannot give */
     isGrantable: boolean;
     description: string | null;
+    /** Scope-only opt-in flag. Always start this checkbox unchecked. */
+    isSensitive?: boolean;
 }
 
 interface OAuthAuthorizePageProps {
@@ -85,6 +126,7 @@ interface OAuthAuthorizePageProps {
     requestedProductScopes: string[];
     /** Present for a consent that authorizes pairing with this installation. */
     isInstallationPairing?: true;
+    isApprovalStepUpRequired?: true;
     options: {
         scopes: ConsentOptionData[];
         /** Empty: the product has no role choice; post no `role` */
@@ -141,6 +183,17 @@ Scope tokens outside the product vocabulary are ignored. The server stores
 the recognized request before rendering and rechecks approvals against it.
 Product scopes do not become Passport token scopes.
 
+Mark a product scope sensitive with `ConsentOptionData(isSensitive: true)`.
+Start each sensitive scope unchecked even when the client explicitly requested
+it. An intentional check adds the scope both to `scopes[]` and to
+`sensitive_scopes[]`. Unchecking removes it from both fields. The server
+requires these selections to agree and checks the scope classification again
+against the choices rendered on that page. A changed classification requires
+a new consent page. The product store copies `ConsentDecisionData::sensitiveScopes`
+into the grant's existing metadata or equivalent storage and returns it in
+`GrantRecordData::sensitiveScopes`. The consent evidence row also records a
+nonempty subset under `metadata.sensitive_scopes`.
+
 Use the real organisation name as the organisation option's label and its
 UUID as the value. Supply `workspaceName` when the product fixes a workspace.
 If the product sets `effectiveAccessUrl`, pass the current selection to that
@@ -186,6 +239,7 @@ Approve, `POST /oauth/authorize`:
 | --- | --- | --- |
 | `auth_token` | string | the `authToken` prop; anything else is a 403 |
 | `scopes[]` | list of strings | at least one; each within the pending scope request and currently grantable |
+| `sensitive_scopes[]` | list of strings | exactly the sensitive subset of `scopes[]` explicitly checked by the user |
 | `role` | string | required and grantable when `roles` is not empty; refused when it is |
 | `resources[]` | list of strings | each offered and grantable |
 | `all_resources` | boolean | explicit "every resource"; `resources[]` is then ignored |

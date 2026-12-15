@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Qiick\McpOAuth;
 
 use Illuminate\Support\Facades\Route;
+use Qiick\McpOAuth\Http\Controllers\AdminGrantOversightController;
 use Qiick\McpOAuth\Http\Controllers\ClientAdminController;
 use Qiick\McpOAuth\Http\Controllers\PruneUnusedClientsController;
 
@@ -18,6 +19,16 @@ use Qiick\McpOAuth\Http\Controllers\PruneUnusedClientsController;
  */
 final class McpOAuthAdminRoutes
 {
+    /** Mount in the product's authenticated first-party browser group, with CSRF on DELETE. */
+    public static function registerGrantOversight(string $permissionMiddleware): void
+    {
+        Route::middleware($permissionMiddleware)->prefix('mcp-oauth-organisations/{organisationId}/grants')
+            ->whereUuid('organisationId')->name('mcp-oauth.admin.grants.')->group(static function (): void {
+                Route::get('/', [AdminGrantOversightController::class, 'index'])->name('index');
+                Route::delete('{grantId}', [AdminGrantOversightController::class, 'destroy'])->whereUuid('grantId')->name('destroy');
+            });
+    }
+
     public static function register(string $permissionMiddleware): void
     {
         Route::middleware($permissionMiddleware)->prefix('mcp-oauth-clients')->name('mcp-oauth.admin.')->group(static function (): void {

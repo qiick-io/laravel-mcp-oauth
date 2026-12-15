@@ -68,6 +68,9 @@ return [
 
     'authorize_requests_per_client_per_minute' => env('MCP_OAUTH_AUTHORIZE_REQUESTS_PER_CLIENT_PER_MINUTE', '20'),
 
+    // Adds a browser-bound continuation before the product renders consent.
+    'bind_consent_to_browser' => false,
+
     'token_requests_per_minute' => env('MCP_OAUTH_TOKEN_REQUESTS_PER_MINUTE', '60'),
 
     'token_requests_per_client_per_minute' => env('MCP_OAUTH_TOKEN_REQUESTS_PER_CLIENT_PER_MINUTE', '30'),

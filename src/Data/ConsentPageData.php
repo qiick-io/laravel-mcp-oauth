@@ -25,5 +25,6 @@ final readonly class ConsentPageData
         public array $resourceScopes = [],
         public bool $isInstallationPairing = false,
         public array $requestedProductScopes = [],
+        public bool $isApprovalStepUpRequired = false,
     ) {}
 }

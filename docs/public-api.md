@@ -30,6 +30,7 @@ commands are public by name and signature (below), not as PHP classes.
 
 - `ReassignClientOrganisationAction` (class)
 - `RetireGrantBindingAction` (class)
+- `RevokeUserOAuthGrantsAction` (class)
 - `SwitchMcpOAuthAction` (class)
 
 ### `Qiick\McpOAuth\Bridge`
@@ -51,6 +52,7 @@ clients and RFC 7009 revocation; unbound, the package uses the config defaults
 `companion.enabled` (off) and `revocation_enabled` (on). See the deprecation
 policy for how the contracts may change.
 
+- `AdminGrantOversightContract` (interface)
 - `AdminSwitchContract` (interface)
 - `ApiKeyAuthenticatorContract` (interface)
 - `AuditLoggerContract` (interface)
@@ -59,12 +61,14 @@ policy for how the contracts may change.
 - `ClientMetadataDocumentSwitchContract` (interface)
 - `CompanionSwitchContract` (interface)
 - `ConsentProviderContract` (interface)
+- `ConsentStepUpContract` (interface)
 - `ConsentViewContract` (interface)
 - `GrantAuthorizerContract` (interface)
 - `GrantCeilingContract` (interface)
 - `GrantStoreContract` (interface)
 - `InstallationGrantStoreContract` (interface)
 - `RevocationSwitchContract` (interface)
+- `RevokedGrantHistoryContract` (interface)
 - `McpCredentialBinderContract` (interface)
 
 Products can implement `BatchGrantLookupContract` on their existing
@@ -77,6 +81,8 @@ per distinct grant.
 
 ### `Qiick\McpOAuth\Data`
 
+- `AdminGrantFiltersData` (class)
+- `AdminGrantOverviewData` (class)
 - `AuthorizationDecisionData` (class)
 - `ClientInfoData` (class)
 - `ClientMetadataDocumentData` (class)
@@ -140,6 +146,10 @@ per distinct grant.
 ### `Qiick\McpOAuth\Laravel`
 
 - `McpOAuthServiceProvider` (class)
+
+### `Qiick\McpOAuth\Listeners`
+
+- `RecordRefreshTokenReuseListener` (class)
 
 ### `Qiick\McpOAuth\Services`
 
@@ -343,6 +353,7 @@ A present invalid value stops boot with an error naming the key.
 | --- | --- |
 | `mcp_enabled` | none: the product's own MCP flag |
 | `mcp_path` | none |
+| `bind_consent_to_browser` | none (boolean, defaults to false) |
 | `access_token_ttl_minutes` | `MCP_OAUTH_ACCESS_TOKEN_TTL_MINUTES` |
 | `refresh_token_ttl_days` | `MCP_OAUTH_REFRESH_TOKEN_TTL_DAYS` |
 | `auth_code_ttl_minutes` | `MCP_OAUTH_AUTH_CODE_TTL_MINUTES` |
@@ -440,6 +451,50 @@ product's group, under `mcp-oauth-clients` with names `mcp-oauth.admin.*`:
 `McpOAuthSettingsRoutes::register()` mounts Connected apps under
 `settings/connected-apps` with names `mcp-oauth.connected-apps.*`: `GET /`
 (`index`) and `DELETE {grantId}` (`destroy`). The README describes each.
+
+### Grant administration
+
+When the bound `GrantStoreContract` implements `RevokedGrantHistoryContract`,
+`GET /settings/connected-apps?include_revoked=1` also returns `revokedApps`.
+Each item uses the usual Connected apps fields and adds `revokedAt` (ISO 8601)
+and `revocationReason` (nullable enum value). The list shows only this user's
+grants revoked within the last 30 days, newest first. Existing `connectedApps`
+continues to contain only active grants. The prune command retains product
+grants for at least 30 days for a history-capable store. Erasure still removes
+a subject's applicable grant rows immediately.
+
+In a first-party authenticated `web` group, call
+`McpOAuthAdminRoutes::registerGrantOversight($permissionMiddleware)` and bind
+`AdminGrantOversightContract` to the product's organisation permissions,
+primary grant store and user roles. Scope rows and counts by the grant's
+organisation even for shared clients. Return public user IDs in summaries and
+never serialize the internal Passport identifiers. The routes stay available
+while MCP OAuth is disabled.
+
+| Method | URI | Name |
+| --- | --- | --- |
+| `GET` | `/mcp-oauth-organisations/{organisationId}/grants` | `mcp-oauth.admin.grants.index` |
+| `DELETE` | `/mcp-oauth-organisations/{organisationId}/grants/{grantId}` | `mcp-oauth.admin.grants.destroy` |
+
+The JSON list accepts `status=active` or `status=revoked`, `user` (public user
+UUID), `client` (Passport client UUID), and `page` (one-based). It returns
+`grants`, `total`, `page`, `pageSize` (50) and `counts.active` and
+`counts.revoked`. `total` matches all filters. Each count matches the
+organisation and user/client filters across all pages. The product supplies a
+consistent ordering within its grant projection.
+
+Both routes check the actor's current organisation permission. For a revoke,
+the package also confirms the exact grant exists within that organisation,
+refuses any protected target (including super-administrators), and requires
+`ConsentStepUpContract` with purpose `mcp-oauth.admin-revoke` and target
+`<organisationId>/<grantId>`. Use the same assurance, freshness and
+impersonation rules as consent approval. Send DELETE with the web group's
+CSRF handling and expect HTTP 204 on acceptance. Use 423 from the confirmation
+adapter when confirmation is required. Ordinary users use their own Connected
+apps route.
+
+Use the [account security action and refresh listener](audit.md#refresh-reuse-activity)
+from the product's browser and audit flows.
 
 ## Tables
 

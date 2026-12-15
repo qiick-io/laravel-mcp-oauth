@@ -17,11 +17,26 @@ use Qiick\McpOAuth\Erasure\McpOAuthEraser;
 use Qiick\McpOAuth\Models\OAuthAuthCodeExchange;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Qiick\McpOAuth\Models\OAuthConsentRecord;
+use Qiick\McpOAuth\Services\PendingAuthorizationRequestService;
 use Qiick\McpOAuth\Tests\Support\TestUser;
 
 it('refuses an invalid organisation before erasure', function (): void {
     expect(fn () => app(McpOAuthEraser::class)->erase('42', (string) Str::uuid(), McpOAuthEraser::DELETE, organisationId: 'invalid'))
         ->toThrow(InvalidArgumentException::class, 'Invalid MCP OAuth erasure organisation identifier.');
+});
+
+it('counts and removes account consent versions only during full erasure', function (): void {
+    $userId = (string) TestUser::query()->create()->getKey();
+    $publicId = (string) Str::uuid7();
+    $key = PendingAuthorizationRequestService::lifecycleKey($userId);
+    app(PendingAuthorizationRequestService::class)->invalidateAfterAccountChange($userId);
+    $eraser = app(McpOAuthEraser::class);
+
+    $scoped = $eraser->erase($userId, $publicId, McpOAuthEraser::DELETE, organisationId: (string) Str::uuid7());
+    expect($scoped->stores['cache:pending-authorization']['kept'])->toBe(1)->and(cache()->has($key))->toBeTrue();
+
+    $full = $eraser->erase($userId, $publicId, McpOAuthEraser::DELETE);
+    expect($full->stores['cache:pending-authorization']['deleted'])->toBe(1)->and(cache()->has($key))->toBeFalse();
 });
 
 it('locks the subject bindings before erasing refresh tokens and preserves them until credential attribution is finished', function (bool $isScoped): void {

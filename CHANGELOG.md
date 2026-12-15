@@ -10,6 +10,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Opt-in browser-bound OAuth consent, approval step-up and a top-level frame
+  check helper for product consent components.
+- Explicit selection and grant evidence for sensitive product scopes.
+- Account security revocation action, refresh reuse activity listener,
+  30-day Connected apps history and opt-in organisation grant oversight.
+
 - Root `llms.txt` and a README "what / who / not for" section so agents, GitHub and Packagist share one description.
 - `RetiredEnvironmentGuard` allow-lists build and maintenance Artisan commands
   (`package:discover`, config / optimize / view / route / event cache clears,

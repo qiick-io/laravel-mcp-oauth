@@ -28,7 +28,12 @@ final class ConnectedAppsController
         /** @var Authenticatable $user the product's `auth` middleware guarantees one */
         $user = $request->user();
 
-        return new JsonResponse(['connectedApps' => $connectedApps->forUser($user)]);
+        $history = $request->boolean('include_revoked') ? $connectedApps->historyForUser($user) : null;
+
+        return new JsonResponse([
+            'connectedApps' => $connectedApps->forUser($user),
+            ...($history === null ? [] : ['revokedApps' => $history]),
+        ]);
     }
 
     public function destroy(Request $request, string $grantId, ConnectedAppsService $connectedApps, RevokeConnectedAppAction $revokeConnectedApp): Response

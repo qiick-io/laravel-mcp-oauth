@@ -22,6 +22,7 @@ final readonly class GrantRecordData
      * @param  array<string, scalar|list<scalar>|null>  $display
      * @param  array<string, scalar|list<scalar>|null>  $metadata  the product's own fields
      * @param  array<string, string>  $resourceScopes  immutable audience to wire scope pairs copied from the decision
+     * @param  list<string>  $sensitiveScopes  immutable sensitive subset copied from the decision
      */
     public function __construct(
         public string $id,
@@ -38,6 +39,7 @@ final readonly class GrantRecordData
         public array $resourceScopes = [],
         public ?GrantInstallationData $installation = null,
         public ?GrantBindingData $binding = null,
+        public array $sensitiveScopes = [],
     ) {}
 
     /** Attaches the package-verified witness before the product authorizer or binder sees the grant. */
@@ -58,6 +60,7 @@ final readonly class GrantRecordData
             $this->resourceScopes,
             $this->installation,
             $binding,
+            $this->sensitiveScopes,
         );
     }
 }

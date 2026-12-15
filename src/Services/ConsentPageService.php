@@ -11,6 +11,7 @@ use Laravel\Passport\Client;
 use Laravel\Passport\Scope;
 use LogicException;
 use Qiick\McpOAuth\Contracts\ConsentProviderContract;
+use Qiick\McpOAuth\Contracts\ConsentStepUpContract;
 use Qiick\McpOAuth\Contracts\ConsentViewContract;
 use Qiick\McpOAuth\Data\ClientInfoData;
 use Qiick\McpOAuth\Data\ConsentOptionsData;
@@ -87,6 +88,7 @@ final class ConsentPageService
             'locale' => $locale,
             'resource' => $resource,
             'requestedProductScopes' => $requestedProductScopes,
+            'sensitiveScopes' => $consentOptions->sensitiveScopes(),
         ];
 
         if ($resourceScopes !== []) {
@@ -119,6 +121,7 @@ final class ConsentPageService
             resourceScopes: $resourceScopes,
             isInstallationPairing: $installation instanceof GrantInstallationData,
             requestedProductScopes: $requestedProductScopes,
+            isApprovalStepUpRequired: $this->container->bound(ConsentStepUpContract::class),
         );
 
         return $this->container->make(ConsentViewContract::class)->render($parameters, $consentPage);

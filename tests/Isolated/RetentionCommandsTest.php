@@ -418,6 +418,21 @@ it('follows revoked_retention_days', function (): void {
     expect(Client::query()->whereKey($client->getKey())->exists())->toBeFalse();
 });
 
+it('retains the thirty-day product history when other revocation records use a shorter policy', function (): void {
+    $this->enableOAuth();
+    $this->freezeSecond();
+    config()->set('mcp-oauth.revoked_retention_days', 7);
+    $recent = grantRevokedDaysAgo($this, 29);
+    $boundary = grantRevokedDaysAgo($this, 30);
+    $older = grantRevokedDaysAgo($this, 31);
+
+    $this->artisan('mcp-oauth:prune-revoked')->assertSuccessful();
+
+    expect($this->grantStore()->find($recent->id))->not->toBeNull()
+        ->and($this->grantStore()->find($boundary->id))->not->toBeNull()
+        ->and($this->grantStore()->find($older->id))->toBeNull();
+});
+
 // --- mcp-oauth:prune-unused-clients ---------------------------------------------
 
 /**
