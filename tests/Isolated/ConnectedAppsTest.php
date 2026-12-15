@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -61,6 +62,21 @@ function connectedApp(AuthorizeFlowTestCase $testCase, TestUser $user, string $c
     DB::table('oauth_refresh_tokens')->insert(['id' => Str::random(80), 'access_token_id' => $accessTokenId, 'revoked' => false, 'expires_at' => now()->addDays(30)]);
 
     return ['grant' => $grant, 'client' => $client, 'accessTokenId' => $accessTokenId];
+}
+
+/** @param list<string> $operations */
+function traceConnectedAppRevocation(string $clientId, string $accessTokenId, array &$operations): void
+{
+    DB::listen(static function (QueryExecuted $query) use ($clientId, $accessTokenId, &$operations): void {
+        if (str_starts_with($query->sql, 'select') && str_contains($query->sql, 'oauth_client_metadata') && $query->bindings === [$clientId]) {
+            $operations[] = 'client lock';
+        }
+
+        if (str_starts_with($query->sql, 'update') && str_contains($query->sql, 'oauth_access_tokens')
+            && in_array($accessTokenId, $query->bindings, true)) {
+            $operations[] = 'disable token';
+        }
+    });
 }
 
 beforeEach(function (): void {
@@ -166,37 +182,86 @@ it('blocks an unexchanged code for a grant whose revocation claim is still held'
     $client = $this->createClient();
     ['code' => $code, 'user' => $user] = $this->obtainAuthorizationCode($client);
     $grant = $this->grantStore()->activeFor((string) $client->getKey(), (string) $user->getKey());
-    PendingRevocationsService::claim($grant, RevocationReasonEnum::User, static fn (): bool => true);
+    PendingRevocationsService::claim($grant, RevocationReasonEnum::AdminGrant, static fn (): bool => true);
 
     $this->actingAs($user)->deleteJson("/settings/connected-apps/{$grant->id}")->assertConflict();
     $this->postJson('/oauth/token', $this->codeExchange($client, $code))->assertBadRequest()->assertJsonPath('error', 'invalid_grant');
-    expect(GrantBindingsService::query()->where('grant_id', $grant->id)->value('revoked_at'))->not->toBeNull();
+    $binding = GrantBindingsService::query()->where('grant_id', $grant->id)->sole();
+    expect($binding->revoked_at)->not->toBeNull()
+        ->and($binding->revocation_reason)->toBe(RevocationReasonEnum::AdminGrant->value);
 });
 
-it('continues past failed and held grants during account revocation and reports both outcomes', function (): void {
+it('continues past incomplete grants during account revocation and reports each outcome', function (bool $hasFailure, bool $hasClaim): void {
     $user = $this->createUser();
     ['grant' => $failing, 'accessTokenId' => $failingToken] = connectedApp($this, $user);
     ['grant' => $held, 'accessTokenId' => $heldToken] = connectedApp($this, $user);
     ['grant' => $remaining, 'accessTokenId' => $remainingToken] = connectedApp($this, $user);
     $store = new ExtendedGrantStore($this->grantStore());
     $failure = new RuntimeException('Product grant write failed.');
-    $store->beforeRevoke = static function (string $grantId) use ($failing, $failure): void {
-        if ($grantId === $failing->id) {
-            throw $failure;
-        }
-    };
+
+    if ($hasFailure) {
+        $store->beforeRevoke = static function (string $grantId) use ($failing, $failure): void {
+            if ($grantId === $failing->id) {
+                throw $failure;
+            }
+        };
+    }
+
     app()->instance(GrantStoreContract::class, $store);
-    PendingRevocationsService::claim($held, RevocationReasonEnum::User, static fn (): bool => true);
+
+    if ($hasClaim) {
+        PendingRevocationsService::claim($held, RevocationReasonEnum::User, static fn (): bool => true);
+    }
 
     expect(fn () => app(RevokeUserOAuthGrantsAction::class)->execute($user, RevocationReasonEnum::SignedOutEverywhere))
-        ->toThrow(function (AccountGrantRevocationException $incomplete) use ($failing, $held, $failure): void {
-            expect($incomplete->failures)->toBe([$failing->id => $failure])->and($incomplete->pendingGrantIds)->toBe([$held->id]);
+        ->toThrow(function (AccountGrantRevocationException $incomplete) use ($failing, $held, $failure, $hasFailure, $hasClaim): void {
+            expect($incomplete->getMessage())->toBe('OAuth account revocation did not complete for every grant.')
+                ->and($incomplete->failures)->toBe($hasFailure ? [$failing->id => $failure] : [])
+                ->and($incomplete->pendingGrantIds)->toBe($hasClaim ? [$held->id] : []);
         });
 
     expect($this->grantStore()->find($remaining->id)?->isRevoked)->toBeTrue()
         ->and(DB::table('oauth_access_tokens')->whereIn('id', [$failingToken, $heldToken, $remainingToken])->where('revoked', true)->count())->toBe(3)
         ->and(DB::table('oauth_refresh_tokens')->whereIn('access_token_id', [$failingToken, $heldToken, $remainingToken])->where('revoked', true)->count())->toBe(3);
-});
+})->with([
+    'failed and held' => [true, true],
+    'failed only' => [true, false],
+    'held only' => [false, true],
+]);
+
+it('checks the grant under the client lock after a completion loses its claim', function (bool $isGrantStillActive): void {
+    Event::fake([McpGrantRevokedEvent::class]);
+    $user = $this->createUser();
+    ['grant' => $grant, 'accessTokenId' => $accessToken] = connectedApp($this, $user);
+    $store = new HookedGrantStore($this->grantStore());
+    app()->instance(GrantStoreContract::class, $store);
+    $store->afterNextRevoke = static function () use ($store, $grant, $isGrantStillActive): void {
+        if ($isGrantStillActive) {
+            // Model a grant write that rolls back on the same connection as Passport.
+            $store->grantStore->seed($grant);
+        }
+
+        PendingRevocationsService::query()->where('grant_id', $grant->id)->delete();
+    };
+
+    $operations = [];
+    traceConnectedAppRevocation($grant->clientId, $accessToken, $operations);
+
+    $isRevoked = app(RevokeConnectedAppAction::class)->execute($grant, $user);
+
+    expect($isRevoked)->toBe(! $isGrantStillActive)
+        ->and($operations)->toBe([
+            'client lock', // Claim before reading the grant.
+            'client lock', 'disable token', // This transaction rolls back when the claim is lost.
+            'client lock', ...($isGrantStillActive ? ['disable token'] : []),
+        ]);
+
+    if ($isGrantStillActive) {
+        expect(DB::table('oauth_access_tokens')->where('id', $accessToken)->value('revoked'))->toBeTruthy();
+    }
+
+    Event::assertNotDispatched(McpGrantRevokedEvent::class);
+})->with(['grant still active' => true, 'grant already revoked' => false]);
 
 it('revokes all of the subject’s OAuth credentials when a product invalidates account security', function (RevocationReasonEnum $reason): void {
     Event::fake([McpGrantRevokedEvent::class]);
@@ -249,10 +314,13 @@ it('revokes a grant and every token bound to it, then tells the product', functi
     $user = $this->createUser();
     ['grant' => $grant, 'client' => $client, 'accessTokenId' => $accessTokenId] = connectedApp($this, $user);
     ['accessTokenId' => $otherAccessTokenId] = connectedApp($this, $user, 'Another app');
+    $operations = [];
+    traceConnectedAppRevocation($grant->clientId, $accessTokenId, $operations);
 
     $this->actingAs($user)->deleteJson("/settings/connected-apps/{$grant->id}")->assertNoContent();
 
-    expect($this->grantStore()->find($grant->id)?->isRevoked)->toBeTrue()
+    expect($operations)->toBe(['client lock', 'client lock', 'disable token'])
+        ->and($this->grantStore()->find($grant->id)?->isRevoked)->toBeTrue()
         ->and(GrantBindingsService::query()->where('grant_id', $grant->id)->value('revoked_at'))->not->toBeNull()
         ->and(collect($this->grantStore()->revocations)->firstWhere('grantId', $grant->id))->toBe([
             'grantId' => $grant->id,
@@ -403,14 +471,17 @@ it('keeps the tokens revoked without announcing a failed grant write', function 
     ['grant' => $grant, 'accessTokenId' => $accessTokenId] = connectedApp($this, $user);
     $hookedGrantStore = new HookedGrantStore($this->grantStore());
     app()->instance(GrantStoreContract::class, $hookedGrantStore);
-    // The step after the token revocation fails (a deadlock, a dropped connection).
+    // The grant write fails, before Passport revokes its tokens.
     $hookedGrantStore->beforeRevoke = static function (): never {
         throw new RuntimeException('The database went away.');
     };
 
+    $operations = [];
+    traceConnectedAppRevocation($grant->clientId, $accessTokenId, $operations);
     expect(fn () => app(RevokeConnectedAppAction::class)->execute($grant, $user))->toThrow(RuntimeException::class);
 
-    expect(DB::table('oauth_access_tokens')->where('id', $accessTokenId)->value('revoked'))->toBeTruthy()
+    expect($operations)->toBe(['client lock', 'client lock', 'client lock', 'disable token'])
+        ->and(DB::table('oauth_access_tokens')->where('id', $accessTokenId)->value('revoked'))->toBeTruthy()
         ->and(DB::table('oauth_refresh_tokens')->where('access_token_id', $accessTokenId)->value('revoked'))->toBeTruthy()
         ->and($this->grantStore()->find($grant->id)?->isRevoked)->toBeFalse()
         ->and(GrantBindingsService::query()->where('grant_id', $grant->id)->value('revoked_at'))->toBeNull();

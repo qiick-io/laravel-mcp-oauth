@@ -28,6 +28,7 @@ use Qiick\McpOAuth\Testing\FakeConsentProvider;
 use Qiick\McpOAuth\Tests\Support\AuthorizeFlowTestCase;
 use Symfony\Component\HttpFoundation\RedirectResponse;
 use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 
 uses(AuthorizeFlowTestCase::class);
@@ -96,6 +97,7 @@ it('binds the continuation and the first decision to the originating browser coo
     expect($cookie)->not->toBeNull()
         ->and($cookie->isSecure())->toBeTrue()
         ->and($cookie->isHttpOnly())->toBeTrue()
+        ->and($cookie->isRaw())->toBeFalse()
         ->and($cookie->getSameSite())->toBe('lax')
         ->and($cookie->getDomain())->toBeNull()
         ->and($cookie->getPath())->toBe('/');
@@ -118,8 +120,27 @@ it('binds the continuation and the first decision to the originating browser coo
     $denial = $this->withUnencryptedCookie($cookie->getName(), $cookie->getValue())
         ->delete('https://mcp-oauth.test/oauth/authorize', ['auth_token' => $authToken])->assertRedirect();
     $denial->assertCookieExpired($cookie->getName());
+    $expired = $denial->getCookie($cookie->getName());
+    expect($expired?->getValue())->toBe('')
+        ->and($expired?->getExpiresTime())->toBe(1);
     $this->get($continuation)->assertForbidden();
     $this->delete('https://mcp-oauth.test/oauth/authorize', ['auth_token' => $authToken])->assertForbidden();
+});
+
+it('refuses browser binding when the original wire query is missing', function (): void {
+    $request = Request::create('https://mcp-oauth.test/oauth/authorize?response_type=code');
+    $request->server->remove('QUERY_STRING');
+
+    expect(fn () => app(ConsentBrowserService::class)->authorize($request, '/oauth/authorize'))
+        ->toThrow(AccessDeniedHttpException::class, 'This consent request is unavailable.');
+});
+
+it('refuses a decision when the pending request has a proof but the browser supplies no cookie', function (): void {
+    config()->set('mcp-oauth.bind_consent_to_browser', true);
+    $request = Request::create('https://mcp-oauth.test/oauth/authorize', 'POST');
+
+    expect(fn () => app(ConsentBrowserService::class)->requireMatch($request, hash('sha256', 'originating browser')))
+        ->toThrow(AccessDeniedHttpException::class, 'This consent request is unavailable.');
 });
 
 it('preserves a bound continuation across login and expires it after ten minutes', function (): void {
@@ -325,22 +346,31 @@ it('keeps a bound approval retryable after field validation and expires its cook
 
 it('requires explicit selection of a sensitive scope and preserves the approved subset', function (): void {
     $provider = $this->enableOAuth(new ConsentOptionsData(
-        scopes: [new ConsentOptionData('mcp:read', 'Read', true), new ConsentOptionData('mcp:write', 'Write', true, isSensitive: true)],
+        scopes: [
+            new ConsentOptionData('mcp:read', 'Read', true),
+            new ConsentOptionData('mcp:write', 'Write', true, isSensitive: true),
+            new ConsentOptionData('mcp:archive', 'Archive', true, isSensitive: true),
+            new ConsentOptionData('mcp:delete', 'Delete', true, isSensitive: true),
+        ],
         roles: [], resources: [], isResourceSelectionRequired: false, canGrant: true,
     ));
     McpOAuthRoutes::register();
     $this->actingAs($this->createUser());
     $page = $this->get($this->authorizeUrl($this->createClient()), ['X-Inertia' => 'true'])->assertOk()
         ->assertJsonPath('props.options.scopes.1.isSensitive', true);
-    $approval = ['auth_token' => $page->json('props.authToken'), 'scopes' => ['mcp:write']];
+    $approval = ['auth_token' => $page->json('props.authToken'), 'scopes' => ['mcp:write', 'mcp:delete']];
 
     $this->postJson('/oauth/authorize', $approval)->assertUnprocessable()->assertJsonValidationErrors('sensitive_scopes');
     $this->postJson('/oauth/authorize', [...$approval, 'scopes' => ['mcp:read'], 'sensitive_scopes' => ['mcp:write']])
         ->assertUnprocessable()->assertJsonValidationErrors('sensitive_scopes');
-    $this->post('/oauth/authorize', [...$approval, 'sensitive_scopes' => ['mcp:write']])->assertRedirect();
+    $this->postJson('/oauth/authorize', [...$approval, 'sensitive_scopes' => ['write' => 'mcp:write', 'delete' => 'mcp:delete']])
+        ->assertUnprocessable()->assertJsonValidationErrors('sensitive_scopes');
+    $this->postJson('/oauth/authorize', [...$approval, 'sensitive_scopes' => [null, 42, 'mcp:write', 'mcp:write']])
+        ->assertUnprocessable()->assertJsonValidationErrors(['sensitive_scopes.0', 'sensitive_scopes.1', 'sensitive_scopes.2', 'sensitive_scopes.3']);
+    $this->post('/oauth/authorize', [...$approval, 'sensitive_scopes' => ['mcp:write', 'mcp:delete']])->assertRedirect();
 
-    expect(OAuthConsentRecord::query()->sole()->getAttribute('metadata'))->toBe(['sensitive_scopes' => ['mcp:write']]);
-    expect($provider->validatedDecisions[0]->sensitiveScopes)->toBe(['mcp:write']);
+    expect(OAuthConsentRecord::query()->sole()->getAttribute('metadata'))->toBe(['sensitive_scopes' => ['mcp:delete', 'mcp:write']]);
+    expect($provider->validatedDecisions[0]->sensitiveScopes)->toBe(['mcp:delete', 'mcp:write']);
 });
 
 it('discards an approval already in flight when the account’s sessions are revoked', function (): void {

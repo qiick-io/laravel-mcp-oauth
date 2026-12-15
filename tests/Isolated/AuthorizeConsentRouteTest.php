@@ -1559,7 +1559,7 @@ it('judges the posted choices against the offered options, never the form', func
     'silence is not every resource' => [['resources' => []], 'resources'],
     'resources omitted' => [['resources' => null], 'resources'],
     'all_resources not a boolean' => [['all_resources' => 'yes'], 'all_resources'],
-    'organisation when none is offered' => [['organisation' => 'acme'], 'organisation'],
+    'organisation when none is offered' => [['organisation' => '0193b6a4-0000-7000-8000-00000000000a'], 'organisation'],
 ]);
 
 it('refuses a role when the product offers no role choice', function (): void {
@@ -1665,7 +1665,7 @@ it('refuses the only organisation when it is not grantable', function (): void {
         resources: $defaultOptions->resources,
         isResourceSelectionRequired: true,
         canGrant: true,
-        organisations: [new ConsentOptionData('acme', 'Acme', isGrantable: false)],
+        organisations: [new ConsentOptionData((string) Str::uuid7(), 'Acme', isGrantable: false)],
     ));
     McpOAuthRoutes::register();
     $client = $this->createClient();
@@ -1673,7 +1673,7 @@ it('refuses the only organisation when it is not grantable', function (): void {
 
     $this->postJson('/oauth/authorize', validApproval($props['authToken']))
         ->assertStatus(422)
-        ->assertJsonValidationErrors(['organisation']);
+        ->assertJsonPath('errors.organisation.0', 'You cannot grant access for this organisation.');
 });
 
 it('lets the product refuse the decision after the package checks', function (): void {
