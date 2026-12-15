@@ -41,3 +41,4 @@ Each product adopts its optional adapters and component changes together, includ
 - [Fleet step-up standard](https://github.com/qiick-io/app-ui/blob/develop/docs/adr/0009-step-up-confirmation-standard.md)
 - [RFC 9700 §4.14.2](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.14.2) and [§4.16](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.16)
 - [Revoked credential retention](0007-revoked-credential-retention-window.md)
+- [Implementation pull request #165](https://github.com/qiick-io/laravel-mcp-oauth/pull/165)
