@@ -274,6 +274,8 @@ and consent, token exchange and refresh, credential binding checks and
 revocation selection use the primary.
 Product grant adapters must also read current grant state from the primary.
 
+In an application with Laravel Boost, run `php artisan boost:install` and select the package when prompted to install its [guidelines](resources/boost/guidelines/core.blade.php) and [skill](resources/boost/skills/qiick-mcp-oauth-add-resource/SKILL.md).
+
 ## Personal data erasure
 
 Resolve `Qiick\McpOAuth\Erasure\McpOAuthEraser` from the container and call
