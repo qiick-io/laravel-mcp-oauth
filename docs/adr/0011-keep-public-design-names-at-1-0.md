@@ -14,7 +14,7 @@ The fleet naming rules ask every class to end with its role suffix and every boo
 
 The review before `1.0.0` found these public names outside the rules:
 
-- Root `@api` classes named for what they are in OAuth, not for a fleet role: `McpOAuthServer`, `AccessTokenAuthenticator`, `RedirectUriGuard`, `RetiredEnvironmentGuard`, `ClientThrottleKey`, `McpOAuthReadiness`, `McpOAuthRoutes`, `McpOAuthAdminRoutes` and `McpOAuthSettingsRoutes`. The internal root classes `ClientMetadataUriGuard` and `McpBearerTokenResponse` are not frozen and may be renamed in any release.
+- Root `@api` classes named for what they are in OAuth, not for a fleet role: `McpOAuthServer`, `AccessTokenAuthenticator`, `RedirectUriGuard`, `RetiredEnvironmentGuard`, `ClientThrottleKey`, `McpOAuthReadiness`, `McpOAuthRoutes`, `McpOAuthAdminRoutes` and `McpOAuthSettingsRoutes`. The internal root class `ClientMetadataUriGuard` is not frozen and may be renamed in any release.
 - Predicates on those classes: `McpOAuthServer::acceptsResource()`, `McpOAuthServer::supportsClientIdMetadataDocuments()` and `RedirectUriGuard::clientHasBlockedRedirectHost()`.
 - Boolean config keys without a prefix: `mcp_enabled`, `companion.enabled`, `revocation_enabled`, `bind_consent_to_browser`, `cimd.consent_displays_metadata_document_host`, `retention.schedule`, `migrations.load` and `migrations.client_organisation_trigger`.
 
@@ -22,7 +22,7 @@ The review before `1.0.0` found these public names outside the rules:
 
 Keep every name above as a documented exception. Nothing is renamed for `1.0.0`.
 
-- The root classes stay in `tests/Arch/naming-architecture.php` (`ignoring`), the list the architecture test reads.
+- The root classes are listed in `tests/Arch/naming-architecture.php` (`rootDesignNames.frozen`). The shared naming test covers only the role sub-namespaces, so `tests/Arch/RootNamespaceNamingTest.php` guards the root: a root class without a fleet role suffix fails unless it is on that list, or is `@internal` and listed as such.
 - `GrantStoreContract::revoke()` and the actions' `execute()` return a boolean outcome of a command, not a predicate, so the prefix rule does not apply to them.
 - The boolean rule covers variables, columns, props and methods, not config keys, and the fleet's switch convention is `<feature>.enabled`. The config keys are listed here only so the freeze is deliberate.
 - New public classes and methods follow the naming rules. A class that fits a fleet role goes in its role namespace with its suffix, as `Services\*Service` and `Actions\*Action` already do.
