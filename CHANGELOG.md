@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-rc.4] - 2026-12-17
+
+### Upgrade notes
+
+- From `1.0.0-rc.3`, bump the Composer pin to `1.0.0-rc.4`. There is no
+  config, schema, export or contract change. See
+  [UPGRADING.md](UPGRADING.md#1000-rc4).
+
 ### Changed
 
 - `SECURITY.md` follows the fleet policy: a supported-versions table with an
@@ -717,7 +725,8 @@ migrations (`UPGRADING.md`).
   `composer.json` `require` entry with constraint rationale, usage,
   maintainer, license, known risk and an in-package exit plan.
 
-[Unreleased]: https://github.com/qiick-io/laravel-mcp-oauth/compare/v1.0.0-rc.3...develop
+[Unreleased]: https://github.com/qiick-io/laravel-mcp-oauth/compare/v1.0.0-rc.4...develop
+[1.0.0-rc.4]: https://github.com/qiick-io/laravel-mcp-oauth/compare/v1.0.0-rc.3...v1.0.0-rc.4
 [1.0.0-rc.3]: https://github.com/qiick-io/laravel-mcp-oauth/compare/v1.0.0-rc.2...v1.0.0-rc.3
 [1.0.0-beta.2]: https://github.com/qiick-io/laravel-mcp-oauth/compare/v1.0.0-beta.1...v1.0.0-beta.2
 [1.0.0-beta.1]: https://github.com/qiick-io/laravel-mcp-oauth/releases/tag/v1.0.0-beta.1
