@@ -69,7 +69,7 @@ Every qiick repo is configured the same way, so a check name, a label or a merge
 
 **Rule.** Every public repo has, at its root (or in `.github/`):
 
-- `GOVERNANCE.md` (`standards/templates/GOVERNANCE.md`): who decides (the maintainer), how a decision is made and recorded, how someone becomes a maintainer, the CRA role of the repo (F38) and what happens if the maintainer is unavailable.
+- `GOVERNANCE.md` (`standards/templates/GOVERNANCE.md`): who decides (the maintainer), how a decision is made and recorded, how someone becomes a maintainer, the CRA classification and Art. 14 reporting owner (F57; support period and updates remain F38) and what happens if the maintainer is unavailable.
 - `CODE_OF_CONDUCT.md`: the [Contributor Covenant 2.1](https://www.contributor-covenant.org/version/2/1/code_of_conduct/) text (`standards/templates/CODE_OF_CONDUCT.md`, CC BY 4.0), with the fleet's reporting contact.
 - `CONTRIBUTING.md` (`standards/templates/CONTRIBUTING.md`): issue first, the branch and commit rules, the repo's quality gate, how to report a vulnerability (never an issue) and that contributions are licensed under the repo's licence.
 

@@ -9,6 +9,19 @@ betas used disposable schemas and could change the public API. From
 
 Nothing yet.
 
+## 1.0.0-rc.4
+
+Update from `1.0.0-rc.3` with:
+
+```bash
+composer require qiick/laravel-mcp-oauth:1.0.0-rc.4
+```
+
+There is no schema migration and no config, export or contract change. The
+release records the fleet standards work (security policy, release provenance,
+naming exceptions, Boost guidance and CI), so nothing in a product needs to
+change.
+
 ## 1.0.0-rc.3
 
 Update from `1.0.0-rc.2` with:

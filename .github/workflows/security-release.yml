@@ -1,4 +1,4 @@
-name: Release SBOM
+name: Release SBOM and provenance
 
 on:
   release:
@@ -9,6 +9,9 @@ permissions:
 
 jobs:
   release-sbom:
-    uses: qiick-io/app-ui/.github/workflows/release-sbom.yml@88c526a407710ae5cc1acd5c7848432b21c42f9e # app-ui develop after #291
+    uses: qiick-io/app-ui/.github/workflows/release-sbom.yml@5f6a3fc9e61119ca4d6ba02f25c17ff9f99896d4 # app-ui develop after #480
     permissions:
       contents: write
+      # The attest job signs provenance and the SBOM attestation (fleet F36).
+      id-token: write
+      attestations: write
