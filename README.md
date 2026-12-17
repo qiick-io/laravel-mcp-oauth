@@ -12,7 +12,7 @@
 
 PHPStan at `max` and the existing CI checks cover PHP. CodeQL covers GitHub Actions and JavaScript/TypeScript.
 
-> **Pre-release.** These instructions target `1.0.0-rc.3`. Pin an exact release candidate; the public API may still change before `1.0.0`.
+> **Pre-release.** These instructions target `1.0.0-rc.4`. Pin an exact release candidate; the public API may still change before `1.0.0`.
 
 OAuth authorization server for laravel/mcp endpoints in qiick Laravel products.
 
@@ -61,7 +61,7 @@ Published betas used disposable schemas and pre-release contracts. Follow
 Use these commands after the release candidate is published.
 
 ```bash
-composer require qiick/laravel-mcp-oauth:1.0.0-rc.3
+composer require qiick/laravel-mcp-oauth:1.0.0-rc.4
 php artisan vendor:publish --tag=mcp-oauth-config
 php artisan vendor:publish --tag=passport-migrations
 php artisan vendor:publish --tag=mcp-oauth-migrations
@@ -273,6 +273,8 @@ so the host's ordinary reads see writes in the same request. Authorization
 and consent, token exchange and refresh, credential binding checks and
 revocation selection use the primary.
 Product grant adapters must also read current grant state from the primary.
+
+In an application with Laravel Boost, run `php artisan boost:install` and select the package when prompted to install its [guidelines](resources/boost/guidelines/core.blade.php) and [skill](resources/boost/skills/qiick-mcp-oauth-add-resource/SKILL.md).
 
 ## Personal data erasure
 
@@ -572,7 +574,7 @@ PHPStan max, Pest, Composer validation and audit, real HTTP tests, and qiick
 standards drift against the App UI ref pinned in `qiick-standards.json`.
 The fleet erasure suite runs on SQLite, MySQL, MariaDB and PostgreSQL 17 and
 18. The PostgreSQL provider comparison test uses the ICU collations in the
-official PostgreSQL images.
+official PostgreSQL images pulled through `mirror.gcr.io`.
 
 ## License
 
