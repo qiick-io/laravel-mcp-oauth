@@ -327,7 +327,7 @@ jobs:
           - database:
               name: PostgreSQL 18
               connection: pgsql
-              image: postgres:18@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+              image: mirror.gcr.io/library/postgres:18@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
               port: 5432
               environment:
                 POSTGRES_DB: qiick_package
@@ -339,7 +339,7 @@ jobs:
           - database:
               name: MariaDB 10.11
               connection: mariadb
-              image: mariadb:10.11@sha256:e5fe75b2b9de0eb9f6f9a4d9c97272fb3a7480e389ccd487a786bab2a12cc0d7
+              image: mirror.gcr.io/library/mariadb:10.11@sha256:e5fe75b2b9de0eb9f6f9a4d9c97272fb3a7480e389ccd487a786bab2a12cc0d7
               port: 3306
               environment:
                 MARIADB_ALLOW_EMPTY_ROOT_PASSWORD: 'yes'
@@ -350,7 +350,7 @@ jobs:
     services:
       database:
         # An empty image starts no container on a pull request that does not need it.
-        image: ${{ (needs.package-matrix.outputs.run-databases == 'true' || needs.package-matrix.outputs.docs-only != 'true') && matrix.database.image || '' }}
+        image: ${{ (needs.package-matrix.outputs.run-databases == 'true' || needs.package-matrix.outputs.docs-only != 'true') && matrix.database.image && (contains(matrix.database.image, '/') && matrix.database.image || format('mirror.gcr.io/library/{0}', matrix.database.image)) || '' }}
         env: ${{ matrix.database.environment }}
         ports:
           - ${{ matrix.database.port }}:${{ matrix.database.port }}
