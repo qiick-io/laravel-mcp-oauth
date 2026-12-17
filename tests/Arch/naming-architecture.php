@@ -13,7 +13,8 @@ return [
     'namespace' => 'Qiick\McpOAuth',
 
     'ignoring' => [
-        // Root @api services use design names (not Services\*Service).
+        // Root @api services use design names (not Services\*Service): a
+        // documented exception, frozen for 1.x (docs/adr/0011).
         'Services' => [
             'Qiick\McpOAuth\McpOAuthServer',
             'Qiick\McpOAuth\AccessTokenAuthenticator',

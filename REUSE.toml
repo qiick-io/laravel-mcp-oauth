@@ -1,7 +1,8 @@
 version = 1
 
+# `closest`: a file's own SPDX header wins over this entry.
 [[annotations]]
 path = ["**"]
-precedence = "aggregate"
+precedence = "closest"
 SPDX-FileCopyrightText = "2026 qiick.io"
 SPDX-License-Identifier = "MIT"

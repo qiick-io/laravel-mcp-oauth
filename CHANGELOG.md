@@ -8,6 +8,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `SECURITY.md` follows the fleet policy: a supported-versions table with an
+  end date per stable line (the `1.x` date is set when `1.0.0` ships), a
+  security-updates section, and a CVE ID on every published advisory.
+- Releases attach a source archive with build provenance and an SBOM
+  attestation, verifiable with `gh attestation verify`.
+- CI checks REUSE licensing on every change, and pull request titles accept
+  the `security` type.
+- The public class, method and config names that differ from the fleet naming
+  rules are kept for `1.x` as a recorded exception (ADR 0011). No name changed.
+
 ## [1.0.0-rc.3] - 2026-12-15
 
 ### Added

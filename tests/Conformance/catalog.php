@@ -299,4 +299,29 @@ return [
         'description' => 'users date columns (email_verified_at, two_factor_confirmed_at, last_login_at, created_at, updated_at, deleted_at) are dateTime, not MySQL TIMESTAMP (MySQL and MariaDB; skipped on other engines, where the two types are alike)',
         'decision' => 'knowledge/decisions/2026-11-24-fleet-conventions',
     ],
+    // C80–C83: wire formats (F53), approved with the general standards on 2026-12-10.
+    [
+        'id' => 'C80',
+        'tag' => 'behaviour',
+        'description' => 'API instants (every *_at key and every date-and-time string) are RFC 3339 date-time in UTC: T and Z upper case, offset Z or +00:00, never -00:00 or a bare Y-m-d H:i:s',
+        'decision' => 'knowledge/decisions/2026-12-10-security-and-release-standards-decisions',
+    ],
+    [
+        'id' => 'C81',
+        'tag' => 'behaviour',
+        'description' => 'Language tags the product offers and emits are BCP 47 (RFC 5646 §2.1) language[-Script][-REGION][-variant] in canonical case; never en_US',
+        'decision' => 'knowledge/decisions/2026-12-10-security-and-release-standards-decisions',
+    ],
+    [
+        'id' => 'C82',
+        'tag' => 'behaviour',
+        'description' => 'The product time zone rules accept the IANA zones of the shared fixture and refuse offsets, abbreviations, wrong case and unknown names',
+        'decision' => 'knowledge/decisions/2026-12-10-security-and-release-standards-decisions',
+    ],
+    [
+        'id' => 'C83',
+        'tag' => 'behaviour',
+        'description' => 'Products that store phone numbers (hasPhoneNumbers) accept only E.164 (+, country code 1-9, at most 15 digits) at the validation boundary; skipped otherwise',
+        'decision' => 'knowledge/decisions/2026-12-10-security-and-release-standards-decisions',
+    ],
 ];

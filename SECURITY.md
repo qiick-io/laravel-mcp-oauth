@@ -1,32 +1,31 @@
-# Security Policy
+# Security policy
 
 ## Supported versions
 
-| Version | Security fixes |
-| --- | --- |
-| Untagged `develop` / pre-`0.1.0` | Best effort while the package is in development. |
-| Tagged `0.x` / `1.x` (once published) | Documented here when the first tag lands. |
+| Version                   | Security fixes                                       | Supported until          |
+| ------------------------- | ---------------------------------------------------- | ------------------------ |
+| `1.x` (first stable line) | From `1.0.0`, as a patch release                     | set at the 1.0.0 release |
+| Latest pre-release        | Fixed in the next pre-release (not a supported line) | none                     |
+| Older versions, `develop` | No: upgrade to the latest stable release             | ended                    |
+
+No stable line exists yet. The maintainer sets the `1.x` end date as a calendar date when `1.0.0` ships. The end date of a major line is set when it ships and never shortened (Cyber Resilience Act Art. 13(8)).
 
 ## Reporting a vulnerability
 
-Please do not open a public issue. Use GitHub's private vulnerability reporting
-("Report a vulnerability" on the Security tab of
-`qiick-io/laravel-mcp-oauth`). We aim to acknowledge reports within 72 hours.
+Please do not open a public issue. Use GitHub's private vulnerability reporting: **Report a vulnerability** on this repository's **Security** tab. We acknowledge a report within 72 hours and agree a disclosure date with you.
 
-This package is the OAuth authorization server for every qiick `/mcp` endpoint.
-Reports about DCR / redirect URI bypass, host-header discovery poisoning,
-refresh-token family races, consent widening, missing-key 500s, dual-door
-selection mistakes, or token material in logs/events/audit are treated as
-critical.
+## Security updates
 
-Every security PR needs an independent adversarial review before merge, with
-mutation scores read from the CI log (design §15).
+A fix ships free of charge as a separate security release: a patch on every supported line, never bundled with new features, with a `Security` entry in the CHANGELOG. Every fix is published in a GitHub security advisory with a CVE ID, requested from GitHub before the advisory is published, so the GitHub Advisory Database, Dependabot and `composer audit` tell operators. Watch this repository's releases and security advisories to hear of a fix the day it ships. A finding that spans several qiick repositories (for example `qiick/laravel-api-keys` or `qiick/laravel-access`) is coordinated in each one's advisory; the CVE counting rules decide the IDs (one per vulnerability, so a flaw in a shared package keeps one CVE that lists every affected package).
 
-Coordinate disclosure with `qiick/laravel-api-keys` and `qiick/laravel-access`
-when a finding spans packages.
+Every release attaches a CycloneDX SBOM and a source archive with build provenance, verifiable with `gh attestation verify`.
 
-## Trusted release path
+## What we treat as critical
 
-Tagged releases are cut from `main` with GitHub attestations / build provenance
-where available. Packagist publish happens only after Luca’s explicit go. Never
-trust an untagged `develop` commit as a production dependency.
+This package is the OAuth authorization server for every qiick `/mcp` endpoint. Reports about dynamic client registration or redirect URI bypass, host-header discovery poisoning, refresh-token family races, consent widening, missing-key 500s, dual-door selection mistakes, or token material in logs, events or audit records are treated as critical.
+
+Every security pull request needs an independent adversarial review before merge, with mutation scores read from the CI log.
+
+## Release integrity
+
+Release tags are signed by the maintainer and show as **Verified** on GitHub; a release whose tag is not Verified is not ours. Releases are cut from `main`, and Packagist publishes only on the maintainer's explicit instruction. Never trust an untagged `develop` commit as a production dependency.
