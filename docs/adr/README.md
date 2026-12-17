@@ -18,6 +18,7 @@ Format: [MADR-light](https://github.com/adr/madr/blob/main/docs/madr-light/templ
 | 0008 | Standard personal-data eraser shape | 2026-11-24 | Accepted |
 | 0009 | Consent and grant lifecycle protections | 2026-12-15 | Accepted |
 | 0010 | Ship Laravel Boost guidance in the package | 2026-12-16 | Accepted |
+| 0011 | Keep the public design names at 1.0 | 2026-12-17 | Accepted |
 
 ## Fleet decisions this package implements
 

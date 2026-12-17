@@ -9,15 +9,13 @@ alwaysApply: true
 
 Every file follows classic craftsmanship, including files nobody reads line by line: self-explanatory names, English documentation of _why_ and of domain invariants, clean structure with breathing room, and no duplication.
 
-## Simplest thing that works
+## Smallest complete change
 
-Stop at the first rung that holds: YAGNI, standard library, platform, installed dependency, one line, then the minimum code.
-
-- No unrequested abstractions, dependencies or boilerplate. A new Composer or npm dependency needs the maintainer's OK.
-- Deletion over addition. Boring over clever. Fewest files possible.
-- Mark an intentional shortcut with a `ponytail:` comment that names the ceiling and the upgrade path.
-- Never lazy about trust-boundary validation, data-loss prevention, security, accessibility, or anything explicitly requested.
-- Non-trivial logic leaves one runnable check behind (a test).
+- Read the task and the code it touches. List every place the change must reach: callers, tests, fixtures, config. That scope excludes extra features.
+- Take the first option that fully works: does it need to exist; already in this codebase; standard library or platform; an installed dependency; otherwise the minimum code. No abstraction, option, wrapper or “for later” code.
+- Be lazy about the solution, never about completeness. Finish every caller, test and fixture the change breaks. Never cut trust-boundary validation, data-loss prevention, security or accessibility.
+- Non-trivial logic leaves one small test. A known shortcut gets a comment: `shortcut: <limit>, <when to upgrade>`.
+- Keep output short: read only needed file parts, run proportionate tests and report results in a few lines. Do not paste whole files or logs.
 
 ## Current sources, not memory
 
@@ -142,7 +140,7 @@ When this workspace has `graphify-out/graph.json`:
 
 ## Backend conventions
 
-How the five layers look in a qiick app. Each topic has a page with the externa-core (or excubia-app) files to copy; read it before touching that area.
+How the five layers look in a qiick app. Each topic has a pattern page with its contract and app-ui starting point.
 
 | Topic                                                  | Page                                                                          |
 | ------------------------------------------------------ | ----------------------------------------------------------------------------- |
@@ -167,15 +165,15 @@ How the five layers look in a qiick app. Each topic has a page with the externa-
 - Permissions are a string-backed `app/Enums/PermissionEnum.php` (`CanShowUsers = 'can-show-users'`, `can-<verb>-<resource>`), roles a `RoleEnum` (`super-admin`, `admin`, …), stored with `spatie/laravel-permission`.
 - `php artisan <app>:sync-permissions` creates the missing permissions from the enum, grants new ones to `admin`, clears the permission cache and writes `resources/js/enums/permission-enum.ts`. `<app>:install` and `<app>:upgrade` run it; never seed permissions by hand.
 - Route groups are gated with the `permission:<value>` middleware; record-level decisions (ownership, state) live in `app/Policies/*Policy.php`, called through `Gate::authorize()` or `authorize()`. `Gate::before` grants `super-admin` everything.
-- The UI receives `auth.permissions` as a shared Inertia prop and hides what the user cannot do (`useCan()`); the server check is the one that counts.
+- The UI receives `auth.permissions` as a shared Inertia prop and hides what the user cannot do (`useCan()`); disable-with-tooltip is only for temporary blockers, never a permanent permission miss. The server check is the one that counts.
 
 ### API
 
-Only when the spec asks for one: REST under `/api/v1`, `*Resource` responses, a hand-written OpenAPI file served at `/api/v1/openapi.json`, named rate limiters. Details: https://github.com/qiick-io/app-ui/blob/develop/docs/api.md. API keys (hashed, `<resource>:(read|write)` scopes, show-once secret, rotation): https://github.com/qiick-io/app-ui/blob/develop/docs/api-keys.md
+Only when the spec asks for one: REST under `/api/v1`, `*Resource` responses, a hand-written OpenAPI file served at `/api/v1/openapi.json`, named rate limiters. List query params: `page`, `per_page` (cap 100), `sort` (`field` / `-field`), `search`, plus flat snake_case filters (no `filter[...]` nesting unless OpenAPI declares it). Require `Idempotency-Key` on create and other retryable writes (`qiick/laravel-http-basics`). Emit the IETF `RateLimit-Policy` and `RateLimit` fields (`ThrottleRequestsWithRateLimitHeadersMiddleware` from `qiick/laravel-http-basics`), and `Retry-After` on 429; `X-RateLimit-*` is deprecated for one minor. Details: https://github.com/qiick-io/app-ui/blob/develop/docs/api.md. API keys (hashed, `<resource>:(read|write)` scopes shared by REST and MCP, show-once secret, rotation). Show the server-computed effective access in the create drawer and on saved keys, using the intersection of scopes and the principal’s current permissions: https://github.com/qiick-io/app-ui/blob/develop/docs/api-keys.md
 
 ### Security
 
-- `SetSecurityHeadersMiddleware` on the `web` group (CSP, `X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`), configured in `config/security.php`; HSTS belongs on the reverse proxy.
+- `SetSecurityHeadersMiddleware` on the `web` group (CSP, `X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`), configured in `config/security.php` or `config/http-basics.php`. **F56:** production HTTPS sends `Strict-Transport-Security: max-age=31536000` without `includeSubDomains` or `preload`; prefer the app header, or a host-level header when the app one is off, never both with different values ([security headers](https://github.com/qiick-io/app-ui/blob/develop/docs/security-headers.md), [operations F56](https://github.com/qiick-io/app-ui/blob/develop/standards/rules/operations.md#f56-http-strict-transport-security)).
 - The strict nonce CSP from `laravel-http-basics` needs a proxy that leaves scripts untouched: behind Cloudflare turn off Rocket Loader, Email Address Obfuscation, Zaraz / auto-injected analytics and Mirage, or pages render blank; verify after deploy that the login page's script tags keep `type="module"` and the nonce (Excubia incident, 2026-11-29). Details: https://github.com/qiick-io/app-ui/blob/develop/docs/security-headers.md
 - Rate limiters for login, 2FA, passkeys and sensitive actions; `DB::prohibitDestructiveCommands(app()->isProduction())`; secrets stored encrypted (`encrypted` cast), never logged.
 - Outbound URLs that users configure (OIDC issuers, webhooks) are SSRF-validated before the request.
@@ -190,9 +188,17 @@ Only when the spec asks for one: REST under `/api/v1`, `*Resource` responses, a 
 
 Broadcasting is optional: `BROADCAST_CONNECTION=null` must leave the app fully usable. Events are `app/Events/*Event.php` with `ShouldBroadcastNow` and a stable `broadcastAs()`; channels are `App.Models.User.{id}` (private), `online` (presence) and `<resource>.{id}` (presence when people collaborate), each authorised in `routes/channels.php` with `is_active` checked. Details: https://github.com/qiick-io/app-ui/blob/develop/docs/realtime.md
 
+### Permissions and API scopes
+
+Use the [shared permission and API scope catalogue](https://github.com/qiick-io/app-ui/blob/develop/docs/permission-catalogue.md). Resolve effective permissions with `qiick/laravel-access` and authorize resources in product policies.
+
+### Outbound webhooks
+
+If the product adopts multi-endpoint webhook management, follow the [outbound webhook pattern](https://github.com/qiick-io/app-ui/blob/develop/docs/optional/webhooks.md). Use `qiick/laravel-outbound`, one product-owned event catalogue, and an explicitly registered policy for the package model.
+
 ### AI
 
-AI writes are on by default: read and reversible write tools work out of the box (in-app with approval, over MCP with an `mcp:write` key), an env switch turns writes off; destructive and security tools are off by default and approved one call at a time, and security actions never reach MCP. Every tool acts with the user's own permissions and every call is logged; tests fake the agent. Details: https://github.com/qiick-io/app-ui/blob/develop/docs/ai-backend.md
+AI writes are on by default: read and reversible write tools work out of the box (in-app with approval, over MCP with the tool's resource write scope), an env switch turns writes off; destructive and security tools are off by default and approved one call at a time, and security actions never reach MCP. Any valid resource scope opens the enabled MCP surface. Each tool checks the same resource scope as REST and the principal's current permissions at discovery and invocation. Every call is logged; tests fake the agent. Details: https://github.com/qiick-io/app-ui/blob/develop/docs/ai-backend.md
 
 ### Operations
 
@@ -221,15 +227,18 @@ One answer per topic for every qiick package and product (decision of 2026-11-24
 - **F35 Upgrade clear-first config cache:** `<app>:upgrade` never trusts a config cache it did not build: clears first, re-checks before migrate, never rebuilds `config:cache` (deploy pipeline does), never relays child output, then `queue:restart` (separately divergible from F18).
 - **F25 Strict Laravel:** products boot with strict models, destructive commands prohibited and HTTPS forced in production, immutable dates and the password defaults; every PHP repo's tests stop stray HTTP requests and processes.
 - **F27 Public APIs:** an API is versioned in its path (`/api/v1`), described by a hand-written OpenAPI file that a test compares with the routes, answers errors in the F11 shape, and retires a version only after announcing it with `Deprecation` and `Sunset` headers.
+- **F53 Wire formats:** instants in API output are RFC 3339 `date-time` in UTC, language tags are BCP 47, time zones are IANA zone IDs validated on input, and stored phone numbers are E.164; conformance C80–C83 run the shared fixtures of `FormatContract` against each product.
 - **F39 OpenAPI 3.1:** every OpenAPI file declares `openapi: 3.1.x` (JSON Schema 2020-12, never 3.0 or Swagger 2.0), and conformance C26 matches it with the routes in both directions: no route missing from the file, no documented operation without a route.
 - **F28 UI quality:** a product with a UI calls the shared `ui-quality` and drift checks, and proves its screens in a browser test in light and dark.
-- **F15–F17** (repository settings, labels and project, agent rules) are in the repository rules. **F19–F24, F26, F29–F34, F36–F38 and F40–F42** (security, supply chain, privacy, EU regulations and operations) are in the security, data and operations rules; **F43–F46** (governance files, licensing, reviews and docs, periodic cross-review) in the repository rules.
+- **F48 Date and time controls**, **F49 data tables**, **F50 select / combobox controls**, **F51 show and hide sections** and **F52 new-password fields** are in the UI rules. Products use the shared pickers, data table, Select, Combobox, PaginatedMultiSelect, CollapsibleSection and PasswordInput; native `<select>` is forbidden outside the exceptions in forms.md, a plain button never reveals a section, and a new-password field always shows the shared strength meter and guidance.
+- **F55 AI-readable docs:** every product and package ships [`llms.txt`](https://llmstxt.org/); repos with `conventions.site` also ship `llms-full.txt`, Markdown page alternates, product-page sections (what / who for and not for / alternatives / install / FAQ), schema.org `SoftwareApplication` (`FAQPage` only where an FAQ is rendered), identical one-line descriptions across README / Packagist / GitHub, Context7 listing for packages, and a robots.txt that blocks training crawlers while leaving retrieval on `*` (decision 2026-12-13). Full page: [`docs/ai-readable-docs.md`](https://github.com/qiick-io/app-ui/blob/develop/docs/ai-readable-docs.md).
+- **F15–F17** (repository settings, labels and project, agent rules) are in the repository rules. **F19–F24, F26, F29–F34, F36–F38, F40–F42, F54 and F56–F62** (security, supply chain, privacy, EU regulations, HSTS, CRA classification, identity and token standards, OpenTelemetry attribute naming and operations) are in the security, data and operations rules; **F43–F46** (governance files, licensing, reviews and docs, periodic cross-review) in the repository rules.
 
 With a `conventions` object in `qiick-standards.json`, `app-ui-drift / standards` runs the static checks of these rules; an exception is a `conventions.divergences` entry with `reason`, `decision` and `review_by`.
 
 ### How the conventions are checked
 
-`standards/scripts/check-conventions.mjs` runs from the standards drift check (`sync-standards.mjs --check`) in a repo whose `qiick-standards.json` has a `conventions` object; a repo without one is not checked, so adopting the conventions is a PR of its own. It reads source text: it proves the shape, the repo's tests and the fleet conformance suite prove the behaviour. Run it with `--all` to see what a repo would have to fix before it adopts them.
+`standards/scripts/check-conventions.mjs` runs from the standards drift check (`sync-standards.mjs --check`). F48, F49, F50, F51 and F52 run in products (F51 and F52 as warnings until adopted). The other checks run when `qiick-standards.json` has a `conventions` object. The checks read source text. The repo's tests and the fleet conformance suite prove behaviour. Run with `--all` to see what a repo would have to fix before it adopts the other checks.
 
 ```json
 {
@@ -371,6 +380,25 @@ Inspect the writer's actual tables, columns and nullability, indexes, unique key
 
 **Exceptions.** OAuth and OIDC endpoints keep the RFC 6749 / 6750 / 7591 bodies (`error`, `error_description`); their codes are registered under the shared owner `oauth`. A registered duplicate carries `replacedBy` and is removed before its owner's 1.0, or in its next major.
 
+### F53 Wire formats
+
+**Rule.** What a product emits or accepts at its boundary (API, export, MCP, webhook) uses one format per kind of value, so a client of two products parses them once:
+
+| Value        | Format                                                                   | Profile the fleet uses                                                                                                                                                                                                                                      |
+| ------------ | ------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Instant      | [RFC 3339](https://www.rfc-editor.org/rfc/rfc3339.html) §5.6 `date-time` | UTC: offset `Z` or `+00:00`, never `-00:00` (§4.3, unknown local offset) or a local offset; `T` and `Z` upper case (§5.6 note); fractional seconds optional. Laravel's default `toJSON()` (`2026-12-12T09:30:00.000000Z`) conforms; `Y-m-d H:i:s` does not. |
+| Language tag | [BCP 47](https://www.rfc-editor.org/info/bcp47) (RFC 5646 §2.1)          | `language[-Script][-REGION][-variant]` in the §2.1.1 canonical case (`en`, `pt-BR`, `zh-Hant-TW`), in locale settings and `Content-Language`. Never the framework spelling `pt_BR`.                                                                         |
+| Time zone    | [IANA tz database](https://www.iana.org/time-zones) zone ID              | Validated on input (`timezone:all`), stored as given. Offsets (`+02:00`), abbreviations (`CEST`) and wrong case are refused: they carry no DST rules. Backward-compatible aliases (`US/Eastern`) are the product's choice.                                  |
+| Phone number | [ITU-T E.164](https://www.itu.int/rec/T-REC-E.164/en)                    | Stored as `+`, a country code starting 1–9 and at most 15 digits, no spaces. Parsing local or formatted input happens before storage.                                                                                                                       |
+
+Date-only fields (`2026-12-12`, RFC 3339 `full-date`), epoch claims in JWTs and HTTP-date headers (`Retry-After`, `Sunset`) keep the format their own standard requires.
+
+**Why.** The 2026-12-10 general standards audit found ISO 8601 named instead of RFC 3339 in the API docs, database scalars passed through a package export, one product accepting any short string as a schedule time zone, and phone fields typed as free strings. The format was right where somebody had remembered it, never because a check held it.
+
+**Checked by.** Conformance C80 (API instants), C81 (language tags), C82 (time zone rules) and C83 (phone rules, with `conformance.hasPhoneNumbers`). The checks call product hooks that return real API payloads, the offered language tags and the validation rules of the real fields, and hold them against the fixtures in `tests/Conformance/Support/FormatContract.php`, which a product's own tests may use too. [CONFORMANCE.md](https://github.com/qiick-io/app-ui/blob/develop/standards/CONFORMANCE.md#wire-formats-c80c83) has the details.
+
+**Exceptions.** A frozen protocol (Excubia ingest v1) keeps its contract until a new protocol version; the product declares a conformance divergence with its plan.
+
 ### F14 Test fakes in `Testing`
 
 **Rule.** A package with interfaces products implement or call ships fakes for them in `src/Testing/` (namespace `Qiick\<Package>\Testing`): `Fake*` for recording fakes, `InMemory*` for stores, `Fixed*` for clocks and ids, plus assertion helpers. They are autoloaded with the package (not `autoload-dev`), so a product's tests use them without copying code; production code never resolves them.
@@ -475,7 +503,7 @@ Every PHP repo's test setup (`tests/Pest.php` or `tests/TestCase.php`) calls `Ht
 
 - is versioned in its path, `/api/v1/…`; a breaking change (a removed or renamed field or route, a new required parameter, a changed type or error code) is a new version, `/api/v2`, never a change to `v1`;
 - is described by a hand-written OpenAPI 3.1 file in `resources/openapi/<api>-v<N>.yaml`, served at `/api/v<N>/openapi.json`, with a test that fails when a route in `routes/api.php` is missing from the file (`docs/api.md`);
-- answers errors in the fleet shape (F11), with named rate limiters and their `RateLimit-*` / `Retry-After` headers;
+- answers errors in the fleet shape (F11), with named rate limiters and the IETF `RateLimit-Policy` / `RateLimit` fields (draft-ietf-httpapi-ratelimit-headers-12), plus `Retry-After` on a 429 (`docs/api.md`, Limits); `X-RateLimit-*` is deprecated and stays for one minor only;
 - retires a version only after announcing it: every response of the old version carries `Deprecation` (RFC 9745) and `Sunset` (RFC 8594) headers for at least six months, the CHANGELOG and the API docs say so, and the version is removed only in a major release.
 
 **Why.** On 2026-11-25 three products had an OpenAPI file (externa-core, instituta-core, signaculum-core) and excubia-app had API routes without one; nothing said how a version ends. Clients of a self-hosted product upgrade on the operator's schedule, not ours, so an API change they cannot see coming breaks them silently.
@@ -508,7 +536,25 @@ Every PHP repo's test setup (`tests/Pest.php` or `tests/TestCase.php`) calls `Ht
 
 **Exceptions.** A product whose UI is only the starter kit's auth screens may write a divergence for the browser tests until it ships its first own screen.
 
+### F55 AI-readable documentation
+
+**Rule.** Every product and package is understandable to people and to AI agents without scraping HTML. The full page is [`docs/ai-readable-docs.md`](https://github.com/qiick-io/app-ui/blob/develop/docs/ai-readable-docs.md) (Team Leader item 261, decision 2026-12-13 on crawlers).
+
+1. **`llms.txt`** at the repository (or site) root, following [llmstxt.org](https://llmstxt.org/) v2.1: H1 name, blockquote one-liner, H2 link lists to Markdown sources.
+2. **Sites** (`"site": true` in `qiick-standards.json` `conventions`) also ship **`llms-full.txt`** generated from the same content as the HTML, Markdown alternates for every public docs/marketing page (`rel="alternate" type="text/markdown"`), product pages that cover what it is / who it is for and not for / alternatives and comparison / install / FAQ, schema.org `SoftwareApplication`, and `FAQPage` only where an FAQ is rendered.
+3. **One description:** the README, Packagist (or npm) short description and GitHub repository description use the same one-line summary and the same product/package names.
+4. **Context7:** every published Composer package is registered on Context7.
+5. **Crawler policy** in `robots.txt` when `conventions.site` is true: retrieval tokens ride on `User-agent: *` (RFC 9309: named groups replace `*`, so empty Allow-only groups would drop path Disallows); **disallow** training/training-control tokens (`GPTBot`, `ClaudeBot`, `CCBot`, `Applebot-Extended`) in named groups. Cite the vendor pages in `docs/ai-readable-docs.md`; re-verify user-agent names before changing the lists. Template: `standards/templates/robots-ai-crawlers.txt`. **`Google-Extended` stays allowed** (decision 2026-12-13: Disallow also stops Gemini grounding; revisit in early 2027 for `User-agent: __usage_ai-training` to block training only — [Google-Extended](https://developers.google.com/crawling/docs/google-extended)).
+
+**Why.** Agents already answer install and comparison questions from our sites. Without a curated map, Markdown sources and a clear training opt-out, they either miss the product or train on content the maintainer did not intend to contribute.
+
+**Checked by.** F55 (_package_ and _app_): `llms.txt` at the repo root. When `conventions.site` is true: robots policy matches and `llms-full.txt` (or `public/llms-full.txt`) is present; `User-agent: *` must not `Disallow: /`. A product with only Laravel's default `public/robots.txt` must not set `site`. Markdown alternates, schema.org, Context7 and one-line parity are reviewed when the repo adopts F55.
+
+**Exceptions.** A package with no public documentation site still ships root `llms.txt` pointing at its README and `docs/`; it leaves `conventions.site` unset until it publishes a site.
+
 ## Dependency register
+
+### Packages
 
 Every Composer package (`package: true` in `qiick-standards.json`) keeps `docs/dependencies.md` up to date. List every runtime entry in the root `composer.json` `require` object, including platform requirements such as `php` and `ext-*`; do not list `require-dev`.
 
@@ -517,6 +563,22 @@ For each dependency, document its version constraint, why that minimum is needed
 Update the register in every PR that changes `composer.json` `require`, and review it at every release. When the points replaced or extended outnumber the points used, evaluate an in-package implementation.
 
 The package drift check fails when `docs/dependencies.md` is missing or a `require` name is absent from the table's `Dependency` column. It checks coverage by exact dependency name; reviewers remain responsible for the accuracy of the rationale and risk assessment.
+
+### Products (fleet baseline)
+
+Laravel products share one application profile in
+[`standards/dependency-baseline.json`](../dependency-baseline.json): the same
+manifest ranges and first lock targets for the core stack, plus capability rows
+for optional packages (Horizon, Passport, Lighthouse, …). The human-readable
+inventory of which product is on which constraint, which divergences are
+reviewed keeps, and which alignments are still open lives in
+[`docs/fleet-dependencies.md`](../../docs/fleet-dependencies.md).
+
+The pinned standards check reports drift from that baseline in **REPORT**
+(warn-only) mode; it does not fail the gate. Record a keep with `reason`,
+`decision` and `review_by` in the baseline `exceptions` or in the product's
+`qiick-standards.json` `dependencyBaseline.divergences`. Align undocumented
+drift in the product repo, not by lowering the fleet range.
 
 ## Automated checks
 
@@ -534,12 +596,15 @@ Machines enforce these in CI; keep them green, and never silence one to get gree
     - **Packages:** a fixed minimum per path, `<path>=<percent>` (excubia-core: `src=90 src/Checks=90`); a path counts the files under it, and a path with no PHP file yet is skipped.
 - **One reusable job.** `qiick-io/app-ui/.github/workflows/php-quality.yml` runs PHPStan, the level floor, the baseline ratchet, Pest with coverage and the coverage ratchet with the repo's synced `scripts/qiick-ratchet.mjs` (check `php-quality / php-quality`). Apps call it instead of copying those steps; packages pass `phpstan-min-level: max`, `coverage-thresholds` and `build-command: ''`.
 - **Theme tokens only.** In apps with the qiick UI, `scripts/check-ui-tokens.mjs` (synced by the pack, part of `npm run lint`) fails on arbitrary font sizes (`text-[11px]`) and on raw palette / `#hex` classes beyond `scripts/ui-token-baseline.txt`; the baseline only shrinks. The reusable `ui-quality.yml` runs it with the WCAG 2.2 AA contrast check of the installed theme and the app's axe smoke and WCAG 2.2 AA browser tests (light, dark, high contrast).
+- **Native locale helpers (always on).** `qiickStandards()` and `.oxlintrc.standards.json` forbid `.toLocaleString()`, `.toLocaleDateString()` and `.toLocaleTimeString()` (member access and destructuring). Use `@qiick/format` or an explicit `Intl.*` formatter (F53 / `docs/theme.md`). This is an error in ESLint and a warn in the Oxlint ratchet, not ratcheted debt.
 - **Ratcheted code rules.** In Vite+ apps the synced `.oxlintrc.standards.json` runs them in Oxlint (`npm run lint:standards`, `--rule eslint/<rule>`); in repos still on ESLint, `qiickRatchetedRules()` from `qiick-standards.eslint.js` does. They turn prose rules into checks: only `lucide-react` icons and shadcn primitives (`no-restricted-imports` on other icon and component libraries), toasts only through `@/lib/toast` (not `sonner`), the clipboard only through `@/lib/clipboard` (`no-restricted-properties` on `navigator.clipboard`), booleans prefixed `is` / `has` / `can` / `should` (`@typescript-eslint/naming-convention`, type-aware; destructured contract names exempt), no single-letter names (`id-length`; `i`, `j`, `k`, `t`, `_` allowed), files and functions within the size tripwire (`max-lines` 600, `max-lines-per-function` 300, lines of code; generated Wayfinder output and `components/ui` excluded; see the code standard, Size). They run only in `npm run lint:standards` (`QIICK_RATCHET=1`), ratcheted per file and rule against `qiick-lint-baseline.json`: existing debt is listed, new findings fail, paid debt must be removed (`--update`). A rule missing from the script's `--rule` list is not checked at all: when the pack adds a rule, every app adds it to `lint:standards` and seeds it with `--update`.
 - **Registry coverage.** The drift check (`app-ui-drift / drift`, `scripts/check-drift.mjs`) compares every file of the registry items an app installed with the registry, and fails on a difference that `app-ui.overrides.json` does not explain. That proves the fidelity of what an app took and nothing about what it never took: four API key screens grew under a green check because none of them was an installed item. So the app also lists in `qiick-standards.json` the items its product must install (`requiredItems`), and each one it leaves out on purpose under `divergences` with the reason, the overrides idea one level up: `"divergences": { "api-key-form": "Keys are issued per tenant; the shared form has no tenant picker (#171)" }`. The check fails on a required item that is neither installed nor declared, and on a divergence whose item is installed (a stale exception: remove it; a file that differs belongs in the overrides), is not required, or has no reason. Divergence stays allowed; it has to be written down. Which items a product requires is the maintainer's decision; until it is made, the list is empty.
+- **Settings and API keys.** The registry drift check validates the settings manifest rendered by the product layout, including the Instance group, the order of the shared pages and the final Report a Bug link. It checks that an API keys screen uses the shared registry components. Record a divergence with `reason`, `decision` and `review_by`. See the [settings standard](https://github.com/qiick-io/app-ui/blob/develop/docs/settings.md#registry-drift) for the manifest, source file paths and check IDs.
 - **Package dependency register.** Packages (`"package": true` in `qiick-standards.json`) keep `docs/dependencies.md` with every runtime `composer.json` `require` name in its `Dependency` table column; `require-dev` is excluded. The standards drift check (`scripts/sync-standards.mjs --check`) fails if the register is missing or a required name is absent. See the [dependency register rule](https://github.com/qiick-io/app-ui/blob/develop/standards/rules/dependencies.md) and [template](https://github.com/qiick-io/app-ui/blob/develop/standards/templates/dependencies.md).
 - **Thin controllers.** The architecture test fails on a controller with more than five public methods of its own; controllers that already have more are listed with their count in `tests/Arch/naming-architecture.php` (`controllerPublicMethods`), and the test fails when a count grows or when it shrinks without the entry being lowered.
 - **Legacy web platform patterns (ratchet).** `scripts/check-legacy-web.mjs` runs Google Chrome's `legacy-scan` (`modern-web-guidance`, Apache-2.0, no dependencies) over the repo's frontend roots and ratchets it against `legacy-scan-baseline.json`. The scanner always exits 0, findings or not, so the script is the gate: it fails on a finding in a file the baseline does not list for that rule, on one more finding than it allows, and when a fixed finding is still allowed (lower it with `--update`, so paid debt cannot come back). Findings are keyed by **rule and file, never by line**, so an edit above a finding does not churn the baseline while a new file and a new rule are still caught. The scanner version is pinned in the script and recorded in each baseline; never `@latest`, which would turn every repo red the day Chrome adds a rule. Bumping the pin is its own PR: change it in the pack, sync, re-run with `--update` and review the new findings there. The findings are provisional (deterministic rules for 38 of about 200 guides, a fifth of the corpus), so read the guide with `npx modern-web-guidance retrieve <guideId>` and check the finding against its Keep/Drop criteria before fixing it. It runs as a step in the repo's existing lint job, never a job of its own.
 - **No hard-coded UI strings.** `i18next/no-literal-string` (JSX text only, not attributes such as `className` or `data-*`) flags visible text that bypasses translations: use `t('…')` with keys in every locale file. Existing debt is in `i18n-literal-baseline.json`; `scripts/qiick-ratchet.mjs lint` fails when a file's count grows, and when a count shrinks without the baseline being lowered (`--update`).
+- **Plural forms for counted strings.** `scripts/check-i18n-plurals.mjs` (synced with the Oxlint configs, run from `lint:i18n`) fails when a locale string interpolates `{{count}}` without being an i18next plural key (`key_one`, `key_other`, …), and when a locale file misses a plural category its language needs. The categories come from CLDR through `Intl.PluralRules`, so Italian needs `_one`, `_many` and `_other` and a new locale brings its own (`few`, `many`, …); `_zero` is optional. A number that is not a count uses another variable name. In PHP, counted strings use `trans_choice`, never `__()` with `(s)`; no `count === 1 ? … : …` in code.
 - **graphify stays local.** The standards check (`app-ui-drift / standards`, `scripts/sync-standards.mjs --check`) fails when `.gitignore` does not ignore `graphify-out/`, when any `graphify-out/` path is tracked, or when `.gitattributes` contains `merge=graphify` (that line comes from `graphify hook install` and must stay uncommitted). Rebuild the graph locally; never commit it.
 - **Fleet conformance suite.** Synced Pest tests under `tests/Conformance/` assert schema, config, file and behaviour rules from the 2026-11-20 core-hardening decision. Scalars (user model, table names, flags) live in `qiick-standards.json` → `conformance`; behaviour hooks in the repo-owned `tests/Conformance/hooks.php`. Divergences for check ids are objects `{ reason, decision, review_by }` alongside string registry divergences. The reusable [`conformance.yml`](https://github.com/qiick-io/app-ui/blob/develop/.github/workflows/conformance.yml) starts PostgreSQL 16 and MySQL 8.4 service containers and runs `pest --group=conformance` on both. App-ui proves each check RED/GREEN in `standards/php/conformance-harness/`. Full catalogue: [`CONFORMANCE.md`](https://github.com/qiick-io/app-ui/blob/develop/standards/CONFORMANCE.md).
 - **Fleet conventions.** With a `conventions` object in `qiick-standards.json`, the standards check runs `standards/scripts/check-conventions.mjs`: the static checks of the fleet conventions (`docs/agents/conventions.md`), each with its id (`F5`). An exception is a `conventions.divergences` entry with `reason`, `decision` and `review_by`; it fails when incomplete, expired, or no longer needed. Before adopting, `node <app-ui>/standards/scripts/check-conventions.mjs --all --target .` lists what the repo must fix.
@@ -662,7 +727,7 @@ Every qiick repo is configured the same way, so a check name, a label or a merge
 
 **Rule.** Every public repo has, at its root (or in `.github/`):
 
-- `GOVERNANCE.md` (`standards/templates/GOVERNANCE.md`): who decides (the maintainer), how a decision is made and recorded, how someone becomes a maintainer, the CRA role of the repo (F38) and what happens if the maintainer is unavailable.
+- `GOVERNANCE.md` (`standards/templates/GOVERNANCE.md`): who decides (the maintainer), how a decision is made and recorded, how someone becomes a maintainer, the CRA classification and Art. 14 reporting owner (F57; support period and updates remain F38) and what happens if the maintainer is unavailable.
 - `CODE_OF_CONDUCT.md`: the [Contributor Covenant 2.1](https://www.contributor-covenant.org/version/2/1/code_of_conduct/) text (`standards/templates/CODE_OF_CONDUCT.md`, CC BY 4.0), with the fleet's reporting contact.
 - `CONTRIBUTING.md` (`standards/templates/CONTRIBUTING.md`): issue first, the branch and commit rules, the repo's quality gate, how to report a vulnerability (never an issue) and that contributions are licensed under the repo's licence.
 
@@ -726,7 +791,7 @@ What `reuse lint` proves: every file has a copyright and a licence, and every li
 
 ## Security, data and operations
 
-Operations rules F19–F24, F26, F29–F34, F36–F38, F40–F42 and F47 cover vulnerability reporting, secrets, migrations, backups, releases and their provenance, observability, privacy, browser requests, the EU regulations a product must meet, incident response and security verification. F25, F27, F28, F35 and F39 are in the conventions rules, F43–F46 in the repository rules.
+Operations rules F19–F24, F26, F29–F34, F36–F38, F40–F42, F47, F54 and F56–F62 cover vulnerability reporting, secrets, migrations, backups, releases and their provenance, observability, privacy, browser requests, HSTS, the EU regulations a product must meet, identity and token standards, OpenTelemetry attribute naming, incident response and security verification. F25, F27, F28, F35 and F39 are in the conventions rules, F43–F46 in the repository rules.
 
 - **F19 Security policy:** every repo has a `SECURITY.md` (supported versions, how to report, response time) and GitHub private vulnerability reporting switched on, because the policy sends reporters there.
 - **F20 Secrets runbook:** every product has `docs/runbooks/secrets.md`: each secret of `.env.example` and each key file, where it lives, who rotates it, how, what the rotation breaks, and what to do after a leak.
@@ -737,6 +802,7 @@ Operations rules F19–F24, F26, F29–F34, F36–F38, F40–F42 and F47 cover v
 - **F26 Observability with Excubia:** every product requires `qiick/excubia-core` (not `--dev`), keeps an `excubia.json`, schedules `excubia:check` daily, and serves `/health/live` and `/health/ready`; pushing to an `excubia-app` is the operator's choice, configured only through `EXCUBIA_APP_URL` and `EXCUBIA_APP_TOKEN`.
 - **F29 Privacy:** every product keeps `docs/privacy.md`: the personal data it stores (table and column), why, for how long, which processors and outbound destinations receive any of it, and how a person's data is exported and erased. No telemetry, ever, unless the operator turns it on.
 - **F30 Runbooks:** every product keeps `docs/runbooks/deploy.md` (deploy, upgrade and rollback) and `docs/runbooks/incident.md` (first steps, who to tell, what to write down afterwards), next to the secrets and backup runbooks.
+- **F56 HSTS:** every product sends `Strict-Transport-Security: max-age=31536000` in production over HTTPS, without `includeSubDomains` and without `preload` (decision 2026-12-15). Prefer the app header by default; a host-level header is acceptable when the app one is off, never both with different values.
 - **F31 Security discovery:** every deployed product and the three marketing sites serve an RFC 9116 `/.well-known/security.txt` with a private reporting contact, an expiry within a year, `Preferred-Languages: en, it`, and a policy link.
 - **F32 Code scanning:** public `qiick-io` repositories run CodeQL and OpenSSF Scorecard weekly and on pushes to `develop`. They use standard hosted runners, display a Scorecard badge and report to GitHub code scanning. PHP uses PHPStan at max and the existing checks.
 - **F33 Release inventory:** every GitHub release attaches a CycloneDX SBOM. Release artefacts that already carry build provenance also carry an SBOM attestation.
@@ -744,12 +810,19 @@ Operations rules F19–F24, F26, F29–F34, F36–F38, F40–F42 and F47 cover v
 - **F36 Build provenance (SLSA):** every repo's GitHub release calls `release-sbom.yml` from a job on `release: published` that grants `contents`, `id-token` and `attestations: write`; the workflow builds the SBOMs and a source archive from the signed tag in a read-only job, attests them in a job that only signs, publishes them in a job that only writes assets, and verifies the published copies with `gh attestation verify`.
 - **F37 GDPR records, privacy by default and export** (_required before the first stable release_): `docs/privacy.md` also holds the **Records of processing** (GDPR Art. 30) and **Privacy by default** (Art. 25) sections, and a person's data is exported by one `<Package>Exporter` per package that mirrors its eraser, run by the product's export orchestrator, which serves the access (Art. 15) and portability (Art. 20) answers from it.
 - **F38 EU Cyber Resilience Act** (_required before the first stable release_): `SECURITY.md` declares the support period (an end date per supported line) and a **Security updates** section (free, separate security releases, how users are told); every repo attaches an SBOM to its releases (F33, F36) and handles vulnerabilities as F19 and F41 say.
+- **F57 CRA classification and Art. 14 reporting** (decision 2026-12-10): every public `GOVERNANCE.md` **Regulatory role** states the current non-commercial FOSS classification (natural-person publisher, nothing monetized in the EU), what still applies (vulnerability handling; contingent Art. 14 / Art. 24 reporting), and revisit triggers.
 - **F40 AI Act and accessibility statements** (_required before the first stable release_): every product publishes `docs/accessibility-statement.md` (EAA / EN 301 549, from the WCAG 2.2 AA checks of the UI rules); a product with AI features also publishes `docs/ai-transparency.md` (EU AI Act Art. 50: what is AI-generated, which provider, what the operator must tell users).
 - **F41 CVE for every advisory:** a published security advisory carries a CVE ID, assigned under the CVE counting rules by GitHub (a CNA) or the relevant CNA before the advisory is published; `SECURITY.md` says so, and the security-release procedure below has the step.
 - **F42 OWASP API Top 10 and CWE Top 25:** every product keeps `docs/security-traceability.md`, one row per OWASP API Security Top 10 2023 risk and per 2025 CWE Top 25 weakness, with a status and the test or control that covers it.
+- **F54 VEX next to the SBOM:** a release whose SBOM lists a component with a known advisory that does not affect the product publishes an [OpenVEX](https://github.com/openvex/spec/blob/main/OPENVEX-SPEC.md) v0.2.0 document with a reviewed statement, attested on the same source archive as the SBOM. CSAF only on a downstream request. Pilot: excubia-app.
+- **F58 OAuth 2.0 Security BCP (RFC 9700)** (decision 2026-12-10): OAuth servers and clients follow RFC 9700 (PKCE S256 with downgrade check, multi-issuer mix-up defence, exact redirect match, public-client refresh rotation, independent sender-constrained access-token recommendation, no bearer tokens in URI query).
+- **F59 JWT BCP (RFC 8725)** (decision 2026-12-10): JWT issuers and verifiers follow RFC 8725 (reject `alg: none` on signed profiles, issuer-bound keys, mutually exclusive validation per JWT kind; distinct keys and explicit `typ` are options, not both mandatory).
+- **F60 MCP authorization** (decision 2026-12-10): MCP servers, resources and clients follow the 2026-07-28 MCP authorization spec (including client issuer recording and authorization-response validation); CIMD on by default in `laravel-mcp-oauth` 1.0.
+- **F61 OIDC RP-Initiated and Back-Channel Logout** (decision 2026-12-10): OP and RP implement RP-Initiated and Back-Channel Logout (confirmation when the hint is missing or mismatched; back-channel retry only on recoverable failures; optional front-channel per its own spec and F47).
+- **F62 OpenTelemetry semantic conventions** (decision 2026-12-10): when telemetry is emitted (F29 opt-in off by default), use OTel conventions including scrubbed `url.full` on HTTP client spans, `http.route` when available, TraceId/SpanId on logs, and F10 privacy on attributes and exception messages.
 - **F47 Third-party browser origins:** products self-host browser dependencies, including fonts, bundled libraries and Reverb. Each product commits `standards/third-party-origins.json` with a reason for every third-party origin the browser needs. Standards drift checks browser sources and CSP, and the same check runs on production CSS and JavaScript after the build.
 
-With a `conventions` object in `qiick-standards.json`, the standards drift check runs the static checks of F19, F20, F22–F24, F26, F29, F30, F34, F36–F38 and F40–F42; the checks of the rules marked _required before the first stable release_ fail once the CHANGELOG has one, and `--all` lists them before that. **F36–F45 are staged:** their findings are warnings until the repo lists the id in `conventions.adopted` (`"adopted": ["F36", "F41"]`), and errors for every repo from 2027-03-01, so a standards pin bump never fails on a convention it did not set out to adopt; `migrations-frozen / migrations-frozen` checks F21; `scripts/check-repo-settings.mjs` in app-ui checks that private vulnerability reporting is on and that every published advisory has a CVE ID (F41). An exception is a `conventions.divergences` entry like any other convention.
+With a `conventions` object in `qiick-standards.json`, the standards drift check runs the static checks of F19, F20, F22–F24, F26, F29, F30, F34, F36–F38, F40–F42 and F57; the checks of the rules marked _required before the first stable release_ fail once the CHANGELOG has one, and `--all` lists them before that. **F36–F45 and F57 are staged:** their findings are warnings until the repo lists the id in `conventions.adopted` (`"adopted": ["F36", "F41"]`), and errors for every repo from 2027-03-01, so a standards pin bump never fails on a convention it did not set out to adopt; `migrations-frozen / migrations-frozen` checks F21; `scripts/check-repo-settings.mjs` in app-ui checks that private vulnerability reporting is on and that every published advisory has a CVE ID (F41). An exception is a `conventions.divergences` entry like any other convention.
 
 ### F19 Security policy and private reporting
 
@@ -832,7 +905,7 @@ jobs:
 
 - **Lock files:** a product commits `composer.lock` and its npm lock file and installs from them in CI (`composer install`, `npm ci`). A package commits neither, because the product's lock decides; its CI tests both ends (`lowest` and `stable`, the package matrix).
 - **Audits:** every PHP repo runs `composer audit` and every repo with a `package.json` runs `npm audit --omit=dev --audit-level=high` on every pull request and on the nightly run, failing on an advisory. An advisory that does not apply (the vulnerable function is never called, no fix exists yet) is accepted in `composer.json` `config.audit.ignore` with its reason, or for npm in `docs/dependencies.md`, with the date to look again; an acceptance without a reason is a finding.
-- **Dependabot:** `.github/dependabot.yml` covers `composer`, `npm` (where there is a `package.json`) and `github-actions`, weekly, with minor and patch updates grouped in one PR per ecosystem. The `github-actions` entry ignores `qiick-io/app-ui*`: the pins of app-ui's reusable workflows move deliberately with the standards sync, never through Dependabot (whose per-workflow PR titles also exceed the commitlint header limit). Security updates are on in the repo settings.
+- **Dependabot:** `.github/dependabot.yml` covers `composer`, `npm` (where there is a `package.json`), `docker` (where the product builds an image) and `github-actions`. Use the fleet's weekly minor and patch groups. The `github-actions` entry ignores `qiick-io/app-ui*` so the standards sync owns the reusable workflow pins. Security updates are on in the repo settings. [Dependabot template](https://github.com/qiick-io/app-ui/blob/develop/standards/templates/dependabot.yml)
 - **New dependencies** need the maintainer's OK and a row in the dependency register (the dependency rules); actions are pinned by SHA (F15).
 - **Provenance:** a workflow that publishes a Docker image or a release archive attests it with `actions/attest-build-provenance`, so an operator can check with `gh attestation verify` that the artefact was built by the repo's workflow from the signed tag (F23).
 
@@ -851,6 +924,8 @@ jobs:
 - `GET /health/live` and `GET /health/ready` (the backend rules) answer outside auth; the Excubia health endpoint (`excubia/health`, Oh Dear format) is optional and needs `EXCUBIA_HEALTH_SECRET`.
 - An operator who runs an `excubia-app` sets `EXCUBIA_APP_URL` and `EXCUBIA_APP_TOKEN` in the environment (never in `excubia.json`: the token is a secret, F20) and turns on `runtime` and `exceptions`; exceptions are masked by Excubia before they leave.
 - Logs follow F10 (structured, same keys, no personal data), so a pushed exception carries `request_id` and nothing personal.
+
+**Dependency readiness reports.** Excubia's headline counts findings for locked direct production Composer requirements. Show development-only findings as the difference from a full-scope scan of the same commit, using the same collector build, planning target, and expanded Packagist metadata capture. Report the commit or lock hash, collector revision, target (Laravel `14.0.0` for the Laravel 13 cohort), metadata timestamp, scope, hard count, prerelease-only count, and unchecked count. Compare raw findings and display operational dismissals separately. An unavailable source or missing target is unknown. Use a Composer dry-run solve of the full dependency graph in both scopes to gate the upgrade once a stable target exists.
 
 **Why.** On 2026-11-25 only excubia-app required `qiick/excubia-core`; the other products had health routes but nothing that checks their own posture (debug mode, caches, failed jobs, end-of-life PHP, vulnerable lock files) after install. The fleet already has the tool; each product finding out on its own that its scheduler stopped is the gap.
 
@@ -880,7 +955,7 @@ A PR that adds a column or an outbound call with personal data updates the page 
 **Rule.** Every product keeps its runbooks in `docs/runbooks/`, written for the operator at 3 a.m.: commands to copy, in order, and what each one's success looks like.
 
 - `deploy.md`: the deploy and upgrade steps (`<app>:upgrade`, migrations, cache rebuild, queue restart), what to check after (`/health/ready`, `excubia:check`), and a **Rollback** section: the previous release's code against the current schema (expand / contract makes that safe, F21), and the restore (`backup.md`) when it is not.
-- `incident.md`: the **First steps** (maintenance mode or not, where the logs are, how to stop a runaway queue), who to tell and how (a security incident follows `SECURITY.md`), and **After the incident**: a dated entry in the page's log with cause, impact and the PR that fixes the cause.
+- `incident.md`: the **First steps** (maintenance mode or not, where the logs are, how to stop a runaway queue), who to tell and how (a security incident follows `SECURITY.md`; Art. 14 reporting follows F57 / `GOVERNANCE.md`), and **After the incident**: a dated entry in the page's log with cause, impact and the PR that fixes the cause.
 - `secrets.md` (F20) and `backup.md` (F22).
 
 A runbook step that turned out wrong during a real deploy or incident is corrected in the next PR.
@@ -888,6 +963,24 @@ A runbook step that turned out wrong during a real deploy or incident is correct
 **Why.** On 2026-11-25 no repo had a runbook directory: deploy and upgrade steps were spread over READMEs and `docs/upgrade.md` pages, and no product said how to roll back or what to do first in an incident. Every qiick product is self-hosted, so the operator, not the maintainer, is the one who needs the page.
 
 **Checked by.** F30 (_app_): `docs/runbooks/deploy.md` with a **Rollback** section and `docs/runbooks/incident.md` with **First steps** and **After the incident**. Adopting the conventions writes all four runbooks from `standards/templates/`.
+
+### F56 HTTP Strict Transport Security
+
+**Rule.** Every product answers production HTTPS with exactly:
+
+```http
+Strict-Transport-Security: max-age=31536000
+```
+
+One year (`31536000` seconds). No `includeSubDomains`. No `preload`. Set the header in the app by default so any host that terminates TLS in front of the app still gets HSTS (products on `qiick/laravel-http-basics` use `config/http-basics.php` → `security.hsts.max_age_seconds`; products with their own `SetSecurityHeadersMiddleware` send the same value on secure requests). A host-level header (Laravel Cloud response headers, the reverse proxy, Cloudflare) is acceptable when the app header is off (`max_age_seconds` `0`, or the middleware never sets HSTS). Never send the header from both layers with different values. `preload` is a one-way choice for the whole domain: only the maintainer decides it.
+
+Send HSTS only on requests the app (or host) treats as HTTPS. Behind a TLS proxy that means trusted proxies (`TRUSTED_PROXIES`, or the platform's built-in trust such as Laravel Cloud). Document the chosen layer in `docs/runbooks/deploy.md` when the product relies on the host instead of the app.
+
+**Why.** Excubia already sends one-year HSTS from the app (merged in excubia-app #742). Instituta production reached the same value through a Laravel Cloud response header because its config left HSTS to the proxy. The old standards pack said HSTS belonged only on the reverse proxy, so self-hosted and app-only installs could ship without it. Luca approved one year without preload on 2026-12-15 ([ADR](https://github.com/qiick-io/app-ui/blob/develop/docs/adr/0001-hsts-one-year-without-preload.md)).
+
+**Checked by.** Review and the product's security-header feature test: on an HTTPS request the response carries `Strict-Transport-Security: max-age=31536000` when the app owns the header, or the deploy runbook names the host-level setting when the app leaves it off. ASVS rows that cover HSTS cite this rule. No static conventions check yet: host-level compliance is not visible in the git tree.
+
+**Exceptions.** Local and non-TLS installs send no HSTS. A product that must use a different max-age or directives writes a `conventions.divergences` entry for F56 with reason, decision and `review_by`. Adding `preload` or `includeSubDomains` needs an explicit maintainer decision, not a divergence alone.
 
 ### F31 Security discovery
 
@@ -918,6 +1011,21 @@ For an artefact that already has build provenance, also use [`actions/attest-sbo
 **Checked by.** `fleet-security-check.yml` checks the caller and looks for an SBOM attestation alongside an existing build provenance action. The release job fails if no production inventory can be generated or uploaded.
 
 **Exceptions.** None.
+
+### F54 VEX next to the SBOM
+
+**Rule.** The SBOM (F33) says which components a release contains; a scanner run on it reports every advisory of those components, including ones the product never reaches. A VEX document says, per advisory, whether the release is affected. The fleet format is **OpenVEX v0.2.0** (decision 2026-12-10); a CSAF VEX profile document is produced only when a downstream user asks for one.
+
+- **Source.** The repo keeps the reviewed statements in `security/vex-statements.json`: per statement the advisory (`name` plus `aliases`, the GHSA and the CVE when one exists), the affected component as a Composer or npm package name, the `status`, the machine-readable `justification` label, an `impact_statement` with the evidence a reviewer can check, and `reviewed_on`. Only the maintainer's review adds or changes a statement.
+- **Statuses.** `not_affected` needs a justification label from the spec (`component_not_present`, `vulnerable_code_not_present`, `vulnerable_code_not_in_execute_path`, `vulnerable_code_cannot_be_controlled_by_adversary`, `inline_mitigations_already_exist`); `affected` needs an `action_statement`; `under_investigation` and `fixed` need nothing more. An advisory the product is affected by is handled as a security release (F41), not hidden in a VEX.
+- **Release document.** At release, the generator writes `<repo>-<tag>.openvex.json`: `@context` `https://openvex.dev/ns/v0.2.0`, `@id` the asset's download URL, `author` the organisation, `timestamp` the tagged commit's time in UTC (so a rerun builds the same bytes), and one product `pkg:github/qiick-io/<repo>@<tag>` whose subcomponent is the package at its version in the release lock. It fails when a statement's package is not in the lock (a stale statement) or a status lacks its required field.
+- **Attestation.** The document is attested with `actions/attest` (`predicate-type: https://openvex.dev/ns/v0.2.0`) on the source archive that `release-sbom.yml` published and attested, uploaded next to the SBOMs, and verified with `gh attestation verify --predicate-type https://openvex.dev/ns/v0.2.0`.
+
+**Why.** Approved with the general standards on 2026-12-10: the audit found SBOMs on the releases but no machine-readable statement of which advisories matter, so every consumer re-triaged the same framework advisories by hand.
+
+**Checked by.** The pilot release job in excubia-app (`security-release.yml`, job `release-vex`) and its generator test. Once the pilot has shipped one release, the generator moves into `release-sbom.yml`, behind the presence of `security/vex-statements.json`.
+
+**Exceptions.** A repo with no reviewed statement publishes no VEX.
 
 ### F34 ASVS 5.0 L2
 
@@ -1012,13 +1120,29 @@ _Required before the first stable release_ (the fleet's definition: the first CH
 - **Support period:** the `SECURITY.md` **Supported versions** table gives an end date (`YYYY-MM-DD`) for every supported release line. The maintainer sets it when the line ships, following Art. 13(8) (at least five years, unless the product is expected to be in use for less, with the reason written next to the date), and never shortens it.
 - **Security updates:** a `SECURITY.md` section with that name says that fixes ship as separate security releases (a patch on every supported line, never bundled with features), free of charge, announced in a GitHub security advisory with a CVE ID (F41) and a `Security` CHANGELOG entry, and how operators are told (repository watch on releases and advisories, Dependabot alerts for Composer and npm).
 - **SBOM:** every release attaches a CycloneDX inventory with provenance (F33, F36).
-- **Vulnerability handling:** reports go through private vulnerability reporting (F19), and the security-release procedure (F41) runs from triage to the published advisory. An actively exploited vulnerability or a severe incident is reported as Art. 14 requires (an early warning within 24 hours), an obligation that applies from 2026-09-11; the incident runbook (F30) names who does it.
+- **Vulnerability handling:** reports go through private vulnerability reporting (F19), and the security-release procedure (F41) runs from triage to the published advisory. An actively exploited vulnerability or a severe incident is reported as Art. 14 requires when the manufacturer regime applies (an early warning within 24 hours; the final vulnerability report clock starts when a corrective or mitigating measure is available), an obligation that applies from 2026-09-11; the incident runbook (F30) and F57 name who does it.
 
 **Why.** The CRA applies in general from 2027-12-11 (Art. 71); the reporting obligations of Art. 14 from 2026-09-11, and the rules on conformity assessment bodies (Chapter IV) from 2026-06-11. It covers products with digital elements placed on the EU market from then on, whatever their version number: the "first stable release" gate is the fleet's own deadline for having the policy written, not the legal trigger. On 2026-11-29 every `SECURITY.md` listed supported versions without an end date, app-ui and externa-core attached no SBOM, and no page said how fixes reach operators.
 
-**Checked by.** F38, once the CHANGELOG has a stable release: every row of the **Supported versions** table whose second column starts with "Yes" has a valid calendar date (`YYYY-MM-DD`), and `SECURITY.md` has a **Security updates** section. F36 checks the SBOM caller; F19 and F41 the reporting and the CVE.
+**Checked by.** F38, once the CHANGELOG has a stable release: every row of the **Supported versions** table whose second column starts with "Yes" has a valid calendar date (`YYYY-MM-DD`), and `SECURITY.md` has a **Security updates** section. F36 checks the SBOM caller; F19 and F41 the reporting and the CVE. F57 checks the classification and reporting owner in `GOVERNANCE.md`.
 
-**Exceptions.** Whether a repo is a product made available in a commercial activity, free and open-source software looked after by an open-source steward (Art. 24, lighter duties), or a component of the products is the maintainer's legal decision, recorded in the repo's `GOVERNANCE.md` (F43). Every repo follows the rule either way, so the products can rely on their components.
+**Exceptions.** The CRA regime that applies to a repo (commercial product, open-source steward under Art. 24, or component) is recorded under F57. Every repo still follows F38's support period, security updates, SBOM and vulnerability handling so products can rely on their components.
+
+### F57 CRA classification and Art. 14 reporting
+
+**Rule.** Every public repo's `GOVERNANCE.md` is fleet policy for that repository. It has a **Regulatory role** section that records, in public wording:
+
+1. **Current classification.** The outcome under Regulation (EU) 2024/2847 for the current distribution, not an open menu. The fleet default (decision 2026-12-10): the publisher is a natural person and nothing is monetized in the EU, so releases are **non-commercial free and open-source software outside the CRA product-on-the-market scope** (Art. 2(1), Art. 3(23) and recital 18). Art. 3(14) requires a legal person to be an open-source steward, so the steward regime does not apply while the publisher remains a natural person. Say so explicitly.
+2. **Reporting owner.** Vulnerability handling under F19, F38 and F41 continues regardless of classification. If a release enters the manufacturer regime, the repository maintainer owns Art. 14 reporting (no deputy yet). Send the early warning and notification to the coordinating CSIRT and ENISA through the Single Reporting Platform without undue delay and no later than 24 and 72 hours after awareness, respectively. Submit the final vulnerability report within 14 days after a corrective or mitigating measure is **available**, and the final incident report within one month after the 72-hour notification. From 2027-12-11, Art. 24(3) applies Art. 14(1) to an open-source steward to the extent it participates in product development. Art. 14(3) and (8) apply to severe incidents affecting systems the steward provides for that development, including the duty to notify affected users where applicable. Record who coordinates reporting if that regime applies.
+3. **Revisit triggers.** Revisit when anything is monetized in the EU, when paid EU distribution starts, or when a legal entity is created for the publisher (incorporation).
+
+Copy the filled section from `standards/templates/GOVERNANCE.md` unless a repo has a different, written basis.
+
+**Why.** The 2026-12-10 general standards review found `SECURITY.md` and incident runbooks, but no public governance page stated the non-commercial outcome or who would report under Art. 14 if a product entered scope.
+
+**Checked by.** F57 in the conventions check (staged: warnings until listed in `conventions.adopted`, or until 2027-03-01). Use a **Regulatory role** ATX heading and the **Current classification**, **Reporting owner** and **Revisit triggers** ATX subheadings below it. Each field needs visible content. Comments and fenced examples do not count, and placeholders such as `TBD` fail the check. Review the classification, reporting assignment and triggers against the repository's circumstances. A missing `GOVERNANCE.md` is an F57 finding as well as F43's, so a private repository can diverge both.
+
+**Exceptions.** A private repository diverges F43 and F57 together (reason, decision, `review_by`) when it has no public `GOVERNANCE.md`, and still keeps the same three points somewhere the maintainer can find under pressure.
 
 ### F40 AI Act transparency and accessibility statements
 
@@ -1083,3 +1207,101 @@ Signaculum also records an `oidcFrontchannelLogout` reason next to `origins`. Ea
 **Checked by.** Standards drift checks every `"app": true` repository, even before it adopts the wider `conventions` checks. It scans literal destinations at browser load sites in Blade, CSS, JS and TS/TSX, and explicit external hosts in CSP configuration and middleware. Navigation links, CSP keywords and schemes without a host do not name a browser load destination. Deployment-specific CSP and URLs still need review because the static check only sees committed source and built assets.
 
 After `npm run build`, run `node scripts/check-browser-origins.mjs --require-build` from the product root to check the client assets in `public/build`. The standards sync installs this command and the reusable `php-quality.yml` runs it after building. Products with their own build job run the same command after that job's build step. Add the product allowlist before updating its standards pin.
+
+### F58 OAuth 2.0 Security BCP (RFC 9700)
+
+**Rule.** Every OAuth 2.0 authorization server and confidential or public client in the fleet follows [RFC 9700](https://www.rfc-editor.org/rfc/rfc9700.html) (OAuth 2.0 Security Best Current Practice), approved for the fleet on 2026-12-10:
+
+- **PKCE:** S256 for all authorization-code clients; `plain` is refused. Authorization servers enforce the [§2.1.1](https://www.rfc-editor.org/rfc/rfc9700.html#section-2.1.1) downgrade check (refuse a `code_verifier` when no challenge was registered for the code).
+- **Mix-up defence:** clients that can use more than one authorization server protect against issuer mix-up ([§2.1](https://www.rfc-editor.org/rfc/rfc9700.html#section-2.1)), for example with [RFC 9207](https://www.rfc-editor.org/rfc/rfc9207.html) `iss` in the authorization response and matching discovery.
+- **Grants:** the implicit grant stays off (fleet choice). The resource-owner password grant stays off for OAuth clients; first-party password sign-in and F52 password policy are unchanged.
+- **Redirect URIs:** exact string match (loopback port variation only where RFC 8252 allows it).
+- **Refresh tokens (public clients):** rotate on use with reuse detection that revokes the family ([§2.2.2](https://www.rfc-editor.org/rfc/rfc9700.html#section-2.2.2)).
+- **Access tokens:** [§2.2.1](https://www.rfc-editor.org/rfc/rfc9700.html#section-2.2.1) recommends sender-constrained access tokens (DPoP or mTLS). That recommendation is independent of refresh-token rotation; the fleet may adopt it later without treating rotation as a substitute.
+- **Lifetimes:** short access tokens; refresh tokens and authorization codes stay within the bounds the issuer documents.
+- **CSRF:** clients send `state` (and OpenID clients `nonce`) with single-use, time-bounded storage.
+- **Bearer tokens:** send in the `Authorization` request header. Do not put access tokens in URI query strings ([§4.3.2](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.3.2)). OpenID Connect UserInfo may still accept a form-body token where [OIDC Core §5.3.1](https://openid.net/specs/openid-connect-core-1_0.html#UserInfoRequest) allows it.
+
+**Why.** The 2026-12-10 security audit pinned RFC 9700 as the fleet OAuth baseline. Most issuers already matched it; the rule stops a future grant, redirect or multi-issuer client change from shipping without the BCP.
+
+**Checked by.** Package and product security checklists (F12) and their red-first tests; review of authorization and token endpoints. No fleet-wide static conventions check yet: the controls live in package and product code that a source scan cannot name safely across repos.
+
+**Exceptions.** A protocol surface that must diverge documents the RFC section and the compensating control in its F12 checklist.
+
+### F59 JWT BCP (RFC 8725)
+
+**Rule.** Every JWT issuer and verifier in the fleet follows [RFC 8725](https://www.rfc-editor.org/rfc/rfc8725.html) (JSON Web Token Best Current Practice), approved for the fleet on 2026-12-10:
+
+- **Algorithms:** an explicit allowlist. For signed-token profiles, reject `alg: none` regardless of key configuration ([§3.2](https://www.rfc-editor.org/rfc/rfc8725.html#section-3.2)). Refuse `HS*` when the trusted key is asymmetric.
+- **Keys:** bind verification to issuer-trusted keys. Follow the profile's key distribution for `kid` and JWKS refresh (for example fetch/refetch from a trusted JWKS when that profile distributes keys that way) ([§3.8](https://www.rfc-editor.org/rfc/rfc8725.html#section-3.8)).
+- **Claims:** validate `iss`, `aud`, `exp`, and `nbf` / `iat` when the profile requires them; refuse untrusted audiences.
+- **Cross-JWT confusion:** when one issuer mints more than one JWT kind, validation rules for each kind must be mutually exclusive ([§3.12](https://www.rfc-editor.org/rfc/rfc8725.html#section-3.12)). Distinct signing keys and explicit `typ` values are two ways to achieve that; either or both may be used. Explicit types are recommended for new JWT uses ([§3.11](https://www.rfc-editor.org/rfc/rfc8725.html#section-3.11)). OIDC ID tokens may omit `typ` or use a generic value when the relying party applies the OIDC Core profile checks; do not require distinct keys solely because ID and logout tokens share an issuer signing key.
+- **RFC 9068 access tokens:** issuers default to `typ` `at+jwt` (or the equivalent `application/at+jwt` media type spelling on the wire). Verifiers accept either spelling and still check `iss`, `aud`, `exp`, `iat`, `jti` and the signature ([RFC 9068 §§2 and 4](https://www.rfc-editor.org/rfc/rfc9068.html#section-2)).
+
+**Why.** The 2026-12-10 audit needed a JWT baseline that matches RFC 8725 without breaking existing OIDC ID-token and shared-signing-key deployments.
+
+**Checked by.** F12 security checklists and named tests in the OIDC and OAuth packages; review of JWT validators. No fleet-wide static conventions check yet: typing and allowlists are package-specific.
+
+**Exceptions.** A verifier that cannot yet require `typ` on tokens already in the wild documents the mutually exclusive profile checks it does enforce in its F12 row until the next breaking token version.
+
+### F60 MCP authorization (revision 2026-07-28)
+
+**Rule.** Every MCP OAuth authorization server, protected resource and MCP client in the fleet follows the [MCP authorization specification revision 2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization), approved for the fleet on 2026-12-10:
+
+**Servers and resources**
+
+- Protected Resource Metadata (RFC 9728). Fleet choice: include `resource_metadata` in `WWW-Authenticate` on both 401 and 403.
+- Resource indicators (RFC 8707) on authorize and token requests; audience checked on every call; no token passthrough. Fleet choice: one audience per access token.
+- PKCE S256, advertised in `code_challenge_methods_supported`.
+- Authorization responses: servers **should** include RFC 9207 `iss` on success and error redirects and **must** advertise support when they send it.
+- Scope challenges: 403 `insufficient_scope` with `scope` and `resource_metadata`.
+- Bearer access tokens on protected resource requests use the `Authorization` request header.
+- **Client ID Metadata Documents** are **on by default** in `laravel-mcp-oauth` 1.0 (decision 2026-12-10); fetches go through the outbound SSRF guard.
+- Dynamic Client Registration (RFC 7591) may stay for compatibility but is deprecated in that MCP revision; document the deprecation where DCR is still exposed.
+
+**Clients**
+
+- Discover the authorization server through RFC 9728 Protected Resource Metadata. Support both RFC 8414 and OpenID Connect Discovery, validate the authorization-server metadata before use, and record its issuer.
+- Validate `iss` on both success and error responses. Reject an absent `iss` if metadata advertises `authorization_response_iss_parameter_supported: true`. Compare any supplied `iss` exactly with the recorded issuer after form decoding. A mismatch requires rejecting the response before exchanging the code or acting on or displaying an error. Compare the strings without URL normalization.
+- Send the canonical MCP resource URI as the RFC 8707 `resource` parameter on authorization and token requests. Send the bearer token in the `Authorization` header on every protected HTTP request.
+
+**Access tokens (RFC 9068 highlights for Signaculum and `laravel-mcp-oauth` before RC):** `typ` `at+jwt` (or `application/at+jwt`), `iss`, `aud` (the resource), public `sub`, `client_id`, `scope`, plus mandatory `exp`, `iat`, `jti` and signature validation; resource servers check `typ`, `iss` and `aud`. Full profile: [RFC 9068 §§2 and 4](https://www.rfc-editor.org/rfc/rfc9068.html#section-2) and [ADR 0010](https://github.com/qiick-io/app-ui/blob/develop/docs/adr/0010-security-and-release-defaults.md).
+
+**Why.** MCP connectors expect discovery metadata, audience-bound tokens and issuer-checked authorization responses. Leaving Client ID Metadata Documents off by default forced every product to opt in; the 2026-12-10 decision flips the default for 1.0.
+
+**Checked by.** The `laravel-mcp-oauth` package tests and product MCP conformance; F12 rows for MCP OAuth properties. No additional conventions static check: the default lives in the package config and is verified there.
+
+**Exceptions.** A product that still ships a local MCP OAuth stack until it adopts `laravel-mcp-oauth` keeps feature parity with this rule, including CIMD when it exposes dynamic client metadata.
+
+### F61 OIDC RP-Initiated and Back-Channel Logout
+
+**Rule.** Every OpenID Provider and relying party in the fleet implements [OpenID Connect RP-Initiated Logout 1.0](https://openid.net/specs/openid-connect-rpinitiated-1_0.html) and [OpenID Connect Back-Channel Logout 1.0](https://openid.net/specs/openid-connect-backchannel-1_0.html), approved for the fleet on 2026-12-10:
+
+- **Provider (RP-Initiated §§2–3):** publish `end_session_endpoint`, match `post_logout_redirect_uri` exactly against the registered list, and return `state` when supplied. Verify that the OP issued any `id_token_hint` and that a supplied `client_id` matches the client for which the token was issued. The OP should accept an expired hint if the RP identified by `aud` or `sid` has a current or recent session at the OP. Obtain end-user confirmation when no hint is provided or the hint does not belong to the current OP session with the RP or the signed-in user. If the hint is absent, redirect only if the OP confirms the legitimacy of the registered target by other means.
+- **Provider (Back-Channel §§2.4–2.7):** logout tokens carry `iss`, `aud`, `iat`, `exp`, `jti`, `events`, `sid` and/or `sub`, no `nonce`. Fleet policy: `typ: logout+jwt`. Retry only potentially recoverable failures and allow time for recovery before retransmitting. Log failures.
+- **Relying party:** sends `id_token_hint`, `client_id`, `post_logout_redirect_uri` and `state`; checks `state` on return. Validates the logout token (§2.6), rejects replays (`jti`), and keeps revocations durable (fleet policy may be stricter than the minimum).
+- **Front-channel logout** ([Front-Channel Logout 1.0 §§2–4](https://openid.net/specs/openid-connect-frontchannel-1_0.html)) remains optional behind an explicit config flag; iframe origins follow F47 when used.
+
+**Why.** Session termination across the fleet's SSO products has to mean the same thing on every relying party. The 2026-12-10 audit treated these specs as the logout baseline next to RFC 9700 and RFC 8725.
+
+**Checked by.** Signaculum and `laravel-oidc` tests (F12); review of discovery documents and logout routes. No fleet-wide static conventions check yet.
+
+**Exceptions.** A relying party that only clears its own session and never federates logout documents that limit in its F12 checklist.
+
+### F62 OpenTelemetry semantic conventions
+
+**Rule.** Telemetry is off by default. Under F29, any feature that sends telemetry off-server requires operator opt-in and disclosure in `docs/privacy.md`. When a product or package collects or emits telemetry, it uses [OpenTelemetry semantic conventions](https://opentelemetry.io/docs/specs/semconv/) for resource, HTTP, exception and log correlation attributes:
+
+- **Resource:** `service.name` on the resource.
+- **HTTP server spans:** `http.request.method`, `http.response.status_code` when a response status was sent, and `http.route` when a low-cardinality server route template is available.
+- **HTTP client spans:** include `url.full` with credentials removed and sensitive query values scrubbed ([HTTP span conventions](https://opentelemetry.io/docs/specs/semconv/http/http-spans/)). Do not emit raw URLs with secrets or personal data. Omitting `url.full` entirely is a documented divergence from the stable client convention, not the fleet default.
+- **Logs:** when trace context exists, record `TraceId` and `SpanId` on the log record ([Logs Data Model](https://opentelemetry.io/docs/specs/otel/logs/data-model/#trace-context-fields)). Exception logs follow the [exception semantic conventions](https://opentelemetry.io/docs/specs/semconv/exceptions/exceptions-logs/).
+- **Privacy (F10):** keep secrets and personal data out of telemetry attributes, including structured log and exception attributes, as well as log bodies, exception messages and captured stack traces. This includes emails, tokens, passwords, raw Authorization headers and unredacted URLs containing sensitive values.
+
+The first delivery shape (OpenTelemetry-shaped internal logs, an optional Excubia OTLP adapter, or both) is a product choice; this rule binds the attribute contract whenever telemetry exists, not a mandatory OTLP exporter.
+
+**Why.** Approved with the general standards on 2026-12-10. Existing Excubia envelopes and reserved trace IDs were not mapped to a shared attribute vocabulary, so correlating a request across products meant reading each repo's private field names.
+
+**Checked by.** Review of any new telemetry or OTLP adapter; Excubia and HTTP package docs when they emit correlation fields. No static conventions check yet: most products emit no telemetry today, and a vacant check would pass vacuously.
+
+**Exceptions.** Protocol-specific health or ingest contracts that already freeze field names keep those names on the wire and map them at the telemetry boundary.

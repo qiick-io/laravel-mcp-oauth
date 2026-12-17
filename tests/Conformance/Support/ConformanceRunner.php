@@ -13,6 +13,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 
 /**
@@ -101,6 +102,10 @@ final class ConformanceRunner
             'C77' => $this->c77AccessPolicySuperAdminAuthority(),
             'C78' => $this->c78UserEmailCaseInsensitive(),
             'C79' => $this->c79UserDateColumns(),
+            'C80' => $this->c80ApiInstantsAreRfc3339(),
+            'C81' => $this->c81LanguageTagsAreBcp47(),
+            'C82' => $this->c82TimeZoneRulesFollowIana(),
+            'C83' => $this->c83PhoneNumberRulesFollowE164(),
             default => throw new \RuntimeException("No runner for {$check['id']}."),
         };
     }
@@ -277,6 +282,146 @@ final class ConformanceRunner
             if (! $this->schema->isDateTimeNotTimestamp('users', $column)) {
                 throw new \RuntimeException("users.{$column} must be dateTime, not MySQL TIMESTAMP.");
             }
+        }
+    }
+
+    /**
+     * F53 / RFC 3339 §5.6: every instant in the product's API output is a UTC
+     * `date-time`. Checked: every `*_at` key, and every other string that starts
+     * like a date and a time (`2026-12-12 09:30`, the shape Laravel's default
+     * `Y-m-d H:i:s` leaks). Date-only strings (`2026-12-12`) are full-date fields
+     * and stay as they are; epoch claims and HTTP-date headers are protocol
+     * formats outside JSON bodies.
+     */
+    private function c80ApiInstantsAreRfc3339(): void
+    {
+        $payloads = $this->hooks->requireValue('apiTimestampPayloads');
+
+        if (! is_array($payloads) || $payloads === []) {
+            throw new \RuntimeException('The apiTimestampPayloads hook must return a non-empty list of decoded API JSON payloads.');
+        }
+
+        $checkedInstantCount = 0;
+        $invalidInstantsByPath = [];
+
+        $inspect = function (mixed $node, string $path) use (&$inspect, &$checkedInstantCount, &$invalidInstantsByPath): void {
+            if (! is_array($node)) {
+                return;
+            }
+
+            foreach ($node as $key => $value) {
+                $childPath = $path.'.'.$key;
+                $isInstantKey = is_string($key) && str_ends_with($key, '_at');
+                $isDateTimeLike = is_string($value) && preg_match('/^\d{4}-\d{2}-\d{2}[T ]\d{2}:/', $value) === 1;
+
+                if (is_array($value)) {
+                    $inspect($value, $childPath);
+
+                    continue;
+                }
+
+                if ($value === null || (! $isInstantKey && ! $isDateTimeLike)) {
+                    continue;
+                }
+
+                $checkedInstantCount++;
+
+                if (! is_string($value) || ! FormatContract::isRfc3339UtcInstant($value)) {
+                    $invalidInstantsByPath[$childPath] = $value;
+                }
+            }
+        };
+
+        $inspect($payloads, '$');
+
+        if ($invalidInstantsByPath !== []) {
+            throw new \RuntimeException(
+                'API instants must be RFC 3339 date-time in UTC (Z or +00:00): '.json_encode($invalidInstantsByPath, JSON_UNESCAPED_SLASHES),
+            );
+        }
+
+        if ($checkedInstantCount === 0) {
+            throw new \RuntimeException('The apiTimestampPayloads hook returned no instant to check; return API payloads that contain *_at fields.');
+        }
+    }
+
+    /**
+     * F53 / BCP 47 (RFC 5646 §2.1): every language tag the product offers in locale
+     * settings and emits in `Content-Language` is a well-formed tag in canonical case.
+     */
+    private function c81LanguageTagsAreBcp47(): void
+    {
+        $languageTags = $this->hooks->requireValue('publicLanguageTags');
+
+        if (! is_array($languageTags) || $languageTags === []) {
+            throw new \RuntimeException('The publicLanguageTags hook must return the non-empty list of language tags the product offers and emits.');
+        }
+
+        $invalidLanguageTags = array_values(array_filter(
+            $languageTags,
+            static fn (mixed $languageTag): bool => ! is_string($languageTag) || ! FormatContract::isBcp47LanguageTag($languageTag),
+        ));
+
+        if ($invalidLanguageTags !== []) {
+            throw new \RuntimeException('Language tags must be BCP 47 language[-Script][-REGION] in canonical case: '.json_encode($invalidLanguageTags));
+        }
+    }
+
+    /**
+     * F53 / IANA tz database: the product's time zone rules accept every zone
+     * of the shared fixture and refuse offsets, abbreviations and unknown names.
+     */
+    private function c82TimeZoneRulesFollowIana(): void
+    {
+        $this->assertRulesMatchFixtures(
+            'timeZoneRules',
+            FormatContract::VALID_TIME_ZONES,
+            FormatContract::INVALID_TIME_ZONES,
+        );
+    }
+
+    /**
+     * F53 / ITU-T E.164: a product that stores phone numbers (`hasPhoneNumbers`)
+     * accepts only `+` and up to 15 digits at its validation boundary.
+     */
+    private function c83PhoneNumberRulesFollowE164(): void
+    {
+        if (! $this->hooks->boolean('hasPhoneNumbers', false)) {
+            throw new ConformanceCheckNotApplicableException('C83 applies to products that store phone numbers (conformance.hasPhoneNumbers).');
+        }
+
+        $this->assertRulesMatchFixtures(
+            'phoneNumberRules',
+            FormatContract::VALID_PHONE_NUMBERS,
+            FormatContract::INVALID_PHONE_NUMBERS,
+        );
+    }
+
+    /**
+     * Run the product's own validation rules, returned by a hook, over the shared
+     * fixtures: every valid value passes and every invalid one fails.
+     *
+     * @param non-empty-string $hookName
+     * @param list<string> $validValues
+     * @param list<string> $invalidValues
+     */
+    private function assertRulesMatchFixtures(string $hookName, array $validValues, array $invalidValues): void
+    {
+        $rules = $this->hooks->requireValue($hookName);
+
+        if (! is_array($rules) && ! is_string($rules)) {
+            throw new \RuntimeException("The {$hookName} hook must return the validation rules of the product's field.");
+        }
+
+        $passes = static fn (string $value): bool => Validator::make(['value' => $value], ['value' => $rules])->passes();
+        $refusedValidValues = array_values(array_filter($validValues, static fn (string $value): bool => ! $passes($value)));
+        $acceptedInvalidValues = array_values(array_filter($invalidValues, $passes));
+
+        if ($refusedValidValues !== [] || $acceptedInvalidValues !== []) {
+            throw new \RuntimeException(
+                "The {$hookName} rules disagree with the shared fixtures. Refused valid: "
+                .json_encode($refusedValidValues).'; accepted invalid: '.json_encode($acceptedInvalidValues),
+            );
         }
     }
 
