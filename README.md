@@ -574,7 +574,7 @@ PHPStan max, Pest, Composer validation and audit, real HTTP tests, and qiick
 standards drift against the App UI ref pinned in `qiick-standards.json`.
 The fleet erasure suite runs on SQLite, MySQL, MariaDB and PostgreSQL 17 and
 18. The PostgreSQL provider comparison test uses the ICU collations in the
-official PostgreSQL images.
+official PostgreSQL images pulled through `mirror.gcr.io`.
 
 ## License
 
