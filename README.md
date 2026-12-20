@@ -383,7 +383,9 @@ export and erasure accept an optional `organisationId` to scope the request.
   invalidates outstanding codes and refresh tokens even with
   `APP_PREVIOUS_KEYS`. Clients start authorization again. An explicit
   `Passport::encryptTokensUsing()` string keeps the existing password-based
-  path. [Upgrade and rollout instructions](UPGRADING.md#passport-token-encryption).
+  path at the same cost. A callback that returns the same token secret across
+  app-key rotation keeps outstanding codes and refresh tokens readable.
+  [Upgrade and rollout instructions](UPGRADING.md#passport-token-encryption).
 - **Client secrets.** Clients registered by the package are public and have
   none. A confidential client the product provisions has a Passport secret
   hashed by Laravel's hasher (bcrypt or Argon2, with the algorithm in the

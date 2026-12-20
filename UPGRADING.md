@@ -23,17 +23,66 @@ replica at cutover and restart long-lived workers. Mixed versions cannot
 exchange each other's codes or refresh tokens. Products using the default
 key get the faster path by upgrading the package. Products that explicitly
 return a string from `Passport::encryptTokensUsing()` keep their existing
-encryption and credentials if the string stays the same. To opt in to the
-faster default, remove the override and plan the same one-time re-authorization.
+encryption and credentials if the string stays the same, including across
+`APP_KEY` rotation. The password-based path still has the same cost. To opt
+in to the faster default, remove the override and plan the same one-time
+re-authorization.
+
+Host code that decrypts League authorization codes or refresh tokens itself
+must use the same derived `Defuse\Crypto\Key` on the default path. Pass it to
+`CryptTrait::setEncryptionKey()` or `Crypto::decrypt()`. To keep an existing
+password-based reader, configure an explicit string using
+`Passport::encryptTokensUsing()` and use that same string in the reader.
 
 Rotating `APP_KEY` also invalidates outstanding codes and refresh tokens on the
 default path. League uses the derived key for the current app key only.
 `APP_PREVIOUS_KEYS` remains available to Laravel's own encrypter for its data.
 
-This change applies to the package's authorization server. Standalone Passport
-issuers need a Passport factory that hands League a `Defuse\Crypto\Key` for the
-default while preserving explicitly supplied strings. Changing only a Passport
-callback's returned string keeps the password-based path.
+#### Standalone Passport issuers
+
+For an issuer that runs Passport directly, such as Externa, adapt Passport's
+authorization server factory. Use the same key resolver in the factory and
+in any product code that decrypts a code or refresh token for revocation.
+This resolver preserves an explicit Passport string override and matches the
+package's default derivation for issuers that later adopt the package.
+
+```php
+use Defuse\Crypto\Encoding;
+use Defuse\Crypto\Key;
+use Illuminate\Contracts\Encryption\Encrypter;
+use Laravel\Passport\Passport;
+
+function leagueTokenEncryptionKey(Encrypter $encrypter): Key|string
+{
+    $keyMaterial = Passport::tokenEncryptionKey($encrypter);
+
+    if (Passport::$tokenEncryptionKeyCallback !== null) {
+        return $keyMaterial;
+    }
+
+    $keyBytes = hash_hkdf(
+        'sha256',
+        $keyMaterial,
+        Key::KEY_BYTE_SIZE,
+        'qiick/laravel-mcp-oauth:token-encryption:v1',
+    );
+
+    return Key::loadFromAsciiSafeString(
+        Encoding::saveBytesToChecksummedAsciiSafeString(Key::KEY_CURRENT_VERSION, $keyBytes),
+    );
+}
+```
+
+In the factory, pass `leagueTokenEncryptionKey($encrypter)` as the fifth
+argument to League's `AuthorizationServer` constructor, in place of
+`Passport::tokenEncryptionKey($encrypter)`. Keep Passport's existing signing
+key, repositories, response type, grant configuration, and token settings.
+League supplies the encryption key to the authorization-code and refresh
+grants for issuance and exchange and to the response that encrypts refresh
+tokens. Pass the same resolver's result to any custom revocation action that
+decrypts those payloads. Deploy the factory and revocation changes together.
+[Passport factory](https://github.com/laravel/passport/blob/v13.12.0/src/PassportServiceProvider.php) ·
+[League authorization server](https://github.com/thephpleague/oauth2-server/blob/9.3.0/src/AuthorizationServer.php)
 
 ## 1.0.0-rc.4
 
