@@ -188,7 +188,7 @@ it('keeps only the MCP grants on the server, and personal access on its own, wha
         ->and(array_keys($personalAccessGrantTypes))->not->toContain('password');
 });
 
-it('leaves the product\'s Passport grants alone while OAuth is off', function (): void {
+it('leaves the product\'s Passport grants and string encryption key alone while OAuth is off', function (): void {
     $this->unwireProduct();
     config([
         'passport.private_key' => passportTestKeyContents('oauth-private.key'),
@@ -206,7 +206,9 @@ it('leaves the product\'s Passport grants alone while OAuth is off', function ()
     }
 
     expect(array_keys($enabledGrantTypes))->toContain('password')
-        ->and(array_keys($enabledGrantTypes))->toContain('client_credentials');
+        ->and(array_keys($enabledGrantTypes))->toContain('client_credentials')
+        ->and((new ReflectionProperty($authorizationServer, 'encryptionKey'))->getValue($authorizationServer))
+        ->toBe(Passport::tokenEncryptionKey(app('encrypter')));
 });
 
 it('leaves Passport\'s repositories alone and needs no GrantStoreContract while OAuth is off (S2)', function (): void {

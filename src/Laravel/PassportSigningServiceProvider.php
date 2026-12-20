@@ -4,19 +4,26 @@ declare(strict_types=1);
 
 namespace Qiick\McpOAuth\Laravel;
 
+use Illuminate\Contracts\Encryption\Encrypter;
 use Illuminate\Contracts\Foundation\Application;
 use Laravel\Passport\Bridge\AccessTokenRepository;
+use Laravel\Passport\Bridge\ClientRepository;
+use Laravel\Passport\Bridge\ScopeRepository;
+use Laravel\Passport\Passport;
 use Laravel\Passport\PassportServiceProvider;
+use League\OAuth2\Server\AuthorizationServer;
 use League\OAuth2\Server\CryptKey;
 use League\OAuth2\Server\ResourceServer;
+use League\OAuth2\Server\ResponseTypes\ResponseTypeInterface;
 use Qiick\McpOAuth\Bridge\ManagedPassportCryptKey;
 use Qiick\McpOAuth\Bridge\McpResourceServer;
 use Qiick\McpOAuth\Bridge\PassportBearerValidator;
+use Qiick\McpOAuth\Internal\TokenEncryptionKeyService;
 use Qiick\McpOAuth\McpOAuthServer;
 use Qiick\McpOAuth\Services\ManagedSigningKeysService;
 
 /**
- * Reuses Passport's server factories and substitutes only their key source and verification.
+ * Reuses Passport's grant configuration with the package's token keys and verification.
  *
  * @internal
  */
@@ -26,6 +33,28 @@ final class PassportSigningServiceProvider extends PassportServiceProvider
     {
         $this->registerAuthorizationServer();
         $this->registerResourceServer();
+    }
+
+    protected function makeAuthorizationServer(?ResponseTypeInterface $responseType = null): AuthorizationServer
+    {
+        if (! $this->app->make(McpOAuthServer::class)->hasProductMcpFlag()) {
+            return parent::makeAuthorizationServer($responseType);
+        }
+
+        // League takes the token key in its constructor and passes it to grants
+        // and responses. Passport's factory hardcodes a string at that seam.
+        $server = new AuthorizationServer(
+            $this->app->make(ClientRepository::class),
+            $this->app->make(AccessTokenRepository::class),
+            $this->app->make(ScopeRepository::class),
+            $this->makeCryptKey('private'),
+            TokenEncryptionKeyService::resolve($this->app->make(Encrypter::class)),
+            $responseType ?? Passport::$authorizationServerResponseType,
+        );
+        $server->setDefaultScope(Passport::$defaultScope);
+        $server->revokeRefreshTokens(Passport::$revokeRefreshTokenAfterUse);
+
+        return $server;
     }
 
     /** @param 'private'|'public' $type */

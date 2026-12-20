@@ -32,6 +32,7 @@ use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Events\McpConsentApprovedEvent;
 use Qiick\McpOAuth\Http\Controllers\ProtectedResourceMetadataController;
 use Qiick\McpOAuth\Http\Middleware\ValidateAuthorizationRequestMiddleware;
+use Qiick\McpOAuth\Internal\TokenEncryptionKeyService;
 use Qiick\McpOAuth\McpOAuthRoutes;
 use Qiick\McpOAuth\McpOAuthServer;
 use Qiick\McpOAuth\Models\OAuthAuthCodeExchange;
@@ -429,14 +430,14 @@ it('refreshes a legacy credential with a numeric principal in the encrypted payl
     $client = $this->createClient();
     ['code' => $code, 'user' => $user] = $this->obtainAuthorizationCode($client);
     $tokens = $this->post('/oauth/token', $this->codeExchange($client, $code))->assertOk();
-    $encryptionKey = Passport::tokenEncryptionKey(app('encrypter'));
-    $payload = json_decode(Crypto::decryptWithPassword($tokens->json('refresh_token'), $encryptionKey), true, flags: JSON_THROW_ON_ERROR);
+    $encryptionKey = TokenEncryptionKeyService::resolve(app('encrypter'));
+    $payload = json_decode(Crypto::decrypt($tokens->json('refresh_token'), $encryptionKey), true, flags: JSON_THROW_ON_ERROR);
     $payload['user_id'] = (int) $user->getAuthIdentifier();
 
     $this->post('/oauth/token', [
         'grant_type' => 'refresh_token',
         'client_id' => $client->getKey(),
-        'refresh_token' => Crypto::encryptWithPassword(json_encode($payload, JSON_THROW_ON_ERROR), $encryptionKey),
+        'refresh_token' => Crypto::encrypt(json_encode($payload, JSON_THROW_ON_ERROR), $encryptionKey),
         'resource' => AuthorizeFlowTestCase::RESOURCE,
     ])->assertOk()->assertJsonPath('scope', 'mcp:use');
     expect(Passport::token()->newQuery()->where('revoked', false)->sole()->user_id)->toEqual($user->getAuthIdentifier());
