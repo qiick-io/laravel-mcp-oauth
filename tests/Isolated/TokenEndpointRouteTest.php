@@ -17,6 +17,7 @@ use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use Laravel\Passport\Bridge\RefreshTokenRepository;
 use Laravel\Passport\Client;
+use Laravel\Passport\ClientRepository as PassportClientRepository;
 use Laravel\Passport\Events\AccessTokenCreated;
 use Laravel\Passport\Passport;
 use League\OAuth2\Server\AuthorizationServer;
@@ -554,6 +555,25 @@ it('rotates a refresh token into a new bound pair', function (): void {
         ->and($liveTokens->sole()->audience)->toBe(AuthorizeFlowTestCase::RESOURCE);
 });
 
+it('preserves Passport settings for revoking the old refresh token', function (): void {
+    $originalSetting = Passport::$revokeRefreshTokenAfterUse;
+    Passport::$revokeRefreshTokenAfterUse = false;
+
+    try {
+        $this->enableOAuth();
+        McpOAuthRoutes::register();
+        $client = $this->createClient();
+        $tokens = issueTokens($this, $client);
+        $original = Passport::refreshToken()->newQuery()->sole();
+
+        postToken($this, refreshRequest($client, $tokens['refresh_token']))->assertOk();
+
+        expect($original->refresh()->revoked)->toBeFalse();
+    } finally {
+        Passport::$revokeRefreshTokenAfterUse = $originalSetting;
+    }
+});
+
 it('revokes the family and the grant when a used refresh token comes back', function (): void {
     Event::fake([McpRefreshTokenReusedEvent::class]);
     $this->enableOAuth();
@@ -867,6 +887,16 @@ it('leaves credentials to their existing cleanup when the product removes the gr
     expect($hookedGrantStore->isGrantGone)->toBeTrue()
         ->and($this->grantStore()->revocations)->toBeEmpty()
         ->and(Passport::token()->newQuery()->where('revoked', false)->count())->toBe(1);
+});
+
+it('returns a persisted token from Passport\'s personal access factory while MCP OAuth is on', function (): void {
+    $this->enableOAuth();
+    $client = app(PassportClientRepository::class)->createPersonalAccessGrantClient('Product CLI', 'users');
+
+    $result = $this->createUser()->createToken('cli');
+
+    expect($result->getToken())->not->toBeNull()
+        ->and($result->getToken()?->client_id)->toBe($client->getKey());
 });
 
 it('binds only tokens of MCP clients and leaves the product\'s own tokens alone', function (): void {
