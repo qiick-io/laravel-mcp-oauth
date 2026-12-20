@@ -8,6 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-rc.5] - 2026-12-20
+
+### Upgrade notes
+
+- From `1.0.0-rc.4`, bump the Composer pin to `1.0.0-rc.5` and restart
+  long-lived workers. Existing authorization codes and refresh tokens issued
+  under the default key are refused after the cutover. MCP clients must
+  re-authorize once. See [UPGRADING.md](UPGRADING.md#1000-rc5).
+
 ### Changed
 
 - **Breaking for RC credentials on the default key.** Authorization codes and
@@ -15,6 +24,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   removing per-request password stretching. Clients with existing codes or
   refresh tokens must re-authorize once. Explicit host string keys keep the
   existing path. See [UPGRADING.md](UPGRADING.md#passport-token-encryption).
+
+### Fixed
+
+- Update the pinned Scorecard workflow to read Git-tracked files, including
+  `SECURITY.md`, which is excluded from source exports.
 
 ## [1.0.0-rc.4] - 2026-12-17
 
@@ -733,7 +747,8 @@ migrations (`UPGRADING.md`).
   `composer.json` `require` entry with constraint rationale, usage,
   maintainer, license, known risk and an in-package exit plan.
 
-[Unreleased]: https://github.com/qiick-io/laravel-mcp-oauth/compare/v1.0.0-rc.4...develop
+[Unreleased]: https://github.com/qiick-io/laravel-mcp-oauth/compare/v1.0.0-rc.5...develop
+[1.0.0-rc.5]: https://github.com/qiick-io/laravel-mcp-oauth/compare/v1.0.0-rc.4...v1.0.0-rc.5
 [1.0.0-rc.4]: https://github.com/qiick-io/laravel-mcp-oauth/compare/v1.0.0-rc.3...v1.0.0-rc.4
 [1.0.0-rc.3]: https://github.com/qiick-io/laravel-mcp-oauth/compare/v1.0.0-rc.2...v1.0.0-rc.3
 [1.0.0-beta.2]: https://github.com/qiick-io/laravel-mcp-oauth/compare/v1.0.0-beta.1...v1.0.0-beta.2

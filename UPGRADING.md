@@ -7,6 +7,18 @@ betas used disposable schemas and could change the public API. From
 
 ## Unreleased
 
+Nothing yet.
+
+## 1.0.0-rc.5
+
+Update from `1.0.0-rc.4` with:
+
+```bash
+composer require qiick/laravel-mcp-oauth:1.0.0-rc.5
+```
+
+This release requires no schema migration.
+
 ### Passport token encryption
 
 This is a breaking credential-format change in the RC line for products using
