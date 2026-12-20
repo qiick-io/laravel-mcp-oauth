@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Defuse\Crypto\Key;
 use Illuminate\Foundation\Http\Middleware\ConvertEmptyStringsToNull;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
@@ -13,6 +14,7 @@ use League\OAuth2\Server\CryptTrait;
 use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Events\McpRefreshTokenReusedEvent;
 use Qiick\McpOAuth\Events\McpTokenRevokedEvent;
+use Qiick\McpOAuth\Internal\TokenEncryptionKeyService;
 use Qiick\McpOAuth\McpOAuthRoutes;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Qiick\McpOAuth\Services\GrantBindingsService;
@@ -482,11 +484,11 @@ it('treats a client stored with an empty secret as public', function (): void {
  */
 function expireRefreshToken(string $refreshToken): string
 {
-    $codec = new class(Passport::tokenEncryptionKey(app('encrypter')))
+    $codec = new class(TokenEncryptionKeyService::resolve(app('encrypter')))
     {
         use CryptTrait;
 
-        public function __construct(string $encryptionKey)
+        public function __construct(Key|string $encryptionKey)
         {
             $this->setEncryptionKey($encryptionKey);
         }

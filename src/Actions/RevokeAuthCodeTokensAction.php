@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Qiick\McpOAuth\Actions;
 
+use Defuse\Crypto\Key;
 use Illuminate\Support\Facades\Log;
 use Laravel\Passport\Passport;
 use League\OAuth2\Server\CryptTrait;
@@ -11,6 +12,7 @@ use Qiick\McpOAuth\Contracts\GrantStoreContract;
 use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Models\OAuthAuthCodeExchange;
 use Qiick\McpOAuth\Services\PendingRevocationsService;
+use SensitiveParameter;
 
 /**
  * An authorization code came back after it was consumed: revoke every token
@@ -31,7 +33,7 @@ final class RevokeAuthCodeTokensAction
     public function __construct(
         private readonly GrantStoreContract $grantStore,
         private readonly RevokeGrantTokensAction $revokeGrantTokens,
-        string $tokenEncryptionKey,
+        #[SensitiveParameter] Key|string $tokenEncryptionKey,
     ) {
         $this->setEncryptionKey($tokenEncryptionKey);
     }

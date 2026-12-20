@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Qiick\McpOAuth\Actions;
 
+use Defuse\Crypto\Key;
 use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Contracts\Events\Dispatcher;
@@ -26,6 +27,7 @@ use Qiick\McpOAuth\Internal\PassportUserIdentifier;
 use Qiick\McpOAuth\Models\OAuthConsentRecord;
 use Qiick\McpOAuth\Services\GrantBindingsService;
 use Qiick\McpOAuth\Services\PendingRevocationsService;
+use SensitiveParameter;
 use Throwable;
 
 /**
@@ -67,7 +69,7 @@ final class RevokeTokenAction
         private readonly ConfigRepository $config,
         private readonly Dispatcher $events,
         private readonly AuditLoggerContract $auditLogger,
-        string $tokenEncryptionKey,
+        #[SensitiveParameter] Key|string $tokenEncryptionKey,
     ) {
         $this->setEncryptionKey($tokenEncryptionKey);
     }
