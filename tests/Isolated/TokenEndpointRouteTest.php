@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+use Defuse\Crypto\Crypto;
+use Defuse\Crypto\Key;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Http\Middleware\ConvertEmptyStringsToNull;
@@ -26,6 +28,7 @@ use Qiick\McpOAuth\Data\GrantRecordData;
 use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Events\McpRefreshTokenReusedEvent;
 use Qiick\McpOAuth\Exceptions\InvalidMcpOAuthConfigException;
+use Qiick\McpOAuth\Internal\TokenEncryptionKeyService;
 use Qiick\McpOAuth\McpOAuthRoutes;
 use Qiick\McpOAuth\Models\OAuthAuthCodeExchange;
 use Qiick\McpOAuth\Models\OAuthBlockedRedirectHost;
@@ -457,6 +460,80 @@ it('refuses the password grant even when Passport has it enabled', function (): 
 
 // --- Refresh tokens --------------------------------
 
+it('uses a domain-separated Defuse key for authorization codes and refresh tokens', function (): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    $client = $this->createClient();
+    ['code' => $code] = $this->obtainAuthorizationCode($client);
+    $appKey = Passport::tokenEncryptionKey(app('encrypter'));
+    $key = TokenEncryptionKeyService::resolve(app('encrypter'));
+
+    expect($key)->toBeInstanceOf(Key::class)
+        ->and($key->getRawBytes())->toBe(hash_hkdf('sha256', $appKey, 32, 'qiick/laravel-mcp-oauth:token-encryption:v1'));
+
+    $payload = Crypto::decrypt($code, $key);
+    $stringStart = hrtime(true);
+    Crypto::decryptWithPassword(Crypto::encryptWithPassword($payload, $appKey), $appKey);
+    $stringElapsed = hrtime(true) - $stringStart;
+    $keyStart = hrtime(true);
+    $resealedCode = Crypto::encrypt($payload, $key);
+    $resealedPayload = Crypto::decrypt($resealedCode, $key);
+    $keyElapsed = hrtime(true) - $keyStart;
+    expect($resealedPayload)->toBe($payload)
+        ->and($keyElapsed)->toBeLessThan($stringElapsed);
+
+    $issued = postToken($this, $this->codeExchange($client, $resealedCode))->assertOk();
+    expect(Crypto::decrypt((string) $issued->json('refresh_token'), $key))->toContain('refresh_token_id');
+    postToken($this, refreshRequest($client, (string) $issued->json('refresh_token')))->assertOk();
+});
+
+it('accepts a host string override and refuses its old credentials after switching to the default key', function (string $credential): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    $client = $this->createClient();
+    $legacyKey = Passport::tokenEncryptionKey(app('encrypter'));
+    Passport::encryptTokensUsing(static fn (): string => $legacyKey);
+
+    try {
+        ['code' => $code] = $this->obtainAuthorizationCode($client);
+        $request = $this->codeExchange($client, $code);
+
+        if ($credential === 'refresh_token') {
+            $issued = postToken($this, $request)->assertOk();
+            $refreshToken = (string) $issued->json('refresh_token');
+            expect(Crypto::decryptWithPassword($refreshToken, $legacyKey))->toContain('refresh_token_id');
+            $request = refreshRequest($client, $refreshToken);
+        } else {
+            expect(Crypto::decryptWithPassword($code, $legacyKey))->toContain('auth_code_id');
+        }
+    } finally {
+        Passport::encryptTokensUsing(null);
+        app()->forgetInstance(AuthorizationServer::class);
+        app('router')->getRoutes()->getByName('passport.token')?->flushController();
+    }
+
+    postToken($this, $request)->assertBadRequest()->assertExactJson(INVALID_GRANT_BODY);
+})->with(['authorization_code', 'refresh_token']);
+
+it('refuses a refresh token after APP_KEY rotation even when Laravel has the previous key', function (): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    $client = $this->createClient();
+    $tokens = issueTokens($this, $client);
+    $laravelCiphertext = app('encrypter')->encryptString('Laravel rotation control');
+
+    config()->set('app.previous_keys', [config('app.key')]);
+    config()->set('app.key', 'base64:'.base64_encode(random_bytes(32)));
+    app()->forgetInstance('encrypter');
+    app()->forgetInstance(AuthorizationServer::class);
+    app('router')->getRoutes()->getByName('passport.token')?->flushController();
+
+    expect(app('encrypter')->decryptString($laravelCiphertext))->toBe('Laravel rotation control');
+    postToken($this, refreshRequest($client, $tokens['refresh_token']))
+        ->assertBadRequest()
+        ->assertExactJson(INVALID_GRANT_BODY);
+});
+
 it('rotates a refresh token into a new bound pair', function (): void {
     $this->enableOAuth();
     McpOAuthRoutes::register();
@@ -531,11 +608,11 @@ it('answers every refused refresh with the same invalid_grant body', function (C
  */
 function expireAuthorizationCode(string $code, array $payloadOverrides = []): string
 {
-    $codec = new class(Passport::tokenEncryptionKey(app('encrypter')))
+    $codec = new class(TokenEncryptionKeyService::resolve(app('encrypter')))
     {
         use CryptTrait;
 
-        public function __construct(string $encryptionKey)
+        public function __construct(Key|string $encryptionKey)
         {
             $this->setEncryptionKey($encryptionKey);
         }

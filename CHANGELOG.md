@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking for RC credentials on the default key.** Authorization codes and
+  refresh tokens now use a domain-separated Defuse key derived from `APP_KEY`,
+  removing per-request password stretching. Clients with existing codes or
+  refresh tokens must re-authorize once. Explicit host string keys keep the
+  existing path. See [UPGRADING.md](UPGRADING.md#passport-token-encryption).
+
 ## [1.0.0-rc.4] - 2026-12-17
 
 ### Upgrade notes

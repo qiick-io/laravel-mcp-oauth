@@ -69,6 +69,7 @@ use Qiick\McpOAuth\Internal\ConsumedAuthCodeGrant;
 use Qiick\McpOAuth\Internal\GrantBindingColumn;
 use Qiick\McpOAuth\Internal\NullAuditLogger;
 use Qiick\McpOAuth\Internal\OutboundClientMetadataDocumentFetcher;
+use Qiick\McpOAuth\Internal\TokenEncryptionKeyService;
 use Qiick\McpOAuth\McpBearerTokenResponse;
 use Qiick\McpOAuth\McpOAuthReadiness;
 use Qiick\McpOAuth\McpOAuthRoutes;
@@ -235,14 +236,14 @@ final class McpOAuthServiceProvider extends ServiceProvider
                 $app->make(ConfigRepository::class),
                 $app->make(Dispatcher::class),
                 $app->make(AuditLoggerContract::class),
-                Passport::tokenEncryptionKey($app->make(Encrypter::class)),
+                TokenEncryptionKeyService::resolve($app->make(Encrypter::class)),
             );
         });
         $this->app->bind(RevokeAuthCodeTokensAction::class, static function (Application $app): RevokeAuthCodeTokensAction {
             return new RevokeAuthCodeTokensAction(
                 $app->make(GrantStoreContract::class),
                 $app->make(RevokeGrantTokensAction::class),
-                Passport::tokenEncryptionKey($app->make(Encrypter::class)),
+                TokenEncryptionKeyService::resolve($app->make(Encrypter::class)),
             );
         });
     }

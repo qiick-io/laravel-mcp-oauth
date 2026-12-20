@@ -7,7 +7,33 @@ betas used disposable schemas and could change the public API. From
 
 ## Unreleased
 
-Nothing yet.
+### Passport token encryption
+
+This is a breaking credential-format change in the RC line for products using
+the default encryption key. The server now uses a Defuse key derived from the
+current `APP_KEY` by [domain-separated HKDF](README.md#keys-digests-and-rotation).
+Outstanding authorization codes and refresh tokens issued with the previous
+default are invalid after the deploy. The token endpoint returns HTTP 400
+`invalid_grant`. Clients must start authorization again once. Existing signed
+access tokens remain valid until their normal expiry or revocation. Use
+Connected apps to revoke a grant when its client only has an old refresh token.
+
+Deploy the same package version and current app key across every issuer
+replica at cutover and restart long-lived workers. Mixed versions cannot
+exchange each other's codes or refresh tokens. Products using the default
+key get the faster path by upgrading the package. Products that explicitly
+return a string from `Passport::encryptTokensUsing()` keep their existing
+encryption and credentials if the string stays the same. To opt in to the
+faster default, remove the override and plan the same one-time re-authorization.
+
+Rotating `APP_KEY` also invalidates outstanding codes and refresh tokens on the
+default path. League uses the derived key for the current app key only.
+`APP_PREVIOUS_KEYS` remains available to Laravel's own encrypter for its data.
+
+This change applies to the package's authorization server. Standalone Passport
+issuers need a Passport factory that hands League a `Defuse\Crypto\Key` for the
+default while preserving explicitly supplied strings. Changing only a Passport
+callback's returned string keeps the password-based path.
 
 ## 1.0.0-rc.4
 
