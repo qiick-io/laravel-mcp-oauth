@@ -454,7 +454,9 @@ final class McpOAuthServer
     {
         $specRevision = $this->config->get('mcp-oauth.spec_revision');
 
-        if (! is_string($specRevision) || preg_match('/^\d{4}-\d{2}-\d{2}\z/', $specRevision) !== 1) {
+        if (! is_string($specRevision)
+            || preg_match('/^(\d{4})-(\d{2})-(\d{2})\z/', $specRevision, $dateParts) !== 1
+            || ! checkdate((int) $dateParts[2], (int) $dateParts[3], (int) $dateParts[1])) {
             throw InvalidMcpOAuthConfigException::invalidSpecRevision();
         }
 

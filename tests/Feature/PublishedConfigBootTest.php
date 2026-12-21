@@ -115,4 +115,5 @@ it('rejects invalid package values before boot completes', function (string $key
     'blank subject provider' => ['subject_provider', ' '],
     'non-string subject provider' => ['subject_provider', ['users']],
     'spec revision' => ['spec_revision', 'invalid'],
+    'impossible spec revision date' => ['spec_revision', '2026-02-29'],
 ]);
