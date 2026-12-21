@@ -7,6 +7,7 @@ namespace Qiick\McpOAuth\Actions;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Contracts\Events\Dispatcher;
+use Illuminate\Database\Eloquent\Builder as EloquentBuilder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\Date;
@@ -60,8 +61,8 @@ final class PurgeRevokedRecordsAction
         $cutoff = $now->subDays($retentionDays);
 
         $clientCount = $this->purgeClients($cutoff, $isDryRun);
-        $consentRecordCount = $this->purgeConsentRecords($now, $isDryRun);
-        $bindingCount = $this->purgeBindings($cutoff->utc(), $isDryRun);
+        $consentRecordCount = $this->purgeConsentRecords($now, $cutoff, $isDryRun);
+        $bindingCount = $this->purgeBindings($cutoff, $isDryRun);
 
         if ($isDryRun) {
             return new RevokedRecordsPurgeData($clientCount, null, $consentRecordCount, $cutoff->toDateTimeImmutable(), $bindingCount);
@@ -92,7 +93,8 @@ final class PurgeRevokedRecordsAction
             ->where('revoked_at', '<', $cutoff)->orWhere('expires_at', '<', $cutoff));
 
         if ($isDryRun) {
-            return $retiredBindings->count();
+            // The client purge deletes all of its bindings before this sweep.
+            return $retiredBindings->whereNotIn('client_id', $this->expiredClients($cutoff)->select('client_id')->toBase())->count();
         }
 
         $deletedCount = 0;
@@ -106,7 +108,7 @@ final class PurgeRevokedRecordsAction
 
     private function purgeClients(CarbonImmutable $cutoff, bool $isDryRun): int
     {
-        $expiredClients = OAuthClientMetadata::query()->where('revoked_at', '<', $cutoff);
+        $expiredClients = $this->expiredClients($cutoff);
 
         if ($isDryRun) {
             return $expiredClients->count();
@@ -130,16 +132,24 @@ final class PurgeRevokedRecordsAction
         return $deletedCount;
     }
 
-    private function purgeConsentRecords(CarbonImmutable $now, bool $isDryRun): int
+    /** @return EloquentBuilder<OAuthClientMetadata> */
+    private function expiredClients(CarbonImmutable $cutoff): EloquentBuilder
+    {
+        return OAuthClientMetadata::query()->where('revoked_at', '<', $cutoff);
+    }
+
+    private function purgeConsentRecords(CarbonImmutable $now, CarbonImmutable $cutoff, bool $isDryRun): int
     {
         // Mass queries: the model refuses update and delete, which guard the evidence from app code.
         $expiredRecords = OAuthConsentRecord::query()->where('retention_until', '<', $now);
 
+        // The SQL dates have second precision, including the comparison to now.
+        $previewCount = $this->reconcileInactiveGrants($now, $cutoff->startOfSecond(), $isDryRun);
+
         if ($isDryRun) {
-            return $expiredRecords->count();
+            return $expiredRecords->useWritePdo()->count() + $previewCount;
         }
 
-        $this->startRetentionForInactiveGrants($now);
         $expiredCount = 0;
 
         $rowsPerChunk = 100;
@@ -158,38 +168,57 @@ final class PurgeRevokedRecordsAction
         return $expiredCount;
     }
 
-    /** Reconcile every grant with an open approval in bounded pages. */
-    private function startRetentionForInactiveGrants(CarbonImmutable $now): void
+    /** Reconcile open approvals in bounded pages, or count those that reconciliation would expire. */
+    private function reconcileInactiveGrants(CarbonImmutable $now, CarbonImmutable $cutoff, bool $isDryRun): int
     {
-        $openGrantIds = OAuthConsentRecord::query()->useWritePdo()
+        $openApprovals = OAuthConsentRecord::query()->useWritePdo()
             ->where('decision', 'approved')
             ->whereNull('retention_until')
             ->whereNotNull('grant_id');
 
         // Keep a fixed upper bound so new grants cannot extend this pass.
-        $lastGrantId = (clone $openGrantIds)->orderByDesc('grant_id')->value('grant_id');
+        $lastGrantId = (clone $openApprovals)->orderByDesc('grant_id')->value('grant_id');
 
         if ($lastGrantId === null) {
-            return;
+            return 0;
         }
 
         // Page by distinct grant ID so approvals for the same grant share a lookup.
         $grantsPerPage = 1000;
-        $openGrantIds->where('grant_id', '<=', $lastGrantId)->select('grant_id')->distinct()
-            ->chunkById($grantsPerPage, function (Collection $page) use ($now): void {
+        $previewCount = 0;
+        (clone $openApprovals)->where('grant_id', '<=', $lastGrantId)->select('grant_id')->distinct()
+            ->chunkById($grantsPerPage, function (Collection $page) use ($now, $cutoff, $isDryRun, $openApprovals, &$previewCount): void {
                 /** @var list<string> $grantIds the query keeps approvals with a grant */
                 $grantIds = $page->pluck('grant_id')->all();
                 $grants = $this->grantStore instanceof BatchGrantLookupContract ? $this->grantStore->findMany($grantIds) : [];
+                $expiredGrantIds = [];
 
                 foreach ($grantIds as $grantId) {
                     // Confirm a batch miss before treating the grant as missing.
                     $grant = $grants[$grantId] ?? $this->grantStore->find($grantId);
 
-                    if ($grant?->isRevoked !== false) {
+                    if ($grant?->isRevoked === false) {
+                        continue;
+                    }
+
+                    if (! $isDryRun) {
                         GrantBindingsService::retire(GrantBindingsService::query()->where('grant_id', $grantId), $grant?->revocationReason);
                         $this->startConsentRetention->execute($grantId, $grant->revokedAt ?? $now);
+
+                        continue;
+                    }
+
+                    // Reconciliation starts retention at revocation, with the same strict cutoff as the delete.
+                    if ($grant?->revokedAt !== null && $grant->revokedAt < $cutoff) {
+                        $expiredGrantIds[] = $grantId;
                     }
                 }
+
+                if ($expiredGrantIds !== []) {
+                    $previewCount += (clone $openApprovals)->whereIn('grant_id', $expiredGrantIds)->count();
+                }
             }, column: 'grant_id');
+
+        return $previewCount;
     }
 }

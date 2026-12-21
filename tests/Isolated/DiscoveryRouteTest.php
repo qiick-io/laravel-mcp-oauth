@@ -131,7 +131,7 @@ it('follows the admin setting between requests in the same worker, with no reset
     $this->getJson('/.well-known/oauth-authorization-server')->assertNotFound();
 
     $this->app->offsetUnset(AdminSwitchContract::class);
-    $this->getJson('/.well-known/oauth-authorization-server')->assertOk();
+    $this->getJson('/.well-known/oauth-authorization-server')->assertNotFound();
 });
 
 it('answers a missing route, not a 500, when the admin switch factory throws', function (): void {

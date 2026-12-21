@@ -19,7 +19,6 @@ use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Events\Routing;
-use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 use Inertia\Inertia;
@@ -158,12 +157,6 @@ final class McpOAuthServiceProvider extends ServiceProvider
 
         if (! is_array($published) || ! is_array($shipped)) {
             throw InvalidMcpOAuthConfigException::invalidSection('mcp-oauth');
-        }
-
-        foreach (['enabled' => 'OAuth', 'cimd.enabled' => 'CIMD'] as $retiredKey => $feature) {
-            if (Arr::has($published, $retiredKey)) {
-                throw new InvalidMcpOAuthConfigException("Remove mcp-oauth.{$retiredKey} from the product config and use the product {$feature} admin setting (UPGRADING.md).");
-            }
         }
 
         $config->set('mcp-oauth', array_replace_recursive($shipped, $published));

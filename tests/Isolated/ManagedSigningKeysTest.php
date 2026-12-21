@@ -18,6 +18,7 @@ use League\OAuth2\Server\CryptKey;
 use League\OAuth2\Server\Exception\OAuthServerException;
 use League\OAuth2\Server\ResourceServer;
 use Qiick\McpOAuth\AccessTokenAuthenticator;
+use Qiick\McpOAuth\Actions\SwitchMcpOAuthAction;
 use Qiick\McpOAuth\Bridge\ManagedPassportCryptKey;
 use Qiick\McpOAuth\Bridge\McpOAuthAccessToken;
 use Qiick\McpOAuth\Bridge\McpResourceServer;
@@ -33,6 +34,7 @@ use Qiick\McpOAuth\McpOAuthServer;
 use Qiick\McpOAuth\Models\OAuthBlockedRedirectHost;
 use Qiick\McpOAuth\Services\ManagedSigningKeysService;
 use Qiick\McpOAuth\Services\McpRequestMemoService;
+use Qiick\McpOAuth\Testing\FakeAdminSwitch;
 use Qiick\McpOAuth\Tests\Support\AuthorizeFlowTestCase;
 
 uses(AuthorizeFlowTestCase::class);
@@ -63,6 +65,28 @@ it('keeps OAuth unavailable until the configured issuer uses HTTPS', function ()
     $this->artisan('mcp-oauth:check')
         ->expectsOutputToContain('APP_URL must be an HTTPS origin')
         ->assertFailed();
+});
+
+it('serves a wired product with its default setting and manages keys before any admin action', function (): void {
+    config()->set(['mcp-oauth.mcp_enabled' => 'product.mcp.enabled', 'product.mcp.enabled' => true]);
+    $storedSetting = null;
+    $this->app->bind(AdminSwitchContract::class, static function () use (&$storedSetting): FakeAdminSwitch {
+        return new FakeAdminSwitch($storedSetting ?? true);
+    });
+
+    expect(DB::table('oauth_signing_keys')->exists())->toBeFalse();
+    $this->getJson('/.well-known/oauth-authorization-server')->assertOk();
+    $this->getJson('/oauth/jwks')->assertOk()->assertJsonCount(1, 'keys');
+    expect($storedSetting)->toBeNull()
+        ->and(DB::table('oauth_signing_keys')->count())->toBe(1);
+
+    app(SwitchMcpOAuthAction::class)->execute(false, $this->createUser(), static function (bool $isEnabled) use (&$storedSetting): void {
+        $storedSetting = $isEnabled;
+    });
+
+    expect($storedSetting)->toBeFalse();
+    $this->getJson('/.well-known/oauth-authorization-server')->assertNotFound();
+    $this->getJson('/oauth/jwks')->assertNotFound();
 });
 
 it('issues an MCP access token without Passport key files or environment keys', function (): void {
