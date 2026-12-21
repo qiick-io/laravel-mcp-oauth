@@ -8,6 +8,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Require a bound admin setting for MCP OAuth. Wired products can keep OAuth
+  enabled by default and let administrators turn it off in the UI.
+
+### Fixed
+
+- Reject impossible calendar dates in `mcp-oauth.spec_revision` at boot.
+- Allow application and maintenance boots with retired published OAuth or CIMD
+  keys. OAuth stays off until those keys are removed.
+- Make `mcp-oauth:prune-revoked --dry-run` count approvals that expire during
+  reconciliation and account for bindings already removed by the client purge.
+
 ## [1.0.0-rc.5] - 2026-12-20
 
 ### Upgrade notes

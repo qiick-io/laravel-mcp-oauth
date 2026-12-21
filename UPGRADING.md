@@ -13,6 +13,11 @@ installation that relied on the unbound fallback must bind its product setting
 before upgrading. While either retired published switch is present, application
 and maintenance boots succeed with OAuth off. See [the admin setting](#oauth-onoff-the-admin-setting-only).
 
+If you override `MCP_OAUTH_SPEC_REVISION` or the published
+`mcp-oauth.spec_revision` value, use a valid calendar date in `YYYY-MM-DD`
+format. Impossible dates now stop the application at boot. Correct the
+configured value before upgrading and rebuild the config cache.
+
 ## 1.0.0-rc.5
 
 Update from `1.0.0-rc.4` with:

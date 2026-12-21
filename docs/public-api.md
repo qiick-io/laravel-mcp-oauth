@@ -199,7 +199,9 @@ served by the package controllers. Their issuer comes from the configured
 defaults to the MCP resource.
 
 `specRevision()` returns the configured MCP revision stamped on new client
-registrations. `revocationEndpointUrl()` returns the RFC 7009 endpoint while
+registrations. The value must be a valid calendar date in `YYYY-MM-DD` format.
+An invalid value raises `InvalidMcpOAuthConfigException` during application
+boot. `revocationEndpointUrl()` returns the RFC 7009 endpoint while
 enabled and null otherwise. `supportsClientIdMetadataDocuments()` reports
 whether live CIMD discovery is available. It requires a fetcher, a
 `ClientMetadataDocumentSwitchContract` that enables the feature at runtime,
