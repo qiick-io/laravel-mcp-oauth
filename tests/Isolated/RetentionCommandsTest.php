@@ -409,6 +409,55 @@ it('only counts with --dry-run, and leaves the product grants alone', function (
     Event::assertNotDispatched(McpRevokedRecordsPurgedEvent::class);
 });
 
+it('previews consent records that will expire when the prune reconciles their grants', function (): void {
+    $expiredGrant = grantRevokedDaysAgo($this, 91);
+    $boundaryGrant = grantRevokedDaysAgo($this, 90);
+    $this->travelTo(now()->microsecond(500_000));
+    $expiredApproval = consentRecord(['grant_id' => $expiredGrant->id]);
+    $boundaryApproval = consentRecord(['grant_id' => $boundaryGrant->id]);
+    $orphanApproval = consentRecord(['grant_id' => (string) Str::uuid7()]);
+    $expiredDenial = consentRecord(['decision' => 'denied', 'retention_until' => now('UTC')->subDay()]);
+
+    $this->artisan('mcp-oauth:prune-revoked', ['--dry-run' => true])
+        ->expectsOutputToContain('Would purge 0 clients and 2 consent records')
+        ->assertSuccessful();
+
+    expect($expiredApproval->fresh()?->retention_until)->toBeNull()
+        ->and($boundaryApproval->fresh()?->retention_until)->toBeNull()
+        ->and($orphanApproval->fresh()?->retention_until)->toBeNull()
+        ->and($expiredDenial->fresh())->not->toBeNull();
+
+    $this->artisan('mcp-oauth:prune-revoked')
+        ->expectsOutputToContain('and 2 consent records')
+        ->assertSuccessful();
+
+    expect($expiredApproval->fresh())->toBeNull()
+        ->and($expiredDenial->fresh())->toBeNull()
+        ->and($boundaryApproval->fresh())->not->toBeNull()
+        ->and($orphanApproval->fresh())->not->toBeNull();
+});
+
+it('previews the grant binding sweep after the expired clients and their bindings are removed', function (): void {
+    $client = clientRevokedDaysAgo($this, 91);
+    $clientGrant = new GrantRecordData((string) Str::uuid7(), (string) $client->getKey(), '1', false, [], null, null);
+    $this->grantStore()->seed($clientGrant);
+    $expiredGrant = grantRevokedDaysAgo($this, 91);
+    $bindingIds = [$clientGrant->id, $expiredGrant->id];
+    GrantBindingsService::query()->whereIn('grant_id', $bindingIds)->update(['revoked_at' => now('UTC')->subDays(91)]);
+
+    $this->artisan('mcp-oauth:prune-revoked', ['--dry-run' => true])
+        ->expectsOutput('Would purge 1 grant bindings.')
+        ->assertSuccessful();
+
+    expect(GrantBindingsService::query()->whereIn('grant_id', $bindingIds)->count())->toBe(2);
+
+    $this->artisan('mcp-oauth:prune-revoked')
+        ->expectsOutput('Purged 1 grant bindings.')
+        ->assertSuccessful();
+
+    expect(GrantBindingsService::query()->whereIn('grant_id', $bindingIds)->count())->toBe(0);
+});
+
 it('follows revoked_retention_days', function (): void {
     $this->enableOAuth();
     config()->set('mcp-oauth.revoked_retention_days', 30);
@@ -975,17 +1024,29 @@ it('reports OAuth off as a healthy state', function (): void {
         ->assertSuccessful();
 });
 
-it('reports an unbound admin switch as on by default and asks for the binding', function (): void {
+it('reports an unbound admin switch as off and asks for the binding', function (): void {
     $this->enableOAuth();
     McpOAuthRoutes::register();
     $this->app->offsetUnset(AdminSwitchContract::class);
 
     $this->artisan('mcp-oauth:check')
-        ->expectsOutput('OAuth: on')
-        ->expectsOutput('Admin setting: unbound (on)')
-        ->expectsOutput('Bind AdminSwitchContract to the product admin setting so an administrator can turn OAuth off.')
+        ->expectsOutput('OAuth: off')
+        ->expectsOutput('Admin setting: unbound (off)')
+        ->expectsOutput('Bind AdminSwitchContract to let an administrator opt in to OAuth.')
         ->assertSuccessful();
 });
+
+it('explains why a retired published key keeps OAuth off in the readiness command', function (string $key): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    config()->set($key, null);
+
+    $this->artisan('mcp-oauth:check')
+        ->expectsOutput('OAuth: off')
+        ->expectsOutput('Admin setting: on')
+        ->expectsOutput("Remove {$key} from the product config and rebuild the config cache before enabling OAuth.")
+        ->assertSuccessful();
+})->with(['mcp-oauth.enabled', 'mcp-oauth.cimd.enabled']);
 
 it('reports the admin setting as off, unreadable or on without asking for a binding', function (FakeAdminSwitch $adminSwitch, string $state, string $oauthState): void {
     $this->enableOAuth();
@@ -996,7 +1057,7 @@ it('reports the admin setting as off, unreadable or on without asking for a bind
     $this->artisan('mcp-oauth:check')
         ->expectsOutput('OAuth: '.$oauthState)
         ->expectsOutput('Admin setting: '.$state)
-        ->doesntExpectOutput('Bind AdminSwitchContract to the product admin setting so an administrator can turn OAuth off.')
+        ->doesntExpectOutput('Bind AdminSwitchContract to let an administrator opt in to OAuth.')
         ->assertSuccessful();
 })->with([
     'off' => [new FakeAdminSwitch(isEnabled: false), 'off', 'off'],

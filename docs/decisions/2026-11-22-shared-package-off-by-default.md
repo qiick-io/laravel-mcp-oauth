@@ -1,6 +1,6 @@
 # 2026-11-22: One shared MCP OAuth package, off by default
 
-**Superseded in part on 2026-12-07.** The package and product admin switches now default on. The product still owns the admin switch and API keys remain independent. Managed signing keys remove the need to manually provision Passport keys. See [the upgrade instructions](../../UPGRADING.md).
+**Release candidate update.** Earlier candidates defaulted to on. The package now requires admin opt-in. The product owns the admin setting, API keys remain independent, and managed signing keys remove the need to provision Passport keys manually. See [the upgrade instructions](../../UPGRADING.md).
 
 **Decided by:** the maintainer.
 

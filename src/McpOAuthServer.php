@@ -157,9 +157,9 @@ final class McpOAuthServer
     }
 
     /**
-     * The admin setting as mcp-oauth:check reports it: unbound counts as on.
+     * The admin setting as mcp-oauth:check reports it. An unbound switch keeps OAuth off.
      *
-     * @return 'unbound (on)'|'on'|'off'|'unreadable'
+     * @return 'unbound (off)'|'on'|'off'|'unreadable'
      *
      * @internal
      */
@@ -169,7 +169,7 @@ final class McpOAuthServer
             $adminSwitch = $this->adminSwitch();
 
             if ($adminSwitch === null) {
-                return 'unbound (on)';
+                return 'unbound (off)';
             }
 
             return $adminSwitch->isEnabled() ? 'on' : 'off';
@@ -216,9 +216,9 @@ final class McpOAuthServer
     /** Whether the administrator and the product have allowed OAuth, independent of issuer readiness. */
     public function isConfiguredEnabled(): bool
     {
-        // Unreadable product settings fail closed.
+        // A missing binding or unreadable setting cannot provide admin opt-in.
         try {
-            if ($this->adminSwitch()?->isEnabled() === false) {
+            if ($this->adminSwitch()?->isEnabled() !== true) {
                 return false;
             }
         } catch (Throwable) {
@@ -682,7 +682,8 @@ final class McpOAuthServer
      */
     private function productMcpFlag(): mixed
     {
-        return RetiredEnvironmentGuard::presentVariables($this->config) === []
+        return RetiredEnvironmentGuard::presentPublishedKeys($this->config) === []
+            && RetiredEnvironmentGuard::presentVariables($this->config) === []
             ? $this->config->get('mcp-oauth.mcp_enabled')
             : null;
     }

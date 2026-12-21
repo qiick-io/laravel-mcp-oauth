@@ -446,7 +446,7 @@ it('keeps MCP tokens, pre-upgrade ones included, off Passport\'s api guard, and 
     callMcp($this, $accessToken)->assertStatus($mcpStatus);
 })->with([
     'admin setting on' => ['on', 200],
-    'admin switch unbound: on by default' => ['unbound', 200],
+    'admin switch unbound: off by default' => ['unbound', 401],
     'admin setting off' => ['off', 401],
     'product MCP flag unset' => ['unwired', 401],
 ]);

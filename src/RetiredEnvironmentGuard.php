@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Qiick\McpOAuth;
 
 use Illuminate\Contracts\Config\Repository;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Env;
 use InvalidArgumentException;
 
@@ -113,6 +114,29 @@ final class RetiredEnvironmentGuard
         foreach (array_keys(self::retiredSwitches()) as $variable) {
             if ($repository->get($variable) !== null || in_array($variable, $cached, true)) {
                 $present[] = $variable;
+            }
+        }
+
+        return $present;
+    }
+
+    /**
+     * Keep the keys visible in cached config so OAuth stays off across a rebuild.
+     *
+     * @return list<string>
+     *
+     * @internal
+     */
+    public static function presentPublishedKeys(Repository $config): array
+    {
+        $published = $config->get('mcp-oauth');
+        $present = [];
+
+        if (is_array($published)) {
+            foreach (['enabled', 'cimd.enabled'] as $key) {
+                if (Arr::has($published, $key)) {
+                    $present[] = 'mcp-oauth.'.$key;
+                }
             }
         }
 

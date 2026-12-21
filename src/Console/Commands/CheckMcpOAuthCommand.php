@@ -14,6 +14,7 @@ use Qiick\McpOAuth\McpOAuthReadiness;
 use Qiick\McpOAuth\McpOAuthRoutes;
 use Qiick\McpOAuth\McpOAuthServer;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
+use Qiick\McpOAuth\RetiredEnvironmentGuard;
 use Qiick\McpOAuth\Services\ClientMetadataRegistryService;
 use Qiick\McpOAuth\Services\OAuthSchemaService;
 
@@ -64,8 +65,12 @@ final class CheckMcpOAuthCommand extends Command
         $adminSwitchState = $mcpOAuthServer->adminSwitchState();
         $this->line('Admin setting: '.$adminSwitchState);
 
-        if ($adminSwitchState === 'unbound (on)') {
-            $this->warn('Bind AdminSwitchContract to the product admin setting so an administrator can turn OAuth off.');
+        if ($adminSwitchState === 'unbound (off)') {
+            $this->warn('Bind AdminSwitchContract to let an administrator opt in to OAuth.');
+        }
+
+        foreach (RetiredEnvironmentGuard::presentPublishedKeys($config) as $retiredKey) {
+            $this->warn("Remove {$retiredKey} from the product config and rebuild the config cache before enabling OAuth.");
         }
 
         $this->line('Issuer: '.$mcpOAuthServer->issuer());
