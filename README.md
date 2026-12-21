@@ -12,7 +12,7 @@
 
 PHPStan at `max` and the existing CI checks cover PHP. CodeQL covers GitHub Actions and JavaScript/TypeScript.
 
-> **Pre-release.** These instructions target `1.0.0-rc.5`. Pin an exact release candidate; the public API may still change before `1.0.0`.
+> **Pre-release.** These instructions target `1.0.0-rc.6`. Pin an exact release candidate; the public API may still change before `1.0.0`.
 
 OAuth authorization server for laravel/mcp endpoints in qiick Laravel products.
 
@@ -61,7 +61,7 @@ Published betas used disposable schemas and pre-release contracts. Follow
 Use these commands after the release candidate is published.
 
 ```bash
-composer require qiick/laravel-mcp-oauth:1.0.0-rc.5
+composer require qiick/laravel-mcp-oauth:1.0.0-rc.6
 php artisan vendor:publish --tag=mcp-oauth-config
 php artisan vendor:publish --tag=passport-migrations
 php artisan vendor:publish --tag=mcp-oauth-migrations

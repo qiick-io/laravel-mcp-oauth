@@ -5,7 +5,10 @@ The first release candidate, `1.0.0-rc.1`, freezes the package's
 betas used disposable schemas and could change the public API. From
 `1.0.0` on, the API follows Semantic Versioning and the deprecation policy.
 
-## Unreleased
+## 1.0.0-rc.6
+
+From `1.0.0-rc.5`, run `composer require qiick/laravel-mcp-oauth:1.0.0-rc.6`.
+No database migration is required.
 
 OAuth now requires a bound `AdminSwitchContract`. Wired products that already
 return `true` when the setting is unset keep OAuth enabled by default. An
@@ -17,6 +20,14 @@ If you override `MCP_OAUTH_SPEC_REVISION` or the published
 `mcp-oauth.spec_revision` value, use a valid calendar date in `YYYY-MM-DD`
 format. Impossible dates now stop the application at boot. Correct the
 configured value before upgrading and rebuild the config cache.
+
+After removing retired published keys, clear and rebuild the Laravel config
+cache, run `php artisan mcp-oauth:check` and rebuild the route cache before
+serving traffic. The check names any retired keys still present.
+
+`mcp-oauth:prune-revoked --dry-run` now includes consents that would expire
+during reconciliation and excludes rows already counted by the client purge.
+The product's grant store purges its own grants only during a live run.
 
 ## 1.0.0-rc.5
 
