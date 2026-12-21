@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-rc.6] - 2026-12-21
+
+### Upgrade notes
+
+- Bind the product's admin switch before upgrading, remove retired published switches and verify any pinned MCP spec revision. See [UPGRADING](UPGRADING.md#100-rc6).
+
 ### Changed
 
 - Require a bound admin setting for MCP OAuth. Wired products can keep OAuth
@@ -760,7 +766,8 @@ migrations (`UPGRADING.md`).
   `composer.json` `require` entry with constraint rationale, usage,
   maintainer, license, known risk and an in-package exit plan.
 
-[Unreleased]: https://github.com/qiick-io/laravel-mcp-oauth/compare/v1.0.0-rc.5...develop
+[Unreleased]: https://github.com/qiick-io/laravel-mcp-oauth/compare/v1.0.0-rc.6...develop
+[1.0.0-rc.6]: https://github.com/qiick-io/laravel-mcp-oauth/compare/v1.0.0-rc.5...v1.0.0-rc.6
 [1.0.0-rc.5]: https://github.com/qiick-io/laravel-mcp-oauth/compare/v1.0.0-rc.4...v1.0.0-rc.5
 [1.0.0-rc.4]: https://github.com/qiick-io/laravel-mcp-oauth/compare/v1.0.0-rc.3...v1.0.0-rc.4
 [1.0.0-rc.3]: https://github.com/qiick-io/laravel-mcp-oauth/compare/v1.0.0-rc.2...v1.0.0-rc.3
