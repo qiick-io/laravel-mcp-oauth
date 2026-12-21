@@ -40,9 +40,10 @@ commands are public by name and signature (below), not as PHP classes.
 ### `Qiick\McpOAuth\Contracts`
 
 Products can implement these contracts. `AdminSwitchContract` is the
-instance admin setting and the only OAuth on/off switch: it returns `true`
-while unset and `false` when unreadable. Unbound counts as on, and the
-package resolves the binding on every read.
+instance admin setting. It returns the stored choice or the product's default
+when unset. Products that ship OAuth enabled use a default of `true`. An
+unreadable setting returns `false`, and an unbound switch keeps OAuth off.
+The package resolves the binding on every read.
 `AuditLoggerContract`, `ClientMetadataDocumentFetcherContract` and
 `ConsentViewContract` have package defaults the product may replace.
 `ClientMetadataDocumentSwitchContract` reads the product's instance setting
@@ -198,7 +199,9 @@ served by the package controllers. Their issuer comes from the configured
 defaults to the MCP resource.
 
 `specRevision()` returns the configured MCP revision stamped on new client
-registrations. `revocationEndpointUrl()` returns the RFC 7009 endpoint while
+registrations. The value must be a valid calendar date in `YYYY-MM-DD` format.
+An invalid value raises `InvalidMcpOAuthConfigException` during application
+boot. `revocationEndpointUrl()` returns the RFC 7009 endpoint while
 enabled and null otherwise. `supportsClientIdMetadataDocuments()` reports
 whether live CIMD discovery is available. It requires a fetcher, a
 `ClientMetadataDocumentSwitchContract` that enables the feature at runtime,
@@ -392,8 +395,8 @@ A present invalid value stops boot with an error naming the key.
 ## Commands
 
 - `mcp-oauth:check` reports the admin setting (`on`, `off`, `unreadable` or
-  `unbound (on)`), issuer, resource, keys and routes, and warns while
-  `AdminSwitchContract` is unbound. It provisions the managed signing key on a migrated
+  `unbound (off)`), issuer, resource, keys and routes, and warns while
+  `AdminSwitchContract` is unbound or retired published keys remain. It provisions the managed signing key on a migrated
   database when no external keys are configured and `mcp_enabled` is set. It verifies an
   external RSA pair is usable, including whether the two keys match. It
   exits 1 beside a foreign Passport or laravel/mcp OAuth route, or when
@@ -419,7 +422,9 @@ A present invalid value stops boot with an error naming the key.
   while CIMD is on.
 - `mcp-oauth:prune-auth-code-exchanges {--dry-run}`
 - `mcp-oauth:prune-unused-clients {--dry-run}`
-- `mcp-oauth:prune-revoked {--dry-run}`
+- `mcp-oauth:prune-revoked {--dry-run}` previews the package rows that the prune
+  would delete, including consent records that would expire during reconciliation.
+  The product's grant store purges its own grants only during a live run.
 
 ## Events
 

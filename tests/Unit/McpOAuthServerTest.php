@@ -42,12 +42,12 @@ it('is off unless the admin switch and product MCP flag are both true', function
         ->and(makeServer(true, null)->isEnabled())->toBeFalse();
 });
 
-it('is on by default when the product has not bound an admin switch', function (): void {
+it('stays off until the product binds an admin switch that enables OAuth', function (): void {
     config()->set('mcp-oauth.mcp_enabled', true);
     app()->offsetUnset(AdminSwitchContract::class);
 
-    expect(app(McpOAuthServer::class)->isEnabled())->toBeTrue()
-        ->and(app(McpOAuthServer::class)->adminSwitchState())->toBe('unbound (on)');
+    expect(app(McpOAuthServer::class)->isEnabled())->toBeFalse()
+        ->and(app(McpOAuthServer::class)->adminSwitchState())->toBe('unbound (off)');
 });
 
 it('follows the bound switch on every read, without a server reset', function (): void {

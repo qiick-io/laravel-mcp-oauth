@@ -43,12 +43,49 @@ it('rejects a present invalid section by name', function (string $section): void
     })->toThrow(InvalidMcpOAuthConfigException::class, $section);
 })->with(['mcp-oauth', 'mcp-oauth.cimd', 'mcp-oauth.companion', 'mcp-oauth.retention', 'mcp-oauth.migrations']);
 
-it('refuses retired published switches even when the value is null', function (string $key, mixed $value): void {
-    config()->set('mcp-oauth.'.$key, $value);
+it('boots with retired published keys and keeps OAuth off until they are removed', function (string $key, mixed $value, array $arguments): void {
+    $previousArguments = $_SERVER['argv'];
+    $_SERVER['argv'] = $arguments;
+    $cleanConfig = config('mcp-oauth');
+    $this->bindEveryAdapter();
+    $this->bindAdminSwitch();
 
-    expect(fn () => (new McpOAuthServiceProvider($this->app))->register())
-        ->toThrow(InvalidMcpOAuthConfigException::class, "Remove mcp-oauth.{$key} from the product config");
-})->with(['enabled', 'cimd.enabled'])->with([true, false, null]);
+    try {
+        config()->set('mcp-oauth.'.$key, $value);
+        config()->set('mcp-oauth.mcp_enabled', true);
+        $provider = new McpOAuthServiceProvider($this->app);
+        $provider->register();
+        $provider->boot();
+
+        $server = $this->app->make(McpOAuthServer::class);
+        expect($server->hasProductMcpFlag())->toBeFalse()
+            ->and($server->isEnabled())->toBeFalse();
+
+        if ($arguments === ['artisan', 'config:show']) {
+            $this->artisan('config:show', ['config' => 'mcp-oauth'])->assertSuccessful();
+        }
+
+        config()->set('mcp-oauth', $cleanConfig);
+        config()->set('mcp-oauth.mcp_enabled', true);
+        expect($server->isEnabled())->toBeTrue();
+    } finally {
+        $_SERVER['argv'] = $previousArguments;
+    }
+})->with(['enabled', 'cimd.enabled'])->with([true, false, null])->with([
+    'ordinary boot' => [['public/index.php']],
+    'maintenance boot' => [['artisan', 'config:show']],
+]);
+
+it('keeps OAuth off for a literal dotted key left in published config', function (): void {
+    $this->bindAdminSwitch();
+    config()->set('mcp-oauth', [...config('mcp-oauth'), 'cimd.enabled' => false, 'mcp_enabled' => true]);
+
+    $provider = new McpOAuthServiceProvider($this->app);
+    $provider->register();
+    $provider->boot();
+
+    expect($this->app->make(McpOAuthServer::class)->isEnabled())->toBeFalse();
+});
 
 it('rejects a present invalid boolean by name during boot', function (string $key): void {
     config()->set('mcp-oauth.'.$key, 'misspelled');
@@ -115,4 +152,5 @@ it('rejects invalid package values before boot completes', function (string $key
     'blank subject provider' => ['subject_provider', ' '],
     'non-string subject provider' => ['subject_provider', ['users']],
     'spec revision' => ['spec_revision', 'invalid'],
+    'impossible spec revision date' => ['spec_revision', '2026-02-29'],
 ]);

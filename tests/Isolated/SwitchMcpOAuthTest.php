@@ -8,10 +8,12 @@ use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
 use Laravel\Passport\Passport;
 use Qiick\McpOAuth\Actions\SwitchMcpOAuthAction;
+use Qiick\McpOAuth\Contracts\AdminSwitchContract;
 use Qiick\McpOAuth\Events\McpOAuthDisabledEvent;
 use Qiick\McpOAuth\Events\McpOAuthEnabledEvent;
 use Qiick\McpOAuth\Exceptions\McpOAuthCannotBeEnabledException;
 use Qiick\McpOAuth\McpOAuthRoutes;
+use Qiick\McpOAuth\Testing\FakeAdminSwitch;
 use Qiick\McpOAuth\Tests\Support\AuthorizeFlowTestCase;
 
 uses(AuthorizeFlowTestCase::class);
@@ -45,6 +47,16 @@ beforeEach(function (): void {
     Event::fake([McpOAuthEnabledEvent::class, McpOAuthDisabledEvent::class]);
     $this->enableOAuth();
     McpOAuthRoutes::register();
+});
+
+it('refuses to record an opt-in when the product has no admin switch binding', function (): void {
+    $this->app->offsetUnset(AdminSwitchContract::class);
+    $store = switchStore();
+
+    expect(fn () => app(SwitchMcpOAuthAction::class)->execute(true, null, $store->persist))
+        ->toThrow(McpOAuthCannotBeEnabledException::class, 'Bind AdminSwitchContract')
+        ->and($store->writes)->toBe([]);
+    Event::assertNotDispatched(McpOAuthEnabledEvent::class);
 });
 
 it('refuses to switch on unless the package itself serves its routes at the origin', function (Closure $mountRoutes, string $problem): void {
@@ -123,10 +135,13 @@ it('does not ask for the revocation route while revocation is not advertised', f
 it('switches on when OAuth can serve, writing the store and telling the product', function (): void {
     $store = switchStore();
     $admin = $this->createUser();
+    $this->app->bind(AdminSwitchContract::class, static fn (): FakeAdminSwitch => new FakeAdminSwitch($store->writes === [true]));
+    $this->getJson('/.well-known/oauth-authorization-server')->assertNotFound();
 
     app(SwitchMcpOAuthAction::class)->execute(true, $admin, $store->persist);
 
     expect($store->writes)->toBe([true]);
+    $this->getJson('/.well-known/oauth-authorization-server')->assertOk();
     Event::assertDispatched(McpOAuthEnabledEvent::class, static fn (McpOAuthEnabledEvent $event): bool => $event->actorIdentifier === hash_hmac('sha256', 'mcp-oauth:access-token-subject:'.((string) $admin->getKey()), (string) config('app.key')));
     Event::assertNotDispatched(McpOAuthDisabledEvent::class);
 });

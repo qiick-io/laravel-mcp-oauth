@@ -24,7 +24,7 @@ use Qiick\McpOAuth\Services\OAuthSchemaService;
  * package owns the rules around it:
  *
  * - switching on is refused, with a reason to show, while OAuth could not
- *   serve: the product MCP flag
+ *   serve: the admin switch is unbound, the product MCP flag
  *   off, Passport keys missing or not one usable pair, APP_URL not a
  *   valid issuer, or the OAuth routes not served by the package alone at
  *   the origin ({@see McpOAuthRoutes::servingProblems()}), or the schema
@@ -77,6 +77,10 @@ final class SwitchMcpOAuthAction
     {
         if (! $this->mcpOAuthServer->isProductMcpEnabled()) {
             throw new McpOAuthCannotBeEnabledException('OAuth cannot be switched on while the product MCP flag (mcp-oauth.mcp_enabled) is off.');
+        }
+
+        if ($this->mcpOAuthServer->adminSwitchState() === 'unbound (off)') {
+            throw new McpOAuthCannotBeEnabledException('Bind AdminSwitchContract before enabling OAuth.');
         }
 
         if (! $this->mcpOAuthServer->hasAbsoluteIssuer()) {

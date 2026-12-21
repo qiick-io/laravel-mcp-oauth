@@ -5,9 +5,29 @@ The first release candidate, `1.0.0-rc.1`, freezes the package's
 betas used disposable schemas and could change the public API. From
 `1.0.0` on, the API follows Semantic Versioning and the deprecation policy.
 
-## Unreleased
+## 1.0.0-rc.6
 
-Nothing yet.
+From `1.0.0-rc.5`, run `composer require qiick/laravel-mcp-oauth:1.0.0-rc.6`.
+No database migration is required.
+
+OAuth now requires a bound `AdminSwitchContract`. Wired products that already
+return `true` when the setting is unset keep OAuth enabled by default. An
+installation that relied on the unbound fallback must bind its product setting
+before upgrading. While either retired published switch is present, application
+and maintenance boots succeed with OAuth off. See [the admin setting](#oauth-onoff-the-admin-setting-only).
+
+If you override `MCP_OAUTH_SPEC_REVISION` or the published
+`mcp-oauth.spec_revision` value, use a valid calendar date in `YYYY-MM-DD`
+format. Impossible dates now stop the application at boot. Correct the
+configured value before upgrading and rebuild the config cache.
+
+After removing retired published keys, clear and rebuild the Laravel config
+cache, run `php artisan mcp-oauth:check` and rebuild the route cache before
+serving traffic. The check names any retired keys still present.
+
+`mcp-oauth:prune-revoked --dry-run` now includes consents that would expire
+during reconciliation and excludes rows already counted by the client purge.
+The product's grant store purges its own grants only during a live run.
 
 ## 1.0.0-rc.5
 
@@ -202,27 +222,30 @@ The package config keeps the defaults (`companion.enabled` off,
 
 ### OAuth on/off: the admin setting only
 
-`MCP_OAUTH_ENABLED` and the `enabled` config key are removed. OAuth is on by
-default and an administrator turns it off from the product UI.
+`MCP_OAUTH_ENABLED` and the `enabled` config key are retired. A bare host stays
+off. A wired product can enable OAuth by default and let an administrator turn
+it off through the product UI.
 
 - Bind `AdminSwitchContract` in a service provider's `register()` to the
-  instance setting. `isEnabled()` returns `true` while the setting is unset and
-  `false` (never an exception) when its store cannot be read. Write the setting
-  only through `SwitchMcpOAuthAction`. The package resolves the binding on
-  every read, so a scoped or per-request binding works; a factory that throws
-  counts as off.
-- Unbound counts as on: a ready product serves OAuth and `mcp-oauth:check`
-  reports `Admin setting: unbound (on)` and asks for the binding, because
-  without it an administrator cannot turn OAuth off.
+  instance setting. `isEnabled()` returns the stored administrator choice or
+  the product default when unset. Return `true` for that default in a product
+  that ships with OAuth enabled, and return `false` when the store is unreadable.
+  Write the setting only through `SwitchMcpOAuthAction`. The package resolves
+  the binding on every read so a scoped or per-request binding works. A factory
+  that throws counts as off.
+- An unbound switch keeps OAuth off. `mcp-oauth:check` reports
+  `Admin setting: unbound (off)` and asks for the binding.
 - `mcp_enabled` (the product MCP flag) now also marks the package as wired.
   While it is null, OAuth stays off, boot does not check the adapters, and the
   package leaves Passport's grants and keys alone and schedules no retention
   jobs.
-- Move an existing off choice into the product admin setting before deploying.
+- Carry an existing administrator choice into the product setting before deploying.
   Remove `MCP_OAUTH_ENABLED` from the environment and `enabled` from the
-  published config. Boot refuses either retired key, including empty values,
-  for HTTP, queue workers, the scheduler and any command that issues or
-  validates tokens. On the PHP CLI and PHP debugger, build and maintenance
+  published config. With a retired published key present, the application and
+  maintenance commands boot and OAuth stays off. `mcp-oauth:check` names each
+  key that needs removal. A retired environment variable still blocks HTTP,
+  queue workers, the scheduler and commands that issue or validate tokens.
+  On the PHP CLI and PHP debugger, build and maintenance
   Artisan commands
   (`package:discover`, `config:clear` / `config:cache`, `optimize` / `optimize:clear`,
   view / route / event cache, `migrate:status`, and any `*:upgrade` command)
@@ -248,13 +271,13 @@ default and an administrator turns it off from the product UI.
 
 Remove `MCP_OAUTH_CIMD_ENABLED` from the environment and delete the legacy
 `cimd.enabled` entry in any published `config/mcp-oauth.php`. If an
-administrator previously opted out through the environment, carry that
+administrator previously opted out through either switch, carry that
 choice into the product's instance setting before deployment (the product
 upgrade may do this while the variable is still set; see the OAuth on/off
 section and `RetiredEnvironmentGuard`).
-Boot refuses the environment variable and the published key at any value for
-ordinary boots; allow-listed maintenance commands warn and keep OAuth off.
-Clear and rebuild the config cache after removing both.
+Ordinary boots refuse the retired environment variable, and allow-listed
+maintenance commands warn and keep OAuth off. The retired published key allows
+boot with OAuth off. Clear and rebuild the config cache after removing both.
 
 Bind `ClientMetadataDocumentSwitchContract` to the instance setting with
 enabled as the default. Update the consent component to display
@@ -289,11 +312,7 @@ or authorize again. Code that read an MCP token's `sub` as the user key, or its
 product's own Passport tokens still do. A client can still revoke a token
 issued before the upgrade, and its refresh token with it.
 
-### Default-on OAuth and signing key storage
-
-OAuth is on by default. It follows the host's MCP availability and the
-instance admin setting (see above); turn the setting off before deploying if
-OAuth must stay off.
+### Signing key storage
 
 Apply the additive `create_oauth_signing_keys_table` migration on the Passport
 connection and run `php artisan mcp-oauth:check` before serving traffic. Products

@@ -53,13 +53,13 @@ it('parses the product flag instead of casting it: off, no and false strings are
     'true' => [true, true],
 ]);
 
-it('reports the admin setting state, an unbound switch as on, and the product flag as the wiring marker', function (): void {
+it('reports the admin setting state, an unbound switch as off, and the product flag as the wiring marker', function (): void {
     config()->set('mcp-oauth.mcp_enabled', true);
     config()->set('app.url', 'https://mcp-oauth.test');
     $unbound = new McpOAuthServer(config());
 
-    expect($unbound->adminSwitchState())->toBe('unbound (on)')
-        ->and($unbound->isEnabled())->toBeTrue()
+    expect($unbound->adminSwitchState())->toBe('unbound (off)')
+        ->and($unbound->isEnabled())->toBeFalse()
         ->and($unbound->hasProductMcpFlag())->toBeTrue()
         ->and(mutationServer(mcpEnabled: false)->hasProductMcpFlag())->toBeTrue()
         ->and(mutationServer(mcpEnabled: null)->hasProductMcpFlag())->toBeFalse()
