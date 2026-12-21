@@ -253,7 +253,7 @@ by default. An administrator enables it through the product UI.
 
 Remove `MCP_OAUTH_CIMD_ENABLED` from the environment and delete the legacy
 `cimd.enabled` entry in any published `config/mcp-oauth.php`. If an
-administrator previously opted out through the environment, carry that
+administrator previously opted out through either switch, carry that
 choice into the product's instance setting before deployment (the product
 upgrade may do this while the variable is still set; see the OAuth on/off
 section and `RetiredEnvironmentGuard`).

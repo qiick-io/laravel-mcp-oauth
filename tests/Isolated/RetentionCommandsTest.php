@@ -414,24 +414,27 @@ it('previews consent records that will expire when the prune reconciles their gr
     $boundaryGrant = grantRevokedDaysAgo($this, 90);
     $this->travelTo(now()->microsecond(500_000));
     $expiredApproval = consentRecord(['grant_id' => $expiredGrant->id]);
+    $secondExpiredApproval = consentRecord(['grant_id' => $expiredGrant->id]);
     $boundaryApproval = consentRecord(['grant_id' => $boundaryGrant->id]);
     $orphanApproval = consentRecord(['grant_id' => (string) Str::uuid7()]);
     $expiredDenial = consentRecord(['decision' => 'denied', 'retention_until' => now('UTC')->subDay()]);
 
     $this->artisan('mcp-oauth:prune-revoked', ['--dry-run' => true])
-        ->expectsOutputToContain('Would purge 0 clients and 2 consent records')
+        ->expectsOutputToContain('Would purge 0 clients and 3 consent records')
         ->assertSuccessful();
 
     expect($expiredApproval->fresh()?->retention_until)->toBeNull()
+        ->and($secondExpiredApproval->fresh()?->retention_until)->toBeNull()
         ->and($boundaryApproval->fresh()?->retention_until)->toBeNull()
         ->and($orphanApproval->fresh()?->retention_until)->toBeNull()
         ->and($expiredDenial->fresh())->not->toBeNull();
 
     $this->artisan('mcp-oauth:prune-revoked')
-        ->expectsOutputToContain('and 2 consent records')
+        ->expectsOutputToContain('and 3 consent records')
         ->assertSuccessful();
 
     expect($expiredApproval->fresh())->toBeNull()
+        ->and($secondExpiredApproval->fresh())->toBeNull()
         ->and($expiredDenial->fresh())->toBeNull()
         ->and($boundaryApproval->fresh())->not->toBeNull()
         ->and($orphanApproval->fresh())->not->toBeNull();
