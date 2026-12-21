@@ -7,11 +7,11 @@ betas used disposable schemas and could change the public API. From
 
 ## Unreleased
 
-OAuth now requires an explicit admin opt-in. Before upgrading an installation
-that served OAuth through an unbound or unset switch, bind `AdminSwitchContract`
-and record the administrator's choice in the product setting. While either
-retired published switch is present, application and maintenance boots
-succeed with OAuth off. See [the admin setting](#oauth-onoff-the-admin-setting-only).
+OAuth now requires a bound `AdminSwitchContract`. Wired products that already
+return `true` when the setting is unset keep OAuth enabled by default. An
+installation that relied on the unbound fallback must bind its product setting
+before upgrading. While either retired published switch is present, application
+and maintenance boots succeed with OAuth off. See [the admin setting](#oauth-onoff-the-admin-setting-only).
 
 ## 1.0.0-rc.5
 
@@ -206,15 +206,17 @@ The package config keeps the defaults (`companion.enabled` off,
 
 ### OAuth on/off: the admin setting only
 
-`MCP_OAUTH_ENABLED` and the `enabled` config key are retired. OAuth is off
-by default. An administrator enables it through the product UI.
+`MCP_OAUTH_ENABLED` and the `enabled` config key are retired. A bare host stays
+off. A wired product can enable OAuth by default and let an administrator turn
+it off through the product UI.
 
 - Bind `AdminSwitchContract` in a service provider's `register()` to the
-  instance setting. `isEnabled()` returns `true` only after an administrator
-  enables OAuth. Return `false` when the setting is unset or unreadable. Write the setting
-  only through `SwitchMcpOAuthAction`. The package resolves the binding on
-  every read, so a scoped or per-request binding works; a factory that throws
-  counts as off.
+  instance setting. `isEnabled()` returns the stored administrator choice or
+  the product default when unset. Return `true` for that default in a product
+  that ships with OAuth enabled, and return `false` when the store is unreadable.
+  Write the setting only through `SwitchMcpOAuthAction`. The package resolves
+  the binding on every read so a scoped or per-request binding works. A factory
+  that throws counts as off.
 - An unbound switch keeps OAuth off. `mcp-oauth:check` reports
   `Admin setting: unbound (off)` and asks for the binding.
 - `mcp_enabled` (the product MCP flag) now also marks the package as wired.

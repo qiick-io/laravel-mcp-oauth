@@ -82,12 +82,13 @@ both key types into `database/stubs/mcp-oauth`. Run
 The service provider is auto-discovered. Products implement the contracts
 (`AdminSwitchContract`, `GrantStoreContract`, `ConsentProviderContract`, …), call
 `McpOAuthRoutes::register()` from their MCP routes file, and bind
-`AdminSwitchContract` to the product's admin setting. OAuth stays off until an
-administrator enables it and the product MCP flag allows it. An unset setting,
-an unreadable setting, and an unbound switch all keep OAuth off. The package
-reads the binding on every request. Until the product sets
-`mcp_enabled`, the package stays inert (OAuth off, no adapter check, Passport
-left alone).
+`AdminSwitchContract` to the product's admin setting. A product that ships MCP
+enabled sets `mcp_enabled` to its MCP flag and returns `true` from the binding
+when no administrator choice is stored. OAuth is then ready by default. An
+administrator can turn it off in the UI. An unreadable setting or an unbound
+switch keeps OAuth off. The package reads the binding on every request and
+manages signing keys on the application's database when no external keys are
+configured. Until the product sets `mcp_enabled`, the package stays inert.
 
 `McpOAuthRoutes::register()` serves DCR, authorize, token, revocation (RFC 7009)
 and the RFC 8414 / RFC 9728 discovery documents. Do not also call

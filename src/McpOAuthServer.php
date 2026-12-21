@@ -216,7 +216,7 @@ final class McpOAuthServer
     /** Whether the administrator and the product have allowed OAuth, independent of issuer readiness. */
     public function isConfiguredEnabled(): bool
     {
-        // A missing binding or unreadable setting cannot provide admin opt-in.
+        // A bound product setting supplies the effective choice, including the product default.
         try {
             if ($this->adminSwitch()?->isEnabled() !== true) {
                 return false;

@@ -40,9 +40,10 @@ commands are public by name and signature (below), not as PHP classes.
 ### `Qiick\McpOAuth\Contracts`
 
 Products can implement these contracts. `AdminSwitchContract` is the
-instance admin setting. It returns `true` only after an administrator opts in.
-An unset or unreadable setting returns `false`. An unbound switch keeps OAuth
-off. The package resolves the binding on every read.
+instance admin setting. It returns the stored choice or the product's default
+when unset. Products that ship OAuth enabled use a default of `true`. An
+unreadable setting returns `false`, and an unbound switch keeps OAuth off.
+The package resolves the binding on every read.
 `AuditLoggerContract`, `ClientMetadataDocumentFetcherContract` and
 `ConsentViewContract` have package defaults the product may replace.
 `ClientMetadataDocumentSwitchContract` reads the product's instance setting

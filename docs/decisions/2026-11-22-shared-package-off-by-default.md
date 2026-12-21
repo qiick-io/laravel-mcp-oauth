@@ -1,6 +1,6 @@
 # 2026-11-22: One shared MCP OAuth package, off by default
 
-**Release candidate update.** Earlier candidates defaulted to on. The package now requires admin opt-in. The product owns the admin setting, API keys remain independent, and managed signing keys remove the need to provision Passport keys manually. See [the upgrade instructions](../../UPGRADING.md).
+**Release candidate update.** A bare package installation stays off. Products that wire MCP OAuth supply an enabled default through their admin setting so OAuth is available without an administrator action. Administrators can turn OAuth off, API keys remain independent, and the application manages Passport signing keys by default. See [the upgrade instructions](../../UPGRADING.md).
 
 **Decided by:** the maintainer.
 

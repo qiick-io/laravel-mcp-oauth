@@ -66,7 +66,7 @@ final class CheckMcpOAuthCommand extends Command
         $this->line('Admin setting: '.$adminSwitchState);
 
         if ($adminSwitchState === 'unbound (off)') {
-            $this->warn('Bind AdminSwitchContract to let an administrator opt in to OAuth.');
+            $this->warn('Bind AdminSwitchContract to supply the product default and let administrators turn OAuth off.');
         }
 
         foreach (RetiredEnvironmentGuard::presentPublishedKeys($config) as $retiredKey) {

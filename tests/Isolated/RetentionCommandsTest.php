@@ -1035,7 +1035,7 @@ it('reports an unbound admin switch as off and asks for the binding', function (
     $this->artisan('mcp-oauth:check')
         ->expectsOutput('OAuth: off')
         ->expectsOutput('Admin setting: unbound (off)')
-        ->expectsOutput('Bind AdminSwitchContract to let an administrator opt in to OAuth.')
+        ->expectsOutput('Bind AdminSwitchContract to supply the product default and let administrators turn OAuth off.')
         ->assertSuccessful();
 });
 
@@ -1060,7 +1060,7 @@ it('reports the admin setting as off, unreadable or on without asking for a bind
     $this->artisan('mcp-oauth:check')
         ->expectsOutput('OAuth: '.$oauthState)
         ->expectsOutput('Admin setting: '.$state)
-        ->doesntExpectOutput('Bind AdminSwitchContract to let an administrator opt in to OAuth.')
+        ->doesntExpectOutput('Bind AdminSwitchContract to supply the product default and let administrators turn OAuth off.')
         ->assertSuccessful();
 })->with([
     'off' => [new FakeAdminSwitch(isEnabled: false), 'off', 'off'],
