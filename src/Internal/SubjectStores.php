@@ -158,16 +158,17 @@ final readonly class SubjectStores
                 ->whereColumn(new ExactTextColumnExpression("{$accessTokenTable}.{$bindingColumn}", $engine), GrantBindingData::TABLE.'.passport_binding_key'));
         }
 
-        // Use the revocation write order even when a retired binding cannot serialize a retry.
-        $passportCredentials = [
+        // Revocation and erasure both acquire refresh, access and code locks
+        // in that order. Full erasure retains the codes until their legacy
+        // exchange evidence has been attributed; scoped code attribution uses
+        // the exchange snapshots so the same dependency runs in reverse.
+        $tokens = [
             $refreshToken->getTable() => $refreshTokensOf($subjectTokens),
             $accessToken->getTable() => $subjectTokens,
-            $authCode->getTable() => $subjectCodes,
         ];
-        $exchangeRows = [$exchange->getTable() => $subjectExchanges];
-        // Full erasure still reads legacy exchange attribution through Passport.
-        // Scoped deletion removes codes first while their tenant snapshots exist.
-        $credentials = $organisationId === null ? $exchangeRows + $passportCredentials : $passportCredentials + $exchangeRows;
+        $codes = [$authCode->getTable() => $subjectCodes];
+        $exchanges = [$exchange->getTable() => $subjectExchanges];
+        $credentials = $tokens + ($organisationId === null ? $exchanges + $codes : $codes + $exchanges);
 
         return new self($connection, [
             'exchanges' => $exchange->getTable(),

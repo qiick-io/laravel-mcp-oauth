@@ -29,6 +29,7 @@ use Qiick\McpOAuth\McpOAuthAdminRoutes;
 use Qiick\McpOAuth\McpOAuthRoutes;
 use Qiick\McpOAuth\Models\OAuthBlockedRedirectHost;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
+use Qiick\McpOAuth\RedirectUriGuard;
 use Qiick\McpOAuth\Services\GrantBindingsService;
 use Qiick\McpOAuth\Testing\FakeAuditLogger;
 use Qiick\McpOAuth\Testing\FakeGrantStore;
@@ -228,7 +229,7 @@ it('blocks a host and its subdomains, normalised to ASCII, and blocks the client
     Event::fake([McpRedirectHostBlockedEvent::class, McpClientBlockedEvent::class]);
     $hostClient = $this->createClient(['https://xn--bcher-kva.example/callback']);
     $subdomainClient = $this->createClient(['https://app.xn--bcher-kva.example/callback']);
-    $otherClient = $this->createClient(['https://other.example/callback']);
+    $otherClient = $this->createClient(['https://other.example/callback/io.github.acme%2Fserver']);
     ['client' => $productClient] = clientWithCredentials($this);
     $productClient->forceFill(['redirect_uris' => ['https://xn--bcher-kva.example/callback']])->save();
     OAuthClientMetadata::query()->where('client_id', $productClient->getKey())->delete();
@@ -599,3 +600,34 @@ it('revokes the product\'s grants before it writes any Passport row of the clien
     expect($recorder->passportWrittenBeforeRevocation)->toBe([false])
         ->and(areClientCredentialsRevoked($client))->toBeTrue();
 })->with(['block', 'organisation reassignment', 'CIMD sweep', 'CIMD refetch']);
+
+it('renews a host block once its expiry is reached', function (int $offsetSeconds): void {
+    $this->freezeSecond();
+    $action = app(BlockRedirectHostAction::class);
+    $block = $action->execute('expired.example', null, false);
+    $block->update(['expires_at' => now()->addSeconds($offsetSeconds), 'metadata' => ['legacy' => 'previous block']]);
+
+    $renewed = $action->execute('expired.example', null, true, 'Renewed');
+
+    expect($renewed->getKey())->toBe($block->getKey())
+        ->and($renewed->getAttribute('expires_at'))->toBeNull()
+        ->and($renewed->getAttribute('reason'))->toBe('Renewed')
+        ->and($renewed->getAttribute('metadata'))->toBeNull()
+        ->and(app(RedirectUriGuard::class)->isHostBlocked('sub.expired.example'))->toBeTrue();
+})->with(['expired earlier' => -60, 'expiry boundary' => 0]);
+
+it('preserves the policy and evidence of an active host block', function (?int $expirySeconds): void {
+    $action = app(BlockRedirectHostAction::class);
+    $block = $action->execute('active.example', null, false, 'Original block');
+    $block->update([
+        'expires_at' => $expirySeconds === null ? null : now()->addSeconds($expirySeconds),
+        'metadata' => ['case' => 'original'],
+    ]);
+
+    $repeated = $action->execute('active.example', null, true, 'Replacement');
+
+    expect($repeated->getKey())->toBe($block->getKey())
+        ->and($repeated->match_mode)->toBe(OAuthBlockedRedirectHost::MATCH_MODE_EXACT)
+        ->and($repeated->getAttribute('reason'))->toBe('Original block')
+        ->and($repeated->getAttribute('metadata'))->toBe(['case' => 'original']);
+})->with(['permanent' => null, 'expires later' => 60]);

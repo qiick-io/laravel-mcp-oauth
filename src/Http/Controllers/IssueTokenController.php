@@ -11,6 +11,7 @@ use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Qiick\McpOAuth\Actions\RevokeAuthCodeTokensAction;
 use Qiick\McpOAuth\Services\TokenErrorResponseService;
+use SensitiveParameter;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
@@ -39,7 +40,7 @@ final class IssueTokenController extends AccessTokenController
         parent::__construct($server);
     }
 
-    public function issueToken(ServerRequestInterface $psrRequest, ResponseInterface $psrResponse): Response
+    public function issueToken(#[SensitiveParameter] ServerRequestInterface $psrRequest, ResponseInterface $psrResponse): Response
     {
         try {
             return $this->convertResponse($this->server->respondToAccessTokenRequest($psrRequest, $psrResponse));

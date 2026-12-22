@@ -9,6 +9,7 @@ use Illuminate\Cache\ArrayStore;
 use Illuminate\Cache\Events\KeyWritten;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Cache\Repository;
+use Illuminate\Container\Container;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Contracts\Cache\Repository as CacheRepository;
@@ -39,6 +40,7 @@ use Inertia\SupportsLiveUpdates;
 use Laravel\Passport\Bridge\ClientRepository as PassportClientRepository;
 use Laravel\Passport\Bridge\User;
 use Laravel\Passport\Client;
+use Laravel\Passport\Contracts\AuthorizationViewResponse;
 use Laravel\Passport\Passport;
 use League\OAuth2\Server\AuthorizationServer;
 use League\OAuth2\Server\Entities\ClientEntityInterface;
@@ -48,6 +50,7 @@ use League\OAuth2\Server\RequestTypes\AuthorizationRequest;
 use League\Uri\UriString;
 use Qiick\McpOAuth\Actions\BlockClientAction;
 use Qiick\McpOAuth\Contracts\ConsentProviderContract;
+use Qiick\McpOAuth\Contracts\ConsentViewContract;
 use Qiick\McpOAuth\Data\ClientInfoData;
 use Qiick\McpOAuth\Data\ConsentDecisionData;
 use Qiick\McpOAuth\Data\ConsentOptionData;
@@ -2013,3 +2016,48 @@ it('resolves the pending consent user through the configured Passport guard', fu
     'default guard' => [null, null],
     'empty guard' => ['', null],
 ]);
+
+it('records a valid UTF-8 snapshot of an invalid user agent', function (): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    $props = renderConsentPage($this, $this->createUser(), $this->createClient());
+
+    $this->delete('/oauth/authorize', ['auth_token' => $props['authToken']], ['User-Agent' => "Test/\xff"])->assertRedirect();
+
+    $agent = OAuthConsentRecord::query()->sole()->user_agent;
+    expect(mb_check_encoding($agent, 'UTF-8'))->toBeTrue()
+        ->and($agent)->toStartWith('Test/');
+});
+
+it('resolves consent options from the current worker request container', function (): void {
+    $bootConsent = $this->enableOAuth();
+    $client = $this->createClient();
+    $user = $this->createUser();
+    $this->mock(ConsentViewContract::class)
+        ->shouldReceive('render')->once()->andReturn(response('consent'));
+    $boot = $this->app;
+    $sandbox = clone $boot;
+    $requestConsent = new FakeConsentProvider(AuthorizeFlowTestCase::defaultConsentOptions());
+    $sandbox->instance(ConsentProviderContract::class, $requestConsent);
+    $sandbox->instance('app', $sandbox);
+    Container::setInstance($sandbox);
+
+    try {
+        $request = Request::create($this->authorizeUrl($client));
+        $request->setLaravelSession($sandbox->make('session')->driver());
+        $view = $sandbox->make(AuthorizationViewResponse::class);
+        $response = $view->withParameters([
+            'request' => $request,
+            'user' => $user,
+            'client' => $client,
+            'scopes' => [],
+            'authToken' => 'test-session-token',
+        ])->toResponse($request);
+
+        expect($response->getStatusCode())->toBe(200)
+            ->and($requestConsent->askedClients)->toHaveCount(1)
+            ->and($bootConsent->askedClients)->toBe([]);
+    } finally {
+        Container::setInstance($boot);
+    }
+});

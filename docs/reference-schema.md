@@ -11,7 +11,7 @@ Core migrations are auto-loaded when `mcp-oauth.migrations.load` is true
 `database/migrations`). After `vendor:publish --tag=mcp-oauth-migrations`, set
 `mcp-oauth.migrations.load` to `false` (or `MCP_OAUTH_MIGRATIONS_LOAD=false`)
 so only the app-owned copies run. Optional/future tables (PAR, DPoP) stay
-publish-only. Edited in place until `1.0.0`. Each table has its own `create_`
+publish-only. Frozen since `1.0.0-rc.1`. Changes use additive migrations. Each table has its own `create_`
 file so a product that already has `oauth_blocked_redirect_hosts` can
 publish and customise only what it needs. Passport’s tables are never altered;
 a schema test scrapes Passport 13 migration `Schema::create` names (plus the

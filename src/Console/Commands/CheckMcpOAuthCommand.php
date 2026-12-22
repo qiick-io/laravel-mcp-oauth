@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace Qiick\McpOAuth\Console\Commands;
 
+use Carbon\Constants\UnitValue;
 use Illuminate\Console\Command;
+use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Database\QueryException;
 use Qiick\McpOAuth\Contracts\ClientMetadataDocumentFetcherContract;
@@ -17,6 +19,7 @@ use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Qiick\McpOAuth\RetiredEnvironmentGuard;
 use Qiick\McpOAuth\Services\ClientMetadataRegistryService;
 use Qiick\McpOAuth\Services\OAuthSchemaService;
+use Symfony\Component\Console\Input\StringInput;
 
 /**
  * `mcp-oauth:check`: reports whether OAuth is on, the issuer
@@ -48,6 +51,7 @@ final class CheckMcpOAuthCommand extends Command
         ClientMetadataRegistryService $clientMetadata,
         SubjectAttribution $subjectAttribution,
         OAuthSchemaService $schema,
+        Schedule $schedule,
     ): int {
         $checks = $readiness->checks();
         $isEnabled = $checks !== [];
@@ -95,6 +99,8 @@ final class CheckMcpOAuthCommand extends Command
             $this->warn('ClientMetadataDocumentFetcherContract is bound to a product fetcher, not the package\'s guarded one: it must apply the qiick/laravel-outbound SSRF guard itself.');
         }
 
+        $this->reportPassportPurgeSchedule($schedule, $mcpOAuthServer);
+
         $this->line('Orphaned client metadata: '.self::orphanedMetadataReport());
         $triggerStatus = self::clientOrganisationTriggerReport();
         $this->line('Client organisation trigger: '.$triggerStatus);
@@ -122,6 +128,31 @@ final class CheckMcpOAuthCommand extends Command
             && (! $isEnabled || ($hasUsableKeys && $hasValidIssuer && $servingProblems === []));
 
         return $isHealthy ? self::SUCCESS : self::FAILURE;
+    }
+
+    private function reportPassportPurgeSchedule(Schedule $schedule, McpOAuthServer $server): void
+    {
+        foreach ($schedule->events() as $scheduledEvent) {
+            $command = $scheduledEvent->command;
+
+            if ($command === null || preg_match('~(?:^|\s)[\x22\x27]?passport:purge[\x22\x27]?(?:\s|$)~', $command) !== 1) {
+                continue;
+            }
+
+            $input = new StringInput($command);
+            $minimumHours = $server->refreshTokenLifetime()->d * UnitValue::HOURS_PER_DAY;
+            $hasEnoughHistory = filter_var(
+                $input->getParameterOption('--hours', onlyParams: true),
+                FILTER_VALIDATE_INT,
+                ['options' => ['min_range' => $minimumHours]],
+            ) !== false;
+
+            if (! $input->hasParameterOption('--expired', true) || $input->hasParameterOption('--revoked', true) || ! $hasEnoughHistory) {
+                $this->warn("Schedule passport:purge --expired --hours={$minimumHours} or greater to preserve refresh-token reuse detection.");
+
+                return;
+            }
+        }
     }
 
     private static function clientOrganisationTriggerReport(): string

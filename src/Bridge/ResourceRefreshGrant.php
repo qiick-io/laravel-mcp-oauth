@@ -14,7 +14,9 @@ use Psr\Http\Message\ServerRequestInterface;
 use Qiick\McpOAuth\Contracts\GrantStoreContract;
 use Qiick\McpOAuth\Data\TokenResourceSelectionData;
 use Qiick\McpOAuth\Internal\GrantBindingColumn;
+use Qiick\McpOAuth\Internal\RefreshTokenPayloadData;
 use Qiick\McpOAuth\Services\ResourceIndicatorsService;
+use SensitiveParameter;
 
 /**
  * RFC 8707 refresh across audiences consented in one grant. League validates
@@ -31,6 +33,18 @@ final class ResourceRefreshGrant extends RefreshTokenGrant
         private readonly ResourceIndicatorsService $resourceIndicators,
     ) {
         parent::__construct($refreshTokens);
+    }
+
+    /** Validate the payload before League reads its refresh-specific fields. */
+    protected function decrypt(#[SensitiveParameter] string $encryptedData): string
+    {
+        $plaintext = parent::decrypt($encryptedData);
+
+        if (! RefreshTokenPayloadData::isValid(json_decode($plaintext, true))) {
+            throw OAuthServerException::invalidRefreshToken();
+        }
+
+        return $plaintext;
     }
 
     /** @return array<string, mixed> League's decrypted and validated refresh credential */

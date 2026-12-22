@@ -95,7 +95,7 @@ final class RecordConsentDecisionAction
             'consent_version' => $pendingAuthorizationRequest->renderedConsentVersion,
             'locale' => $pendingAuthorizationRequest->renderedLocale,
             'ip_address' => $request->ip(),
-            'user_agent' => $userAgent === null ? null : mb_strcut($userAgent, 0, $userAgentMaxBytes),
+            'user_agent' => $userAgent === null ? null : mb_strcut(mb_scrub($userAgent, 'UTF-8'), 0, $userAgentMaxBytes, 'UTF-8'),
             'correlation_id' => self::requestId(),
             'retention_until' => $isDenied
                 ? now('UTC')->addDays(BoundedPositiveInt::require(

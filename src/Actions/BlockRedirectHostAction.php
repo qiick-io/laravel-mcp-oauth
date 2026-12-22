@@ -53,12 +53,20 @@ final class BlockRedirectHostAction
         // One short transaction for the row and its audit entry.
         /** @var OAuthBlockedRedirectHost $blockedHost Laravel 12 types transaction() as mixed */
         $blockedHost = OAuthBlockedRedirectHost::query()->getConnection()->transaction(function () use ($normalizedHost, $host, $actor, $isSubdomainMatched, $reason): OAuthBlockedRedirectHost {
-            $blockedHost = OAuthBlockedRedirectHost::query()->firstOrCreate(['host' => $normalizedHost], [
+            $attributes = [
                 'host_original' => $host,
                 'match_mode' => $isSubdomainMatched ? 'host_and_subdomains' : OAuthBlockedRedirectHost::MATCH_MODE_EXACT,
                 'reason' => $reason,
                 'created_by' => $actor?->getAuthIdentifier(),
-            ]);
+            ];
+            $blockedHost = OAuthBlockedRedirectHost::query()->firstOrCreate(['host' => $normalizedHost], $attributes);
+            $blockedHost = OAuthBlockedRedirectHost::query()->whereKey($blockedHost->getKey())->lockForUpdate()->firstOrFail();
+            $expiresAt = $blockedHost->getAttribute('expires_at');
+
+            if ($expiresAt instanceof \DateTimeInterface && $expiresAt <= now()) {
+                $blockedHost->update([...$attributes, 'expires_at' => null, 'metadata' => null]);
+            }
+
             $this->auditLogger->record('oauth_redirect_host_blocked', $actor, null, ['host' => $normalizedHost, 'match_mode' => $blockedHost->match_mode]);
 
             return $blockedHost;

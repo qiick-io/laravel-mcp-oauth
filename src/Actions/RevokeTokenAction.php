@@ -24,6 +24,7 @@ use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Events\McpTokenRevokedEvent;
 use Qiick\McpOAuth\Internal\GrantBindingColumn;
 use Qiick\McpOAuth\Internal\PassportUserIdentifier;
+use Qiick\McpOAuth\Internal\RefreshTokenPayloadData;
 use Qiick\McpOAuth\Models\OAuthConsentRecord;
 use Qiick\McpOAuth\Services\GrantBindingsService;
 use Qiick\McpOAuth\Services\PendingRevocationsService;
@@ -74,8 +75,12 @@ final class RevokeTokenAction
         $this->setEncryptionKey($tokenEncryptionKey);
     }
 
-    public function execute(Client $client, string $token, ServerRequestInterface $psrRequest): void
+    public function execute(Client $client, #[SensitiveParameter] string $token, #[SensitiveParameter] ServerRequestInterface $psrRequest): void
     {
+        if (preg_match('/\A[A-Za-z0-9._~+\/-]+=*\z/', $token) !== 1) {
+            return;
+        }
+
         $refreshTokenPayload = $this->refreshTokenPayloadOf($token);
 
         if ($refreshTokenPayload !== null) {
@@ -217,7 +222,7 @@ final class RevokeTokenAction
         ]);
     }
 
-    private function revokeAccessToken(Client $client, string $token, ServerRequestInterface $psrRequest): void
+    private function revokeAccessToken(Client $client, #[SensitiveParameter] string $token, #[SensitiveParameter] ServerRequestInterface $psrRequest): void
     {
         try {
             // Signature, expiry and revocation, exactly as /mcp checks them, with
@@ -303,15 +308,14 @@ final class RevokeTokenAction
      *
      * @return array{client_id: string, refresh_token_id: string, access_token_id: string, expire_time: int}|null
      */
-    private function refreshTokenPayloadOf(string $token): ?array
+    private function refreshTokenPayloadOf(#[SensitiveParameter] string $token): ?array
     {
         try {
-            /** @var array{client_id: string, refresh_token_id: string, access_token_id: string, expire_time: int} $payload league's own refresh-token payload */
             $payload = json_decode($this->decrypt($token), true, flags: JSON_THROW_ON_ERROR);
         } catch (Throwable) {
             return null;
         }
 
-        return $payload;
+        return RefreshTokenPayloadData::isValid($payload) ? $payload : null;
     }
 }

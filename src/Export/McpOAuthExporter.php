@@ -87,6 +87,12 @@ final class McpOAuthExporter
                 // Keyed by the configured table, the eraser's store names.
                 foreach (self::stores() as $role => $store) {
                     $table = $subjectStores->tables[$role];
+
+                    if ($role === 'access_tokens' && ! $subjectStores->connection->getSchemaBuilder()->hasColumn($table, 'audience')) {
+                        // Export still works before the product adds the Passport audience column.
+                        $store['columns'] = array_values(array_diff($store['columns'], ['audience']));
+                    }
+
                     $registration = self::registration($subjectStores, $role);
                     $storageTimezone = $registration === null ? 'UTC' : date_default_timezone_get();
                     $export[$table] = ['basis' => $store['basis'], 'rows' => self::rows($queries[$table], $store, $registration, $storageTimezone)];
@@ -136,7 +142,7 @@ final class McpOAuthExporter
             ],
             'access_tokens' => [
                 'basis' => 'observed',
-                'columns' => ['client_id', 'name', 'scopes', 'revoked', 'created_at', 'updated_at', 'expires_at'],
+                'columns' => ['client_id', 'name', 'scopes', 'revoked', 'created_at', 'updated_at', 'expires_at', 'audience'],
                 'booleans' => ['revoked'],
                 'instants' => ['created_at', 'updated_at', 'expires_at'],
             ],
@@ -155,7 +161,7 @@ final class McpOAuthExporter
             ],
             'bindings' => [
                 'basis' => 'observed',
-                'columns' => ['grant_id', 'client_id', 'organisation_id', 'principal_id', 'ceiling_principal_id', 'created_at', 'revoked_at', 'expires_at'],
+                'columns' => ['grant_id', 'client_id', 'organisation_id', 'principal_id', 'ceiling_principal_id', 'created_at', 'revoked_at', 'expires_at', 'revocation_reason', 'metadata'],
                 'booleans' => [],
                 'instants' => ['created_at', 'revoked_at', 'expires_at'],
             ],

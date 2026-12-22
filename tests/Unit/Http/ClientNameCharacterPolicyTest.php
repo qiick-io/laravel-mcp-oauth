@@ -9,6 +9,7 @@ use Qiick\McpOAuth\Http\Controllers\RegisterClientController;
 use Qiick\McpOAuth\Internal\BlockedHostCatalog;
 use Qiick\McpOAuth\McpOAuthServer;
 use Qiick\McpOAuth\RedirectUriGuard;
+use Qiick\McpOAuth\Services\RegistrationCapacityService;
 
 /**
  * @return callable(string): bool
@@ -22,6 +23,7 @@ function clientNameIsDisallowed(): callable
         new ClientMetadataUriGuard,
         $config,
         app(McpOAuthServer::class),
+        app(RegistrationCapacityService::class),
     );
     $method = new ReflectionMethod($controller, 'clientNameContainsDisallowedCharacters');
     $method->setAccessible(true);
@@ -111,6 +113,7 @@ function registrationNamesAreDisallowed(array $registrationPayload): bool
         new ClientMetadataUriGuard,
         $config,
         app(McpOAuthServer::class),
+        app(RegistrationCapacityService::class),
     );
     $method = new ReflectionMethod($controller, 'clientNameContainsDisallowedCharacters');
 

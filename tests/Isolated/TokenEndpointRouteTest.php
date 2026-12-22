@@ -5,6 +5,10 @@ declare(strict_types=1);
 use Defuse\Crypto\Crypto;
 use Defuse\Crypto\Key;
 use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Container\Container;
+use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Database\MySqlConnection;
+use Illuminate\Database\QueryException;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Http\Middleware\ConvertEmptyStringsToNull;
 use Illuminate\Http\Request;
@@ -568,7 +572,8 @@ it('preserves Passport settings for revoking the old refresh token', function ()
 
         postToken($this, refreshRequest($client, $tokens['refresh_token']))->assertOk();
 
-        expect($original->refresh()->revoked)->toBeFalse();
+        expect($original->refresh()->revoked)->toBeFalse()
+            ->and(Passport::token()->newQuery()->where('revoked', false)->whereNotNull('grant_binding_id')->count())->toBe(1);
     } finally {
         Passport::$revokeRefreshTokenAfterUse = $originalSetting;
     }
@@ -1167,3 +1172,120 @@ it('refuses a revoked grant at code exchange even if new consent lands (N3)', fu
 
     expect(DB::table('oauth_access_tokens')->where('client_id', $client->getKey())->exists())->toBeFalse();
 });
+
+it('binds exchange and two successive refreshes across worker request containers', function (): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    $client = $this->createClient();
+    ['code' => $code] = $this->obtainAuthorizationCode($client);
+    $boot = $this->app;
+    $parameters = $this->codeExchange($client, $code);
+
+    for ($requestNumber = 0; $requestNumber < 3; $requestNumber++) {
+        $sandbox = clone $boot;
+        $sandbox->forgetScopedInstances();
+        $sandbox->instance('app', $sandbox);
+        $this->app = $sandbox;
+        Container::setInstance($sandbox);
+
+        try {
+            $response = postToken($this, $parameters)->assertOk();
+            $parameters = refreshRequest($client, (string) $response->json('refresh_token'));
+            expect(DB::table('oauth_access_tokens')->where('revoked', false)->whereNotNull('grant_binding_id')->count())->toBe(1);
+        } finally {
+            $this->app = $boot;
+            Container::setInstance($boot);
+        }
+    }
+});
+
+it('does not leave an access or refresh token when the binding is erased before issuance', function (bool $isRefresh): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    $client = $this->createClient();
+    ['code' => $code] = $this->obtainAuthorizationCode($client);
+    $parameters = $this->codeExchange($client, $code);
+
+    if ($isRefresh) {
+        $issued = postToken($this, $parameters)->assertOk();
+        $parameters = refreshRequest($client, (string) $issued->json('refresh_token'));
+    }
+
+    Passport::token()::creating(static function (): void {
+        // This is the data-store state after erasure, immediately before Passport writes.
+        GrantBindingsService::query()->delete();
+        Passport::refreshToken()->newQuery()->delete();
+        Passport::token()->newQuery()->delete();
+    });
+
+    postToken($this, $parameters)->assertStatus(400)->assertExactJson(INVALID_GRANT_BODY);
+    expect(Passport::token()->newQuery()->count())->toBe(0)
+        ->and(Passport::refreshToken()->newQuery()->count())->toBe(0);
+})->with([false, true]);
+
+it('holds the grant binding lock while writing the new access token', function (bool $isRefresh): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    $client = $this->createClient();
+    ['code' => $code, 'user' => $user] = $this->obtainAuthorizationCode($client);
+    $parameters = $this->codeExchange($client, $code);
+
+    if ($isRefresh) {
+        $issued = postToken($this, $parameters)->assertOk();
+        $parameters = refreshRequest($client, (string) $issued->json('refresh_token'));
+    }
+
+    $grantId = $this->grantStore()->activeFor((string) $client->getKey(), (string) $user->getKey())->id;
+    $driver = DB::connection()->getDriverName();
+    config()->set('database.connections.binding_peer', DB::connection()->getConfig());
+    $peer = DB::connection('binding_peer');
+    $wasBoundInTransaction = false;
+    $bindingQueries = [];
+    DB::listen(static function (QueryExecuted $query) use ($grantId, $driver, $peer, &$wasBoundInTransaction, &$bindingQueries): void {
+        $sql = str_replace(['`', '"'], '', strtolower($query->sql));
+
+        if ($query->connection->transactionLevel() > 0) {
+            if ($sql === 'update oauth_grant_bindings set grant_id = grant_id where 1 = 0') {
+                $bindingQueries[] = 'reserve SQLite writer';
+            }
+
+            if (str_starts_with($sql, 'select grant_id from oauth_grant_bindings')) {
+                $bindingQueries[] = 'read binding';
+            }
+        }
+
+        if (! str_starts_with($sql, 'update oauth_access_tokens set grant_binding_id')) {
+            return;
+        }
+
+        $wasBoundInTransaction = $query->connection->transactionLevel() > 0;
+
+        if ($driver === 'sqlite' || ! $wasBoundInTransaction) {
+            return;
+        }
+
+        $peer->beginTransaction();
+
+        try {
+            $peer->table('oauth_grant_bindings')->where('grant_id', $grantId)->lock('for update nowait')->first();
+            test()->fail('Erasure acquired the binding lock while the new token was being bound.');
+        } catch (QueryException $exception) {
+            $expectedSqlState = match (true) {
+                $driver === 'pgsql' => '55P03',
+                $peer instanceof MySqlConnection && $peer->isMaria() => 1205,
+                default => 3572,
+            };
+            expect($driver === 'pgsql' ? $exception->errorInfo[0] : $exception->errorInfo[1])->toBe($expectedSqlState);
+        } finally {
+            $peer->rollBack();
+        }
+    });
+
+    try {
+        postToken($this, $parameters)->assertOk();
+        expect($wasBoundInTransaction)->toBeTrue();
+        expect($bindingQueries)->toBe($driver === 'sqlite' ? ['reserve SQLite writer', 'read binding'] : ['read binding']);
+    } finally {
+        DB::purge('binding_peer');
+    }
+})->with(['code exchange' => false, 'refresh' => true]);

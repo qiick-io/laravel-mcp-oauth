@@ -5,7 +5,10 @@ declare(strict_types=1);
 namespace Qiick\McpOAuth\Actions;
 
 use Illuminate\Contracts\Config\Repository as ConfigRepository;
+use Illuminate\Database\Query\Expression;
+use Illuminate\Database\SQLiteConnection;
 use Laravel\Passport\Passport;
+use League\OAuth2\Server\Exception\OAuthServerException;
 use Qiick\McpOAuth\Contracts\GrantStoreContract;
 use Qiick\McpOAuth\Data\TokenResourceSelectionData;
 use Qiick\McpOAuth\Internal\ConsumedAuthCodeGrant;
@@ -58,26 +61,53 @@ final class BindAccessTokenAction
         $bindingColumn = GrantBindingColumn::from($this->config);
         $selection = TokenResourceSelectionData::from(request());
         $grantId = $this->consumedAuthCodeGrant->take();
-        $grant = $grantId === null ? null : $this->grantStore->find($grantId);
-        $accessTokenQuery = Passport::token()->newQuery()->whereKey($accessTokenId);
+        $token = Passport::token();
+        $connection = $token->getConnection();
+        /** @var bool $hasBinding Laravel 12 types transaction() as mixed. */
+        $hasBinding = $connection->transaction(function () use ($connection, $token, $accessTokenId, $userIdentifier, $clientId, $bindingColumn, $selection, $grantId): bool {
+            $accessTokenQuery = $token->newQuery()->whereKey($accessTokenId);
 
-        if ($grant === null || $grant->isRevoked || $grant->clientId !== $clientId || $grant->userIdentifier !== $userIdentifier
-            || $this->grantBindings->activeFor($grant) === null) {
-            $accessTokenQuery->update(['revoked' => true]);
+            if ($connection instanceof SQLiteConnection) {
+                // SQLite ignores FOR UPDATE. Acquire its writer lock before
+                // reading the binding so a competing write cannot stale the snapshot.
+                GrantBindingsService::query()->whereRaw('1 = 0')->update(['grant_id' => new Expression('grant_id')]);
+            }
 
-            return;
-        }
+            // Erasure takes the same lock before scanning for credentials. If
+            // it won, this read sees the binding deletion even when Passport
+            // inserted the token after the eraser scanned for access tokens.
+            if ($grantId === null || GrantBindingsService::query()->where('grant_id', $grantId)->lockForUpdate()->first(['grant_id']) === null) {
+                $accessTokenQuery->delete();
 
-        $accessTokenQuery->update([
-            $bindingColumn => $this->grantStore->bindingKey($grant),
-            'audience' => $selection->identifier ?? $this->mcpOAuthServer->resourceIdentifier(),
-        ]);
+                return false;
+            }
 
-        // Bound first, then the grant read again: a concurrent replay of the
-        // code either selects this token by its binding, or has already
-        // revoked the grant, which this read then sees.
-        if ($this->grantStore->find($grant->id)?->isRevoked !== false || $this->grantBindings->activeFor($grant) === null) {
-            $accessTokenQuery->update(['revoked' => true]);
+            $grant = $this->grantStore->find($grantId);
+
+            if ($grant === null || $grant->isRevoked || $grant->clientId !== $clientId || $grant->userIdentifier !== $userIdentifier
+                || $this->grantBindings->activeFor($grant) === null) {
+                $accessTokenQuery->update(['revoked' => true]);
+
+                return true;
+            }
+
+            $accessTokenQuery->update([
+                $bindingColumn => $this->grantStore->bindingKey($grant),
+                'audience' => $selection->identifier ?? $this->mcpOAuthServer->resourceIdentifier(),
+            ]);
+
+            $currentGrant = $this->grantStore->find($grantId);
+
+            if ($currentGrant?->isRevoked !== false || $this->grantBindings->activeFor($currentGrant) === null) {
+                $accessTokenQuery->update(['revoked' => true]);
+            }
+
+            return true;
+        });
+
+        if (! $hasBinding) {
+            // Commit the deletion before refusing issuance of the refresh token.
+            throw OAuthServerException::invalidGrant();
         }
     }
 }
