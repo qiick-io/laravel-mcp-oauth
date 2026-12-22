@@ -229,7 +229,7 @@ it('blocks a host and its subdomains, normalised to ASCII, and blocks the client
     Event::fake([McpRedirectHostBlockedEvent::class, McpClientBlockedEvent::class]);
     $hostClient = $this->createClient(['https://xn--bcher-kva.example/callback']);
     $subdomainClient = $this->createClient(['https://app.xn--bcher-kva.example/callback']);
-    $otherClient = $this->createClient(['https://other.example/callback']);
+    $otherClient = $this->createClient(['https://other.example/callback/io.github.acme%2Fserver']);
     ['client' => $productClient] = clientWithCredentials($this);
     $productClient->forceFill(['redirect_uris' => ['https://xn--bcher-kva.example/callback']])->save();
     OAuthClientMetadata::query()->where('client_id', $productClient->getKey())->delete();

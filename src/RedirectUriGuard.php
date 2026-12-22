@@ -40,8 +40,7 @@ final class RedirectUriGuard
             return false;
         }
 
-        // A callback server may decode a path separator before routing.
-        return preg_match('/%(?:2f|5c)/i', $parsed->path) === 0 && $this->isSchemeAllowedForParsed($parsed);
+        return $this->isSchemeAllowedForParsed($parsed);
     }
 
     /**
@@ -104,11 +103,18 @@ final class RedirectUriGuard
         return false;
     }
 
-    /** Browsers can remove percent-encoded dot segments before navigating. */
+    /** Browsers and callback servers may interpret separators after decoding a path segment. */
     private static function hasEncodedDotSegment(string $path): bool
     {
-        return array_any(explode('/', $path), static fn (string $segment): bool => str_contains($segment, '%')
-            && in_array(rawurldecode($segment), ['.', '..'], true));
+        return array_any(explode('/', $path), static function (string $segment): bool {
+            if (! str_contains($segment, '%')) {
+                return false;
+            }
+
+            $parts = explode('/', str_replace('\\', '/', rawurldecode($segment)));
+
+            return array_intersect($parts, ['.', '..']) !== [];
+        });
     }
 
     /**

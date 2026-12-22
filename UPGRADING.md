@@ -9,8 +9,8 @@ betas used disposable schemas and could change the public API. From
 
 From `1.0.0-rc.6`, run `composer require qiick/laravel-mcp-oauth:1.0.0-rc.7`.
 Restart long-lived workers after deploying the updated code. No database
-migration is required. Update client callback registrations whose paths
-contain percent-encoded slashes or backslashes.
+migration is required. New callback registrations reject percent-encoded dot
+segments, including those exposed when a server decodes a path separator.
 
 ### Scheduled Passport purges
 
