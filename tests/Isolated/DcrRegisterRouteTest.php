@@ -11,6 +11,7 @@ use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Sleep;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use Laravel\Passport\Client;
@@ -748,4 +749,50 @@ it('checks registration capacity while creation is serialized', function (): voi
 
     $this->postJson('/oauth/register', ['redirect_uris' => ['https://app.example/callback']])->assertCreated();
     expect($wasLocked)->toBeTrue();
+});
+
+it('waits for a competing registration while there is spare capacity', function (): void {
+    enableMcpOAuthWithKeys();
+    McpOAuthRoutes::register();
+    $this->freezeTime();
+    $firstRegistration = Cache::lock('mcp-oauth:v1:registration-capacity', 30);
+    expect($firstRegistration->get())->toBeTrue();
+    $releaseAt = now()->addMilliseconds(1250);
+    $sleepCount = 0;
+    Sleep::fake(syncWithCarbon: true);
+    Sleep::whenFakingSleep(static function () use ($firstRegistration, $releaseAt, &$sleepCount): void {
+        $sleepCount++;
+
+        if (now()->gte($releaseAt)) {
+            $firstRegistration->release();
+        }
+    });
+
+    try {
+        $this->postJson('/oauth/register', ['redirect_uris' => ['https://app.example/callback']])->assertCreated();
+        expect($sleepCount)->toBeGreaterThan(5);
+    } finally {
+        Sleep::fake(false);
+        $firstRegistration->release();
+        $this->travelBack();
+    }
+});
+
+it('applies the redirect policy to the normalized callback path', function (): void {
+    enableMcpOAuthWithKeys();
+    config()->set('mcp.redirect_domains', ['https://app.example/app']);
+    McpOAuthRoutes::register();
+
+    $redirect = 'https://app.example/other/../app/callback';
+    $this->postJson('/oauth/register', ['redirect_uris' => [$redirect]])
+        ->assertCreated()->assertJsonPath('redirect_uris.0', $redirect);
+});
+
+it('rejects encoded dot segments even inside the permitted path', function (): void {
+    enableMcpOAuthWithKeys();
+    config()->set('mcp.redirect_domains', ['https://app.example/app']);
+    McpOAuthRoutes::register();
+
+    $this->postJson('/oauth/register', ['redirect_uris' => ['https://app.example/app/%2E/callback']])
+        ->assertStatus(400)->assertJsonPath('error', 'invalid_redirect_uri');
 });

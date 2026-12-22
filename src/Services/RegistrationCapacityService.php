@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Qiick\McpOAuth\Services;
 
 use Closure;
+use Illuminate\Cache\Lock;
 use Illuminate\Contracts\Cache\LockProvider;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Contracts\Cache\Repository as CacheRepository;
@@ -18,7 +19,9 @@ final readonly class RegistrationCapacityService
 {
     private const int LEASE_SECONDS = 30;
 
-    private const int WAIT_SECONDS = 1;
+    private const int WAIT_SECONDS = 5;
+
+    private const int RETRY_MILLISECONDS = 20;
 
     public function __construct(private CacheRepository $cache, private ConfigRepository $config) {}
 
@@ -52,9 +55,16 @@ final readonly class RegistrationCapacityService
             throw new LockTimeoutException;
         }
 
+        $lock = $store->lock('mcp-oauth:v1:registration-capacity', self::LEASE_SECONDS);
+
+        if ($lock instanceof Lock) {
+            // Queued registrations can acquire the lock as soon as the short
+            // database transaction commits, without waiting a quarter second each.
+            $lock->betweenBlockedAttemptsSleepFor(self::RETRY_MILLISECONDS);
+        }
+
         /** @var TResult $result */
-        $result = $store->lock('mcp-oauth:v1:registration-capacity', self::LEASE_SECONDS)
-            ->block(self::WAIT_SECONDS, $register);
+        $result = $lock->block(self::WAIT_SECONDS, $register);
 
         return $result;
     }

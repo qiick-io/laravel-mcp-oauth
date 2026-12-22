@@ -326,9 +326,13 @@ first), holds no user key either: erasure deletes all such rows as
 housekeeping and reports them as the `detached:<table>` store, the export
 cannot include them, and the prune deletes them too.
 
-Schedule only `passport:purge --expired` for Passport's retention job. Bare
-`passport:purge` and `--revoked` delete rotated refresh tokens before they
-expire. The server needs those rows to detect reuse and revoke the family.
+Schedule `passport:purge --expired --hours=720` at the default 30-day refresh
+token lifetime. Set `--hours` to at least 24 times the longest refresh token
+lifetime in days still in use, including any previous setting whose tokens
+remain live. Refresh-token reuse detection needs both the rotated refresh token
+and its access-token row until the refresh token expires. Bare
+`passport:purge`, `--revoked`, and the default 168-hour expiration window can
+delete this evidence early.
 
 An open consent record starts its configured retention period at erasure.
 The scheduled `mcp-oauth:prune-revoked` job still removes expired evidence.

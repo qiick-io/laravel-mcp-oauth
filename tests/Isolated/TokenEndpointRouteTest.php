@@ -6,6 +6,8 @@ use Defuse\Crypto\Crypto;
 use Defuse\Crypto\Key;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Container\Container;
+use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Database\QueryException;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Http\Middleware\ConvertEmptyStringsToNull;
 use Illuminate\Http\Request;
@@ -1219,3 +1221,54 @@ it('does not leave an access or refresh token when the binding is erased before 
     expect(Passport::token()->newQuery()->count())->toBe(0)
         ->and(Passport::refreshToken()->newQuery()->count())->toBe(0);
 })->with([false, true]);
+
+it('holds the grant binding lock while writing the new access token', function (bool $isRefresh): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    $client = $this->createClient();
+    ['code' => $code, 'user' => $user] = $this->obtainAuthorizationCode($client);
+    $parameters = $this->codeExchange($client, $code);
+
+    if ($isRefresh) {
+        $issued = postToken($this, $parameters)->assertOk();
+        $parameters = refreshRequest($client, (string) $issued->json('refresh_token'));
+    }
+
+    $grantId = $this->grantStore()->activeFor((string) $client->getKey(), (string) $user->getKey())->id;
+    $driver = DB::connection()->getDriverName();
+    config()->set('database.connections.binding_peer', DB::connection()->getConfig());
+    $peer = DB::connection('binding_peer');
+    $wasBoundInTransaction = false;
+    DB::listen(static function (QueryExecuted $query) use ($grantId, $driver, $peer, &$wasBoundInTransaction): void {
+        $sql = str_replace(['`', '"'], '', strtolower($query->sql));
+
+        if (! str_starts_with($sql, 'update oauth_access_tokens set grant_binding_id')) {
+            return;
+        }
+
+        $wasBoundInTransaction = $query->connection->transactionLevel() > 0;
+
+        if ($driver === 'sqlite' || ! $wasBoundInTransaction) {
+            return;
+        }
+
+        $peer->beginTransaction();
+
+        try {
+            $peer->table('oauth_grant_bindings')->where('grant_id', $grantId)->lock('for update nowait')->first();
+            test()->fail('Erasure acquired the binding lock while the new token was being bound.');
+        } catch (QueryException $exception) {
+            expect($driver === 'pgsql' ? $exception->errorInfo[0] : $exception->errorInfo[1])
+                ->toBe($driver === 'pgsql' ? '55P03' : 3572);
+        } finally {
+            $peer->rollBack();
+        }
+    });
+
+    try {
+        postToken($this, $parameters)->assertOk();
+        expect($wasBoundInTransaction)->toBeTrue();
+    } finally {
+        DB::purge('binding_peer');
+    }
+})->with(['code exchange' => false, 'refresh' => true]);

@@ -792,14 +792,11 @@ it('exports audience and binding evidence', function (): void {
         ->and($export['oauth_grant_bindings']['rows'][0])->toHaveKeys(['revocation_reason', 'metadata']);
 });
 
-it('takes the Passport code lock before deleting its exchange evidence', function (): void {
+it('erases refresh and access tokens before locking codes and deleting exchange evidence', function (): void {
     $driver = DB::connection()->getDriverName();
 
-    if (! in_array($driver, ['mysql', 'pgsql'], true)) {
-        $this->markTestSkipped('Requires database row locks.');
-    }
-
     [, $subject] = seededSubjectAndBystander();
+    DB::table('oauth_grant_bindings')->where('user_identifier', $subject->userId)->update(['revoked_at' => now('UTC')]);
     $codeId = DB::table('oauth_auth_codes')->where('user_id', $subject->userId)->value('id');
     config()->set('database.connections.code_exchange_peer', DB::connection()->getConfig());
     $peer = DB::connection('code_exchange_peer');
@@ -808,17 +805,31 @@ it('takes the Passport code lock before deleting its exchange evidence', functio
     DB::listen(static function (QueryExecuted $query) use ($codeId, $driver, $peer, &$credentialQueries): void {
         $sql = str_replace(['`', '"'], '', strtolower($query->sql));
 
+        if (str_starts_with($sql, 'delete from oauth_refresh_tokens')) {
+            $credentialQueries[] = 'delete refresh tokens';
+        }
+
+        if (str_starts_with($sql, 'delete from oauth_access_tokens')) {
+            $credentialQueries[] = 'delete access tokens';
+        }
+
         if (str_starts_with($sql, 'delete from oauth_auth_code_exchanges')) {
             $credentialQueries[] = 'delete exchange';
 
             return;
         }
 
-        if (! str_contains($sql, 'from oauth_auth_codes') || ! str_ends_with($sql, 'for update')) {
+        if (! str_starts_with($sql, 'select id from oauth_auth_codes')) {
             return;
         }
 
         $credentialQueries[] = 'lock code';
+
+        if ($driver === 'sqlite') {
+            return;
+        }
+
+        expect($sql)->toEndWith('for update');
         $peer->beginTransaction();
 
         try {
@@ -835,7 +846,7 @@ it('takes the Passport code lock before deleting its exchange evidence', functio
     try {
         app(McpOAuthEraser::class)->erase(...$subject->arguments(McpOAuthEraser::DELETE));
 
-        expect($credentialQueries)->toBe(['lock code', 'delete exchange']);
+        expect($credentialQueries)->toBe(['delete refresh tokens', 'delete refresh tokens', 'delete access tokens', 'lock code', 'delete exchange']);
     } finally {
         DB::purge('code_exchange_peer');
     }

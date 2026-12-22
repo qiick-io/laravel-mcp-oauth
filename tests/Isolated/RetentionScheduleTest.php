@@ -6,6 +6,7 @@ use Illuminate\Console\Scheduling\Event as ScheduledEvent;
 use Illuminate\Console\Scheduling\Schedule;
 use Qiick\McpOAuth\Exceptions\InvalidMcpOAuthConfigException;
 use Qiick\McpOAuth\Laravel\McpOAuthServiceProvider;
+use Qiick\McpOAuth\McpOAuthRoutes;
 use Qiick\McpOAuth\Tests\Support\AuthorizeFlowTestCase;
 
 uses(AuthorizeFlowTestCase::class);
@@ -108,10 +109,28 @@ it('boots with every spelling of the switch Laravel reads as a boolean', functio
     '"0"' => ['0', false],
 ]);
 
-it('warns about scheduled Passport purges that remove rotated tokens early', function (): void {
+it('checks that Passport purge retention covers the refresh lifetime', function (string $options, bool $isSafe, int $lifetimeDays = 30): void {
     $this->enableOAuth();
-    app(Schedule::class)->command('passport:purge')->daily();
+    config()->set('mcp-oauth.refresh_token_ttl_days', $lifetimeDays);
+    McpOAuthRoutes::register();
+    app(Schedule::class)->command(trim('passport:purge '.$options))->daily();
+    $minimumHours = $lifetimeDays * 24;
+    $warning = "Schedule passport:purge --expired --hours={$minimumHours} or greater to preserve refresh-token reuse detection.";
+    $check = $this->artisan('mcp-oauth:check');
 
-    $this->artisan('mcp-oauth:check')
-        ->expectsOutput('Schedule passport:purge --expired to preserve refresh-token reuse detection.');
-});
+    if ($isSafe) {
+        $check->doesntExpectOutput($warning);
+    } else {
+        $check->expectsOutput($warning);
+    }
+
+    $check->assertSuccessful();
+})->with([
+    'bare purge' => ['', false],
+    'default hours' => ['--expired', false],
+    'short retention' => ['--expired --hours=719', false],
+    'configured lifetime' => ['--expired --hours=720', false, 45],
+    'exact lifetime' => ['--expired --hours=720', true],
+    'quoted longer retention' => ['--expired --hours "721"', true],
+    'revoked regardless of hours' => ['--expired --hours=720 --revoked', false],
+]);

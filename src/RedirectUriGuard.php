@@ -61,9 +61,19 @@ final class RedirectUriGuard
             return false;
         }
 
-        if (! $this->isHttpFamilyScheme($redirect->scheme) || in_array('*', $allowedDomains, true)) {
+        if (! $this->isHttpFamilyScheme($redirect->scheme)) {
             return true;
         }
+
+        if (self::hasEncodedDotSegment($redirect->path)) {
+            return false;
+        }
+
+        if (in_array('*', $allowedDomains, true)) {
+            return true;
+        }
+
+        $redirectPath = UriString::removeDotSegments($redirect->path);
 
         foreach ($allowedDomains as $domain) {
             try {
@@ -72,23 +82,32 @@ final class RedirectUriGuard
                 continue;
             }
 
-            if ($allowed->query !== null) {
+            if ($allowed->query !== null || self::hasEncodedDotSegment($allowed->path)) {
                 continue;
             }
 
+            $allowedPath = UriString::removeDotSegments($allowed->path);
+
             if ($this->isLoopbackRedirectUri($redirectUri) && $this->isHttpFamilyScheme($allowed->scheme)
-                && $allowed->port === null && trim($allowed->path, '/') === ''
+                && $allowed->port === null && trim($allowedPath, '/') === ''
                 && in_array($allowed->normalizedHost, $this->loopbackHosts(), true)) {
                 return true;
             }
 
             if ($redirect->scheme === $allowed->scheme && $redirect->normalizedHost === $allowed->normalizedHost
-                && $redirect->port === $allowed->port && str_starts_with($redirect->path, rtrim($allowed->path, '/').'/')) {
+                && $redirect->port === $allowed->port && str_starts_with($redirectPath, rtrim($allowedPath, '/').'/')) {
                 return true;
             }
         }
 
         return false;
+    }
+
+    /** Browsers can remove percent-encoded dot segments before navigating. */
+    private static function hasEncodedDotSegment(string $path): bool
+    {
+        return array_any(explode('/', $path), static fn (string $segment): bool => str_contains($segment, '%')
+            && in_array(rawurldecode($segment), ['.', '..'], true));
     }
 
     /**
