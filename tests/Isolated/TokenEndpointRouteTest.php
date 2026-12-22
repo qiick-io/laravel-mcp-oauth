@@ -1240,8 +1240,19 @@ it('holds the grant binding lock while writing the new access token', function (
     config()->set('database.connections.binding_peer', DB::connection()->getConfig());
     $peer = DB::connection('binding_peer');
     $wasBoundInTransaction = false;
-    DB::listen(static function (QueryExecuted $query) use ($grantId, $driver, $peer, &$wasBoundInTransaction): void {
+    $bindingQueries = [];
+    DB::listen(static function (QueryExecuted $query) use ($grantId, $driver, $peer, &$wasBoundInTransaction, &$bindingQueries): void {
         $sql = str_replace(['`', '"'], '', strtolower($query->sql));
+
+        if ($query->connection->transactionLevel() > 0) {
+            if ($sql === 'update oauth_grant_bindings set grant_id = grant_id where 1 = 0') {
+                $bindingQueries[] = 'reserve SQLite writer';
+            }
+
+            if (str_starts_with($sql, 'select grant_id from oauth_grant_bindings')) {
+                $bindingQueries[] = 'read binding';
+            }
+        }
 
         if (! str_starts_with($sql, 'update oauth_access_tokens set grant_binding_id')) {
             return;
@@ -1273,6 +1284,7 @@ it('holds the grant binding lock while writing the new access token', function (
     try {
         postToken($this, $parameters)->assertOk();
         expect($wasBoundInTransaction)->toBeTrue();
+        expect($bindingQueries)->toBe($driver === 'sqlite' ? ['reserve SQLite writer', 'read binding'] : ['read binding']);
     } finally {
         DB::purge('binding_peer');
     }

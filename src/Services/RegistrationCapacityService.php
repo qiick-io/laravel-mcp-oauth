@@ -17,12 +17,6 @@ use Qiick\McpOAuth\Internal\BoundedPositiveInt;
 /** @internal */
 final readonly class RegistrationCapacityService
 {
-    private const int LEASE_SECONDS = 30;
-
-    private const int WAIT_SECONDS = 5;
-
-    private const int RETRY_MILLISECONDS = 20;
-
     public function __construct(private CacheRepository $cache, private ConfigRepository $config) {}
 
     public function hasReachedLimit(): bool
@@ -55,16 +49,20 @@ final readonly class RegistrationCapacityService
             throw new LockTimeoutException;
         }
 
-        $lock = $store->lock('mcp-oauth:v1:registration-capacity', self::LEASE_SECONDS);
+        // Keep the timing values executable so PCOV can attribute their mutations.
+        $leaseSeconds = 30;
+        $waitSeconds = 5;
+        $retryMilliseconds = 20;
+        $lock = $store->lock('mcp-oauth:v1:registration-capacity', $leaseSeconds);
 
         if ($lock instanceof Lock) {
             // Queued registrations can acquire the lock as soon as the short
             // database transaction commits, without waiting a quarter second each.
-            $lock->betweenBlockedAttemptsSleepFor(self::RETRY_MILLISECONDS);
+            $lock->betweenBlockedAttemptsSleepFor($retryMilliseconds);
         }
 
         /** @var TResult $result */
-        $result = $lock->block(self::WAIT_SECONDS, $register);
+        $result = $lock->block($waitSeconds, $register);
 
         return $result;
     }

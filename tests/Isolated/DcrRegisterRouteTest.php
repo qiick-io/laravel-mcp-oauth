@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Carbon\CarbonInterval;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Http\Middleware\ConvertEmptyStringsToNull;
@@ -771,6 +772,7 @@ it('waits for a competing registration while there is spare capacity', function 
     try {
         $this->postJson('/oauth/register', ['redirect_uris' => ['https://app.example/callback']])->assertCreated();
         expect($sleepCount)->toBeGreaterThan(5);
+        Sleep::assertSlept(static fn (CarbonInterval $duration): bool => (int) $duration->totalMilliseconds === 20, $sleepCount);
     } finally {
         Sleep::fake(false);
         $firstRegistration->release();

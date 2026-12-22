@@ -8,6 +8,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Sleep;
 use Laravel\Passport\Client;
 use Laravel\Passport\ClientRepository;
 use Laravel\Passport\Passport;
@@ -1021,4 +1022,25 @@ it('rechecks registration capacity after a metadata document was fetched', funct
     expect(fn () => app(ClientMetadataRegistryService::class)->resolve(CIMD_CLIENT_IDENTIFIER, canRegister: true))
         ->toThrow(ClientMetadataUnavailableException::class)
         ->and(Passport::client()->newQuery()->count())->toBe(1);
+});
+
+it('releases the CIMD fetch reservation when registration capacity is busy', function (): void {
+    $this->mock(ClientMetadataDocumentFetcherContract::class)->shouldReceive('fetch')->andReturn(fetchedMetadata());
+    $this->freezeTime();
+    $lock = Cache::lock('mcp-oauth:v1:registration-capacity', 30);
+    expect($lock->get())->toBeTrue();
+    Sleep::fake(syncWithCarbon: true);
+    $registry = app(ClientMetadataRegistryService::class);
+
+    try {
+        expect(fn () => $registry->resolve(CIMD_CLIENT_IDENTIFIER, canRegister: true))
+            ->toThrow(ClientMetadataUnavailableException::class)
+            ->and(OAuthClientMetadata::query()->count())->toBe(0)
+            ->and(Cache::has('mcp-oauth:v1:cimd:'.hash('sha256', CIMD_CLIENT_IDENTIFIER)))->toBeFalse();
+    } finally {
+        Sleep::fake(false);
+        $lock->release();
+    }
+
+    expect($registry->resolve(CIMD_CLIENT_IDENTIFIER, canRegister: true))->toBeInstanceOf(Client::class);
 });

@@ -601,15 +601,33 @@ it('revokes the product\'s grants before it writes any Passport row of the clien
         ->and(areClientCredentialsRevoked($client))->toBeTrue();
 })->with(['block', 'organisation reassignment', 'CIMD sweep', 'CIMD refetch']);
 
-it('renews a previously expired host block', function (): void {
+it('renews a host block once its expiry is reached', function (int $offsetSeconds): void {
+    $this->freezeSecond();
     $action = app(BlockRedirectHostAction::class);
     $block = $action->execute('expired.example', null, false);
-    $block->update(['expires_at' => now()->subMinute()]);
+    $block->update(['expires_at' => now()->addSeconds($offsetSeconds), 'metadata' => ['legacy' => 'previous block']]);
 
     $renewed = $action->execute('expired.example', null, true, 'Renewed');
 
     expect($renewed->getKey())->toBe($block->getKey())
         ->and($renewed->getAttribute('expires_at'))->toBeNull()
         ->and($renewed->getAttribute('reason'))->toBe('Renewed')
+        ->and($renewed->getAttribute('metadata'))->toBeNull()
         ->and(app(RedirectUriGuard::class)->isHostBlocked('sub.expired.example'))->toBeTrue();
-});
+})->with(['expired earlier' => -60, 'expiry boundary' => 0]);
+
+it('preserves the policy and evidence of an active host block', function (?int $expirySeconds): void {
+    $action = app(BlockRedirectHostAction::class);
+    $block = $action->execute('active.example', null, false, 'Original block');
+    $block->update([
+        'expires_at' => $expirySeconds === null ? null : now()->addSeconds($expirySeconds),
+        'metadata' => ['case' => 'original'],
+    ]);
+
+    $repeated = $action->execute('active.example', null, true, 'Replacement');
+
+    expect($repeated->getKey())->toBe($block->getKey())
+        ->and($repeated->match_mode)->toBe(OAuthBlockedRedirectHost::MATCH_MODE_EXACT)
+        ->and($repeated->getAttribute('reason'))->toBe('Original block')
+        ->and($repeated->getAttribute('metadata'))->toBe(['case' => 'original']);
+})->with(['permanent' => null, 'expires later' => 60]);
