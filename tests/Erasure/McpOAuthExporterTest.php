@@ -836,8 +836,12 @@ it('erases refresh and access tokens before locking codes and deleting exchange 
             $peer->table('oauth_auth_codes')->where('id', $codeId)->lock('for update nowait')->first();
             test()->fail('The exchange connection acquired a code lock during erasure.');
         } catch (QueryException $exception) {
-            expect($driver === 'pgsql' ? $exception->errorInfo[0] : $exception->errorInfo[1])
-                ->toBe($driver === 'pgsql' ? '55P03' : 3572);
+            $expectedSqlState = match (true) {
+                $driver === 'pgsql' => '55P03',
+                $peer instanceof MySqlConnection && $peer->isMaria() => 1205,
+                default => 3572,
+            };
+            expect($driver === 'pgsql' ? $exception->errorInfo[0] : $exception->errorInfo[1])->toBe($expectedSqlState);
         } finally {
             $peer->rollBack();
         }

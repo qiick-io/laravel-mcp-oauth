@@ -7,6 +7,7 @@ use Defuse\Crypto\Key;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Container\Container;
 use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Database\MySqlConnection;
 use Illuminate\Database\QueryException;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Http\Middleware\ConvertEmptyStringsToNull;
@@ -1258,8 +1259,12 @@ it('holds the grant binding lock while writing the new access token', function (
             $peer->table('oauth_grant_bindings')->where('grant_id', $grantId)->lock('for update nowait')->first();
             test()->fail('Erasure acquired the binding lock while the new token was being bound.');
         } catch (QueryException $exception) {
-            expect($driver === 'pgsql' ? $exception->errorInfo[0] : $exception->errorInfo[1])
-                ->toBe($driver === 'pgsql' ? '55P03' : 3572);
+            $expectedSqlState = match (true) {
+                $driver === 'pgsql' => '55P03',
+                $peer instanceof MySqlConnection && $peer->isMaria() => 1205,
+                default => 3572,
+            };
+            expect($driver === 'pgsql' ? $exception->errorInfo[0] : $exception->errorInfo[1])->toBe($expectedSqlState);
         } finally {
             $peer->rollBack();
         }

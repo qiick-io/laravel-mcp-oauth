@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Qiick\McpOAuth\Actions;
 
 use Illuminate\Contracts\Config\Repository as ConfigRepository;
+use Illuminate\Database\Query\Expression;
+use Illuminate\Database\SQLiteConnection;
 use Laravel\Passport\Passport;
 use League\OAuth2\Server\Exception\OAuthServerException;
 use Qiick\McpOAuth\Contracts\GrantStoreContract;
@@ -60,9 +62,16 @@ final class BindAccessTokenAction
         $selection = TokenResourceSelectionData::from(request());
         $grantId = $this->consumedAuthCodeGrant->take();
         $token = Passport::token();
+        $connection = $token->getConnection();
         /** @var bool $hasBinding Laravel 12 types transaction() as mixed. */
-        $hasBinding = $token->getConnection()->transaction(function () use ($token, $accessTokenId, $userIdentifier, $clientId, $bindingColumn, $selection, $grantId): bool {
+        $hasBinding = $connection->transaction(function () use ($connection, $token, $accessTokenId, $userIdentifier, $clientId, $bindingColumn, $selection, $grantId): bool {
             $accessTokenQuery = $token->newQuery()->whereKey($accessTokenId);
+
+            if ($connection instanceof SQLiteConnection) {
+                // SQLite ignores FOR UPDATE. Acquire its writer lock before
+                // reading the binding so a competing write cannot stale the snapshot.
+                GrantBindingsService::query()->whereRaw('1 = 0')->update(['grant_id' => new Expression('grant_id')]);
+            }
 
             // Erasure takes the same lock before scanning for credentials. If
             // it won, this read sees the binding deletion even when Passport
