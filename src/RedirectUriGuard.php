@@ -44,6 +44,80 @@ final class RedirectUriGuard
     }
 
     /**
+     * Applies the same domain policy to DCR and CIMD. The registration keeps
+     * the original URI for exact redirect matching at authorization.
+     *
+     * @param  list<string>  $allowedDomains
+     */
+    public function isAllowedForRegistration(string $redirectUri, array $allowedDomains): bool
+    {
+        if (! $this->isAcceptableForRegistration($redirectUri)) {
+            return false;
+        }
+
+        $redirect = $this->parseCanonical($redirectUri);
+
+        if ($redirect->normalizedHost !== null && $this->isHostBlocked($redirect->normalizedHost)) {
+            return false;
+        }
+
+        if (! $this->isHttpFamilyScheme($redirect->scheme)) {
+            return true;
+        }
+
+        if (self::hasEncodedDotSegment($redirect->path)) {
+            return false;
+        }
+
+        if (in_array('*', $allowedDomains, true)) {
+            return true;
+        }
+
+        $redirectPath = UriString::removeDotSegments($redirect->path);
+
+        foreach ($allowedDomains as $domain) {
+            try {
+                $allowed = $this->parseCanonical($domain);
+            } catch (InvalidArgumentException) {
+                continue;
+            }
+
+            if ($allowed->query !== null || self::hasEncodedDotSegment($allowed->path)) {
+                continue;
+            }
+
+            $allowedPath = UriString::removeDotSegments($allowed->path);
+
+            if ($this->isLoopbackRedirectUri($redirectUri) && $this->isHttpFamilyScheme($allowed->scheme)
+                && $allowed->port === null && trim($allowedPath, '/') === ''
+                && in_array($allowed->normalizedHost, $this->loopbackHosts(), true)) {
+                return true;
+            }
+
+            if ($redirect->scheme === $allowed->scheme && $redirect->normalizedHost === $allowed->normalizedHost
+                && $redirect->port === $allowed->port && str_starts_with($redirectPath, rtrim($allowedPath, '/').'/')) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** Browsers and callback servers may interpret separators after decoding a path segment. */
+    private static function hasEncodedDotSegment(string $path): bool
+    {
+        return array_any(explode('/', $path), static function (string $segment): bool {
+            if (! str_contains($segment, '%')) {
+                return false;
+            }
+
+            $parts = explode('/', str_replace('\\', '/', rawurldecode($segment)));
+
+            return array_intersect($parts, ['.', '..']) !== [];
+        });
+    }
+
+    /**
      * @throws InvalidArgumentException
      */
     public function normalizeHost(string $host): string

@@ -96,6 +96,12 @@ final class McpOAuthEraser
                 $stores["detached:{$refreshTable}"] = self::counts(deleted: self::deleteOrCount($subjectStores->detachedRefreshTokens, $dryRun));
 
                 foreach ($subjectCredentials as $table => $query) {
+                    if (! $dryRun && $organisationId === null && $table === $subjectStores->tables['exchanges']) {
+                        // Exchange locks the code before it writes its evidence.
+                        (clone $subjectCredentials[$subjectStores->tables['auth_codes']])
+                            ->orderBy('id')->lockForUpdate()->get(['id']);
+                    }
+
                     $stores[$table] = self::counts(deleted: self::deleteOrCount($query, $dryRun));
                 }
 

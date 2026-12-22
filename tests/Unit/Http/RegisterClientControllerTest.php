@@ -16,6 +16,7 @@ use Qiick\McpOAuth\Http\Controllers\RegisterClientController;
 use Qiick\McpOAuth\Internal\BlockedHostCatalog;
 use Qiick\McpOAuth\McpOAuthServer;
 use Qiick\McpOAuth\RedirectUriGuard;
+use Qiick\McpOAuth\Services\RegistrationCapacityService;
 
 beforeEach(function (): void {
     Schema::dropIfExists('oauth_clients');
@@ -40,12 +41,13 @@ function makeRegisterClientController(?BlockedHostCatalog $blockedHosts = null):
 {
     $guard = new RedirectUriGuard($blockedHosts ?? new BlockedHostCatalog([]));
     $config = Mockery::mock(ConfigRepository::class);
+    $config->shouldReceive('get')->with('mcp.redirect_domains', [])->andReturn(['*']);
     $config->shouldReceive('get')
         ->with('mcp-oauth.registrations_global_cap')
         ->andReturn(10_000)
         ->byDefault();
 
-    return [new RegisterClientController($guard, new ClientMetadataUriGuard, $config, app(McpOAuthServer::class)), $guard];
+    return [new RegisterClientController($guard, new ClientMetadataUriGuard, $config, app(McpOAuthServer::class), new RegistrationCapacityService(cache()->store(), $config)), $guard];
 }
 
 /**
@@ -105,6 +107,7 @@ it('returns 400 for a blocked redirect host', function (): void {
 it('returns 503 when the global registration cap is reached', function (): void {
     $guard = new RedirectUriGuard(new BlockedHostCatalog([]));
     $config = Mockery::mock(ConfigRepository::class);
+    $config->shouldReceive('get')->with('mcp.redirect_domains', [])->andReturn(['*']);
     $config->shouldReceive('get')
         ->with('mcp-oauth.registrations_global_cap')
         ->andReturn(1);
@@ -118,7 +121,7 @@ it('returns 503 when the global registration cap is reached', function (): void 
         'revoked' => false,
     ]);
 
-    $controller = new RegisterClientController($guard, new ClientMetadataUriGuard, $config, app(McpOAuthServer::class));
+    $controller = new RegisterClientController($guard, new ClientMetadataUriGuard, $config, app(McpOAuthServer::class), new RegistrationCapacityService(cache()->store(), $config));
     $response = $controller(Request::create('/oauth/register', 'POST', [
         'client_name' => 'Over Cap',
         'redirect_uris' => ['https://app.example/callback'],

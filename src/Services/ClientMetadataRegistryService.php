@@ -6,6 +6,7 @@ namespace Qiick\McpOAuth\Services;
 
 use DateTimeInterface;
 use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Contracts\Cache\Repository as CacheRepository;
 use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Contracts\Container\Container;
@@ -47,6 +48,7 @@ final class ClientMetadataRegistryService
         private readonly RedirectUriGuard $redirectUriGuard,
         private readonly ClientRepository $clients,
         private readonly CacheRepository $cache,
+        private readonly RegistrationCapacityService $capacity,
     ) {}
 
     /**
@@ -90,7 +92,7 @@ final class ClientMetadataRegistryService
             return $client !== null && $this->hasAllowedRedirects(self::stringList($client->getAttribute('redirect_uris'))) ? $client : null;
         }
 
-        if ($metadata === null && $this->hasReachedRegistrationCapacity()) {
+        if ($metadata === null && $this->capacity->hasReachedLimit()) {
             throw new ClientMetadataUnavailableException;
         }
 
@@ -116,11 +118,20 @@ final class ClientMetadataRegistryService
         $response = $this->container->make(ClientMetadataDocumentFetcherContract::class)->fetch($url, is_string($etag) ? $etag : null);
 
         try {
-            /** @var Client|null $resolved Laravel 12 types transaction() as mixed */
-            $resolved = Passport::client()->getConnection()->transaction(
-                fn (): ?Client => $this->applyFetch($url, $metadata, $response),
-                attempts: 3,
-            );
+            $apply = function () use ($url, $metadata, $response): ?Client {
+                /** @var Client|null $client Laravel 12 types transaction() as mixed */
+                $client = Passport::client()->getConnection()->transaction(
+                    fn (): ?Client => $this->applyFetch($url, $metadata, $response),
+                    attempts: 3,
+                );
+
+                return $client;
+            };
+            $resolved = $metadata === null ? $this->capacity->duringRegistration($apply) : $apply();
+        } catch (LockTimeoutException) {
+            $this->cache->forget($retryKey);
+
+            throw new ClientMetadataUnavailableException;
         } catch (UniqueConstraintViolationException $exception) {
             // The metadata URL's unique digest serialises concurrent first registrations.
             $winner = $this->findMetadata($url);
@@ -378,13 +389,6 @@ final class ClientMetadataRegistryService
         }
     }
 
-    private function hasReachedRegistrationCapacity(): bool
-    {
-        $capacity = BoundedPositiveInt::require($this->config->get('mcp-oauth.registrations_global_cap'), 'registrations_global_cap', BoundedPositiveInt::REGISTRATIONS_GLOBAL_CAP_MAX);
-
-        return Passport::client()->newQuery()->where('revoked', false)->count() >= $capacity;
-    }
-
     /** @param list<string> $redirectUris */
     private function hasAllowedRedirects(array $redirectUris): bool
     {
@@ -400,34 +404,10 @@ final class ClientMetadataRegistryService
     /** Applies the MCP redirect domain policy to the document's callbacks. */
     private function isAllowedRedirectUri(string $redirectUri): bool
     {
-        if (strlen($redirectUri) > 1024 || ! $this->redirectUriGuard->isAcceptableForRegistration($redirectUri)) {
-            return false;
-        }
-
-        $parsed = $this->redirectUriGuard->parseCanonical($redirectUri);
-
-        if ($parsed->normalizedHost !== null && $this->redirectUriGuard->isHostBlocked($parsed->normalizedHost)) {
-            return false;
-        }
-
-        if ($parsed->scheme !== 'http' && $parsed->scheme !== 'https') {
-            return true;
-        }
-
-        $allowedDomains = self::stringList($this->config->get('mcp.redirect_domains', ['*']));
-
-        foreach ($allowedDomains as $domain) {
-            if ($domain === '*' || str_starts_with($redirectUri, rtrim($domain, '/').'/')) {
-                return true;
-            }
-
-            if ($parsed->scheme === 'http' && $this->redirectUriGuard->isLoopbackRedirectUri($redirectUri)
-                && in_array(rtrim(Str::after($domain, '://'), '/'), ['localhost', '127.0.0.1', '[::1]'], true)) {
-                return true;
-            }
-        }
-
-        return false;
+        return strlen($redirectUri) <= 1024 && $this->redirectUriGuard->isAllowedForRegistration(
+            $redirectUri,
+            self::stringList($this->config->get('mcp.redirect_domains', ['*'])),
+        );
     }
 
     private function applyFetch(string $url, ?OAuthClientMetadata $beforeFetch, ClientMetadataDocumentData $response): ?Client
@@ -492,6 +472,10 @@ final class ClientMetadataRegistryService
 
         if ($client !== null && ($client->getAttribute('redirect_uris') !== $redirectUris || $client->getAttribute('grant_types') !== $grantTypes)) {
             $this->revokeIssuedCredentials($client, 'metadata_document_changed');
+        }
+
+        if ($client === null && $this->capacity->hasReachedLimit()) {
+            throw new ClientMetadataUnavailableException;
         }
 
         $client ??= $this->clients->createAuthorizationCodeGrantClient($name, $redirectUris, confidential: false);

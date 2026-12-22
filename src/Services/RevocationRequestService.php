@@ -10,6 +10,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Str;
 use Laravel\Passport\Client;
 use Laravel\Passport\Passport;
+use SensitiveParameter;
 
 /**
  * Reads `POST oauth/revoke` (RFC 7009 §2.1): the `token`, and the client that
@@ -93,7 +94,7 @@ final class RevocationRequestService
         return $token;
     }
 
-    private function presentsItsSecret(Client $client, mixed $clientSecret): bool
+    private function presentsItsSecret(Client $client, #[SensitiveParameter] mixed $clientSecret): bool
     {
         $storedSecret = $client->getAttribute('secret');
 

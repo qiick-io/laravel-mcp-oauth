@@ -28,6 +28,27 @@ it('accepts https and loopback http including IPv6', function (): void {
         ->and($guard->isAcceptableForRegistration('http://[::1]/cb'))->toBeTrue();
 });
 
+it('allows encoded separators in callback path data and query values', function (string $encodedSeparator): void {
+    $guard = new RedirectUriGuard;
+    $callback = 'https://app.example/cb/io.github.acme'.$encodedSeparator.'server?value='.$encodedSeparator;
+
+    expect($guard->isAcceptableForRegistration($callback))->toBeTrue()
+        ->and($guard->isAllowedForRegistration($callback, ['https://app.example/cb']))->toBeTrue();
+})->with(['%2f', '%2F', '%5c', '%5C']);
+
+it('refuses encoded dot segments in the registration policy', function (string $path): void {
+    $guard = new RedirectUriGuard;
+    $callback = 'https://app.example/cb/'.$path;
+
+    expect($guard->isAllowedForRegistration($callback, ['https://app.example/cb']))->toBeFalse()
+        ->and($guard->isAllowedForRegistration($callback, ['*']))->toBeFalse();
+})->with([
+    'encoded slash separators with a parent segment' => ['child%2F..%2Fcallback'],
+    'encoded separators with a single dot' => ['child%5c.%5Ccallback'],
+    'encoded dots with backslash separators' => ['child%5C%2e%2e%5ccallback'],
+    'encoded single dot' => ['%2E/callback'],
+]);
+
 it('refuses non-ASCII registered hosts', function (string $uri): void {
     $guard = new RedirectUriGuard;
 
@@ -99,7 +120,7 @@ it('flags a client when any redirect host is blocked or non-ASCII', function ():
     $blocked = new Client;
     $blocked->forceFill(['redirect_uris' => ['https://evil.test/cb']]);
     $clean = new Client;
-    $clean->forceFill(['redirect_uris' => ['https://app.example/cb']]);
+    $clean->forceFill(['redirect_uris' => ['https://app.example/cb/io.github.acme%2Fserver']]);
     $nonAscii = new Client;
     $nonAscii->forceFill(['redirect_uris' => ['https://bücher.example/cb']]);
 

@@ -12,7 +12,7 @@
 
 PHPStan at `max` and the existing CI checks cover PHP. CodeQL covers GitHub Actions and JavaScript/TypeScript.
 
-> **Pre-release.** These instructions target `1.0.0-rc.6`. Pin an exact release candidate; the public API may still change before `1.0.0`.
+> **Pre-release.** These instructions target `1.0.0-rc.7`. Pin an exact release candidate; the public API may still change before `1.0.0`.
 
 OAuth authorization server for laravel/mcp endpoints in qiick Laravel products.
 
@@ -61,17 +61,16 @@ Published betas used disposable schemas and pre-release contracts. Follow
 Use these commands after the release candidate is published.
 
 ```bash
-composer require qiick/laravel-mcp-oauth:1.0.0-rc.6
+composer require qiick/laravel-mcp-oauth:1.0.0-rc.7
 php artisan vendor:publish --tag=mcp-oauth-config
 php artisan vendor:publish --tag=passport-migrations
-php artisan vendor:publish --tag=mcp-oauth-migrations
 ```
 
 If your app pins Access or Outbound to 0.x, update those Composer constraints
 before installing the release candidate. While a dependency has only an RC,
 opt into that dependency with `^1.0@RC` in the app's root Composer requirements.
 
-Before running `php artisan migrate`, add a migration in the host app for
+The package auto-loads its own migrations. Before running `php artisan migrate`, add a migration in the host app for
 [the Passport token binding columns](./docs/reference-schema.md#passport-token-binding).
 Order it after Passport creates `oauth_access_tokens` and use the key type of
 the product's grant table. On `develop`,
@@ -322,10 +321,18 @@ A credential whose client row is gone names no provider, so export and
 erasure attribute it to no one. `mcp-oauth:prune-unused-clients` deletes every
 such code and access token, registered or not; run it before an erasure if
 those must be gone too. A refresh token whose access token is gone, as
-Passport's `passport:purge` leaves one (it deletes expired access tokens
+Passport's `passport:purge --expired` leaves one (it deletes expired access tokens
 first), holds no user key either: erasure deletes all such rows as
 housekeeping and reports them as the `detached:<table>` store, the export
 cannot include them, and the prune deletes them too.
+
+Schedule `passport:purge --expired --hours=720` at the default 30-day refresh
+token lifetime. Set `--hours` to at least 24 times the longest refresh token
+lifetime in days still in use, including any previous setting whose tokens
+remain live. Refresh-token reuse detection needs both the rotated refresh token
+and its access-token row until the refresh token expires. Bare
+`passport:purge`, `--revoked`, and the default 168-hour expiration window can
+delete this evidence early.
 
 An open consent record starts its configured retention period at erasure.
 The scheduled `mcp-oauth:prune-revoked` job still removes expired evidence.

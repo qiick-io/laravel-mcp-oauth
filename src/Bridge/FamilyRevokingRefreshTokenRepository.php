@@ -150,7 +150,15 @@ final class FamilyRevokingRefreshTokenRepository extends RefreshTokenRepository
             return true;
         }
 
-        return $this->grantBindings->activeFor($grant) === null;
+        if ($this->grantBindings->activeFor($grant) === null) {
+            return true;
+        }
+
+        // Passport can leave the old refresh token in place, skipping the CAS
+        // hook. Record the verified grant here before League revokes its access token.
+        app(ConsumedAuthCodeGrant::class)->record($grant->id);
+
+        return false;
     }
 
     /**
