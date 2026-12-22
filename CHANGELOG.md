@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `conventions.adopted` lists F43 now that `GOVERNANCE.md`, Contributor Covenant 2.1 and `CONTRIBUTING.md` are merged.
+
 ## [1.0.0-rc.6] - 2026-12-21
 
 ### Upgrade notes

@@ -5,7 +5,7 @@
     "package": true,
     "erasure": true,
     "conventions": {
-        "adopted": ["F36", "F37", "F41", "F44", "F45"],
+        "adopted": ["F36", "F37", "F41", "F43", "F44", "F45"],
         "divergences": {
             "F9": {
                 "reason": "The check reads only the command file; the retention commands delegate to Actions that delete in chunks (PruneUnusedClientsAction and PurgeRevokedRecordsAction chunkById(100), PruneAuthCodeExchangesAction lazyById). The package schedules all three onOneServer. Remove once qiick-io/app-ui#265 lands.",
