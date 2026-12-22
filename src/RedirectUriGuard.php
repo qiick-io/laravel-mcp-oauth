@@ -44,6 +44,54 @@ final class RedirectUriGuard
     }
 
     /**
+     * Applies the same domain policy to DCR and CIMD. The registration keeps
+     * the original URI for exact redirect matching at authorization.
+     *
+     * @param  list<string>  $allowedDomains
+     */
+    public function isAllowedForRegistration(string $redirectUri, array $allowedDomains): bool
+    {
+        if (! $this->isAcceptableForRegistration($redirectUri)) {
+            return false;
+        }
+
+        $redirect = $this->parseCanonical($redirectUri);
+
+        if ($redirect->normalizedHost !== null && $this->isHostBlocked($redirect->normalizedHost)) {
+            return false;
+        }
+
+        if (! $this->isHttpFamilyScheme($redirect->scheme) || in_array('*', $allowedDomains, true)) {
+            return true;
+        }
+
+        foreach ($allowedDomains as $domain) {
+            try {
+                $allowed = $this->parseCanonical($domain);
+            } catch (InvalidArgumentException) {
+                continue;
+            }
+
+            if ($allowed->query !== null) {
+                continue;
+            }
+
+            if ($this->isLoopbackRedirectUri($redirectUri) && $this->isHttpFamilyScheme($allowed->scheme)
+                && $allowed->port === null && trim($allowed->path, '/') === ''
+                && in_array($allowed->normalizedHost, $this->loopbackHosts(), true)) {
+                return true;
+            }
+
+            if ($redirect->scheme === $allowed->scheme && $redirect->normalizedHost === $allowed->normalizedHost
+                && $redirect->port === $allowed->port && str_starts_with($redirect->path, rtrim($allowed->path, '/').'/')) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * @throws InvalidArgumentException
      */
     public function normalizeHost(string $host): string

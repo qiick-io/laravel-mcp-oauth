@@ -64,14 +64,13 @@ Use these commands after the release candidate is published.
 composer require qiick/laravel-mcp-oauth:1.0.0-rc.6
 php artisan vendor:publish --tag=mcp-oauth-config
 php artisan vendor:publish --tag=passport-migrations
-php artisan vendor:publish --tag=mcp-oauth-migrations
 ```
 
 If your app pins Access or Outbound to 0.x, update those Composer constraints
 before installing the release candidate. While a dependency has only an RC,
 opt into that dependency with `^1.0@RC` in the app's root Composer requirements.
 
-Before running `php artisan migrate`, add a migration in the host app for
+The package auto-loads its own migrations. Before running `php artisan migrate`, add a migration in the host app for
 [the Passport token binding columns](./docs/reference-schema.md#passport-token-binding).
 Order it after Passport creates `oauth_access_tokens` and use the key type of
 the product's grant table. On `develop`,
@@ -322,10 +321,14 @@ A credential whose client row is gone names no provider, so export and
 erasure attribute it to no one. `mcp-oauth:prune-unused-clients` deletes every
 such code and access token, registered or not; run it before an erasure if
 those must be gone too. A refresh token whose access token is gone, as
-Passport's `passport:purge` leaves one (it deletes expired access tokens
+Passport's `passport:purge --expired` leaves one (it deletes expired access tokens
 first), holds no user key either: erasure deletes all such rows as
 housekeeping and reports them as the `detached:<table>` store, the export
 cannot include them, and the prune deletes them too.
+
+Schedule only `passport:purge --expired` for Passport's retention job. Bare
+`passport:purge` and `--revoked` delete rotated refresh tokens before they
+expire. The server needs those rows to detect reuse and revoke the family.
 
 An open consent record starts its configured retention period at erasure.
 The scheduled `mcp-oauth:prune-revoked` job still removes expired evidence.

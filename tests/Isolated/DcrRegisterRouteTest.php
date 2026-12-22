@@ -6,6 +6,7 @@ use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Http\Middleware\ConvertEmptyStringsToNull;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Route;
@@ -160,6 +161,7 @@ it('registers a public client through the redirect URI guard', function (): void
 
     $response->assertCreated()
         ->assertJsonPath('token_endpoint_auth_method', 'none')
+        ->assertJsonPath('client_name', 'Cursor')
         ->assertJsonPath('redirect_uris.0', 'https://app.example/callback')
         // Metadata the client did not send is not answered as null.
         ->assertJsonMissingPath('logo_uri')
@@ -716,4 +718,34 @@ it('records the MCP spec revision the client registered under (M8)', function ()
     ])->assertCreated();
 
     expect(OAuthClientMetadata::query()->where('client_id', $response->json('client_id'))->sole()->getAttribute('spec_revision'))->toBe('2026-07-28');
+});
+
+it('compares the redirect allowlist case-insensitively while storing the original URI', function (string $policy, string $redirect): void {
+    enableMcpOAuthWithKeys();
+    config()->set('mcp.redirect_domains', [$policy]);
+    McpOAuthRoutes::register();
+
+    $this->postJson('/oauth/register', ['redirect_uris' => [$redirect]])
+        ->assertCreated()->assertJsonPath('redirect_uris.0', $redirect);
+})->with([
+    ['HTTPS://APP.Example/Consent', 'https://app.example/Consent/callback'],
+    ['https://app.example/Consent', 'HTTPS://App.Example/Consent/callback'],
+]);
+
+it('checks registration capacity while creation is serialized', function (): void {
+    enableMcpOAuthWithKeys();
+    McpOAuthRoutes::register();
+
+    $wasLocked = false;
+    Client::creating(static function () use (&$wasLocked): void {
+        $otherRegistration = Cache::lock('mcp-oauth:v1:registration-capacity', 30);
+        $wasLocked = ! $otherRegistration->get();
+
+        if (! $wasLocked) {
+            $otherRegistration->release();
+        }
+    });
+
+    $this->postJson('/oauth/register', ['redirect_uris' => ['https://app.example/callback']])->assertCreated();
+    expect($wasLocked)->toBeTrue();
 });

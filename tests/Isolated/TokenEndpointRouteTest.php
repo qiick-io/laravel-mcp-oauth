@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Defuse\Crypto\Crypto;
 use Defuse\Crypto\Key;
 use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Container\Container;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Http\Middleware\ConvertEmptyStringsToNull;
 use Illuminate\Http\Request;
@@ -568,7 +569,8 @@ it('preserves Passport settings for revoking the old refresh token', function ()
 
         postToken($this, refreshRequest($client, $tokens['refresh_token']))->assertOk();
 
-        expect($original->refresh()->revoked)->toBeFalse();
+        expect($original->refresh()->revoked)->toBeFalse()
+            ->and(Passport::token()->newQuery()->where('revoked', false)->whereNotNull('grant_binding_id')->count())->toBe(1);
     } finally {
         Passport::$revokeRefreshTokenAfterUse = $originalSetting;
     }
@@ -1167,3 +1169,53 @@ it('refuses a revoked grant at code exchange even if new consent lands (N3)', fu
 
     expect(DB::table('oauth_access_tokens')->where('client_id', $client->getKey())->exists())->toBeFalse();
 });
+
+it('binds exchange and two successive refreshes across worker request containers', function (): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    $client = $this->createClient();
+    ['code' => $code] = $this->obtainAuthorizationCode($client);
+    $boot = $this->app;
+    $parameters = $this->codeExchange($client, $code);
+
+    for ($requestNumber = 0; $requestNumber < 3; $requestNumber++) {
+        $sandbox = clone $boot;
+        $sandbox->forgetScopedInstances();
+        $sandbox->instance('app', $sandbox);
+        $this->app = $sandbox;
+        Container::setInstance($sandbox);
+
+        try {
+            $response = postToken($this, $parameters)->assertOk();
+            $parameters = refreshRequest($client, (string) $response->json('refresh_token'));
+            expect(DB::table('oauth_access_tokens')->where('revoked', false)->whereNotNull('grant_binding_id')->count())->toBe(1);
+        } finally {
+            $this->app = $boot;
+            Container::setInstance($boot);
+        }
+    }
+});
+
+it('does not leave an access or refresh token when the binding is erased before issuance', function (bool $isRefresh): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    $client = $this->createClient();
+    ['code' => $code] = $this->obtainAuthorizationCode($client);
+    $parameters = $this->codeExchange($client, $code);
+
+    if ($isRefresh) {
+        $issued = postToken($this, $parameters)->assertOk();
+        $parameters = refreshRequest($client, (string) $issued->json('refresh_token'));
+    }
+
+    Passport::token()::creating(static function (): void {
+        // This is the data-store state after erasure, immediately before Passport writes.
+        GrantBindingsService::query()->delete();
+        Passport::refreshToken()->newQuery()->delete();
+        Passport::token()->newQuery()->delete();
+    });
+
+    postToken($this, $parameters)->assertStatus(400)->assertExactJson(INVALID_GRANT_BODY);
+    expect(Passport::token()->newQuery()->count())->toBe(0)
+        ->and(Passport::refreshToken()->newQuery()->count())->toBe(0);
+})->with([false, true]);

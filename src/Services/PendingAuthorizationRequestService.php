@@ -31,6 +31,7 @@ use Qiick\McpOAuth\Exceptions\ClientMetadataUnavailableException;
 use Qiick\McpOAuth\Internal\PassportUserIdentifier;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Qiick\McpOAuth\RedirectUriGuard;
+use SensitiveParameter;
 use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 use Symfony\Component\HttpKernel\Exception\ServiceUnavailableHttpException;
 
@@ -166,7 +167,7 @@ final class PendingAuthorizationRequestService
     }
 
     /** Forgets the pending request of one consent page, on a decision, a refusal or logout. */
-    public function forgetPage(Authenticatable $user, string $authToken): void
+    public function forgetPage(Authenticatable $user, #[SensitiveParameter] string $authToken): void
     {
         $tokenHash = hash('sha256', $authToken);
         $this->updatePending($user, static function (array $pending) use ($tokenHash): array {

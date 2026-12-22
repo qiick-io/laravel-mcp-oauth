@@ -1008,3 +1008,17 @@ it('limits new metadata registrations per address without charging existing clie
     $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.10'])
         ->get(metadataAuthorizeUrl($secondIdentifier), ['X-Inertia' => 'true'])->assertOk();
 });
+
+it('rechecks registration capacity after a metadata document was fetched', function (): void {
+    config()->set('mcp-oauth.registrations_global_cap', 1);
+    $this->mock(ClientMetadataDocumentFetcherContract::class)->shouldReceive('fetch')->once()
+        ->andReturnUsing(function () {
+            $this->createClient();
+
+            return fetchedMetadata();
+        });
+
+    expect(fn () => app(ClientMetadataRegistryService::class)->resolve(CIMD_CLIENT_IDENTIFIER, canRegister: true))
+        ->toThrow(ClientMetadataUnavailableException::class)
+        ->and(Passport::client()->newQuery()->count())->toBe(1);
+});

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Qiick\McpOAuth\Console\Commands;
 
 use Illuminate\Console\Command;
+use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Database\QueryException;
 use Qiick\McpOAuth\Contracts\ClientMetadataDocumentFetcherContract;
@@ -48,6 +49,7 @@ final class CheckMcpOAuthCommand extends Command
         ClientMetadataRegistryService $clientMetadata,
         SubjectAttribution $subjectAttribution,
         OAuthSchemaService $schema,
+        Schedule $schedule,
     ): int {
         $checks = $readiness->checks();
         $isEnabled = $checks !== [];
@@ -93,6 +95,17 @@ final class CheckMcpOAuthCommand extends Command
         if (app()->bound(ClientMetadataDocumentFetcherContract::class)
             && ! app(ClientMetadataDocumentFetcherContract::class) instanceof OutboundClientMetadataDocumentFetcher) {
             $this->warn('ClientMetadataDocumentFetcherContract is bound to a product fetcher, not the package\'s guarded one: it must apply the qiick/laravel-outbound SSRF guard itself.');
+        }
+
+        foreach ($schedule->events() as $scheduledEvent) {
+            $command = $scheduledEvent->command;
+
+            if ($command !== null && preg_match('~(?:^|\\s)[\x22\x27]?passport:purge[\x22\x27]?(?:\\s|$)~', $command) === 1
+                && (preg_match('~(?:^|\\s)--expired(?:\\s|$)~', $command) !== 1 || preg_match('~(?:^|\\s)--revoked(?:\\s|$)~', $command) === 1)) {
+                $this->warn('Schedule passport:purge --expired to preserve refresh-token reuse detection.');
+
+                break;
+            }
         }
 
         $this->line('Orphaned client metadata: '.self::orphanedMetadataReport());

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Qiick\McpOAuth\Http\Controllers;
 
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -14,11 +15,11 @@ use Laravel\Passport\Client;
 use Laravel\Passport\Passport;
 use Qiick\McpOAuth\ClientMetadataUriGuard;
 use Qiick\McpOAuth\Events\McpClientRegisteredEvent;
-use Qiick\McpOAuth\Internal\BoundedPositiveInt;
 use Qiick\McpOAuth\Internal\ClientName;
 use Qiick\McpOAuth\McpOAuthServer;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Qiick\McpOAuth\RedirectUriGuard;
+use Qiick\McpOAuth\Services\RegistrationCapacityService;
 
 /**
  * Dynamic client registration (RFC 7591). Extends laravel/mcp's
@@ -47,6 +48,7 @@ final class RegisterClientController extends OAuthRegisterController
         private readonly ClientMetadataUriGuard $clientMetadataUriGuard,
         private readonly ConfigRepository $config,
         private readonly McpOAuthServer $server,
+        private readonly RegistrationCapacityService $capacity,
     ) {}
 
     /**
@@ -62,7 +64,21 @@ final class RegisterClientController extends OAuthRegisterController
             return $refusal;
         }
 
-        return $this->registerInTransaction($request);
+        try {
+            $response = $this->capacity->duringRegistration(
+                fn (): JsonResponse => $this->capacity->hasReachedLimit()
+                    ? $this->oauthError('temporarily_unavailable', 'The global OAuth client registration cap has been reached.', 503)
+                    : $this->registerInTransaction($request),
+            );
+        } catch (LockTimeoutException) {
+            return $this->oauthError('temporarily_unavailable', 'OAuth client registration is busy. Retry shortly.', 503);
+        }
+
+        if ($response->getStatusCode() === 201) {
+            $this->dispatchRegisteredEvent($response);
+        }
+
+        return $response;
     }
 
     /**
@@ -102,16 +118,6 @@ final class RegisterClientController extends OAuthRegisterController
             if (! $this->isRedirectUriAllowedForRegistration($redirectUri)) {
                 return $this->oauthError('invalid_redirect_uri', 'One or more redirect_uris are not allowed.');
             }
-        }
-
-        $globalCap = BoundedPositiveInt::require(
-            $this->config->get('mcp-oauth.registrations_global_cap'),
-            'registrations_global_cap',
-            BoundedPositiveInt::REGISTRATIONS_GLOBAL_CAP_MAX,
-        );
-
-        if ($this->nonRevokedClientCount() >= $globalCap) {
-            return $this->oauthError('temporarily_unavailable', 'The global OAuth client registration cap has been reached.', 503);
         }
 
         return null;
@@ -198,7 +204,6 @@ final class RegisterClientController extends OAuthRegisterController
 
         if ($isRegistered) {
             $passportConnection->commit();
-            $this->dispatchRegisteredEvent($response);
         }
 
         return $response;
@@ -251,7 +256,7 @@ final class RegisterClientController extends OAuthRegisterController
             ...$registeredFields,
         ]);
 
-        return [...$registeredFields, 'client_id_issued_at' => $issuedAt->getTimestamp()];
+        return [...$registeredFields, 'client_name' => $client->getAttribute('name'), 'client_id_issued_at' => $issuedAt->getTimestamp()];
     }
 
     /**
@@ -341,16 +346,16 @@ final class RegisterClientController extends OAuthRegisterController
 
     private function isRedirectUriAllowedForRegistration(string $redirectUri): bool
     {
-        // isAcceptableForRegistration already applies the scheme allow-list via
-        // the same canonical parse; a second scheme check would only
-        // duplicate mutants without a behavioural fork.
-        if (! $this->redirectUriGuard->isAcceptableForRegistration($redirectUri)) {
-            return false;
-        }
+        $domains = $this->config->get('mcp.redirect_domains', []);
+        $allowedDomains = is_array($domains) ? array_values(array_filter($domains, is_string(...))) : [];
 
-        $host = $this->redirectUriGuard->hostOf($redirectUri);
+        return $this->redirectUriGuard->isAllowedForRegistration($redirectUri, $allowedDomains);
+    }
 
-        return $host === null || ! $this->redirectUriGuard->isHostBlocked($host);
+    /** The package has already applied the domain policy in isValidRedirectUri(). */
+    protected function allowedDomains(): array
+    {
+        return ['http://', 'https://'];
     }
 
     /**
@@ -411,16 +416,5 @@ final class RegisterClientController extends OAuthRegisterController
         }
 
         return $displayHosts;
-    }
-
-    /**
-     * Counts on Passport's configured client model, the one its
-     * ClientRepository writes to: a product that calls
-     * `Passport::useClientModel()` must not leave the cap counting a table
-     * nobody fills.
-     */
-    private function nonRevokedClientCount(): int
-    {
-        return Passport::client()->newQuery()->where('revoked', false)->count();
     }
 }

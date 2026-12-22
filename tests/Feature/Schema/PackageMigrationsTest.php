@@ -410,3 +410,13 @@ it('S4: oauth_consent_records Eloquent model refuses update and delete', functio
         ->and(fn () => $consent->delete())
         ->toThrow(LogicException::class);
 });
+
+it('installs using the auto-loaded package migrations in the default README steps', function (): void {
+    $readme = file_get_contents(__DIR__.'/../../../README.md');
+    expect($readme)->toBeString();
+    $installSteps = substr($readme, (int) strpos($readme, 'composer require'));
+    $installSteps = substr($installSteps, 0, (int) strpos($installSteps, '```'));
+
+    expect($installSteps)->toContain('php artisan vendor:publish --tag=passport-migrations')
+        ->not->toContain('--tag=mcp-oauth-migrations');
+});

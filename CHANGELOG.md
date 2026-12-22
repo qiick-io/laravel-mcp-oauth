@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Security: fixes GHSA-m87h-48h8-j552
+
 ## [1.0.0-rc.6] - 2026-12-21
 
 ### Upgrade notes

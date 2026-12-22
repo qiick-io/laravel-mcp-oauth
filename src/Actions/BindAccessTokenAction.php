@@ -6,6 +6,7 @@ namespace Qiick\McpOAuth\Actions;
 
 use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Laravel\Passport\Passport;
+use League\OAuth2\Server\Exception\OAuthServerException;
 use Qiick\McpOAuth\Contracts\GrantStoreContract;
 use Qiick\McpOAuth\Data\TokenResourceSelectionData;
 use Qiick\McpOAuth\Internal\ConsumedAuthCodeGrant;
@@ -63,6 +64,14 @@ final class BindAccessTokenAction
 
         if ($grant === null || $grant->isRevoked || $grant->clientId !== $clientId || $grant->userIdentifier !== $userIdentifier
             || $this->grantBindings->activeFor($grant) === null) {
+            // Erasure removes the binding. Passport has already inserted its
+            // access token, but League has not yet written the refresh token.
+            if ($grantId === null || ! GrantBindingsService::query()->where('grant_id', $grantId)->exists()) {
+                $accessTokenQuery->delete();
+
+                throw OAuthServerException::invalidGrant();
+            }
+
             $accessTokenQuery->update(['revoked' => true]);
 
             return;
@@ -76,8 +85,18 @@ final class BindAccessTokenAction
         // Bound first, then the grant read again: a concurrent replay of the
         // code either selects this token by its binding, or has already
         // revoked the grant, which this read then sees.
-        if ($this->grantStore->find($grant->id)?->isRevoked !== false || $this->grantBindings->activeFor($grant) === null) {
-            $accessTokenQuery->update(['revoked' => true]);
+        $currentGrant = $this->grantStore->find($grant->id);
+
+        if ($currentGrant?->isRevoked === false && $this->grantBindings->activeFor($currentGrant) !== null) {
+            return;
         }
+
+        if (! GrantBindingsService::query()->where('grant_id', $grant->id)->exists()) {
+            $accessTokenQuery->delete();
+
+            throw OAuthServerException::invalidGrant();
+        }
+
+        $accessTokenQuery->update(['revoked' => true]);
     }
 }

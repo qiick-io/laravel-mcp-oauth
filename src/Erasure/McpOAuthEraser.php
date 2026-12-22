@@ -87,6 +87,13 @@ final class McpOAuthEraser
                     // Keep the locked rows until scoped token attribution is finished.
                     (clone $subjectCredentials[$subjectStores->tables['bindings']])
                         ->orderBy('grant_id')->lockForUpdate()->get(['grant_id']);
+
+                    if ($organisationId === null) {
+                        // Exchange locks the code before writing its evidence. Full
+                        // erasure needs the code to attribute legacy evidence.
+                        (clone $subjectCredentials[$subjectStores->tables['auth_codes']])
+                            ->orderBy('id')->lockForUpdate()->get(['id']);
+                    }
                 }
 
                 $stores = [];

@@ -11,6 +11,7 @@ declare(strict_types=1);
 
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Database\MySqlConnection;
+use Illuminate\Database\QueryException;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Artisan;
@@ -285,6 +286,7 @@ it('formats every credential row with its booleans and RFC 3339 UTC instants', f
             'created_at' => '2026-11-01T01:02:03Z',
             'updated_at' => '2026-11-02T01:02:03Z',
             'expires_at' => '2026-11-03T01:02:03Z',
+            'audience' => $accessToken->audience,
             'client_registered' => true,
         ]])
         ->and($export['oauth_auth_code_exchanges']['rows'])->toBe([[
@@ -303,6 +305,8 @@ it('formats every credential row with its booleans and RFC 3339 UTC instants', f
             'created_at' => '2026-11-30T05:00:00Z',
             'revoked_at' => '2026-12-01T07:00:00Z',
             'expires_at' => '2027-01-02T07:00:00Z',
+            'revocation_reason' => $binding->revocation_reason,
+            'metadata' => $binding->metadata,
         ]]);
 });
 
@@ -777,5 +781,62 @@ it('exports the same UTC instant for package and Passport rows written in a non-
             ->and($export['oauth_access_tokens']['rows'][0]['created_at'])->toBe('2026-11-30T09:15:42Z');
     } finally {
         date_default_timezone_set($previousTimezone);
+    }
+});
+
+it('exports audience and binding evidence', function (): void {
+    [, $subject] = seededSubjectAndBystander();
+    $export = app(McpOAuthExporter::class)->export($subject->userId, $subject->userPublicId, $subject->publicIds);
+
+    expect($export['oauth_access_tokens']['rows'][0])->toHaveKey('audience')
+        ->and($export['oauth_grant_bindings']['rows'][0])->toHaveKeys(['revocation_reason', 'metadata']);
+});
+
+it('takes the Passport code lock before deleting its exchange evidence', function (): void {
+    $driver = DB::connection()->getDriverName();
+
+    if (! in_array($driver, ['mysql', 'pgsql'], true)) {
+        $this->markTestSkipped('Requires database row locks.');
+    }
+
+    [, $subject] = seededSubjectAndBystander();
+    $codeId = DB::table('oauth_auth_codes')->where('user_id', $subject->userId)->value('id');
+    config()->set('database.connections.code_exchange_peer', DB::connection()->getConfig());
+    $peer = DB::connection('code_exchange_peer');
+    $credentialQueries = [];
+
+    DB::listen(static function (QueryExecuted $query) use ($codeId, $driver, $peer, &$credentialQueries): void {
+        $sql = str_replace(['`', '"'], '', strtolower($query->sql));
+
+        if (str_starts_with($sql, 'delete from oauth_auth_code_exchanges')) {
+            $credentialQueries[] = 'delete exchange';
+
+            return;
+        }
+
+        if (! str_contains($sql, 'from oauth_auth_codes') || ! str_ends_with($sql, 'for update')) {
+            return;
+        }
+
+        $credentialQueries[] = 'lock code';
+        $peer->beginTransaction();
+
+        try {
+            $peer->table('oauth_auth_codes')->where('id', $codeId)->lock('for update nowait')->first();
+            test()->fail('The exchange connection acquired a code lock during erasure.');
+        } catch (QueryException $exception) {
+            expect($driver === 'pgsql' ? $exception->errorInfo[0] : $exception->errorInfo[1])
+                ->toBe($driver === 'pgsql' ? '55P03' : 3572);
+        } finally {
+            $peer->rollBack();
+        }
+    });
+
+    try {
+        app(McpOAuthEraser::class)->erase(...$subject->arguments(McpOAuthEraser::DELETE));
+
+        expect($credentialQueries)->toBe(['lock code', 'delete exchange']);
+    } finally {
+        DB::purge('code_exchange_peer');
     }
 });

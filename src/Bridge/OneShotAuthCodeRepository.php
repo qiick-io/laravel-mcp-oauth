@@ -40,7 +40,6 @@ final class OneShotAuthCodeRepository extends AuthCodeRepository
     public function __construct(
         private readonly GrantStoreContract $grantStore,
         private readonly RevokeAuthCodeTokensAction $revokeAuthCodeTokens,
-        private readonly ConsumedAuthCodeGrant $consumedAuthCodeGrant,
         private readonly GrantBindingsService $grantBindings,
     ) {}
 
@@ -132,7 +131,7 @@ final class OneShotAuthCodeRepository extends AuthCodeRepository
         }
 
         $exchange->update(['expires_at' => null]);
-        $this->consumedAuthCodeGrant->record($grant->id);
+        app(ConsumedAuthCodeGrant::class)->record($grant->id);
 
         return true;
     }

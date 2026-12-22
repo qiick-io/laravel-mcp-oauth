@@ -78,7 +78,7 @@ final class RevokeAuthCodeTokensAction
      * token endpoint passes such a code here, after league has decrypted it
      * and found it expired; it is decrypted again with the same key.
      */
-    public function executeForExpiredCode(string $encryptedAuthCode): void
+    public function executeForExpiredCode(#[SensitiveParameter] string $encryptedAuthCode): void
     {
         /** @var array{auth_code_id?: mixed} $payload league's own payload */
         $payload = json_decode($this->decrypt($encryptedAuthCode), true);

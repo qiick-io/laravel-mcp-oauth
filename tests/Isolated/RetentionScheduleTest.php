@@ -107,3 +107,11 @@ it('boots with every spelling of the switch Laravel reads as a boolean', functio
     '"1"' => ['1', true],
     '"0"' => ['0', false],
 ]);
+
+it('warns about scheduled Passport purges that remove rotated tokens early', function (): void {
+    $this->enableOAuth();
+    app(Schedule::class)->command('passport:purge')->daily();
+
+    $this->artisan('mcp-oauth:check')
+        ->expectsOutput('Schedule passport:purge --expired to preserve refresh-token reuse detection.');
+});

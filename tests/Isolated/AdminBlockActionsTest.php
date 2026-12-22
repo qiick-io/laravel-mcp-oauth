@@ -29,6 +29,7 @@ use Qiick\McpOAuth\McpOAuthAdminRoutes;
 use Qiick\McpOAuth\McpOAuthRoutes;
 use Qiick\McpOAuth\Models\OAuthBlockedRedirectHost;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
+use Qiick\McpOAuth\RedirectUriGuard;
 use Qiick\McpOAuth\Services\GrantBindingsService;
 use Qiick\McpOAuth\Testing\FakeAuditLogger;
 use Qiick\McpOAuth\Testing\FakeGrantStore;
@@ -599,3 +600,16 @@ it('revokes the product\'s grants before it writes any Passport row of the clien
     expect($recorder->passportWrittenBeforeRevocation)->toBe([false])
         ->and(areClientCredentialsRevoked($client))->toBeTrue();
 })->with(['block', 'organisation reassignment', 'CIMD sweep', 'CIMD refetch']);
+
+it('renews a previously expired host block', function (): void {
+    $action = app(BlockRedirectHostAction::class);
+    $block = $action->execute('expired.example', null, false);
+    $block->update(['expires_at' => now()->subMinute()]);
+
+    $renewed = $action->execute('expired.example', null, true, 'Renewed');
+
+    expect($renewed->getKey())->toBe($block->getKey())
+        ->and($renewed->getAttribute('expires_at'))->toBeNull()
+        ->and($renewed->getAttribute('reason'))->toBe('Renewed')
+        ->and(app(RedirectUriGuard::class)->isHostBlocked('sub.expired.example'))->toBeTrue();
+});
