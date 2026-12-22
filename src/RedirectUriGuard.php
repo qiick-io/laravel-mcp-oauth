@@ -40,7 +40,8 @@ final class RedirectUriGuard
             return false;
         }
 
-        return $this->isSchemeAllowedForParsed($parsed);
+        // A callback server may decode a path separator before routing.
+        return preg_match('/%(?:2f|5c)/i', $parsed->path) === 0 && $this->isSchemeAllowedForParsed($parsed);
     }
 
     /**

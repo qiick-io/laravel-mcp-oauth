@@ -5,7 +5,14 @@ The first release candidate, `1.0.0-rc.1`, freezes the package's
 betas used disposable schemas and could change the public API. From
 `1.0.0` on, the API follows Semantic Versioning and the deprecation policy.
 
-## Scheduled Passport purges
+## 1.0.0-rc.7
+
+From `1.0.0-rc.6`, run `composer require qiick/laravel-mcp-oauth:1.0.0-rc.7`.
+Restart long-lived workers after deploying the updated code. No database
+migration is required. Update client callback registrations whose paths
+contain percent-encoded slashes or backslashes.
+
+### Scheduled Passport purges
 
 Update existing Passport retention jobs to `passport:purge --expired --hours=720`
 for the default 30-day refresh token lifetime. Use at least 24 hours per day

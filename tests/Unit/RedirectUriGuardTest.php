@@ -28,6 +28,13 @@ it('accepts https and loopback http including IPv6', function (): void {
         ->and($guard->isAcceptableForRegistration('http://[::1]/cb'))->toBeTrue();
 });
 
+it('refuses encoded separators in callback paths while accepting them in query values', function (string $encodedSeparator): void {
+    $guard = new RedirectUriGuard;
+
+    expect($guard->isAcceptableForRegistration('https://app.example/app/part'.$encodedSeparator.'callback'))->toBeFalse()
+        ->and($guard->isAcceptableForRegistration('https://app.example/app/callback?value='.$encodedSeparator))->toBeTrue();
+})->with(['%2f', '%2F', '%5c', '%5C']);
+
 it('refuses non-ASCII registered hosts', function (string $uri): void {
     $guard = new RedirectUriGuard;
 
