@@ -105,6 +105,30 @@ it('refuses installation inputs from clients without trusted enrollment', functi
     'both values' => [['install_id' => FIRST_INSTALLATION, 'companion_jkt' => FIRST_INSTALLATION_THUMBPRINT]],
 ]);
 
+it('answers prompt=none locally once the installation grant has expired', function (): void {
+    $this->freezeSecond();
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    $client = createInstallationClient($this);
+    $user = $this->createUser();
+    approveInstallation($this, $client, $user, FIRST_INSTALLATION);
+    $expiresAt = now()->addDays(180);
+    $silentUrl = $this->authorizeUrl($client, [
+        'install_id' => FIRST_INSTALLATION,
+        'companion_jkt' => FIRST_INSTALLATION_THUMBPRINT,
+        'prompt' => 'none',
+    ]);
+
+    $this->travelTo($expiresAt->copy()->subSecond());
+    $this->actingAs($user)->get($silentUrl)->assertRedirectContains('error=consent_required');
+
+    $this->travelTo($expiresAt);
+    $this->actingAs($user)->get($silentUrl)
+        ->assertStatus(400)
+        ->assertHeaderMissing('Location')
+        ->assertJsonPath('error', 'interaction_required');
+});
+
 it('includes the pending installation in the consent denial audit', function (): void {
     $audit = new FakeAuditLogger;
     app()->instance(AuditLoggerContract::class, $audit);
