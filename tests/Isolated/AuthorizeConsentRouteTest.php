@@ -67,6 +67,7 @@ use Qiick\McpOAuth\Models\OAuthBlockedRedirectHost;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Qiick\McpOAuth\Models\OAuthConsentRecord;
 use Qiick\McpOAuth\Services\ConsentPreviewService;
+use Qiick\McpOAuth\Services\GrantBindingsService;
 use Qiick\McpOAuth\Services\PendingAuthorizationRequestService;
 use Qiick\McpOAuth\Testing\FakeConsentProvider;
 use Qiick\McpOAuth\Tests\Support\AuthorizeFlowTestCase;
@@ -709,8 +710,9 @@ it('answers prompt=none with consent_required on the registered URI, keeping sta
     $this->enableOAuth();
     McpOAuthRoutes::register();
     $client = $this->createClient();
+    ['user' => $user] = $this->obtainAuthorizationCode($client);
 
-    $response = $this->actingAs($this->createUser())->get($this->authorizeUrl($client, ['prompt' => 'none']));
+    $response = $this->actingAs($user)->get($this->authorizeUrl($client, ['prompt' => 'none']));
 
     $location = (string) $response->headers->get('Location');
     $parameters = queryOfLocation($location);
@@ -720,6 +722,32 @@ it('answers prompt=none with consent_required on the registered URI, keeping sta
         ->and($parameters['state'])->toBe('state-1234')
         ->and($parameters['iss'])->toBe('https://mcp-oauth.test');
 });
+
+it('answers prompt=none locally for a client the user has not approved', function (string $viewer, string $prompt): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    $client = $this->createClient();
+    ['user' => $approver] = $this->obtainAuthorizationCode($client);
+
+    if ($viewer === 'other user') {
+        $this->actingAs($this->createUser());
+    }
+
+    if ($viewer === 'revoked grant') {
+        GrantBindingsService::retire(GrantBindingsService::query()->where('client_id', $client->getKey()));
+        $this->actingAs($approver);
+    }
+
+    if ($viewer === 'other client') {
+        $client = $this->createClient();
+        $this->actingAs($approver);
+    }
+
+    $this->get($this->authorizeUrl($client, ['prompt' => $prompt]))
+        ->assertStatus(400)
+        ->assertHeaderMissing('Location')
+        ->assertJsonPath('error', 'interaction_required');
+})->with(['guest', 'other user', 'revoked grant', 'other client'])->with(['none', "none\t consent"]);
 
 it('throttles the authorization endpoint with mcp-oauth-authorize', function (): void {
     $this->enableOAuth();
@@ -1894,9 +1922,11 @@ it('replaces an iss the registered redirect URI already carries', function (): v
     McpOAuthRoutes::register();
     $redirectUri = 'https://app.example/callback?iss=https%3A%2F%2Fevil.example&next=/a?b=1&tenant=7';
     $client = $this->createClient([$redirectUri]);
+    $user = $this->createUser();
+    $consentPage = $this->actingAs($user)->get($this->authorizeUrl($client, ['redirect_uri' => $redirectUri]), INERTIA_HEADERS);
+    $this->post('/oauth/authorize', validApproval($consentPage->json('props.authToken')))->assertRedirect();
 
-    $response = $this->actingAs($this->createUser())
-        ->get($this->authorizeUrl($client, ['prompt' => 'none', 'redirect_uri' => $redirectUri]));
+    $response = $this->get($this->authorizeUrl($client, ['prompt' => 'none', 'redirect_uri' => $redirectUri]));
 
     $query = Str::after((string) $response->headers->get('Location'), '?');
     $issValues = array_values(array_filter(

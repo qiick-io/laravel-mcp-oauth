@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- `prompt=none` returns its OAuth error to the client only when the signed-in user has an active grant for that client. Other requests get a local 400 `interaction_required`.
+
 ### Changed
 
 - README and install docs no longer pin the current release candidate. The first install command lists MCP OAuth, Access and Outbound with `^1.0@rc` until `1.0.0`. The Packagist badge includes prereleases.

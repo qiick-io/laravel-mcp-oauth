@@ -50,7 +50,7 @@ the matching cookie. A local 403 asks the user to start authorization again
 after a forwarded continuation, missing cookie, expiry or replay. A committed
 decision deletes the cookie and consumes its cache claim. Field errors keep
 the pending form available. Starting a new authorization in the same browser
-replaces its consent cookie. `prompt=none` keeps its OAuth error behavior.
+replaces its consent cookie. `prompt=none` never sets the cookie.
 
 Anyone opening the original authorize URL can start a new consent in their
 own browser. The browser check applies to the continuation and its decisions.
@@ -243,8 +243,11 @@ What the package does not decide, and the product must:
 - **Email verification.** `verified` sends an unverified browser approval to
   the `verification.notice` route; without that route the request is a 500.
   A request that expects JSON gets a 403 instead.
-- **`prompt`.** `none` and `consent` are honoured; `login` is ignored, because
-  Passport would sign the user out on a plain GET.
+- **`prompt`.** `consent` is honoured. `none` returns `consent_required` to a
+  client the signed-in user has an active grant for. Anyone else gets a local
+  400 `interaction_required`, because any client can register itself (RFC 9700
+  §4.11.2). `login` is ignored, because Passport would sign the user out on a
+  plain GET.
 
 Approve, `POST /oauth/authorize`:
 
