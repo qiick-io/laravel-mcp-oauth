@@ -354,7 +354,9 @@ jobs:
         env: ${{ matrix.database.environment }}
         ports:
           - ${{ matrix.database.port }}:${{ matrix.database.port }}
-        options: ${{ matrix.database.options }}
+        # Each test drops and creates its schema, which MySQL and MariaDB write to disk
+        # table by table. In memory that wait is gone. PostgreSQL ignores the mount.
+        options: ${{ matrix.database.options }} --tmpfs /var/lib/mysql
     env:
       DB_CONNECTION: ${{ matrix.database.connection }}
       DB_HOST: 127.0.0.1
