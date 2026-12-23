@@ -24,10 +24,14 @@ final readonly class ExactAccessTokenIdExpression implements Expression
     {
         $column = $grammar->wrap(Passport::refreshToken()->qualifyColumn('access_token_id'));
 
-        return match (true) {
-            $grammar instanceof SQLiteGrammar => "{$column} collate binary",
-            $grammar instanceof PostgresGrammar => "{$column} collate \"C\"",
-            default => $column,
-        };
+        if ($grammar instanceof SQLiteGrammar) {
+            return "{$column} collate binary";
+        }
+
+        if ($grammar instanceof PostgresGrammar) {
+            return "{$column} collate \"C\"";
+        }
+
+        return $column;
     }
 }
