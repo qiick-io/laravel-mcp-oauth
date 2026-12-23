@@ -68,4 +68,5 @@ If an Instituta MCP server is configured, start every task with `instituta_conte
 The Passport-based OAuth server for Laravel MCP endpoints supports Laravel 12–13 on PHP 8.4 and later. Its development stack uses Testbench, Pest, Pint and PHPStan at level `max`.
 
 - Run a focused test with `composer test -- --filter=<name>`. Before pushing, run `composer test`, `composer lint` and `composer analyse`. Apply the security-critical mutation gate in the linked topic.
+- For a user-visible change, add a fragment `changelog.d/<pr-or-branch-slug>.md` (see [`changelog.d/README.md`](changelog.d/README.md)). Never add entries to `CHANGELOG.md`.
 - Read [docs/agents/laravel-mcp-oauth.md](docs/agents/laravel-mcp-oauth.md) before changing OAuth flows, client registration, consent, data or schema contracts, security tests or mutation checks.
