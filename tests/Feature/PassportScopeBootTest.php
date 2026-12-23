@@ -7,7 +7,7 @@ use Laravel\Passport\Passport;
 use Qiick\McpOAuth\McpOAuthServer;
 
 /**
- * Design §5.6: tokensCan and defaultScopes come from McpOAuthServer.
+ * tokensCan and defaultScopes come from McpOAuthServer.
  */
 it('registers mcp:use via tokensCan from McpOAuthServer scope descriptions', function (): void {
     expect(Passport::hasScope(McpOAuthServer::WIRE_SCOPE))->toBeTrue()

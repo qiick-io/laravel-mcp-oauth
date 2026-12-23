@@ -24,7 +24,7 @@ use Qiick\McpOAuth\Services\GrantBindingsService;
 use Qiick\McpOAuth\Services\PendingRevocationsService;
 
 /**
- * Retention (decisions of 2026-11-22): what was revoked
+ * Retention: what was revoked
  * more than `revoked_retention_days` (90) ago is deleted, and nothing sooner.
  * A row is kept for the full window: at exactly 90 days it stays.
  *

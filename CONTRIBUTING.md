@@ -13,9 +13,9 @@ Thanks for helping. A few rules keep the codebase consistent:
    touch Packagist.
 5. Before pushing run `composer test` (Pest), `composer lint` (Pint) and
    `composer analyse` (PHPStan level max). Security-critical classes also need
-   `pest --mutate` coverage (design §11.4; per-class MSI ≥ 95%, one invocation
+   `pest --mutate` coverage (per-class MSI ≥ 95%, one invocation
    per class, pcov, no `--covered-only`, no `|| true`).
-6. Red-first: every design §9 security checklist row is a failing test before
+6. Red-first: every [security checklist](docs/security-checklist.md) row is a failing test before
    the code that makes it pass. Real HTTP tests use `php -S` without a shell
    wrapper and kill the server in tearDown; the CI `http` group job fails if
    empty once tests exist.
