@@ -15,7 +15,7 @@ use Illuminate\Support\Facades\Schema;
  * once when the code is consumed. Per-install grants bind the row at issue
  * time and keep its expiry until the code is consumed.
  *
- * Exception to UUID keys: keyed by Passport's code id, not a UUID. The row is technical,
+ * M7 exception: keyed by Passport's code id, not a UUID. The row is technical,
  * never leaves the database and never appears on the wire, so a public id
  * would identify nothing anyone asks for.
  */
