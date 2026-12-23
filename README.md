@@ -62,7 +62,7 @@ Published betas used disposable schemas and pre-release contracts. Follow
 Use these commands after the release candidate is published.
 
 ```bash
-composer require qiick/laravel-mcp-oauth:^1.0@rc
+composer require 'qiick/laravel-mcp-oauth:^1.0@rc' 'qiick/laravel-access:^1.0@rc' 'qiick/laravel-outbound:^1.0@rc'
 php artisan vendor:publish --tag=mcp-oauth-config
 php artisan vendor:publish --tag=passport-migrations
 ```
