@@ -10,7 +10,7 @@ use Qiick\McpOAuth\Models\Concerns\StoresUtcDatesTrait;
 
 /**
  * Eloquent row for oauth_blocked_redirect_hosts. Internal bigint id; public_id
- * is the UUID v7 on the wire (M6 / M7 / M10).
+ * is the UUID v7 on the wire.
  *
  * @property string|null $public_id
  * @property string $host
