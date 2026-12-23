@@ -12,7 +12,7 @@ use Qiick\McpOAuth\Internal\BoundedPositiveInt;
 use Qiick\McpOAuth\Laravel\McpOAuthServiceProvider;
 
 /**
- * Design §5.6: DCR / authorize / token / revoke limiters — per-IP and
+ * DCR / authorize / token / revoke limiters — per-IP and
  * per-client, 429 with Retry-After.
  */
 it('registers limiters for register, authorize, token and revoke', function (): void {

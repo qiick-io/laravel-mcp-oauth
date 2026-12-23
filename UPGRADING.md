@@ -5,6 +5,18 @@ The first release candidate, `1.0.0-rc.1`, freezes the package's
 betas used disposable schemas and could change the public API. From
 `1.0.0` on, the API follows Semantic Versioning and the deprecation policy.
 
+## 1.0.0-rc.8
+
+From `1.0.0-rc.7`, run `composer require qiick/laravel-mcp-oauth:1.0.0-rc.8`.
+Restart long-lived workers after deploying the updated code. There are no
+config or database changes.
+
+An authorization request with `prompt=none` now redirects back to the client
+only when the signed-in user has an active grant for it. Any other request
+gets a 400 `interaction_required` on the server. A client that uses
+`prompt=none` to detect a missing sign-in or consent must start a normal
+authorization request instead. Other requests are unaffected.
+
 ## 1.0.0-rc.7
 
 From `1.0.0-rc.6`, run `composer require qiick/laravel-mcp-oauth:1.0.0-rc.7`.

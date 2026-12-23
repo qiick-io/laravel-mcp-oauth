@@ -197,13 +197,15 @@ it('rejects a non-string prompt as an invalid authorization request', function (
 
 it('preserves a noninteractive OAuth error with whitespace around none', function (): void {
     $this->enableOAuth();
-    config()->set('mcp-oauth.bind_consent_to_browser', true);
     McpOAuthRoutes::register();
-    $response = $this->get($this->authorizeUrl($this->createClient(), ['prompt' => "none\t consent"]))->assertRedirect()
+    $client = $this->createClient();
+    ['user' => $user] = $this->obtainAuthorizationCode($client);
+    config()->set('mcp-oauth.bind_consent_to_browser', true);
+    $response = $this->actingAs($user)->get($this->authorizeUrl($client, ['prompt' => "none\t consent"]))->assertRedirect()
         ->assertCookieMissing('__Host-mcp-oauth-consent');
 
     expect($response->headers->get('Location'))->toStartWith(AuthorizeFlowTestCase::REGISTERED_REDIRECT_URI)
-        ->toContain('error=login_required');
+        ->toContain('error=consent_required');
 });
 
 it('keeps continuation claims in their own cache namespace', function (): void {

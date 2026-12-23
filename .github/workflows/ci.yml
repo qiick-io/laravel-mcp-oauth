@@ -354,7 +354,9 @@ jobs:
         env: ${{ matrix.database.environment }}
         ports:
           - ${{ matrix.database.port }}:${{ matrix.database.port }}
-        options: ${{ matrix.database.options }}
+        # Each test drops and creates its schema, which MySQL and MariaDB write to disk
+        # table by table. In memory that wait is gone. PostgreSQL ignores the mount.
+        options: ${{ matrix.database.options }} --tmpfs /var/lib/mysql
     env:
       DB_CONNECTION: ${{ matrix.database.connection }}
       DB_HOST: 127.0.0.1
@@ -459,7 +461,7 @@ jobs:
           php -r 'require "vendor/autoload.php"; echo class_exists("Qiick\McpOAuth\Laravel\McpOAuthServiceProvider") ? "ok\n" : exit(1);'
 
   standards:
-    uses: qiick-io/app-ui/.github/workflows/drift-check.yml@5f6a3fc9e61119ca4d6ba02f25c17ff9f99896d4 # app-ui develop after #480
+    uses: qiick-io/app-ui/.github/workflows/drift-check.yml@94a9bb9d3948f8f07d472854e0a58002745d18cd # app-ui develop after #503
     with:
       standards: true
       registry: false

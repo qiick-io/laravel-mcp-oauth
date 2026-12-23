@@ -7,7 +7,7 @@ use Qiick\McpOAuth\Internal\BoundedPositiveInt;
 use Qiick\McpOAuth\Laravel\McpOAuthServiceProvider;
 
 /**
- * Design §6: every integer key fails closed at boot. `(int) env()` in the
+ * Every integer key fails closed at boot. `(int) env()` in the
  * config file would turn `1e3` into 1000 and `abc` into 0 before validation
  * ever sees the value, so the file must hand over the raw env string.
  */
