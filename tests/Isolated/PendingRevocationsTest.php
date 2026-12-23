@@ -244,7 +244,7 @@ it('writes Passport credentials in the same order during erasure and a retry wit
     $writes = [];
     $report = app(McpOAuthEraser::class)->erase($userId, (string) Str::uuid(), McpOAuthEraser::DELETE);
 
-    expect($writes)->toBe(['refresh_tokens', 'refresh_tokens', 'access_tokens', 'auth_codes'])
+    expect($writes)->toBe(['refresh_tokens', 'access_tokens', 'auth_codes'])
         ->and($report->stores['oauth_access_tokens']['deleted'])->toBe(1)
         ->and($report->stores['oauth_auth_codes']['deleted'])->toBe(1);
 });
