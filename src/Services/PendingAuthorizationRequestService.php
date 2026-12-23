@@ -453,7 +453,8 @@ final class PendingAuthorizationRequestService
         $store->lock(self::pendingLockKey($userIdentifier), $lockSeconds)->block($lockSeconds, $callback);
     }
 
-    private static function signedInUser(Request $request): ?Authenticatable
+    /** The user of Passport's session guard. */
+    public static function signedInUser(Request $request): ?Authenticatable
     {
         $guard = config('passport.guard');
 

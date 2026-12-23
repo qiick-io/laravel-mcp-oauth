@@ -15,10 +15,13 @@ use Qiick\McpOAuth\ClientThrottleKey;
 use Qiick\McpOAuth\Data\ClientInfoData;
 use Qiick\McpOAuth\Data\GrantInstallationData;
 use Qiick\McpOAuth\Exceptions\ClientMetadataUnavailableException;
+use Qiick\McpOAuth\Internal\PassportUserIdentifier;
 use Qiick\McpOAuth\McpOAuthServer;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Qiick\McpOAuth\RedirectUriGuard;
 use Qiick\McpOAuth\Services\ClientMetadataRegistryService;
+use Qiick\McpOAuth\Services\GrantBindingsService;
+use Qiick\McpOAuth\Services\PendingAuthorizationRequestService;
 use Qiick\McpOAuth\Services\ResourceIndicatorsService;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Exception\HttpException;
@@ -37,7 +40,8 @@ use Symfony\Component\HttpKernel\Exception\TooManyRequestsHttpException;
  *   and has no blocked redirect host. Passport only receives its internal UUID;
  * - `redirect_uri` matches one registered URI under
  *   {@see RedirectUriGuard::hasRegisteredRedirectUri()}, or is omitted while
- *   the client has exactly one.
+ *   the client has exactly one;
+ * - `prompt=none` comes from a client the signed-in user has approved.
  *
  * Refusals are local JSON responses, or the product's error page for a
  * browser: the redirect URI is not trusted yet, and RFC 6749 §4.1.2.1 forbids redirecting to an unvalidated
@@ -129,14 +133,19 @@ final class ValidateAuthorizationRequestMiddleware
      */
     private function dropPromptLogin(Request $request): void
     {
-        $prompt = $request->query('prompt');
-
-        if (! is_string($prompt)) {
+        if (! is_string($request->query('prompt'))) {
             return;
         }
 
-        $promptValues = array_diff(array_map(trim(...), explode(' ', $prompt)), ['login']);
-        $request->query->set('prompt', implode(' ', $promptValues));
+        $request->query->set('prompt', implode(' ', array_diff(self::promptValues($request), ['login'])));
+    }
+
+    /** @return list<string> */
+    private static function promptValues(Request $request): array
+    {
+        $prompt = $request->query('prompt');
+
+        return array_map(trim(...), explode(' ', is_string($prompt) ? $prompt : ''));
     }
 
     private function refusalFor(Request $request): ?JsonResponse
@@ -196,6 +205,12 @@ final class ValidateAuthorizationRequestMiddleware
             return $installationRefusal;
         }
 
+        // RFC 9700 §4.11.2: anyone can register a client, so a silent request
+        // may only send the browser to a client this user already trusts.
+        if (in_array('none', self::promptValues($request), true) && ! $this->hasUserApproved($request, $resolvedClientId)) {
+            return self::oauthError('interaction_required', 'Start the authorization without prompt=none.');
+        }
+
         if (! $isUuid) {
             $request->query->set('client_id', $resolvedClientId);
         }
@@ -205,6 +220,17 @@ final class ValidateAuthorizationRequestMiddleware
         }
 
         return null;
+    }
+
+    private function hasUserApproved(Request $request, string $clientId): bool
+    {
+        $user = PendingAuthorizationRequestService::signedInUser($request);
+
+        return $user !== null && GrantBindingsService::query()
+            ->where('client_id', $clientId)
+            ->where('user_identifier', PassportUserIdentifier::of($user))
+            ->whereNull('revoked_at')
+            ->exists();
     }
 
     private function installationRefusal(Request $request, string $clientId): ?JsonResponse
