@@ -80,12 +80,16 @@ final class BlockRedirectHostAction
             BoundedPositiveInt::HOST_BLOCK_CHUNK_SIZE_MAX,
         );
 
+        // One read of the blocklist for the whole sweep; a match is checked
+        // again on the live list, so a block lifted meanwhile revokes no one.
+        $sweepGuard = $this->redirectUriGuard->withLoadedBlockedHosts();
+
         ClientAdminService::packageClients()->useWritePdo()
             ->where('revoked', false)
-            ->chunkById($chunkSize, function (Collection $clients) use ($actor): void {
+            ->chunkById($chunkSize, function (Collection $clients) use ($actor, $sweepGuard): void {
                 /** @var Client $client */
                 foreach ($clients as $client) {
-                    if ($this->redirectUriGuard->clientHasBlockedRedirectHost($client)) {
+                    if ($sweepGuard->clientHasBlockedRedirectHost($client) && $this->redirectUriGuard->clientHasBlockedRedirectHost($client)) {
                         $this->blockClientAction->execute($client, $actor);
                     }
                 }
