@@ -444,6 +444,11 @@ final class McpOAuthServiceProvider extends ServiceProvider
             throw new InvalidMcpOAuthConfigException('mcp-oauth config [mcp_path] must be a URL path with no query or fragment.');
         }
 
+        // Clients resolve dot segments, so the resource would name another path.
+        if (array_intersect(explode('/', rawurldecode($resourcePath)), ['.', '..']) !== []) {
+            throw new InvalidMcpOAuthConfigException('mcp-oauth config [mcp_path] must not contain dot segments.');
+        }
+
         $mcpEnabled = $config->get('mcp-oauth.mcp_enabled');
 
         if ($mcpEnabled !== null && ! is_bool($mcpEnabled)

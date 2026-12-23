@@ -400,7 +400,9 @@ A present invalid value stops boot with an error naming the key.
   database when no external keys are configured and `mcp_enabled` is set. It verifies an
   external RSA pair is usable, including whether the two keys match. It
   exits 1 beside a foreign Passport or laravel/mcp OAuth route, or when
-  enabled OAuth is unready or unavailable at the origin. With Companion
+  enabled OAuth is unready, unavailable at the origin or has no session guard
+  in `passport.guard`. It warns about the `array` cache store and about an
+  `APP_URL` with an upper-case scheme or host. With Companion
   enabled, it exits 1 and warns when a shipped definition is missing,
   blocked by a host rule or its host policy cannot be read. It also prints
   how many client metadata rows have no Passport client left. It checks the

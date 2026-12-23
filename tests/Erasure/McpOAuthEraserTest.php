@@ -14,6 +14,7 @@ use Laravel\Passport\RefreshToken;
 use Laravel\Passport\Token;
 use Qiick\McpOAuth\Actions\PurgeRevokedRecordsAction;
 use Qiick\McpOAuth\Erasure\McpOAuthEraser;
+use Qiick\McpOAuth\Export\McpOAuthExporter;
 use Qiick\McpOAuth\Models\OAuthAuthCodeExchange;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Qiick\McpOAuth\Models\OAuthConsentRecord;
@@ -24,6 +25,15 @@ it('refuses an invalid organisation before erasure', function (): void {
     expect(fn () => app(McpOAuthEraser::class)->erase('42', (string) Str::uuid(), McpOAuthEraser::DELETE, organisationId: 'invalid'))
         ->toThrow(InvalidArgumentException::class, 'Invalid MCP OAuth erasure organisation identifier.');
 });
+
+it('refuses an empty or padded user key, instead of reporting an empty erasure', function (string $userId): void {
+    $publicId = (string) Str::uuid();
+
+    expect(fn () => app(McpOAuthEraser::class)->erase($userId, $publicId, McpOAuthEraser::DELETE))
+        ->toThrow(InvalidArgumentException::class, 'Invalid MCP OAuth erasure user identifier.')
+        ->and(fn () => app(McpOAuthExporter::class)->export($userId, $publicId))
+        ->toThrow(InvalidArgumentException::class, 'Invalid MCP OAuth export user identifier.');
+})->with(['', ' ', '1 ', "1\n", ' 1']);
 
 it('counts and removes account consent versions only during full erasure', function (): void {
     $userId = (string) TestUser::query()->create()->getKey();
