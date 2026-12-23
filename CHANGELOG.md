@@ -8,13 +8,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-rc.8] - 2026-12-23
+
+### Upgrade notes
+
+- Update the Composer pin and check any client that sends `prompt=none`. See
+  [UPGRADING](UPGRADING.md#100-rc8).
+
 ### Security
 
-- `prompt=none` returns its OAuth error to the client only when the signed-in user has an active grant for that client. Other requests get a local 400 `interaction_required`.
+- `prompt=none` returns its OAuth error to the client only when the signed-in
+  user has an active grant for that client. Other requests get a local 400
+  `interaction_required` (#191,
+  [GHSA-hfwj-wjw8-8w2w](https://github.com/qiick-io/laravel-mcp-oauth/security/advisories/GHSA-hfwj-wjw8-8w2w)).
+- `prompt=none` treats an expired installation grant like a revoked one and
+  answers with the local 400 `interaction_required` (#192).
 
 ### Changed
 
-- README and install docs no longer pin the current release candidate. The first install command lists MCP OAuth, Access and Outbound with `^1.0@rc` until `1.0.0`. The Packagist badge includes prereleases.
+- README and install docs no longer pin the current release candidate. The
+  first install command lists MCP OAuth, Access and Outbound with `^1.0@rc`
+  until `1.0.0`. The Packagist badge includes prereleases (#189).
+- Code comments and CONTRIBUTING no longer cite private design documents
+  (#190).
 
 ## [1.0.0-rc.7] - 2026-12-22
 
@@ -783,7 +799,8 @@ migrations (`UPGRADING.md`).
   `composer.json` `require` entry with constraint rationale, usage,
   maintainer, license, known risk and an in-package exit plan.
 
-[Unreleased]: https://github.com/qiick-io/laravel-mcp-oauth/compare/v1.0.0-rc.7...develop
+[Unreleased]: https://github.com/qiick-io/laravel-mcp-oauth/compare/v1.0.0-rc.8...develop
+[1.0.0-rc.8]: https://github.com/qiick-io/laravel-mcp-oauth/compare/v1.0.0-rc.7...v1.0.0-rc.8
 [1.0.0-rc.7]: https://github.com/qiick-io/laravel-mcp-oauth/compare/v1.0.0-rc.6...v1.0.0-rc.7
 [1.0.0-rc.6]: https://github.com/qiick-io/laravel-mcp-oauth/compare/v1.0.0-rc.5...v1.0.0-rc.6
 [1.0.0-rc.5]: https://github.com/qiick-io/laravel-mcp-oauth/compare/v1.0.0-rc.4...v1.0.0-rc.5
