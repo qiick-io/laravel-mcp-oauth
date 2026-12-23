@@ -9,10 +9,11 @@
 # qiick/laravel-mcp-oauth
 
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/qiick-io/laravel-mcp-oauth/badge)](https://scorecard.dev/viewer/?uri=github.com/qiick-io/laravel-mcp-oauth)
+[![Packagist](https://img.shields.io/packagist/v/qiick/laravel-mcp-oauth?include_prereleases)](https://packagist.org/packages/qiick/laravel-mcp-oauth)
 
 PHPStan at `max` and the existing CI checks cover PHP. CodeQL covers GitHub Actions and JavaScript/TypeScript.
 
-> **Pre-release.** These instructions target `1.0.0-rc.7`. Pin an exact release candidate; the public API may still change before `1.0.0`.
+> **Pre-release.** Public API may still change before `1.0.0`. Until then install with the RC stability flag. See [CHANGELOG.md](./CHANGELOG.md).
 
 OAuth authorization server for laravel/mcp endpoints in qiick Laravel products.
 
@@ -61,14 +62,14 @@ Published betas used disposable schemas and pre-release contracts. Follow
 Use these commands after the release candidate is published.
 
 ```bash
-composer require qiick/laravel-mcp-oauth:1.0.0-rc.7
+composer require 'qiick/laravel-mcp-oauth:^1.0@rc' 'qiick/laravel-access:^1.0@rc' 'qiick/laravel-outbound:^1.0@rc'
 php artisan vendor:publish --tag=mcp-oauth-config
 php artisan vendor:publish --tag=passport-migrations
 ```
 
 If your app pins Access or Outbound to 0.x, update those Composer constraints
 before installing the release candidate. While a dependency has only an RC,
-opt into that dependency with `^1.0@RC` in the app's root Composer requirements.
+opt into that dependency with `^1.0@rc` in the app's root Composer requirements.
 
 The package auto-loads its own migrations. Before running `php artisan migrate`, add a migration in the host app for
 [the Passport token binding columns](./docs/reference-schema.md#passport-token-binding).

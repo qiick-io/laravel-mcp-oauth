@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- README and install docs no longer pin the current release candidate. The first install command lists MCP OAuth, Access and Outbound with `^1.0@rc` until `1.0.0`. The Packagist badge includes prereleases.
+
 ## [1.0.0-rc.7] - 2026-12-22
 
 Security: fixes GHSA-m87h-48h8-j552
