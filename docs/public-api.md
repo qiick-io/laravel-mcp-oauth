@@ -280,7 +280,7 @@ In product tests, bind `FakeGrantCeiling` with a ceiling principal seeded by you
 Access fixtures. It records the approved decision and lets you set the verified
 organisation used for denials.
 
-Install order: `oauth_grant_bindings` carries `principal_id` and `ceiling_principal_id` foreign keys to laravel-access's `principals.id`. Install and migrate laravel-access (its `principals` and `resource_grants` tables) before the mcp-oauth binding migration; the binding migration constrains `principals` and fails without it. Passport's own tables are never altered.
+Install order: `oauth_grant_bindings` carries `principal_id` and `ceiling_principal_id` foreign keys to laravel-access's `principals.id`. Install and migrate laravel-access (its `principals` and `resource_grants` tables) before the mcp-oauth binding migration; the binding migration constrains `principals` and fails without it. Passport's own columns are never altered.
 
 OAuth events identify users and actors with a lowercase hexadecimal HMAC-SHA256
 pseudonym under the instance's `APP_KEY`. `userIdentifier` and
@@ -407,8 +407,8 @@ A present invalid value stops boot with an error naming the key.
   live package tables, column types, declared lengths, nullability, indexes,
   grant foreign keys and client ownership trigger when configured. With the
   package tables installed, it also checks the configured Passport binding
-  column and required Access column types and minimum declared string
-  widths, including while OAuth is off.
+  column, the `client_id` indexes on Passport's token and code tables, and
+  required Access column types and minimum declared string widths, including while OAuth is off.
   Schema problems cause exit 1. An off installation before any package
   migration can still report healthy.
   `mcp-oauth:prune-unused-clients` deletes orphaned rows.
@@ -517,7 +517,8 @@ The package's migrations create `oauth_client_metadata`,
 `oauth_auth_code_exchanges`, `oauth_grant_bindings`, `oauth_pending_revocations` and `oauth_signing_keys`, with the columns in
 `docs/reference-schema.md`.
 Passport's own tables stay as Passport publishes them, plus the product's grant
-binding column on `oauth_access_tokens` (`grant_binding_column`).
+binding column on `oauth_access_tokens` (`grant_binding_column`) and an index
+on `client_id` of `oauth_access_tokens` and `oauth_auth_codes`.
 `vendor:publish --tag=mcp-oauth-binding-stub` publishes bigint and UUID
 blueprints into `database/stubs/mcp-oauth` for the
 [host-owned binding columns](reference-schema.md#passport-token-binding).
