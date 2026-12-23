@@ -30,7 +30,7 @@ use SensitiveParameter;
  * It deletes all of the person's Passport codes, access tokens and refresh
  * tokens of existing clients, forgets their cached pending consent request
  * after commit, registered by the package or not, one
- * statement per table. It refuses before touching anything when the Passport
+ * statement per table. Refresh tokens that name no one go in batches. It refuses before touching anything when the Passport
  * setup does not tie a user key to one person (SubjectAttribution). A
  * credential whose client row is gone names no one and is left to
  * `mcp-oauth:prune-unused-clients`.
