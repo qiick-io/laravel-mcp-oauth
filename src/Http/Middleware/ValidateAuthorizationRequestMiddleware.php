@@ -5,9 +5,11 @@ declare(strict_types=1);
 namespace Qiick\McpOAuth\Http\Middleware;
 
 use Closure;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Str;
 use Laravel\Passport\Client;
 use Laravel\Passport\Passport;
@@ -230,6 +232,7 @@ final class ValidateAuthorizationRequestMiddleware
             ->where('client_id', $clientId)
             ->where('user_identifier', PassportUserIdentifier::of($user))
             ->whereNull('revoked_at')
+            ->where(static fn (Builder $window): Builder => $window->whereNull('expires_at')->orWhere('expires_at', '>', Date::now('UTC')))
             ->exists();
     }
 
