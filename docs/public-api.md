@@ -30,6 +30,7 @@ commands are public by name and signature (below), not as PHP classes.
 
 - `ReassignClientOrganisationAction` (class)
 - `RetireGrantBindingAction` (class)
+- `RevokeConnectedAppAction` (class)
 - `RevokeUserOAuthGrantsAction` (class)
 - `SwitchMcpOAuthAction` (class)
 
@@ -157,6 +158,7 @@ per distinct grant.
 
 ### `Qiick\McpOAuth\Services`
 
+- `ConnectedAppsService` (class)
 - `ConsentPreviewService` (class)
 
 ### `Qiick\McpOAuth\Testing`
@@ -170,6 +172,26 @@ per distinct grant.
 - `FakeGrantCeiling` (class)
 - `FakeGrantStore` (class)
 - `FakeMcpCredentialBinder` (class)
+
+## Connected apps pages of your own
+
+`McpOAuthSettingsRoutes` serves the JSON endpoints. A product that renders its
+own page resolves these two classes from the container instead:
+
+- `ConnectedAppsService::forUser($user)` lists the user's active grants and
+  `historyForUser($user)` those revoked in the last 30 days, or null when the
+  grant store does not implement `RevokedGrantHistoryContract`.
+  `activeGrantOf($user, $grantId)` returns the user's own active grant or null:
+  answer 404 on null. `pendingRevocationsOf($grantIds)` returns the ids whose
+  revocation has started and is not recorded yet.
+- `RevokeConnectedAppAction::execute($grant, $user)` revokes the user's own
+  grant. `revokeAfterAccountSecurityChange($grant, $reason)` does it without a
+  user, for a password or two-factor change or a retry job. Both return false
+  while another request holds the revocation: the credentials are already
+  disabled and `mcp-oauth:complete-revocations` finishes it.
+
+`PendingRevocationsService`, its table and the other Connected apps classes
+stay internal.
 
 ## Additional protected resources
 

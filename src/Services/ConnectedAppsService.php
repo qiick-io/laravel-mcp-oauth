@@ -16,7 +16,7 @@ use Qiick\McpOAuth\Internal\PassportUserIdentifier;
 use Qiick\McpOAuth\RedirectUriGuard;
 
 /**
- * What the Connected apps page reads: the signed-in user's active grants
+ * What a Connected apps page reads, the package's or a product's own: the signed-in user's active grants
  * (GrantStoreContract::activeForUser()), each with the client it was given to. A
  * grant whose client no longer exists is still listed, so the user can
  * revoke it.
@@ -24,7 +24,7 @@ use Qiick\McpOAuth\RedirectUriGuard;
  * @phpstan-type ConnectedAppRow array{id: string, client: array{id: string, name: string|null, redirectHosts: list<string>}, scopes: list<string>, display: array<string, mixed>, authorizedAt: string|null, lastUsedAt: string|null}
  * @phpstan-type RevokedAppRow array{id: string, client: array{id: string, name: string|null, redirectHosts: list<string>}, scopes: list<string>, display: array<string, mixed>, authorizedAt: string|null, lastUsedAt: string|null, revokedAt: string|null, revocationReason: string|null}
  *
- * @internal
+ * @api
  */
 final class ConnectedAppsService
 {
@@ -67,6 +67,7 @@ final class ConnectedAppsService
         ], $this->summaries($grants), $grants);
     }
 
+    /** @internal */
     public static function historyWindowDays(): int
     {
         return 30;
@@ -105,6 +106,22 @@ final class ConnectedAppsService
         }
 
         return null;
+    }
+
+    /**
+     * The given grants whose revocation is claimed but not recorded yet. Their
+     * credentials are already disabled, and `mcp-oauth:complete-revocations`
+     * finishes what a request left. Pass only grants the reader may see.
+     *
+     * @param  list<string>  $grantIds
+     * @return list<string>
+     */
+    public function pendingRevocationsOf(array $grantIds): array
+    {
+        /** @var list<string> $pendingGrantIds */
+        $pendingGrantIds = PendingRevocationsService::query()->whereIn('grant_id', $grantIds)->pluck('grant_id')->all();
+
+        return $pendingGrantIds;
     }
 
     /**
