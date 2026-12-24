@@ -8,6 +8,7 @@ use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Database\Connection;
 use Illuminate\Database\MySqlConnection;
 use Illuminate\Database\Query\Builder;
+use InvalidArgumentException;
 use Laravel\Passport\Passport;
 use LogicException;
 use Qiick\McpOAuth\Data\GrantBindingData;
@@ -55,11 +56,18 @@ final readonly class SubjectStores
     /**
      * @param  list<string>  $publicIds  validated grant UUIDs of the person
      *
+     * @throws InvalidArgumentException if the user key is empty or has surrounding whitespace
      * @throws LogicException if the stores do not share one connection
      * @throws AmbiguousSubjectAttributionException if a user key may name more than one person
      */
     public static function of(#[SensitiveParameter] string $userId, #[SensitiveParameter] array $publicIds, string $operation, ?string $organisationId = null): self
     {
+        // An empty or padded key matches no row, and an all-zero report would
+        // read as a completed erasure. Text keys stay as they are, '0042' included.
+        if ($userId === '' || trim($userId) !== $userId) {
+            throw new InvalidArgumentException("Invalid MCP OAuth {$operation} user identifier.");
+        }
+
         $consent = new OAuthConsentRecord;
         $blockedHost = new OAuthBlockedRedirectHost;
         $exchange = new OAuthAuthCodeExchange;

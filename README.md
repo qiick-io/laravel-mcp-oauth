@@ -40,8 +40,10 @@ Published betas used disposable schemas and pre-release contracts. Follow
   `^12.41.1 \|\| ^13.0` (never `laravel/framework`)
 - `laravel/passport ^13.12`, `laravel/mcp ^1.2`, `league/uri ^7.8`
 - `qiick/laravel-outbound ^1.0` and `qiick/laravel-access ^1.0`.
-  Bind the product's required Access adapters before boot.
-  Apply the Access principal and resource grant migrations before the OAuth binding migration.
+  Apply Access's principal and resource grant migrations, and Spatie's permission tables before
+  them, ahead of the OAuth binding migration. Access loads its own while
+  `access.resource_grants.migrations` is `true`; otherwise publish them with
+  `php artisan vendor:publish --tag=access-resource-migrations`.
   `mcp-oauth:check` verifies the required live schema.
 - An integer user key and one default database connection shared by Passport,
   MCP OAuth and Laravel Access. Use PostgreSQL 14+, MySQL 8.4+, MariaDB
@@ -66,6 +68,14 @@ composer require 'qiick/laravel-mcp-oauth:^1.0@rc' 'qiick/laravel-access:^1.0@rc
 php artisan vendor:publish --tag=mcp-oauth-config
 php artisan vendor:publish --tag=passport-migrations
 ```
+
+The first command installs the packages, but Composer's `package:discover` step
+fails until the app is wired for Access: bind its five contracts
+(`ActorResolverContract`, `RoleCatalogContract`, `TwoFactorPolicyContract`,
+`TwoFactorResponderContract`, `AuthorizationResponderContract`) and set
+`permission.register_permission_check_method` to `false` and
+`permission.events_enabled` to `true`. Then run `php artisan package:discover`
+and the two publish commands.
 
 If your app pins Access or Outbound to 0.x, update those Composer constraints
 before installing the release candidate. While a dependency has only an RC,
@@ -252,8 +262,9 @@ DynamoDB); with a local store each server runs the jobs.
   operation.
 
 Every prune command takes `--dry-run`.
-`mcp-oauth:check` reports whether OAuth is on and ready and exits 1 when it is
-on but not ready. The schedule the package registers:
+`mcp-oauth:check` reports whether OAuth is on and ready. It exits 1 when OAuth
+is on but not ready, and on a schema problem even while OAuth is off, unless no
+package table exists yet. The schedule the package registers:
 
 ```php
 Schedule::command('mcp-oauth:prune-unused-clients')->hourly()->onOneServer()->withoutOverlapping();

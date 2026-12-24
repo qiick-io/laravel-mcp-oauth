@@ -144,6 +144,8 @@ it('rejects invalid package values before boot completes', function (string $key
     'resource path' => ['mcp_path', '/?query=value'],
     'non-string resource path' => ['mcp_path', ['mcp']],
     'resource path with a backslash' => ['mcp_path', '/first\\second'],
+    'resource path with a dot segment' => ['mcp_path', '../admin'],
+    'resource path with an encoded dot segment' => ['mcp_path', 'ai/%2e%2E/mcp'],
     'product gate' => ['mcp_enabled', []],
     'blank product gate' => ['mcp_enabled', ' '],
     'chunk size' => ['host_block_chunk_size', 0],

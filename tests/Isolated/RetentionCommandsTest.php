@@ -9,6 +9,7 @@ use Illuminate\Database\QueryException;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Auth\User;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
@@ -1257,6 +1258,36 @@ it('checks the key type of the configured Passport session provider', function (
     'UUID keys are unsupported' => ['string', false],
     'integer aliases are supported' => ['integer', true],
 ]);
+
+it('fails without a session guard for consent, and only while OAuth is on', function (?string $driver): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    Auth::viaRequest('stateless', static fn (): null => null);
+    config([
+        'passport.guard' => 'consent',
+        'auth.guards.consent' => $driver === null ? null : ['driver' => $driver, 'provider' => 'users'],
+    ]);
+    $message = 'mcp-oauth needs [passport.guard] to name a session (stateful) guard: consent signs the user in between authorize and approve.';
+
+    $this->artisan('mcp-oauth:check')->expectsOutput($message)->assertFailed();
+
+    app()->instance(AdminSwitchContract::class, new FakeAdminSwitch(isEnabled: false));
+
+    $this->artisan('mcp-oauth:check')->doesntExpectOutput($message)->assertSuccessful();
+})->with(['a token guard' => ['stateless'], 'an undefined guard' => [null]]);
+
+it('warns about a cache store that forgets consent requests and an issuer in upper case', function (): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    $cacheWarning = 'The array cache store forgets a consent request before the user can approve it, so every approval gets a 403. Use a database or Redis store.';
+    $issuerWarning = 'Write the scheme and host of APP_URL in lower case: clients compare the issuer as an exact string.';
+
+    $this->artisan('mcp-oauth:check')->expectsOutput($cacheWarning)->doesntExpectOutput($issuerWarning)->assertSuccessful();
+
+    config(['cache.default' => 'file', 'app.url' => 'HTTPS://MCP-OAuth.test']);
+
+    $this->artisan('mcp-oauth:check')->doesntExpectOutput($cacheWarning)->expectsOutput($issuerWarning);
+});
 
 it('reports a Passport connection separate from the OAuth and Access database', function (): void {
     $this->enableOAuth();
