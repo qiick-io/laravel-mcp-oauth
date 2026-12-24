@@ -92,7 +92,7 @@ final class PruneUnusedClientsAction
                 $cutoff->toDateTimeImmutable(),
                 OAuthClientMetadata::orphaned()->count(),
                 array_sum(array_map(static fn (QueryBuilder $credentials): int => $credentials->count(), self::clientlessCredentials())),
-                SubjectStores::detachedRefreshTokens($connection, isClientRequired: true)->count(),
+                BatchedDelete::execute(SubjectStores::detachedRefreshTokens($connection, isClientRequired: true), isDryRun: true),
             );
         }
 
@@ -120,7 +120,7 @@ final class PruneUnusedClientsAction
         // not: export and erasure attribute them to no one. Their refresh tokens
         // are left detached, and go last.
         $clientlessCredentialCount = array_sum(array_map(static fn (QueryBuilder $credentials): int => BatchedDelete::execute($credentials), self::clientlessCredentials()));
-        $detachedRefreshTokenCount = BatchedDelete::execute(SubjectStores::detachedRefreshTokens($connection), 'access_token_id');
+        $detachedRefreshTokenCount = BatchedDelete::execute(SubjectStores::detachedRefreshTokens($connection));
 
         return new UnusedClientsPruneData($prunedClientCount, $cutoff->toDateTimeImmutable(), $orphanedMetadataCount, $clientlessCredentialCount, $detachedRefreshTokenCount);
     }

@@ -249,8 +249,9 @@ DynamoDB); with a local store each server runs the jobs.
   only while `oauth_clients` has no row with that id (checked in the same
   statement), then every Passport code and access token whose client row is
   gone, registered or not, then every refresh token whose access token is
-  gone. It reads Passport's tables past any global scope on their models and
-  deletes by subquery, whatever the number of rows.
+  gone. It reads Passport's tables past any global scope on their models, walks
+  them by primary key 1,000 rows at a time and commits each page on its own,
+  whatever the number of rows.
 - `mcp-oauth:prune-auth-code-exchanges` walks the exchange rows one at a time.
 - `mcp-oauth:complete-revocations` completes the Connected apps revokes whose
   request failed or stopped (an audit sink down, say), once the operation's
@@ -336,9 +337,9 @@ erasure attribute it to no one. `mcp-oauth:prune-unused-clients` deletes every
 such code and access token, registered or not; run it before an erasure if
 those must be gone too. A refresh token whose access token is gone, as
 Passport's `passport:purge --expired` leaves one (it deletes expired access tokens
-first), holds no user key either: erasure deletes all such rows as
-housekeeping and reports them as the `detached:<table>` store, the export
-cannot include them, and the prune deletes them too.
+first), holds no user key either: export and erasure leave it out, and the
+same prune deletes it. An erasure therefore only locks and counts the
+person's own rows.
 
 Schedule `passport:purge --expired --hours=720` at the default 30-day refresh
 token lifetime. Set `--hours` to at least 24 times the longest refresh token

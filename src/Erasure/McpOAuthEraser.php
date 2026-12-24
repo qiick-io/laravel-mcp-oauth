@@ -15,7 +15,6 @@ use InvalidArgumentException;
 use LogicException;
 use Qiick\McpOAuth\Events\SubjectErasedEvent;
 use Qiick\McpOAuth\Exceptions\AmbiguousSubjectAttributionException;
-use Qiick\McpOAuth\Internal\BatchedDelete;
 use Qiick\McpOAuth\Internal\BoundedPositiveInt;
 use Qiick\McpOAuth\Internal\SubjectStores;
 use Qiick\McpOAuth\Models\OAuthConsentRecord;
@@ -30,10 +29,11 @@ use SensitiveParameter;
  * It deletes all of the person's Passport codes, access tokens and refresh
  * tokens of existing clients, forgets their cached pending consent request
  * after commit, registered by the package or not, one
- * statement per table. Refresh tokens that name no one go in batches. It refuses before touching anything when the Passport
+ * statement per table. It refuses before touching anything when the Passport
  * setup does not tie a user key to one person (SubjectAttribution). A
- * credential whose client row is gone names no one and is left to
- * `mcp-oauth:prune-unused-clients`.
+ * credential whose client row is gone, or a refresh token whose access token
+ * is, names no one and is left to `mcp-oauth:prune-unused-clients`: deleting
+ * the whole instance's here held other users' refreshes until the commit.
  *
  * @api
  */
@@ -91,12 +91,6 @@ final class McpOAuthEraser
                 }
 
                 $stores = [];
-                $refreshTable = $subjectStores->tables['refresh_tokens'];
-                // Housekeeping: refresh tokens Passport's purge detached from their
-                // access token name no user, so no erasure could ever reach them.
-                $stores["detached:{$refreshTable}"] = self::counts(deleted: $dryRun
-                    ? $subjectStores->detachedRefreshTokens->count()
-                    : BatchedDelete::execute($subjectStores->detachedRefreshTokens, 'access_token_id'));
 
                 foreach ($subjectCredentials as $table => $query) {
                     if (! $dryRun && $organisationId === null && $table === $subjectStores->tables['exchanges']) {
