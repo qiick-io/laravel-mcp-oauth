@@ -659,7 +659,7 @@ final class McpOAuthServiceProvider extends ServiceProvider
     private function enableResourceRefreshGrant(AuthorizationServer $authorizationServer, bool $hasAdditionalResources): void
     {
         $refreshGrant = new ResourceRefreshGrant(
-            app(PassportRefreshTokenRepository::class),
+            app(FamilyRevokingRefreshTokenRepository::class),
             app(ConfigRepository::class),
             app(ResourceIndicatorsService::class),
         );
