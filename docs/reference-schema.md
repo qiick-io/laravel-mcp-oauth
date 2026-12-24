@@ -16,8 +16,8 @@ file so a product that already has `oauth_blocked_redirect_hosts` can
 publish and customise only what it needs. Passport’s columns are never altered
 (one migration [indexes `client_id`](#passport-base-tables));
 a schema test scrapes Passport 13 migration `Schema::create` names (plus the
-reserved `oauth_personal_access_clients`) and asserts no package
-`Schema::create` / `Schema::table` touches them.
+reserved `oauth_personal_access_clients`) and asserts that no other package
+migration touches those tables, and that this one only adds and drops an index.
 
 `oauth_blocked_redirect_hosts.created_by` references the table of
 `config('mcp-oauth.user_model')`, falling back to

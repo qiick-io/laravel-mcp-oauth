@@ -373,9 +373,21 @@ it('S9: no package table name collides with any Passport 13 table', function ():
     }
 
     $alteredPassportTables = [];
+    $indexMigration = '2026_12_23_100000_add_client_id_indexes_to_passport_token_tables.php';
 
     foreach (glob($packageMigrationsDirectory.'/*.php') ?: [] as $migrationFile) {
         $source = file_get_contents($migrationFile) ?: '';
+
+        // The one exception names the tables through Passport's models, and may only index them.
+        if (basename($migrationFile) === $indexMigration) {
+            preg_match_all('/\$table->(\w+)\(/', $source, $blueprintCalls);
+            expect($blueprintCalls[1])->toBe(['index', 'dropIndex'])
+                ->and($source)->not->toContain('statement(');
+
+            continue;
+        }
+
+        expect($source)->not->toMatch('/Passport::\w+\(\)->getTable\(\)|Schema::table\(\$/', basename($migrationFile));
 
         if (preg_match_all("/Schema::table\\('([^']+)'/", $source, $matches) === false) {
             continue;
