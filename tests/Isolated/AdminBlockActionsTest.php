@@ -444,6 +444,50 @@ it('blocks, bulk blocks, blocks a host and unblocks it through the admin routes'
     $this->actingAs($admin)->from('/admin/clients')->post("/mcp-oauth-clients/{$client->getKey()}/block")->assertRedirect('/admin/clients');
 });
 
+it('blocks a broad host only once confirmed, and says how many clients it revokes', function (string $host, ?string $matchMode, int $clientCount): void {
+    config()->set('app.url', 'https://mcp.product.test');
+    registerAdminRoutes();
+    $admin = adminUser($this);
+    $this->createClient(['http://127.0.0.1/callback', 'http://localhost/callback', 'http://[::1]/callback']);
+    $this->createClient(['https://app.example.com/callback']);
+    $this->createClient(['https://other.example.com/callback'], isRevoked: true);
+    $payload = ['host' => $host, 'match_mode' => $matchMode];
+
+    foreach ([[], ['is_confirmed' => false]] as $refused) {
+        $this->actingAs($admin)->postJson('/mcp-oauth-clients/blocked-hosts', [...$payload, ...$refused])
+            ->assertStatus(422)
+            ->assertJsonPath('errors.is_confirmed.0', static fn (string $message): bool => str_contains($message, " revokes {$clientCount} active clients"));
+    }
+
+    expect(OAuthBlockedRedirectHost::query()->count())->toBe(0)
+        ->and(Client::query()->where('revoked', false)->count())->toBe(2);
+
+    $this->actingAs($admin)->postJson('/mcp-oauth-clients/blocked-hosts', [...$payload, 'is_confirmed' => true])->assertNoContent();
+
+    expect(OAuthBlockedRedirectHost::query()->count())->toBe(1)
+        ->and(Client::query()->where('revoked', false)->count())->toBe(2 - $clientCount);
+})->with([
+    'a top-level domain' => ['COM', null, 1],
+    'loopback IPv4' => ['127.0.0.1', 'exact', 1],
+    'loopback IPv6' => ['[::1]', 'exact', 1],
+    'loopback name' => ['localhost', null, 1],
+    'the server itself' => ['mcp.product.test', 'exact', 0],
+    'a parent of the server' => ['product.test', null, 0],
+]);
+
+it('needs no confirmation for a host that is not broad', function (string $host, string $matchMode): void {
+    config()->set('app.url', 'https://mcp.product.test');
+    registerAdminRoutes();
+
+    $this->actingAs(adminUser($this))->postJson('/mcp-oauth-clients/blocked-hosts', ['host' => $host, 'match_mode' => $matchMode])->assertNoContent();
+})->with([
+    'a single label alone' => ['intranet', 'exact'],
+    'a parent of the server alone' => ['product.test', 'exact'],
+    'a name that only ends like the server' => ['duct.test', 'host_and_subdomains'],
+    'a subdomain of the server' => ['app.mcp.product.test', 'host_and_subdomains'],
+    'an IPv6 address' => ['[2001:db8::1]', 'host_and_subdomains'],
+]);
+
 it('answers 404 for an unknown client and refuses invalid admin input with 422', function (array $request): void {
     registerAdminRoutes();
     [$method, $uri, $payload] = $request;
@@ -466,6 +510,7 @@ it('answers 404 for an unknown client and refuses invalid admin input with 422',
     'a reason that is not a string' => [['POST', '/mcp-oauth-clients/blocked-hosts', ['host' => 'app.example', 'reason' => ['spam']]]],
     'a reason over 512 characters' => [['POST', '/mcp-oauth-clients/blocked-hosts', ['host' => 'app.example', 'reason' => str_repeat('r', 513)]]],
     'a host that does not normalise' => [['POST', '/mcp-oauth-clients/blocked-hosts', ['host' => 'bad_host.example']]],
+    'a confirmation that is not a boolean' => [['POST', '/mcp-oauth-clients/blocked-hosts', ['host' => 'app.example', 'is_confirmed' => 'maybe']]],
     'an unknown match mode' => [['POST', '/mcp-oauth-clients/blocked-hosts', ['host' => 'app.example', 'match_mode' => 'suffix']]],
 ]);
 
