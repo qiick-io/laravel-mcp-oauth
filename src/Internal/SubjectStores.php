@@ -8,7 +8,6 @@ use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Database\Connection;
 use Illuminate\Database\MySqlConnection;
 use Illuminate\Database\Query\Builder;
-use Illuminate\Database\Query\Expression;
 use InvalidArgumentException;
 use Laravel\Passport\Passport;
 use LogicException;
@@ -124,13 +123,11 @@ final readonly class SubjectStores
         self::whereUserKey($subjectCodes, 'user_id', $userId, $engine);
         $subjectTokens = $connection->table($accessToken->getTable())->useWritePdo()->whereIn('client_id', clone $subjectClientIds);
         self::whereUserKey($subjectTokens, 'user_id', $userId, $engine);
-        $accessTokenId = self::exactAccessTokenId($connection);
         $refreshTokensOf = static fn (Builder $tokens): Builder => $connection->table($refreshToken->getTable())->useWritePdo()
-            ->whereIn($accessTokenId, (clone $tokens)->select('id'));
+            ->whereIn(new ExactAccessTokenIdExpression, (clone $tokens)->select('id'));
         // Passport's own purge deletes an expired access token before its refresh
         // token: such a refresh token names no user any more, so it is nobody's.
-        $detachedRefreshTokens = $connection->table($refreshToken->getTable())->useWritePdo()
-            ->whereNotIn($accessTokenId, $connection->table($accessToken->getTable())->select('id'));
+        $detachedRefreshTokens = self::detachedRefreshTokens($connection);
         $subjectExchanges = $connection->table($exchange->getTable())->useWritePdo()
             ->where(function (Builder $rows) use ($userId, $subjectCodes, $subjectConsent, $publicIds): void {
                 $rows->where('user_identifier', $userId)
@@ -196,20 +193,28 @@ final readonly class SubjectStores
     }
 
     /**
-     * `access_token_id` of Passport's refresh tokens, compared byte for byte.
-     * SQLite and PostgreSQL keep a column's declared collation through a
-     * comparison, so a NOCASE or nondeterministic ICU column would match
-     * another token's id; MySQL and MariaDB compare these ids as declared.
+     * Refresh tokens whose access token is gone, on the primary. An anti-join,
+     * never NOT IN: past work_mem PostgreSQL rescans a NOT IN list for every
+     * refresh token, which does not finish on a large table.
      *
-     * @return Expression<'"access_token_id" collate binary'>|Expression<'"access_token_id" collate "C"'>|'access_token_id'
+     * @param  bool  $isClientRequired  also treat an access token whose client is gone as gone
      */
-    public static function exactAccessTokenId(Connection $connection): Expression|string
+    public static function detachedRefreshTokens(Connection $connection, bool $isClientRequired = false): Builder
     {
-        return match ($connection->getDriverName()) {
-            'sqlite' => new Expression('"access_token_id" collate binary'),
-            'pgsql' => new Expression('"access_token_id" collate "C"'),
-            default => 'access_token_id',
-        };
+        $refreshTokenTable = Passport::refreshToken()->getTable();
+        $accessTokenTable = Passport::token()->getTable();
+        $client = Passport::client();
+        $accessTokens = $connection->table($accessTokenTable)->selectRaw('1')
+            // The exact comparison decides. The plain one, never stricter, lets
+            // PostgreSQL use the primary key, whose collation is the column's.
+            ->whereColumn("{$accessTokenTable}.id", "{$refreshTokenTable}.access_token_id")
+            ->whereColumn(new ExactAccessTokenIdExpression, "{$accessTokenTable}.id");
+
+        if ($isClientRequired) {
+            $accessTokens->join($client->getTable(), $client->getQualifiedKeyName(), '=', "{$accessTokenTable}.client_id");
+        }
+
+        return $connection->table($refreshTokenTable)->useWritePdo()->whereNotExists($accessTokens);
     }
 
     /**
