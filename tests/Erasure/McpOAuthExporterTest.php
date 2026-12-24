@@ -850,7 +850,7 @@ it('erases refresh and access tokens before locking codes and deleting exchange 
     try {
         app(McpOAuthEraser::class)->erase(...$subject->arguments(McpOAuthEraser::DELETE));
 
-        expect($credentialQueries)->toBe(['delete refresh tokens', 'delete refresh tokens', 'delete access tokens', 'lock code', 'delete exchange']);
+        expect($credentialQueries)->toBe(['delete refresh tokens', 'delete access tokens', 'lock code', 'delete exchange']);
     } finally {
         DB::purge('code_exchange_peer');
     }

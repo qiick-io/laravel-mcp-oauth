@@ -184,6 +184,17 @@ final class OAuthSchemaService
             $problems[] = "Unable to inspect Passport token table [{$tokenTable}] (SQLSTATE {$exception->getCode()}).";
         }
 
+        // The package migration skips a Passport table that did not exist when it ran.
+        foreach ([$tokenTable, Passport::authCode()->getTable()] as $clientTable) {
+            try {
+                if (! array_any($passportSchema->getIndexes($clientTable), static fn (array $index): bool => ($index['columns'][0] ?? null) === 'client_id')) {
+                    $problems[] = "Missing index on [{$clientTable}.client_id]. Add \$table->index('client_id') in a migration that runs after Passport's.";
+                }
+            } catch (QueryException $exception) {
+                $problems[] = "Unable to inspect Passport table [{$clientTable}] (SQLSTATE {$exception->getCode()}).";
+            }
+        }
+
         $guard = config('passport.guard') ?: config('auth.defaults.guard');
         $provider = is_string($guard) ? config("auth.guards.{$guard}.provider") : null;
         $modelClass = is_string($provider) ? config("auth.providers.{$provider}.model") : null;

@@ -8,5 +8,7 @@ use Illuminate\Database\Schema\Blueprint;
 return static function (Blueprint $table): void {
     $table->foreignId('grant_binding_id')->nullable();
     $table->index('grant_binding_id');
+    // Add the same index to oauth_auth_codes. The package adds both only to tables that exist when its migrations run.
+    $table->index('client_id');
     $table->string('audience', 512)->nullable();
 };

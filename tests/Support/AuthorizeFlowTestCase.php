@@ -86,6 +86,9 @@ class AuthorizeFlowTestCase extends PassportBootedTestCase
             $table->uuid('grant_binding_id')->nullable()->index();
             $table->string('audience', 512)->nullable();
         });
+
+        // The package migrations ran before Passport's tables existed.
+        (require __DIR__.'/../../database/migrations/2026_12_23_100000_add_client_id_indexes_to_passport_token_tables.php')->up();
     }
 
     protected function setUp(): void
