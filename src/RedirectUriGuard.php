@@ -255,6 +255,25 @@ final class RedirectUriGuard
     }
 
     /**
+     * Whether a block of this normalised host needs a second look: loopback,
+     * where native MCP clients redirect, a bare top-level domain with its
+     * subdomains, or the server's own host.
+     *
+     * shortcut: a multi-label public suffix such as `co.uk` is not recognised, add a public suffix list if admins block those.
+     *
+     * @internal
+     */
+    public function isBroadHostBlock(string $normalizedHost, bool $isSubdomainMatched, string $ownHost): bool
+    {
+        if (in_array($normalizedHost, $this->loopbackHosts(), true) || $normalizedHost === $ownHost) {
+            return true;
+        }
+
+        return $isSubdomainMatched
+            && (strpbrk($normalizedHost, '.:') === false || str_ends_with($ownHost, '.'.$normalizedHost));
+    }
+
+    /**
      * A redirect a native app receives: loopback http or a private-use scheme
      * (RFC 8252 §7.1, §7.3). DCR infers `application_type` from it when the
      * client sends none (OIDC Registration defaults to `web`, which would
