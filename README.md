@@ -201,7 +201,7 @@ Route::middleware(['web', 'auth'])->prefix('admin')->group(
 | `POST mcp-oauth-clients/{client}/block` | revokes the client, its grants, tokens and codes |
 | `POST mcp-oauth-clients/bulk-block` | the same for 1 to 100 distinct client UUIDs |
 | `POST mcp-oauth-clients/prune-unused` | runs the unused-client prune now; JSON `prunedClientCount` |
-| `POST mcp-oauth-clients/blocked-hosts` | blocks a host (`match_mode` `exact` or, by default, with its subdomains) and every client that redirects there; a host already blocked keeps its first mode and reason |
+| `POST mcp-oauth-clients/blocked-hosts` | blocks a host (`match_mode` `exact` or, by default, with its subdomains) and every client that redirects there; a host already blocked keeps its first mode and reason. Loopback, a bare top-level domain with its subdomains and the server's own host answer 422 on `is_confirmed`, with the number of active clients the block would revoke, until the request sends `is_confirmed` as true |
 | `DELETE mcp-oauth-clients/blocked-hosts/{id}` | lifts a block; blocked clients stay revoked |
 
 Writes answer 204 to a JSON call (the prune 200, with `prunedClientCount`) and
