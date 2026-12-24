@@ -222,6 +222,17 @@ final class RedirectUriGuard
         return $parsed->normalizedHost;
     }
 
+    /**
+     * A guard over the blocked hosts as they are now, for a sweep that checks
+     * many clients: outside `/mcp` every check reads the blocklist again.
+     *
+     * @internal
+     */
+    public function withLoadedBlockedHosts(): self
+    {
+        return new self(new BlockedHostCatalog($this->blockedHosts->all($this->normalizeHost(...))));
+    }
+
     public function isHostBlocked(string $host): bool
     {
         try {
@@ -241,6 +252,25 @@ final class RedirectUriGuard
         }
 
         return false;
+    }
+
+    /**
+     * Whether a block of this normalised host needs a second look: loopback,
+     * where native MCP clients redirect, a bare top-level domain with its
+     * subdomains, or the server's own host.
+     *
+     * shortcut: a multi-label public suffix such as `co.uk` is not recognised, add a public suffix list if admins block those.
+     *
+     * @internal
+     */
+    public function isBroadHostBlock(string $normalizedHost, bool $isSubdomainMatched, string $ownHost): bool
+    {
+        if (in_array($normalizedHost, $this->loopbackHosts(), true) || $normalizedHost === $ownHost) {
+            return true;
+        }
+
+        return $isSubdomainMatched
+            && (strpbrk($normalizedHost, '.:') === false || str_ends_with($ownHost, '.'.$normalizedHost));
     }
 
     /**

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Qiick\McpOAuth\Tests\Support;
 
 use Illuminate\Foundation\Application;
+use Laravel\Mcp\Server\McpServiceProvider;
 use Laravel\Passport\PassportServiceProvider;
 use Qiick\McpOAuth\Contracts\GrantStoreContract;
 use Qiick\McpOAuth\Laravel\McpOAuthServiceProvider;
@@ -25,6 +26,7 @@ class PassportBootedTestCase extends PackageTestCase
         return [
             McpOAuthServiceProvider::class,
             PassportServiceProvider::class,
+            McpServiceProvider::class,
         ];
     }
 

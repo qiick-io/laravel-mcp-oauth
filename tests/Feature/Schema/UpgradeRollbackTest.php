@@ -110,6 +110,62 @@ it('adds and rolls back revocation and signing bookkeeping without replacing exi
     $pending->up();
 });
 
+/** @return list<string> the index names of a table that start with client_id */
+function clientIdIndexes(string $table): array
+{
+    return array_values(array_column(array_filter(Schema::getIndexes($table), static fn (array $index): bool => $index['columns'][0] === 'client_id'), 'name'));
+}
+
+it('indexes client_id on the Passport tables of a release candidate install, keeping its rows', function (): void {
+    $indexes = require __DIR__.'/../../../database/migrations/2026_12_23_100000_add_client_id_indexes_to_passport_token_tables.php';
+
+    // A new install publishes Passport's migrations with a later date.
+    $indexes->up();
+    $indexes->down();
+    expect(Schema::hasTable('oauth_access_tokens'))->toBeFalse();
+
+    foreach (glob(__DIR__.'/../../../vendor/laravel/passport/database/migrations/2016_*.php') ?: [] as $passportMigration) {
+        (require $passportMigration)->up();
+    }
+
+    $clientId = (string) Str::uuid();
+    DB::table('oauth_access_tokens')->insert(['id' => 'token', 'client_id' => $clientId, 'revoked' => false]);
+    DB::table('oauth_auth_codes')->insert(['id' => 'code', 'user_id' => 7, 'client_id' => $clientId, 'revoked' => false]);
+    $missing = static fn (string $table): string => "Missing index on [{$table}.client_id]. Add \$table->index('client_id') in a migration that runs after Passport's.";
+    $this->artisan('mcp-oauth:check')
+        ->expectsOutput($missing('oauth_access_tokens'))
+        ->expectsOutput($missing('oauth_auth_codes'))
+        ->assertFailed();
+
+    $indexes->up();
+    $indexes->up();
+
+    expect(clientIdIndexes('oauth_access_tokens'))->toBe(['mcp_oauth_access_tokens_client_index'])
+        ->and(clientIdIndexes('oauth_auth_codes'))->toBe(['mcp_oauth_auth_codes_client_index'])
+        ->and(DB::table('oauth_access_tokens')->value('client_id'))->toBe($clientId)
+        ->and(DB::table('oauth_auth_codes')->value('client_id'))->toBe($clientId);
+    $this->artisan('mcp-oauth:check')->doesntExpectOutputToContain('client_id].');
+
+    $indexes->down();
+
+    expect(clientIdIndexes('oauth_access_tokens'))->toBe([])
+        ->and(clientIdIndexes('oauth_auth_codes'))->toBe([]);
+});
+
+it('leaves an index the host already has on client_id alone', function (): void {
+    $indexes = require __DIR__.'/../../../database/migrations/2026_12_23_100000_add_client_id_indexes_to_passport_token_tables.php';
+    Schema::create('oauth_access_tokens', static function (Blueprint $table): void {
+        $table->uuid('client_id');
+        $table->boolean('revoked');
+        $table->index(['client_id', 'revoked'], 'host_client_index');
+    });
+
+    $indexes->up();
+    $indexes->down();
+
+    expect(clientIdIndexes('oauth_access_tokens'))->toBe(['host_client_index']);
+});
+
 it('keeps the binding migration usable when the optional trigger creation is denied', function (int $driverCode, string $sqlState, bool $isPermissionError): void {
     $bindings = require __DIR__.'/../../../database/migrations/2026_12_02_100000_create_oauth_grant_bindings_table.php';
     $bindings->down();
@@ -145,7 +201,11 @@ it('keeps the binding migration usable when the optional trigger creation is den
         ->assertFailed();
 
     config()->set('mcp-oauth.migrations.client_organisation_trigger', false);
-    Schema::create('oauth_access_tokens', static fn (Blueprint $table) => $table->uuid('grant_binding_id'));
+    Schema::create('oauth_access_tokens', static function (Blueprint $table): void {
+        $table->uuid('grant_binding_id');
+        $table->uuid('client_id')->index();
+    });
+    Schema::create('oauth_auth_codes', static fn (Blueprint $table) => $table->uuid('client_id')->index());
     $this->artisan('mcp-oauth:check')
         ->expectsOutput('Client organisation trigger: not installed or not visible')
         ->assertSuccessful();

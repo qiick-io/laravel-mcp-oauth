@@ -40,8 +40,10 @@ Published betas used disposable schemas and pre-release contracts. Follow
   `^12.41.1 \|\| ^13.0` (never `laravel/framework`)
 - `laravel/passport ^13.12`, `laravel/mcp ^1.2`, `league/uri ^7.8`
 - `qiick/laravel-outbound ^1.0` and `qiick/laravel-access ^1.0`.
-  Bind the product's required Access adapters before boot.
-  Apply the Access principal and resource grant migrations before the OAuth binding migration.
+  Apply Access's principal and resource grant migrations, and Spatie's permission tables before
+  them, ahead of the OAuth binding migration. Access loads its own while
+  `access.resource_grants.migrations` is `true`; otherwise publish them with
+  `php artisan vendor:publish --tag=access-resource-migrations`.
   `mcp-oauth:check` verifies the required live schema.
 - An integer user key and one default database connection shared by Passport,
   MCP OAuth and Laravel Access. Use PostgreSQL 14+, MySQL 8.4+, MariaDB
@@ -67,6 +69,14 @@ php artisan vendor:publish --tag=mcp-oauth-config
 php artisan vendor:publish --tag=passport-migrations
 ```
 
+The first command installs the packages, but Composer's `package:discover` step
+fails until the app is wired for Access: bind its five contracts
+(`ActorResolverContract`, `RoleCatalogContract`, `TwoFactorPolicyContract`,
+`TwoFactorResponderContract`, `AuthorizationResponderContract`) and set
+`permission.register_permission_check_method` to `false` and
+`permission.events_enabled` to `true`. Then run `php artisan package:discover`
+and the two publish commands.
+
 If your app pins Access or Outbound to 0.x, update those Composer constraints
 before installing the release candidate. While a dependency has only an RC,
 opt into that dependency with `^1.0@rc` in the app's root Composer requirements.
@@ -74,9 +84,11 @@ opt into that dependency with `^1.0@rc` in the app's root Composer requirements.
 The package auto-loads its own migrations. Before running `php artisan migrate`, add a migration in the host app for
 [the Passport token binding columns](./docs/reference-schema.md#passport-token-binding).
 Order it after Passport creates `oauth_access_tokens` and use the key type of
-the product's grant table. On `develop`,
+the product's grant table.
 `php artisan vendor:publish --tag=mcp-oauth-binding-stub` copies examples for
-both key types into `database/stubs/mcp-oauth`. Run
+both key types into `database/stubs/mcp-oauth`. They are Blueprint callbacks to
+copy into that migration, not migrations. In the same migration, index
+`client_id` on `oauth_access_tokens` and `oauth_auth_codes`. Run
 `php artisan mcp-oauth:check` after migrating and wiring the host adapters.
 
 The service provider is auto-discovered. Products implement the contracts
@@ -189,7 +201,7 @@ Route::middleware(['web', 'auth'])->prefix('admin')->group(
 | `POST mcp-oauth-clients/{client}/block` | revokes the client, its grants, tokens and codes |
 | `POST mcp-oauth-clients/bulk-block` | the same for 1 to 100 distinct client UUIDs |
 | `POST mcp-oauth-clients/prune-unused` | runs the unused-client prune now; JSON `prunedClientCount` |
-| `POST mcp-oauth-clients/blocked-hosts` | blocks a host (`match_mode` `exact` or, by default, with its subdomains) and every client that redirects there; a host already blocked keeps its first mode and reason |
+| `POST mcp-oauth-clients/blocked-hosts` | blocks a host (`match_mode` `exact` or, by default, with its subdomains) and every client that redirects there; a host already blocked keeps its first mode and reason. Loopback, a bare top-level domain with its subdomains and the server's own host answer 422 on `is_confirmed`, with the number of active clients the block would revoke, until the request sends `is_confirmed` as true |
 | `DELETE mcp-oauth-clients/blocked-hosts/{id}` | lifts a block; blocked clients stay revoked |
 
 Writes answer 204 to a JSON call (the prune 200, with `prunedClientCount`) and
@@ -250,8 +262,9 @@ DynamoDB); with a local store each server runs the jobs.
   operation.
 
 Every prune command takes `--dry-run`.
-`mcp-oauth:check` reports whether OAuth is on and ready and exits 1 when it is
-on but not ready. The schedule the package registers:
+`mcp-oauth:check` reports whether OAuth is on and ready. It exits 1 when OAuth
+is on but not ready, and on a schema problem even while OAuth is off, unless no
+package table exists yet. The schedule the package registers:
 
 ```php
 Schedule::command('mcp-oauth:prune-unused-clients')->hourly()->onOneServer()->withoutOverlapping();
@@ -430,6 +443,7 @@ export and erasure accept an optional `organisationId` to scope the request.
 | A token used after revocation | `/mcp` re-checks token, audience, client, blocked hosts and bound grant on every call; nothing cached |
 | Credential guessing at `/mcp` | Per-address failure brake (429 before the credential is read). Clients behind one shared address (carrier NAT, a corporate egress) share the counter: raise `mcp_auth_failures_per_minute` or throttle sharper at the edge |
 | Missing Passport keys | 503 `temporarily_unavailable`; switch refuses to turn on |
+| Cache store down | 503 `temporarily_unavailable` on register, authorize, token, revoke and `/mcp`, API keys included: no request passes without its limiter |
 
 See the [security checklist](docs/security-checklist.md) for tested controls.
 
