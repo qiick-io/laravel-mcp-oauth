@@ -18,6 +18,7 @@ use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Erasure\McpOAuthEraser;
 use Qiick\McpOAuth\Events\McpGrantRevokedEvent;
 use Qiick\McpOAuth\McpOAuthRoutes;
+use Qiick\McpOAuth\Services\ConnectedAppsService;
 use Qiick\McpOAuth\Services\GrantBindingsService;
 use Qiick\McpOAuth\Services\PendingRevocationsService;
 use Qiick\McpOAuth\Testing\FakeAuditLogger;
@@ -88,6 +89,22 @@ it('claims one leased operation per grant, only while the grant is active, and o
     PendingRevocationsService::close($grant->clientId);
 
     expect(DB::table('oauth_pending_revocations')->where('id', $grant->clientId)->exists())->toBeTrue();
+});
+
+it('names only the asked grants whose revocation is in progress', function (): void {
+    $pending = pendingGrant($this);
+    $other = pendingGrant($this);
+    $active = pendingGrant($this);
+    $operation = claimOperation($this, $pending);
+    claimOperation($this, $other);
+    $connectedApps = app(ConnectedAppsService::class);
+
+    expect($connectedApps->pendingRevocationsOf([$active->id, $pending->id]))->toBe([$pending->id])
+        ->and($connectedApps->pendingRevocationsOf([]))->toBe([]);
+
+    PendingRevocationsService::close((string) $operation?->id);
+
+    expect($connectedApps->pendingRevocationsOf([$active->id, $pending->id]))->toBe([]);
 });
 
 it('takes an operation over only once its lease ran out, as a new claim with its reason and age', function (): void {

@@ -31,7 +31,7 @@ use Throwable;
  *
  * Dispatches {@see McpGrantRevokedEvent}.
  *
- * @internal
+ * @api
  */
 final class RevokeConnectedAppAction
 {
@@ -41,18 +41,31 @@ final class RevokeConnectedAppAction
         private readonly AuditLoggerContract $auditLogger,
     ) {}
 
+    /**
+     * The caller has checked that the grant is the user's own (ConnectedAppsService::activeGrantOf()).
+     *
+     * @return bool whether the grant is revoked or gone. On false its credentials are disabled and another request holds the revocation.
+     */
     public function execute(GrantRecordData $grant, Authenticatable $user): bool
     {
         return $this->revoke($grant, $user, RevocationReasonEnum::User);
     }
 
-    /** The caller has checked the absolute lifetime of this installation. */
+    /**
+     * The caller has checked the absolute lifetime of this installation.
+     *
+     * @internal
+     */
     public function expire(GrantRecordData $grant): void
     {
         $this->revoke($grant, null, RevocationReasonEnum::Expired);
     }
 
-    /** The product has invalidated the associated browser sessions or authentication state. */
+    /**
+     * The product has invalidated the associated browser sessions or authentication state.
+     *
+     * @return bool as {@see execute()}
+     */
     public function revokeAfterAccountSecurityChange(GrantRecordData $grant, RevocationReasonEnum $reason): bool
     {
         return $this->revoke($grant, null, $reason);
@@ -60,6 +73,8 @@ final class RevokeConnectedAppAction
 
     /**
      * The caller has required step-up. Recheck live authority before accepting the revocation.
+     *
+     * @internal
      *
      * @param  Closure(): void  $authorize
      */
@@ -157,6 +172,8 @@ final class RevokeConnectedAppAction
      * reason, or gone, was revoked or erased elsewhere and gets none. The operation is deleted in the
      * same commit as the entry, and a claim that was taken over finds nothing to do.
      *
+     * @internal
+     *
      * @return GrantRecordData|null the revoked grant, when this call recorded it
      */
     public function complete(PendingRevocationData $operation, ?Authenticatable $user = null): ?GrantRecordData
@@ -207,7 +224,11 @@ final class RevokeConnectedAppAction
         return $revokedGrant;
     }
 
-    /** Completes an operation whose lease ran out, under a claim of its own; for the command. */
+    /**
+     * Completes an operation whose lease ran out, under a claim of its own; for the command.
+     *
+     * @internal
+     */
     public function completeExpired(string $operationId, string $clientId, string $grantId): bool
     {
         $operation = Passport::token()->getConnection()->transaction(static function () use ($operationId, $clientId, $grantId): ?PendingRevocationData {
