@@ -14,6 +14,7 @@ use LogicException;
 use Qiick\McpOAuth\Contracts\GrantStoreContract;
 use Qiick\McpOAuth\Data\UnusedClientsPruneData;
 use Qiick\McpOAuth\Events\McpUnusedClientsPrunedEvent;
+use Qiick\McpOAuth\Internal\BatchedDelete;
 use Qiick\McpOAuth\Internal\BoundedPositiveInt;
 use Qiick\McpOAuth\Internal\SubjectStores;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
@@ -81,13 +82,17 @@ final class PruneUnusedClientsAction
                 array_push($unusedClientIds, ...array_diff($oldClientIds, $this->grantStore->everAuthorized($oldClientIds)));
             });
 
+        $connection = (new OAuthClientMetadata)->getConnection();
+
         if ($isDryRun) {
+            // The refresh tokens the real run will find: it deletes the access
+            // tokens of clients that are gone first.
             return new UnusedClientsPruneData(
                 count($unusedClientIds),
                 $cutoff->toDateTimeImmutable(),
                 OAuthClientMetadata::orphaned()->count(),
                 array_sum(array_map(static fn (QueryBuilder $credentials): int => $credentials->count(), self::clientlessCredentials())),
-                self::detachedRefreshTokens(afterClientlessCleanup: true)->count(),
+                SubjectStores::detachedRefreshTokens($connection, isClientRequired: true)->count(),
             );
         }
 
@@ -113,9 +118,9 @@ final class PruneUnusedClientsAction
 
         // Then every code and access token whose client is gone, registered or
         // not: export and erasure attribute them to no one. Their refresh tokens
-        // are left detached, and go with the last statement.
-        $clientlessCredentialCount = array_sum(array_map(static fn (QueryBuilder $credentials): int => $credentials->delete(), self::clientlessCredentials()));
-        $detachedRefreshTokenCount = self::detachedRefreshTokens()->delete();
+        // are left detached, and go last.
+        $clientlessCredentialCount = array_sum(array_map(static fn (QueryBuilder $credentials): int => BatchedDelete::execute($credentials), self::clientlessCredentials()));
+        $detachedRefreshTokenCount = BatchedDelete::execute(SubjectStores::detachedRefreshTokens($connection), 'access_token_id');
 
         return new UnusedClientsPruneData($prunedClientCount, $cutoff->toDateTimeImmutable(), $orphanedMetadataCount, $clientlessCredentialCount, $detachedRefreshTokenCount);
     }
@@ -173,7 +178,7 @@ final class PruneUnusedClientsAction
 
     /**
      * Passport's codes and access tokens whose client row is gone, on the
-     * physical tables, each one statement whatever their number.
+     * physical tables.
      *
      * @return list<QueryBuilder>
      */
@@ -181,32 +186,14 @@ final class PruneUnusedClientsAction
     {
         $connection = (new OAuthClientMetadata)->getConnection();
         $client = Passport::client();
-        $clientIds = $connection->table($client->getTable())->select($client->getKeyName());
 
         return array_map(
-            static fn (string $table): QueryBuilder => $connection->table($table)->whereNotIn('client_id', clone $clientIds),
+            static fn (string $table): QueryBuilder => $connection->table($table)->useWritePdo()->whereNotExists(
+                static fn (QueryBuilder $clientRows): QueryBuilder => $clientRows->selectRaw('1')->from($client->getTable())
+                    ->whereColumn($client->getQualifiedKeyName(), "{$table}.client_id"),
+            ),
             [Passport::token()->getTable(), Passport::authCode()->getTable()],
         );
-    }
-
-    /**
-     * Refresh tokens whose access token is gone, as Passport's own purge leaves
-     * them: they name no user, so neither export nor erasure can reach them.
-     */
-    private static function detachedRefreshTokens(bool $afterClientlessCleanup = false): QueryBuilder
-    {
-        $connection = (new OAuthClientMetadata)->getConnection();
-        $client = Passport::client();
-        $remainingAccessTokenIds = $connection->table(Passport::token()->getTable())->select('id');
-
-        if ($afterClientlessCleanup) {
-            // The dry run counts what the real run will find: the access tokens
-            // of clients that are gone will be deleted first.
-            $remainingAccessTokenIds->whereIn('client_id', $connection->table($client->getTable())->select($client->getKeyName()));
-        }
-
-        return $connection->table(Passport::refreshToken()->getTable())
-            ->whereNotIn(SubjectStores::exactAccessTokenId($connection), $remainingAccessTokenIds);
     }
 
     /**
