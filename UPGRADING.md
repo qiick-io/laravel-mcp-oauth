@@ -7,15 +7,50 @@ betas used disposable schemas and could change the public API. From
 
 ## 1.0.0-rc.9
 
-Run `php artisan migrate`. One new migration indexes `client_id` on Passport's
-`oauth_access_tokens` and `oauth_auth_codes`. It changes no column or row and
-skips a table that already has an index starting with `client_id`. PostgreSQL
-blocks writes to a table while it builds the index, so run it in a quiet
-period when the table holds millions of tokens, or create the index
-`CONCURRENTLY` first.
+From `1.0.0-rc.8`, run `composer require qiick/laravel-mcp-oauth:1.0.0-rc.9`,
+then `php artisan migrate` and `php artisan mcp-oauth:check`. Restart
+long-lived workers and rebuild the route cache after deploying the updated
+code. No config key changes.
+
+### Indexes on Passport's tables
+
+One new migration indexes `client_id` on Passport's `oauth_access_tokens` and
+`oauth_auth_codes`. It changes no column or row and skips a table that already
+has an index starting with `client_id`. PostgreSQL blocks writes to a table
+while it builds the index, so run it in a quiet period when the table holds
+millions of tokens, or create the index `CONCURRENTLY` first.
 
 With `mcp-oauth.migrations.load` set to `false`, publish the new migration or
 add the two indexes yourself. `mcp-oauth:check` exits 1 while either is missing.
+
+### Before you deploy
+
+- **`mcp_path`:** a value with a dot segment, such as `../admin` or an encoded
+  `%2e%2e`, now stops the application at boot. Write the resolved path.
+- **`passport.guard`:** `mcp-oauth:check` exits 1 while OAuth is on and this is
+  not a session guard. Consent already answered 500 in that state.
+- **New warnings:** `mcp-oauth:check` also warns about the `array` cache store
+  and an upper-case scheme or host in `APP_URL`. These do not change its exit code.
+
+### Changed responses
+
+- **Blocking a broad redirect host:** `POST mcp-oauth-clients/blocked-hosts`
+  answers 422 on `is_confirmed` for loopback, a bare top-level domain with its
+  subdomains, and the server's own host or, with subdomains, a parent domain of
+  it. An admin page of your own must show that message and repeat the request
+  with `is_confirmed` set to true. Other hosts need no confirmation.
+- **Cache outage:** register, authorize, token, revoke and `/mcp` answer 503
+  `temporarily_unavailable` instead of 500 while the cache store is
+  unreachable. Update monitoring that expects the 500.
+- **Erasure and export:** an empty user key, or one with surrounding
+  whitespace, throws `InvalidArgumentException` instead of returning a report
+  with no rows.
+
+### Connected apps pages
+
+`ConnectedAppsService` and `RevokeConnectedAppAction` are now public API. If
+your product reached its own grants through internal classes, switch to these.
+See [Connected apps pages of your own](docs/public-api.md#connected-apps-pages-of-your-own).
 
 ## 1.0.0-rc.8
 
