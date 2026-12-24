@@ -669,7 +669,7 @@ it('keeps an orphan\'s metadata when its client is restored under the same id be
     $isRestored = false;
     // The product restores the client right after the prune selected the orphan.
     DB::listen(static function (QueryExecuted $query) use ($clientRow, &$isRestored): void {
-        if (! $isRestored && str_starts_with(strtolower($query->sql), 'select') && str_contains($query->sql, 'not in')) {
+        if (! $isRestored && str_starts_with(strtolower($query->sql), 'select') && str_contains($query->sql, 'not exists')) {
             $isRestored = true;
             DB::table('oauth_clients')->insert($clientRow);
         }
@@ -921,7 +921,7 @@ it('deletes an orphan\'s credentials that a global scope on Passport\'s models h
         ->and(DB::table('oauth_auth_codes')->where('id', 'revoked-code')->exists())->toBeFalse();
 });
 
-it('deletes a heavily used orphan with a fixed number of bound values per statement', function (): void {
+it('deletes a heavily used orphan in batches with a bounded number of bound values per statement', function (): void {
     $this->enableOAuth();
     $orphanId = (string) clientRegisteredHoursAgo($this, 1)->getKey();
     $tokenCount = 1500;
@@ -946,8 +946,8 @@ it('deletes a heavily used orphan with a fixed number of bound values per statem
         ->expectsOutput('Deleted 1 client metadata rows whose Passport client is gone.')
         ->assertSuccessful();
 
-    // PostgreSQL refuses more than 65,535 bound values, so per-token binds would fail on a large client.
-    expect($largestBindingCount)->toBeLessThan(10)
+    // PostgreSQL refuses more than 65,535 bound values, so a batch of 1,000 keys is the most a statement binds.
+    expect($largestBindingCount)->toBe(1000)
         ->and(DB::table('oauth_access_tokens')->where('client_id', $orphanId)->count())->toBe(0)
         ->and(DB::table('oauth_refresh_tokens')->where('id', 'like', 'bulk-refresh-%')->count())->toBe(0);
 });
@@ -1097,7 +1097,11 @@ it('reads the ownership trigger from the prefixed Passport primary instead of it
     try {
         TestGrantCeiling::createSchema();
         Schema::create('users', static fn (Blueprint $table) => $table->id());
-        Schema::create('oauth_access_tokens', static fn (Blueprint $table) => $table->uuid('grant_binding_id'));
+        Schema::create('oauth_access_tokens', static function (Blueprint $table): void {
+            $table->uuid('grant_binding_id');
+            $table->uuid('client_id')->index();
+        });
+        Schema::create('oauth_auth_codes', static fn (Blueprint $table) => $table->uuid('client_id')->index());
 
         foreach (glob(__DIR__.'/../../database/migrations/*.php') as $migrationFile) {
             (require $migrationFile)->up();

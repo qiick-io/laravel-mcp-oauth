@@ -84,6 +84,7 @@ it('lets an app publish all create migrations under mcp-oauth-migrations', funct
             'create_oauth_pending_revocations_table.php',
             'add_bookkeeping_to_oauth_signing_keys_table.php',
             'add_schema_version_to_oauth_pending_revocations_table.php',
+            'add_client_id_indexes_to_passport_token_tables.php',
         ]);
     } finally {
         $this->app->useDatabasePath($previousDatabasePath);

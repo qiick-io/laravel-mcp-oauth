@@ -30,6 +30,7 @@ commands are public by name and signature (below), not as PHP classes.
 
 - `ReassignClientOrganisationAction` (class)
 - `RetireGrantBindingAction` (class)
+- `RevokeConnectedAppAction` (class)
 - `RevokeUserOAuthGrantsAction` (class)
 - `SwitchMcpOAuthAction` (class)
 
@@ -157,6 +158,7 @@ per distinct grant.
 
 ### `Qiick\McpOAuth\Services`
 
+- `ConnectedAppsService` (class)
 - `ConsentPreviewService` (class)
 
 ### `Qiick\McpOAuth\Testing`
@@ -170,6 +172,26 @@ per distinct grant.
 - `FakeGrantCeiling` (class)
 - `FakeGrantStore` (class)
 - `FakeMcpCredentialBinder` (class)
+
+## Connected apps pages of your own
+
+`McpOAuthSettingsRoutes` serves the JSON endpoints. A product that renders its
+own page resolves these two classes from the container instead:
+
+- `ConnectedAppsService::forUser($user)` lists the user's active grants and
+  `historyForUser($user)` those revoked in the last 30 days, or null when the
+  grant store does not implement `RevokedGrantHistoryContract`.
+  `activeGrantOf($user, $grantId)` returns the user's own active grant or null:
+  answer 404 on null. `pendingRevocationsOf($grantIds)` returns the ids whose
+  revocation has started and is not recorded yet.
+- `RevokeConnectedAppAction::execute($grant, $user)` revokes the user's own
+  grant. `revokeAfterAccountSecurityChange($grant, $reason)` does it without a
+  user, for a password or two-factor change or a retry job. Both return false
+  while another request holds the revocation: the credentials are already
+  disabled and `mcp-oauth:complete-revocations` finishes it.
+
+`PendingRevocationsService`, its table and the other Connected apps classes
+stay internal.
 
 ## Additional protected resources
 
@@ -280,7 +302,7 @@ In product tests, bind `FakeGrantCeiling` with a ceiling principal seeded by you
 Access fixtures. It records the approved decision and lets you set the verified
 organisation used for denials.
 
-Install order: `oauth_grant_bindings` carries `principal_id` and `ceiling_principal_id` foreign keys to laravel-access's `principals.id`. Install and migrate laravel-access (its `principals` and `resource_grants` tables) before the mcp-oauth binding migration; the binding migration constrains `principals` and fails without it. Passport's own tables are never altered.
+Install order: `oauth_grant_bindings` carries `principal_id` and `ceiling_principal_id` foreign keys to laravel-access's `principals.id`. Install and migrate laravel-access (its `principals` and `resource_grants` tables) before the mcp-oauth binding migration; the binding migration constrains `principals` and fails without it. Passport's own columns are never altered.
 
 OAuth events identify users and actors with a lowercase hexadecimal HMAC-SHA256
 pseudonym under the instance's `APP_KEY`. `userIdentifier` and
@@ -407,8 +429,8 @@ A present invalid value stops boot with an error naming the key.
   live package tables, column types, declared lengths, nullability, indexes,
   grant foreign keys and client ownership trigger when configured. With the
   package tables installed, it also checks the configured Passport binding
-  column and required Access column types and minimum declared string
-  widths, including while OAuth is off.
+  column, the `client_id` indexes on Passport's token and code tables, and
+  required Access column types and minimum declared string widths, including while OAuth is off.
   Schema problems cause exit 1. An off installation before any package
   migration can still report healthy.
   `mcp-oauth:prune-unused-clients` deletes orphaned rows.
@@ -517,7 +539,8 @@ The package's migrations create `oauth_client_metadata`,
 `oauth_auth_code_exchanges`, `oauth_grant_bindings`, `oauth_pending_revocations` and `oauth_signing_keys`, with the columns in
 `docs/reference-schema.md`.
 Passport's own tables stay as Passport publishes them, plus the product's grant
-binding column on `oauth_access_tokens` (`grant_binding_column`).
+binding column on `oauth_access_tokens` (`grant_binding_column`) and an index
+on `client_id` of `oauth_access_tokens` and `oauth_auth_codes`.
 `vendor:publish --tag=mcp-oauth-binding-stub` publishes bigint and UUID
 blueprints into `database/stubs/mcp-oauth` for the
 [host-owned binding columns](reference-schema.md#passport-token-binding).

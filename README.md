@@ -74,9 +74,11 @@ opt into that dependency with `^1.0@rc` in the app's root Composer requirements.
 The package auto-loads its own migrations. Before running `php artisan migrate`, add a migration in the host app for
 [the Passport token binding columns](./docs/reference-schema.md#passport-token-binding).
 Order it after Passport creates `oauth_access_tokens` and use the key type of
-the product's grant table. On `develop`,
+the product's grant table.
 `php artisan vendor:publish --tag=mcp-oauth-binding-stub` copies examples for
-both key types into `database/stubs/mcp-oauth`. Run
+both key types into `database/stubs/mcp-oauth`. They are Blueprint callbacks to
+copy into that migration, not migrations. In the same migration, index
+`client_id` on `oauth_access_tokens` and `oauth_auth_codes`. Run
 `php artisan mcp-oauth:check` after migrating and wiring the host adapters.
 
 The service provider is auto-discovered. Products implement the contracts
