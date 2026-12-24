@@ -14,6 +14,7 @@ use Illuminate\Support\Facades\Date;
 use Qiick\McpOAuth\Contracts\BatchGrantLookupContract;
 use Qiick\McpOAuth\Contracts\GrantStoreContract;
 use Qiick\McpOAuth\Contracts\RevokedGrantHistoryContract;
+use Qiick\McpOAuth\Data\GrantBindingData;
 use Qiick\McpOAuth\Data\RevokedRecordsPurgeData;
 use Qiick\McpOAuth\Events\McpRevokedRecordsPurgedEvent;
 use Qiick\McpOAuth\Internal\BoundedPositiveInt;
@@ -94,7 +95,8 @@ final class PurgeRevokedRecordsAction
 
         if ($isDryRun) {
             // The client purge deletes all of its bindings before this sweep.
-            return $retiredBindings->whereNotIn('client_id', $this->expiredClients($cutoff)->select('client_id')->toBase())->count();
+            return $retiredBindings->whereNotExists($this->expiredClients($cutoff)->selectRaw('1')
+                ->whereColumn((new OAuthClientMetadata)->qualifyColumn('client_id'), GrantBindingData::TABLE.'.client_id')->toBase())->count();
         }
 
         $deletedCount = 0;

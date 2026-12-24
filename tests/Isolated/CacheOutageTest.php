@@ -121,6 +121,7 @@ it('shows a browser on the consent flow the 503 page, never framed', function (s
     breakLimiterStore($failingMethod);
 
     $response = $this->get('/oauth/authorize', ['Accept' => 'text/html'])->assertStatus(503)->assertHeader('X-Frame-Options', 'DENY');
+    expect($response->headers->all('content-security-policy'))->toBe(["frame-ancestors 'none'"]);
 
     expect($response->headers->get('content-type'))->toStartWith('text/html');
     assertOutageReportedOnce();

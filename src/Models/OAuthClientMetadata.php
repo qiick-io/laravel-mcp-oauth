@@ -94,7 +94,8 @@ final class OAuthClientMetadata extends Model
 
         // The table, not the model: a global scope on the product's client model
         // must not make a live client look deleted.
-        return self::query()->whereNotIn('client_id', self::passportClientRows()->select($client->getKeyName()));
+        return self::query()->whereNotExists(self::passportClientRows()->selectRaw('1')
+            ->whereColumn($client->getQualifiedKeyName(), (new self)->qualifyColumn('client_id')));
     }
 
     private static function passportClientRows(): QueryBuilder

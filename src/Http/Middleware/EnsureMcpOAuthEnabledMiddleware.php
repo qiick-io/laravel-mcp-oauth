@@ -33,7 +33,11 @@ final class EnsureMcpOAuthEnabledMiddleware
     {
         if (! $this->mcpOAuthServer->isEnabled()) {
             // Match Illuminate\Routing\AbstractRouteCollection::handleMatchedRoute
-            // so scanners cannot tell a gated route from a missing one.
+            // so scanners cannot tell a gated route from a missing one. No route
+            // matched either: laravel/mcp's global framing middleware would
+            // otherwise add its headers to the 404 by route name.
+            $request->setRouteResolver(static fn (): null => null);
+
             throw new NotFoundHttpException(sprintf(
                 'The route %s could not be found.',
                 $request->path(),
@@ -48,11 +52,9 @@ final class EnsureMcpOAuthEnabledMiddleware
 
             // A browser on the consent flow gets a page, not JSON.
             if ($request->routeIs('passport.authorizations.*') && ! $request->expectsJson()) {
-                // This group runs before the route's framing middleware, so the page sets its own.
                 return response(
                     '<!doctype html><title>Sign-in unavailable</title><p>Connecting apps is temporarily unavailable. Try again later.</p>',
                     503,
-                    ['X-Frame-Options' => 'DENY', 'Content-Security-Policy' => "frame-ancestors 'none'"],
                 );
             }
 

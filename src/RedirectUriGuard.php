@@ -222,6 +222,17 @@ final class RedirectUriGuard
         return $parsed->normalizedHost;
     }
 
+    /**
+     * A guard over the blocked hosts as they are now, for a sweep that checks
+     * many clients: outside `/mcp` every check reads the blocklist again.
+     *
+     * @internal
+     */
+    public function withLoadedBlockedHosts(): self
+    {
+        return new self(new BlockedHostCatalog($this->blockedHosts->all($this->normalizeHost(...))));
+    }
+
     public function isHostBlocked(string $host): bool
     {
         try {
