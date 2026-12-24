@@ -7,6 +7,7 @@ namespace Qiick\McpOAuth\Http\Controllers;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Validator as ValidatorInstance;
 use InvalidArgumentException;
 use Laravel\Passport\Client;
@@ -99,7 +100,8 @@ final class ClientAdminController
 
             if (! $request->boolean('is_confirmed') && $redirectUriGuard->isBroadHostBlock($host, $isSubdomainMatched, $redirectUriGuard->displayHostOf($server->issuer()))) {
                 $clientCount = $clientAdminService->countClientsBlockedBy($host, $isSubdomainMatched);
-                $validator->errors()->add('is_confirmed', "Blocking {$host} revokes {$clientCount} active clients, and lifting the block does not restore them. Send is_confirmed to block it anyway.");
+                $revokedClients = $clientCount.' active '.Str::plural('client', $clientCount);
+                $validator->errors()->add('is_confirmed', "Blocking {$host} revokes {$revokedClients}, and lifting the block does not restore them. Send is_confirmed to block it anyway.");
             }
         });
         /** @var array{host: string, reason?: string|null} $validated */

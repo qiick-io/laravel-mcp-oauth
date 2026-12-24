@@ -305,5 +305,6 @@ Publish Passport’s own `passport-migrations` tag unchanged
 The package migration `add_client_id_indexes_to_passport_token_tables` adds it
 to an existing install and skips a table that already has one. A new install
 publishes Passport's migrations with a later date, so add
-`$table->index('client_id')` for both tables in the host migration that adds
-the binding columns. `mcp-oauth:check` fails while either index is missing.
+`$table->index('client_id')` for `oauth_auth_codes` in the host migration that
+adds the binding columns. The published blueprint already adds it to
+`oauth_access_tokens`. `mcp-oauth:check` fails while either index is missing.
