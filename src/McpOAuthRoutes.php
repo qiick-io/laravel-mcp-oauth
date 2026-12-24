@@ -8,7 +8,6 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Str;
 use Laravel\Mcp\Server\Http\Controllers\OAuthRegisterController;
-use Laravel\Mcp\Server\Middleware\AddAuthorizationFramingHeaders;
 use LogicException;
 use Qiick\McpOAuth\Http\Controllers\ApproveClientController;
 use Qiick\McpOAuth\Http\Controllers\AuthorizationServerJwksController;
@@ -157,14 +156,14 @@ final class McpOAuthRoutes
      * Authorization endpoint and consent. Inside the
      * off-gate, so `web` (session, CSRF) and the framing headers only run once
      * OAuth is on: off, the path answers exactly like a missing route.
-     * AddAuthorizationFramingHeaders sets `X-Frame-Options: DENY` and
-     * `frame-ancestors 'none'` on the `passport.authorizations.*` names,
-     * error responses included.
+     * laravel/mcp's global AddAuthorizationFramingHeaders sets
+     * `X-Frame-Options: DENY` and `frame-ancestors 'none'` on the
+     * `passport.authorizations.*` names, error responses included. It appends
+     * its policy, so adding the middleware here would send the header twice.
      */
     private static function registerAuthorizationRoutes(?string $consentPreviewController): void
     {
-        // Framing outside `web`, so a CSRF 419 thrown inside `web` carries it too.
-        Route::middleware([AddAuthorizationFramingHeaders::class, 'web', 'throttle:mcp-oauth-authorize'])
+        Route::middleware(['web', 'throttle:mcp-oauth-authorize'])
             ->group(static function () use ($consentPreviewController): void {
                 // Named under passport.authorizations.* so the framing middleware covers it.
                 Route::match(['PUT', 'PATCH', 'OPTIONS', 'QUERY'], 'oauth/authorize', static function (): never {

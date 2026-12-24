@@ -598,7 +598,7 @@ it('renders the consent page with the client as self-asserted, the return host a
         ->assertJsonPath('props.options.canGrant', true)
         ->assertJsonPath('props.options.notices', []);
 
-    expect($response->headers->all('content-security-policy'))->toContain("frame-ancestors 'none'")
+    expect($response->headers->all('content-security-policy'))->toBe(["frame-ancestors 'none'"])
         ->and($consentProvider->askedClients[0]->redirectUris)->toBe(['https://app.example/callback', 'https://other.example/cb'])
         ->and($consentProvider->askedClients[0]->redirectHost)->toBe('app.example');
 });
@@ -1897,8 +1897,8 @@ it('keeps the framing headers on a CSRF failure and an unsupported method', func
     $csrfFailure->assertStatus(419)->assertHeader('X-Frame-Options', 'DENY');
     $unsupportedMethod->assertStatus(405)->assertHeader('X-Frame-Options', 'DENY');
 
-    expect($csrfFailure->headers->all('content-security-policy'))->toContain("frame-ancestors 'none'")
-        ->and($unsupportedMethod->headers->all('content-security-policy'))->toContain("frame-ancestors 'none'");
+    expect($csrfFailure->headers->all('content-security-policy'))->toBe(["frame-ancestors 'none'"])
+        ->and($unsupportedMethod->headers->all('content-security-policy'))->toBe(["frame-ancestors 'none'"]);
 });
 
 it('keeps the framing headers on the browser 503 page', function (): void {
@@ -1914,7 +1914,7 @@ it('keeps the framing headers on the browser 503 page', function (): void {
 
     $response->assertStatus(503)->assertHeader('X-Frame-Options', 'DENY');
 
-    expect($response->headers->all('content-security-policy'))->toContain("frame-ancestors 'none'");
+    expect($response->headers->all('content-security-policy'))->toBe(["frame-ancestors 'none'"]);
 });
 
 it('replaces an iss the registered redirect URI already carries', function (): void {
