@@ -551,7 +551,8 @@ blueprints into `database/stubs/mcp-oauth` for the
 
 The `error` values on the wire are OAuth's, by surface. Every OAuth endpoint
 also answers `temporarily_unavailable` (503) while the Passport keys are
-missing.
+missing. `/mcp` and the endpoints with a rate limit do so while the cache store
+is unreachable.
 
 | Surface | `error` values |
 | --- | --- |

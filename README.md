@@ -443,6 +443,7 @@ export and erasure accept an optional `organisationId` to scope the request.
 | A token used after revocation | `/mcp` re-checks token, audience, client, blocked hosts and bound grant on every call; nothing cached |
 | Credential guessing at `/mcp` | Per-address failure brake (429 before the credential is read). Clients behind one shared address (carrier NAT, a corporate egress) share the counter: raise `mcp_auth_failures_per_minute` or throttle sharper at the edge |
 | Missing Passport keys | 503 `temporarily_unavailable`; switch refuses to turn on |
+| Cache store down | 503 `temporarily_unavailable` on register, authorize, token, revoke and `/mcp`, API keys included: no request passes without its limiter |
 
 See the [security checklist](docs/security-checklist.md) for tested controls.
 

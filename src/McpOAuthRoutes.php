@@ -19,6 +19,7 @@ use Qiick\McpOAuth\Http\Controllers\ProtectedResourceMetadataController;
 use Qiick\McpOAuth\Http\Controllers\RegisterClientController;
 use Qiick\McpOAuth\Http\Controllers\RevokeTokenController;
 use Qiick\McpOAuth\Http\Middleware\BindConsentBrowserMiddleware;
+use Qiick\McpOAuth\Http\Middleware\EnsureCacheAvailableMiddleware;
 use Qiick\McpOAuth\Http\Middleware\EnsureMcpOAuthEnabledMiddleware;
 use Qiick\McpOAuth\Http\Middleware\EnsureRevocationEnabledMiddleware;
 use Qiick\McpOAuth\Http\Middleware\UsePrimaryPassportConnectionMiddleware;
@@ -61,7 +62,7 @@ final class McpOAuthRoutes
             );
 
             Route::post('oauth/register', RegisterClientController::class)
-                ->middleware('throttle:mcp-oauth-register')
+                ->middleware([EnsureCacheAvailableMiddleware::class, 'throttle:mcp-oauth-register'])
                 ->name('mcp-oauth.register');
 
             self::registerTokenRoutes();
@@ -94,7 +95,7 @@ final class McpOAuthRoutes
         });
 
         Route::post('oauth/token', [IssueTokenController::class, 'issueToken'])
-            ->middleware(['throttle:mcp-oauth-token', UsePrimaryPassportConnectionMiddleware::class, ValidateTokenRequestMiddleware::class])
+            ->middleware([EnsureCacheAvailableMiddleware::class, 'throttle:mcp-oauth-token', UsePrimaryPassportConnectionMiddleware::class, ValidateTokenRequestMiddleware::class])
             ->name('passport.token');
     }
 
@@ -109,7 +110,7 @@ final class McpOAuthRoutes
         })->middleware(EnsureRevocationEnabledMiddleware::class);
 
         Route::post('oauth/revoke', RevokeTokenController::class)
-            ->middleware([EnsureRevocationEnabledMiddleware::class, 'throttle:mcp-oauth-revoke', UsePrimaryPassportConnectionMiddleware::class])
+            ->middleware([EnsureRevocationEnabledMiddleware::class, EnsureCacheAvailableMiddleware::class, 'throttle:mcp-oauth-revoke', UsePrimaryPassportConnectionMiddleware::class])
             ->name('mcp-oauth.revoke');
     }
 
@@ -163,7 +164,7 @@ final class McpOAuthRoutes
      */
     private static function registerAuthorizationRoutes(?string $consentPreviewController): void
     {
-        Route::middleware(['web', 'throttle:mcp-oauth-authorize'])
+        Route::middleware([EnsureCacheAvailableMiddleware::class, 'web', 'throttle:mcp-oauth-authorize'])
             ->group(static function () use ($consentPreviewController): void {
                 // Named under passport.authorizations.* so the framing middleware covers it.
                 Route::match(['PUT', 'PATCH', 'OPTIONS', 'QUERY'], 'oauth/authorize', static function (): never {
