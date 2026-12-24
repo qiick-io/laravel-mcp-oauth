@@ -5,6 +5,8 @@ declare(strict_types=1);
 use Qiick\McpOAuth\Tests\Support\AuthorizeFlowTestCase;
 use Qiick\McpOAuth\Tests\Support\PackageTestCase;
 
+require __DIR__.'/mutant-process.php';
+
 /*
  * Fleet conformance under tests/Conformance is app-scoped (needs a product
  * TestCase + migrated schema). phpunit.xml excludes that directory so the

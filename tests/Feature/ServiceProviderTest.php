@@ -2,15 +2,22 @@
 
 declare(strict_types=1);
 
+use Illuminate\Auth\Events\Logout;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Support\Str;
 use Laravel\Passport\Bridge\AccessTokenRepository;
+use Qiick\McpOAuth\ClientMetadataUriGuard;
 use Qiick\McpOAuth\Contracts\ClientMetadataDocumentFetcherContract;
 use Qiick\McpOAuth\Exceptions\InvalidMcpOAuthConfigException;
+use Qiick\McpOAuth\Internal\BlockedHostCatalog;
 use Qiick\McpOAuth\Internal\OutboundClientMetadataDocumentFetcher;
 use Qiick\McpOAuth\Laravel\McpOAuthServiceProvider;
+use Qiick\McpOAuth\McpOAuthReadiness;
 use Qiick\McpOAuth\McpOAuthServer;
+use Qiick\McpOAuth\RedirectUriGuard;
+use Qiick\McpOAuth\Testing\FakeAdminSwitch;
 
 it('merges the package defaults into the mcp-oauth config', function (): void {
     // No deployment switch: OAuth follows the product admin setting alone; the
@@ -59,7 +66,7 @@ it('lets an app publish the config file', function (): void {
     $publishedFiles = ServiceProvider::pathsToPublish(McpOAuthServiceProvider::class, 'mcp-oauth-config');
 
     expect(array_values($publishedFiles))->toBe([config_path('mcp-oauth.php')])
-        ->and((string) array_key_first($publishedFiles))->toBeFile();
+        ->and(realpath((string) array_key_first($publishedFiles)))->toBe(realpath(__DIR__.'/../../config/mcp-oauth.php'));
 });
 
 it('lets an app publish all create migrations under mcp-oauth-migrations', function (): void {
@@ -163,4 +170,43 @@ it('keeps the host access token repository when the OAuth deployment gate is off
     app()->bind(AccessTokenRepository::class, static fn (): AccessTokenRepository => $hostRepository);
 
     expect(app(AccessTokenRepository::class))->toBe($hostRepository);
+});
+
+it('publishes each token binding stub to its own file', function (): void {
+    $publishedFiles = ServiceProvider::pathsToPublish(McpOAuthServiceProvider::class, 'mcp-oauth-binding-stub');
+
+    expect($publishedFiles)->toHaveCount(2);
+
+    foreach ($publishedFiles as $stub => $target) {
+        expect($stub)->toBeFile()
+            ->and(basename($stub))->toBe(basename($target));
+    }
+});
+
+it('shares one instance of each URI guard and of the readiness check', function (string $service): void {
+    expect(app($service))->toBe(app($service));
+})->with([BlockedHostCatalog::class, RedirectUriGuard::class, ClientMetadataUriGuard::class, McpOAuthReadiness::class]);
+
+it('refuses a resource path with a dot segment at boot', function (string $path): void {
+    config()->set('mcp-oauth.mcp_path', $path);
+
+    expect(fn () => (new McpOAuthServiceProvider($this->app))->boot())
+        ->toThrow(InvalidMcpOAuthConfigException::class, 'must not contain dot segments');
+})->with(['mcp/./v1', 'mcp/../v1', 'mcp/%2e/v1']);
+
+it('ignores a logout without a user or without a session', function (bool $hasSession): void {
+    $request = Request::create('/logout');
+
+    if ($hasSession) {
+        $request->setLaravelSession(app('session.store'));
+        $request->session()->put('authToken', 'pending-page');
+    }
+
+    $this->app->instance('request', $request);
+    event(new Logout('web', null));
+})->with(['without a user' => true, 'without a session' => false])->throwsNoExceptions();
+
+it('fakes an admin switch that is off unless a test turns it on', function (): void {
+    expect((new FakeAdminSwitch)->isEnabled())->toBeFalse()
+        ->and((new FakeAdminSwitch(true))->isEnabled())->toBeTrue();
 });
