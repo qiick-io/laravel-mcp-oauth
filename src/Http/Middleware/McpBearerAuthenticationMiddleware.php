@@ -73,7 +73,7 @@ final class McpBearerAuthenticationMiddleware
             $retryAfter = RateLimiter::tooManyAttempts($failureKey, $maxFailures) ? RateLimiter::availableIn($failureKey) : null;
         } catch (Throwable $exception) {
             // Without its cache the brake cannot count: no credential is read.
-            return EnsureCacheAvailableMiddleware::unavailable($this->container->make(ExceptionHandler::class), $exception);
+            return $this->cacheUnavailable($exception);
         }
 
         if ($retryAfter !== null) {
@@ -98,16 +98,12 @@ final class McpBearerAuthenticationMiddleware
                 return $next($request);
             });
         } catch (HttpExceptionInterface $exception) {
-            $this->countFailure($failureKey, $exception->getStatusCode());
-
-            throw $exception;
+            return $this->countFailure($failureKey, $exception->getStatusCode()) ?? throw $exception;
         } finally {
             $request->attributes->remove(McpRequestMemoService::class);
         }
 
-        $this->countFailure($failureKey, $response->getStatusCode());
-
-        return $response;
+        return $this->countFailure($failureKey, $response->getStatusCode()) ?? $response;
     }
 
     /**
@@ -177,10 +173,26 @@ final class McpBearerAuthenticationMiddleware
         );
     }
 
-    private function countFailure(string $failureKey, int $status): void
+    /** @return JsonResponse|null the 503 that replaces a refusal the brake could not count, so it never says whether a guess was wrong */
+    private function countFailure(string $failureKey, int $status): ?JsonResponse
     {
-        if ($status === 401 || $status === 403) {
-            RateLimiter::hit($failureKey, self::FAILURE_WINDOW_SECONDS);
+        if ($status !== 401 && $status !== 403) {
+            return null;
         }
+
+        try {
+            RateLimiter::hit($failureKey, self::FAILURE_WINDOW_SECONDS);
+        } catch (Throwable $exception) {
+            return $this->cacheUnavailable($exception);
+        }
+
+        return null;
+    }
+
+    private function cacheUnavailable(Throwable $exception): JsonResponse
+    {
+        $this->container->make(ExceptionHandler::class)->report($exception);
+
+        return EnsureCacheAvailableMiddleware::unavailable();
     }
 }
