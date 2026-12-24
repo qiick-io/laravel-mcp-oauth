@@ -1097,7 +1097,11 @@ it('reads the ownership trigger from the prefixed Passport primary instead of it
     try {
         TestGrantCeiling::createSchema();
         Schema::create('users', static fn (Blueprint $table) => $table->id());
-        Schema::create('oauth_access_tokens', static fn (Blueprint $table) => $table->uuid('grant_binding_id'));
+        Schema::create('oauth_access_tokens', static function (Blueprint $table): void {
+            $table->uuid('grant_binding_id');
+            $table->uuid('client_id')->index();
+        });
+        Schema::create('oauth_auth_codes', static fn (Blueprint $table) => $table->uuid('client_id')->index());
 
         foreach (glob(__DIR__.'/../../database/migrations/*.php') as $migrationFile) {
             (require $migrationFile)->up();

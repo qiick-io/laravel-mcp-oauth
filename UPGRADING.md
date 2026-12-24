@@ -5,6 +5,18 @@ The first release candidate, `1.0.0-rc.1`, freezes the package's
 betas used disposable schemas and could change the public API. From
 `1.0.0` on, the API follows Semantic Versioning and the deprecation policy.
 
+## 1.0.0-rc.9
+
+Run `php artisan migrate`. One new migration indexes `client_id` on Passport's
+`oauth_access_tokens` and `oauth_auth_codes`. It changes no column or row and
+skips a table that already has an index starting with `client_id`. PostgreSQL
+blocks writes to a table while it builds the index, so run it in a quiet
+period when the table holds millions of tokens, or create the index
+`CONCURRENTLY` first.
+
+With `mcp-oauth.migrations.load` set to `false`, publish the new migration or
+add the two indexes yourself. `mcp-oauth:check` exits 1 while either is missing.
+
 ## 1.0.0-rc.8
 
 From `1.0.0-rc.7`, run `composer require qiick/laravel-mcp-oauth:1.0.0-rc.8`.
