@@ -7,6 +7,7 @@ namespace Qiick\McpOAuth\Http\Middleware;
 use Closure;
 use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Contracts\Container\Container;
+use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\RateLimiter;
@@ -20,13 +21,15 @@ use Qiick\McpOAuth\McpOAuthServer;
 use Qiick\McpOAuth\Services\McpRequestMemoService;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
+use Throwable;
 
 /**
  * The `/mcp` Bearer authentication: one selection algorithm for the
  * product's API keys and the package's OAuth tokens, placed where a product
  * authenticates `/mcp`, before its own throttle:
  *
- * 1. the per-address failure brake answers 429 before the credential is read;
+ * 1. the per-address failure brake answers 429 before the credential is read,
+ *    or 503 `temporarily_unavailable` while its cache store is unreachable;
  * 2. no Bearer: 401 (McpChallengeMiddleware asks for credentials);
  * 3. an API-key-shaped Bearer goes to the product's ApiKeyAuthenticatorContract;
  * 4. OAuth on without usable Passport keys: 503 `temporarily_unavailable`;
@@ -66,9 +69,14 @@ final class McpBearerAuthenticationMiddleware
             BoundedPositiveInt::RATE_LIMIT_PER_MINUTE_MAX,
         );
 
-        if (RateLimiter::tooManyAttempts($failureKey, $maxFailures)) {
-            $retryAfter = RateLimiter::availableIn($failureKey);
+        try {
+            $retryAfter = RateLimiter::tooManyAttempts($failureKey, $maxFailures) ? RateLimiter::availableIn($failureKey) : null;
+        } catch (Throwable $exception) {
+            // Without its cache the brake cannot count: no credential is read.
+            return EnsureCacheAvailableMiddleware::unavailable($this->container->make(ExceptionHandler::class), $exception);
+        }
 
+        if ($retryAfter !== null) {
             // Draft §2, §3 and §5: the brake is exhausted, so `a` is 0 and `w` equals Retry-After.
             return new JsonResponse(
                 ['error' => 'temporarily_unavailable', 'error_description' => 'Too many failed attempts. Try again later.'],
