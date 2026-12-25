@@ -21,8 +21,8 @@ Accepted
 Keep the four names. Nothing is renamed for `1.0.0`.
 
 - The eraser, its report and the exporter have the names the fleet erasure and export standards prescribe for every package ([erasure](../agents/erasure.md), [operations](../agents/operations.md)).
-- `FamilyRevokingRefreshTokenRepository` extends Passport's `RefreshTokenRepository` and is used in its place by the token endpoint, so it keeps that name.
-- The classes are listed in `tests/Arch/naming-architecture.php` (`publicDesignNames`). `tests/Arch/PublicClassNamingTest.php` fails for any other public class outside the root without a role suffix, and for a stale entry. Test doubles keep the `Fake` prefix.
+- `FamilyRevokingRefreshTokenRepository` extends Passport's `RefreshTokenRepository` and replaces it in the container while OAuth is on, so it keeps that name.
+- The classes are listed in `tests/Arch/naming-architecture.php` (`publicDesignNames`). `tests/Arch/RootNamespaceNamingTest.php` fails for any other public class outside the root without a role suffix, and for a stale entry. Test doubles keep the `Fake` prefix.
 
 ## Alternatives considered
 
