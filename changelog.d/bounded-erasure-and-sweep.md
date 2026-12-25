@@ -21,3 +21,7 @@
 - Keep `mcp-oauth:prune-unused-clients` scheduled: it is the only job that deletes
   refresh tokens without an access token. Remove any code that reads the
   `detached:oauth_refresh_tokens` store of an `ErasureReport`.
+- `McpOAuthEraser::erase()` repeats its pass after the commit. Inside a transaction
+  of your own, a failure there throws when everything is already committed and
+  stops the remaining after-commit callbacks. See
+  [UPGRADING](UPGRADING.md#erasure-runs-a-second-pass-after-the-commit).

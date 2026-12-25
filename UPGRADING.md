@@ -5,6 +5,27 @@ The first release candidate, `1.0.0-rc.1`, freezes the package's
 betas used disposable schemas and could change the public API. From
 `1.0.0` on, the API follows Semantic Versioning and the deprecation policy.
 
+## Unreleased
+
+### Erasure runs a second pass after the commit
+
+`McpOAuthEraser::erase()` repeats its pass once after the commit, in its own
+transaction, to erase a token issued while it was starting. If you call it
+inside a transaction of your own:
+
+- The second pass runs after your commit, not inside `erase()`.
+- If it fails, a `RuntimeException` leaves your `DB::transaction()` call although
+  everything in that transaction is already committed. Do not treat it as a
+  rollback. Call `erase()` again with the same arguments.
+- The failure also stops the other after-commit callbacks still waiting on the
+  shared transaction: for example queued jobs, and the events of erasers called
+  after this one. `SubjectErasedEvent` is not dispatched either. Run them again yourself,
+  or call the eraser in a transaction of its own.
+
+The report no longer has a `detached:oauth_refresh_tokens` store. Keep
+`mcp-oauth:prune-unused-clients` scheduled: it is the only job that deletes
+refresh tokens without an access token.
+
 ## 1.0.0-rc.9
 
 From `1.0.0-rc.8`, run `composer require qiick/laravel-mcp-oauth:1.0.0-rc.9`,

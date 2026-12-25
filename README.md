@@ -346,6 +346,15 @@ person's own rows: it reads their keys without a lock and writes row by row.
 After the commit it repeats the pass once, in its own transaction, for a token
 issued while it was starting.
 
+Inside a transaction of your own, that second pass runs after your commit. If it
+fails, it throws a `RuntimeException` out of your `DB::transaction()` call, or
+out of `erase()` without one, when everything before it is already committed:
+nothing is rolled back. Laravel then skips the after-commit callbacks still
+waiting on that transaction, such as jobs dispatched with `afterCommit()` after
+the erasure, and `SubjectErasedEvent` is not dispatched. Catch it outside the
+transaction, call `erase()` again with the same arguments, and run again what
+those callbacks do. Keep the person's identifiers until the erasure has succeeded.
+
 Schedule `passport:purge --expired --hours=720` at the default 30-day refresh
 token lifetime. Set `--hours` to at least 24 times the longest refresh token
 lifetime in days still in use, including any previous setting whose tokens
