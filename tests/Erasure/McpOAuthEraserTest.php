@@ -113,8 +113,9 @@ it('locks nothing in a dry run', function (): void {
 it('reports a failed pass after the commit without the values of the person, and no completed erasure', function (): void {
     Event::fake([SubjectErasedEvent::class]);
     $userId = (string) TestUser::query()->create()->getKey();
-    DB::connection()->beforeExecuting(static function (string $sql) use ($userId): void {
-        if (DB::transactionLevel() === 1 && str_contains($sql, 'oauth_grant_bindings')) {
+    $isArmed = true;
+    DB::connection()->beforeExecuting(static function (string $sql) use ($userId, &$isArmed): void {
+        if ($isArmed && DB::transactionLevel() === 1 && str_contains($sql, 'oauth_grant_bindings')) {
             throw new QueryException('testing', $sql, [$userId], new PDOException('Lock wait timeout exceeded'));
         }
     });
@@ -122,6 +123,8 @@ it('reports a failed pass after the commit without the values of the person, and
     // The erasure runs in the savepoint of the caller, the pass after its commit does not.
     expect(fn () => DB::transaction(fn () => app(McpOAuthEraser::class)->erase($userId, (string) Str::uuid(), McpOAuthEraser::DELETE)))
         ->toThrow(RuntimeException::class, 'MCP OAuth erasure could not access its data stores.');
+    // PostgreSQL rolls the migrations back in a transaction too.
+    $isArmed = false;
     Event::assertNotDispatched(SubjectErasedEvent::class);
 });
 
