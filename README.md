@@ -308,8 +308,7 @@ codes, access tokens and refresh tokens of existing clients, forget their
 pending consent requests in the cache after commit (`cache:pending-authorization`;
 an organisation-scoped run keeps them as `outside_organisation_scope`; a write
 already in flight can store one more entry, encrypted, unused once the user row
-is gone and expired within ten minutes), one statement
-per table, registered by the package or not (a client whose
+is gone and expired within ten minutes), registered by the package or not (a client whose
 `oauth_client_metadata` row was lost looks exactly like the product's own).
 They unlink the author of each affected redirect-host block and erase its
 notes while keeping the block active. Consent decisions remain as evidence
@@ -343,7 +342,9 @@ those must be gone too. A refresh token whose access token is gone, as
 Passport's `passport:purge --expired` leaves one (it deletes expired access tokens
 first), holds no user key either: export and erasure leave it out, and the
 same prune deletes it. An erasure therefore only locks and counts the
-person's own rows.
+person's own rows: it reads their keys without a lock and writes row by row.
+After the commit it repeats the pass once, in its own transaction, for a token
+issued while it was starting.
 
 Schedule `passport:purge --expired --hours=720` at the default 30-day refresh
 token lifetime. Set `--hours` to at least 24 times the longest refresh token

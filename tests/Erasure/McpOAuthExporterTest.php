@@ -824,7 +824,7 @@ it('erases refresh and access tokens before locking codes and deleting exchange 
             return;
         }
 
-        if (! str_starts_with($sql, 'select id from oauth_auth_codes')) {
+        if (! str_starts_with($sql, 'select * from oauth_auth_codes where id = ')) {
             return;
         }
 

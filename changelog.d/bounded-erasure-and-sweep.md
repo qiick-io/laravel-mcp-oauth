@@ -9,7 +9,8 @@
 
 - **Erasure on MySQL and MariaDB** no longer blocks the token refreshes of other
   users until it commits, and no longer scans both token tables. With 1,300,000
-  refresh tokens it takes well under a second.
+  refresh tokens it takes well under a second. It locks the person's own rows only,
+  one by one by primary key, also inside a transaction of the product.
 - **`mcp-oauth:prune-unused-clients`** walks Passport's tables by primary key, 1,000
   rows at a time, in the dry run too. On MariaDB each page used to read every
   access token, about an hour for 200,000 rows without an access token; on MySQL

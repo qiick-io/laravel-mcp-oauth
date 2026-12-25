@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Database\MySqlConnection;
+use Illuminate\Database\QueryException;
 use Illuminate\Database\SQLiteConnection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Str;
 use Laravel\Passport\AuthCode;
 use Laravel\Passport\Client;
@@ -14,12 +16,18 @@ use Laravel\Passport\RefreshToken;
 use Laravel\Passport\Token;
 use Qiick\McpOAuth\Actions\PurgeRevokedRecordsAction;
 use Qiick\McpOAuth\Erasure\McpOAuthEraser;
+use Qiick\McpOAuth\Events\SubjectErasedEvent;
 use Qiick\McpOAuth\Export\McpOAuthExporter;
 use Qiick\McpOAuth\Models\OAuthAuthCodeExchange;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Qiick\McpOAuth\Models\OAuthConsentRecord;
 use Qiick\McpOAuth\Services\PendingAuthorizationRequestService;
 use Qiick\McpOAuth\Tests\Support\TestUser;
+use Qiick\Standards\Erasure\Support\ErasureFixture;
+
+foreach (glob(__DIR__.'/Support/*.php') as $supportFile) {
+    require_once $supportFile;
+}
 
 it('refuses an invalid organisation before erasure', function (): void {
     expect(fn () => app(McpOAuthEraser::class)->erase('42', (string) Str::uuid(), McpOAuthEraser::DELETE, organisationId: 'invalid'))
@@ -43,37 +51,79 @@ it('counts and removes account consent versions only during full erasure', funct
     $eraser = app(McpOAuthEraser::class);
 
     $scoped = $eraser->erase($userId, $publicId, McpOAuthEraser::DELETE, organisationId: (string) Str::uuid7());
-    expect($scoped->stores['cache:pending-authorization']['kept'])->toBe(1)->and(cache()->has($key))->toBeTrue();
+    expect($scoped->stores['cache:pending-authorization'])->toBe(['deleted' => 0, 'anonymised' => 0, 'kept' => 1, 'reason' => 'outside_organisation_scope'])->and(cache()->has($key))->toBeTrue();
 
     $full = $eraser->erase($userId, $publicId, McpOAuthEraser::DELETE);
     expect($full->stores['cache:pending-authorization']['deleted'])->toBe(1)->and(cache()->has($key))->toBeFalse();
 });
 
 it('locks the subject bindings before erasing refresh tokens and preserves them until credential attribution is finished', function (bool $isScoped): void {
-    $user = TestUser::query()->create();
+    /** @var ErasureFixture $fixture */
+    $fixture = require __DIR__.'/fixture.php';
+    $subject = $fixture->makePerson();
     $organisationId = $isScoped ? (string) Str::uuid() : null;
+    $fixture->seed($subject, $organisationId);
     $queries = [];
     DB::listen(static function (QueryExecuted $query) use (&$queries): void {
-        if (preg_match('/^(?:select .* from .?oauth_grant_bindings|delete from .?oauth_(?:refresh_tokens|grant_bindings))\b/', $query->sql) === 1) {
+        if (preg_match('/^(?:select \S+ from .?oauth_grant_bindings|delete from .?oauth_(?:refresh_tokens|grant_bindings))\b/', $query->sql) === 1) {
             $queries[] = $query->sql;
         }
     });
 
-    app(McpOAuthEraser::class)->erase((string) $user->getKey(), (string) Str::uuid(), McpOAuthEraser::DELETE, organisationId: $organisationId);
+    app(McpOAuthEraser::class)->erase(...$subject->arguments(McpOAuthEraser::DELETE, $organisationId));
 
-    expect($queries[0] ?? null)->toMatch('/^select .* from .?oauth_grant_bindings.? where .?user_identifier.? = /')
-        ->toMatch('/order by .?grant_id.? asc/')
-        ->and($queries[1] ?? null)->toMatch('/^delete from .?oauth_refresh_tokens.? /')
-        ->and(end($queries))->toMatch('/^delete from .?oauth_grant_bindings.? /');
+    $order = array_map(static fn (string $sql): string => match (true) {
+        str_starts_with($sql, 'delete') => str_contains($sql, 'oauth_refresh_tokens') ? 'delete refresh token' : 'delete binding',
+        preg_match('/where .?user_identifier.? = /', $sql) === 1 => 'read bindings',
+        default => 'lock binding',
+    }, $queries);
+
+    // Then the pass after the commit, which finds nothing left.
+    expect($order)->toBe(['read bindings', 'lock binding', 'delete refresh token', 'read bindings', 'delete binding', 'read bindings', 'read bindings']);
 
     if ($isScoped) {
         expect($queries[0])->toContain('organisation_id');
     }
 
     if (DB::connection()->getDriverName() !== 'sqlite') {
-        expect($queries[0])->toEndWith('for update');
+        expect($queries[1])->toEndWith('for update');
     }
 })->with(['full erasure' => false, 'tenant erasure' => true]);
+
+it('locks nothing in a dry run', function (): void {
+    /** @var ErasureFixture $fixture */
+    $fixture = require __DIR__.'/fixture.php';
+    $subject = $fixture->makePerson();
+    $fixture->seed($subject, null);
+    $rowReads = [];
+    DB::listen(static function (QueryExecuted $query) use (&$rowReads): void {
+        // SQLite has no FOR UPDATE: a lock is the only read of a row by its key.
+        if (preg_match('/^select \* from \S+ where .?(?:grant_)?id.? = /', $query->sql) === 1) {
+            $rowReads[] = $query->sql;
+        }
+    });
+
+    app(McpOAuthEraser::class)->erase(...$subject->arguments(McpOAuthEraser::DELETE, isDryRun: true));
+    expect($rowReads)->toBe([]);
+
+    app(McpOAuthEraser::class)->erase(...$subject->arguments(McpOAuthEraser::DELETE));
+    expect($rowReads)->toHaveCount(2);
+});
+
+it('reports a failed pass after the commit without the values of the person, and no completed erasure', function (): void {
+    Event::fake([SubjectErasedEvent::class]);
+    $userId = (string) TestUser::query()->create()->getKey();
+    DB::connection()->beforeExecuting(static function (string $sql) use ($userId): void {
+        if (DB::transactionLevel() === 1 && str_contains($sql, 'oauth_grant_bindings')) {
+            throw new QueryException('testing', $sql, [$userId], new PDOException('Lock wait timeout exceeded'));
+        }
+    });
+
+    // The erasure runs in the savepoint of the caller, the pass after its commit does not.
+    expect(fn () => DB::transaction(fn () => app(McpOAuthEraser::class)->erase($userId, (string) Str::uuid(), McpOAuthEraser::DELETE)))
+        ->toThrow(RuntimeException::class, 'MCP OAuth erasure could not access its data stores.');
+    Event::assertNotDispatched(SubjectErasedEvent::class);
+});
 
 it('retains the decision through its existing or newly started retention window', function (): void {
     $this->freezeSecond();
