@@ -36,6 +36,15 @@ return [
         ],
     ],
 
+    // @api classes in sub-namespaces that are not fleet roles, kept for 1.x as a
+    // recorded exception (docs/adr/0012), read by PublicClassNamingTest.
+    'publicDesignNames' => [
+        'Qiick\McpOAuth\Bridge\FamilyRevokingRefreshTokenRepository',
+        'Qiick\McpOAuth\Erasure\ErasureReport',
+        'Qiick\McpOAuth\Erasure\McpOAuthEraser',
+        'Qiick\McpOAuth\Export\McpOAuthExporter',
+    ],
+
     'suffixes' => [
         'Laravel' => 'ServiceProvider',
     ],
