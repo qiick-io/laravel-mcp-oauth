@@ -253,8 +253,9 @@ DynamoDB); with a local store each server runs the jobs.
   only while `oauth_clients` has no row with that id (checked in the same
   statement), then every Passport code and access token whose client row is
   gone, registered or not, then every refresh token whose access token is
-  gone. It reads Passport's tables past any global scope on their models and
-  deletes by subquery, whatever the number of rows.
+  gone. It reads Passport's tables past any global scope on their models, walks
+  them by primary key 1,000 rows at a time and commits each page on its own,
+  whatever the number of rows.
 - `mcp-oauth:prune-auth-code-exchanges` walks the exchange rows one at a time.
 - `mcp-oauth:complete-revocations` completes the Connected apps revokes whose
   request failed or stopped (an audit sink down, say), once the operation's
@@ -307,8 +308,7 @@ codes, access tokens and refresh tokens of existing clients, forget their
 pending consent requests in the cache after commit (`cache:pending-authorization`;
 an organisation-scoped run keeps them as `outside_organisation_scope`; a write
 already in flight can store one more entry, encrypted, unused once the user row
-is gone and expired within ten minutes), one statement
-per table, registered by the package or not (a client whose
+is gone and expired within ten minutes), registered by the package or not (a client whose
 `oauth_client_metadata` row was lost looks exactly like the product's own).
 They unlink the author of each affected redirect-host block and erase its
 notes while keeping the block active. Consent decisions remain as evidence
@@ -340,9 +340,20 @@ erasure attribute it to no one. `mcp-oauth:prune-unused-clients` deletes every
 such code and access token, registered or not; run it before an erasure if
 those must be gone too. A refresh token whose access token is gone, as
 Passport's `passport:purge --expired` leaves one (it deletes expired access tokens
-first), holds no user key either: erasure deletes all such rows as
-housekeeping and reports them as the `detached:<table>` store, the export
-cannot include them, and the prune deletes them too.
+first), holds no user key either: export and erasure leave it out, and the
+same prune deletes it. An erasure therefore only locks and counts the
+person's own rows: it reads their keys without a lock and writes row by row.
+After the commit it repeats the pass once, in its own transaction, for a token
+issued while it was starting.
+
+Inside a transaction of your own, that second pass runs after your commit. If it
+fails, it throws a `RuntimeException` out of your `DB::transaction()` call, or
+out of `erase()` without one, when everything before it is already committed:
+nothing is rolled back. Laravel then skips the after-commit callbacks still
+waiting on that transaction, such as jobs dispatched with `afterCommit()` after
+the erasure, and `SubjectErasedEvent` is not dispatched. Catch it outside the
+transaction, call `erase()` again with the same arguments, and run again what
+those callbacks do. Keep the person's identifiers until the erasure has succeeded.
 
 Schedule `passport:purge --expired --hours=720` at the default 30-day refresh
 token lifetime. Set `--hours` to at least 24 times the longest refresh token

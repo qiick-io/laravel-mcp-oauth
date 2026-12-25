@@ -656,7 +656,7 @@ it('erases a token in one statement even when its client gains metadata during t
         ->and(DB::table('oauth_access_tokens')->where('user_id', $subject->userId)->exists())->toBeFalse();
 });
 
-it('erases refresh tokens Passport\'s purge detached from their access token, as their own store', function (): void {
+it('leaves refresh tokens Passport\'s purge detached from their access token to the prune', function (): void {
     [, $subject] = seededSubjectAndBystander();
     $clientId = (string) DB::table('oauth_access_tokens')->where('user_id', $subject->userId)->value('client_id');
     DB::table('oauth_access_tokens')->insert(['id' => 'expired-token', 'user_id' => $subject->userId, 'client_id' => $clientId, 'scopes' => '[]', 'revoked' => false, 'created_at' => now()->subDays(11), 'updated_at' => now()->subDays(11), 'expires_at' => now()->subDays(10)]);
@@ -670,9 +670,14 @@ it('erases refresh tokens Passport\'s purge detached from their access token, as
     $dryRun = app(McpOAuthEraser::class)->erase(...$subject->arguments(McpOAuthEraser::DELETE, isDryRun: true));
     $report = app(McpOAuthEraser::class)->erase(...$subject->arguments(McpOAuthEraser::DELETE));
 
-    expect($dryRun->stores['detached:oauth_refresh_tokens']['deleted'])->toBe(1)
-        ->and($report->stores['detached:oauth_refresh_tokens']['deleted'])->toBe(1)
-        ->and(DB::table('oauth_refresh_tokens')->where('id', 'detached-refresh')->exists())->toBeFalse();
+    // It names no one, so it is in no one's report.
+    expect($report->stores)->toBe($dryRun->stores)
+        ->and($report->stores)->not->toHaveKey('detached:oauth_refresh_tokens')
+        ->and(DB::table('oauth_refresh_tokens')->where('id', 'detached-refresh')->exists())->toBeTrue();
+
+    Artisan::call('mcp-oauth:prune-unused-clients');
+
+    expect(DB::table('oauth_refresh_tokens')->where('id', 'detached-refresh')->exists())->toBeFalse();
 });
 
 it('checks attribution on the primary, not a lagging read replica', function (): void {
@@ -819,7 +824,7 @@ it('erases refresh and access tokens before locking codes and deleting exchange 
             return;
         }
 
-        if (! str_starts_with($sql, 'select id from oauth_auth_codes')) {
+        if (! str_starts_with($sql, 'select * from oauth_auth_codes where id = ')) {
             return;
         }
 

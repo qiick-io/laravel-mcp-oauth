@@ -8,28 +8,32 @@ use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Collection;
 
 /**
- * Deletes the rows a query selects a page at a time, so a large backlog never
- * becomes one statement that locks a whole Passport table. The pages are read
- * without a lock and each delete applies the query again: a row that stopped
+ * Deletes or counts the rows a query selects while walking their table by
+ * primary key, a page at a time. The query, an anti-join, only ever probes the
+ * ids of one page: over the whole table MariaDB materialises the other table
+ * again for every page, and MySQL takes minutes. Nothing is locked but the
+ * rows that go, and each delete applies the query again: a row that stopped
  * matching since its page was read stays.
  *
  * @internal
  */
 final class BatchedDelete
 {
-    /**
-     * @param  string  $pageColumn  an indexed column to page by. Refresh tokens are
-     *                              paged by access token id, so a join on it reads both tables in index order.
-     */
-    public static function execute(Builder $rows, string $pageColumn = 'id'): int
+    /** @return int the number of rows deleted, or that a real run would delete */
+    public static function execute(Builder $rows, bool $isDryRun = false): int
     {
-        $deletedCount = 0;
-        $rowsPerBatch = 1000;
+        $matchedCount = 0;
+        $rowsPerPage = 1000;
+        $table = $rows->newQuery()->from($rows->from)->useWritePdo();
 
-        (clone $rows)->select($pageColumn)->chunkById($rowsPerBatch, static function (Collection $page) use ($rows, $pageColumn, &$deletedCount): void {
-            $deletedCount += (clone $rows)->whereIn($pageColumn, $page->pluck($pageColumn)->all())->delete();
-        }, $pageColumn);
+        $table->select('id')->chunkById($rowsPerPage, static function (Collection $page) use ($rows, $isDryRun, &$matchedCount): void {
+            $matchedIds = (clone $rows)->whereIn('id', $page->pluck('id')->all())->pluck('id')->all();
 
-        return $deletedCount;
+            if ($matchedIds !== []) {
+                $matchedCount += $isDryRun ? count($matchedIds) : (clone $rows)->whereIn('id', $matchedIds)->delete();
+            }
+        });
+
+        return $matchedCount;
     }
 }
