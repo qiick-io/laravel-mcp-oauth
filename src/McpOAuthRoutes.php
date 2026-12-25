@@ -74,9 +74,7 @@ final class McpOAuthRoutes
             self::registerDiscoveryRoutes();
 
             Route::get('oauth/jwks', AuthorizationServerJwksController::class)->name('mcp-oauth.jwks');
-            Route::match(['POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'QUERY'], 'oauth/jwks', static function (): never {
-                throw new MethodNotAllowedHttpException(['GET', 'HEAD']);
-            });
+            self::refuseWrites('oauth/jwks');
         });
 
         // ->name() is applied after addRoute; rebuild so Route::has() sees it.
@@ -128,14 +126,17 @@ final class McpOAuthRoutes
 
         Route::get('.well-known/oauth-authorization-server', AuthorizationServerMetadataController::class)
             ->name('mcp-oauth.authorization-server');
+        self::refuseWrites('.well-known/oauth-authorization-server');
 
         // Some MCP clients look for it under the resource path; any other path
         // would name an issuer that is not this one (RFC 8414 §3.3).
         Route::get('.well-known/oauth-authorization-server/'.$mcpPath, AuthorizationServerMetadataController::class)
             ->name('mcp-oauth.authorization-server.mcp');
+        self::refuseWrites('.well-known/oauth-authorization-server/'.$mcpPath);
 
         Route::get('.well-known/oauth-protected-resource', ProtectedResourceMetadataController::class)
             ->name('mcp-oauth.protected-resource');
+        self::refuseWrites('.well-known/oauth-protected-resource');
 
         // Never laravel/mcp's `mcp.oauth.protected-resource.nested` name: its
         // AddWwwAuthenticateHeader adds a `resource_metadata` pointer to the
@@ -145,12 +146,22 @@ final class McpOAuthRoutes
         // clients find these documents at the well-known paths.
         Route::get('.well-known/oauth-protected-resource/'.$mcpPath, ProtectedResourceMetadataController::class)
             ->name('mcp-oauth.protected-resource.mcp');
+        self::refuseWrites('.well-known/oauth-protected-resource/'.$mcpPath);
 
         foreach ($mcpOAuthServer->registeredResources() as $resource) {
             $resourcePath = Str::after($resource->identifier, $mcpOAuthServer->issuer().'/');
+            self::refuseWrites('.well-known/oauth-protected-resource/'.$resourcePath);
             Route::get('.well-known/oauth-protected-resource/'.$resourcePath, ProtectedResourceMetadataController::class)
                 ->defaults('resourceIdentifier', $resource->identifier);
         }
+    }
+
+    /** Every other method, so the router cannot answer 405 or a synthesized OPTIONS before the off-gate. */
+    private static function refuseWrites(string $path): void
+    {
+        Route::match(['POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'QUERY'], $path, static function (): never {
+            throw new MethodNotAllowedHttpException(['GET', 'HEAD']);
+        });
     }
 
     /**
