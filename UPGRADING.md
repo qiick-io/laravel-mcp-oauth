@@ -7,6 +7,15 @@ betas used disposable schemas and could change the public API. From
 
 ## Unreleased
 
+### Outbound 1.0.0-rc.5 or later
+
+The package requires `qiick/laravel-outbound:^1.0.0-rc.5`. Releases up to
+rc.4 are affected by
+[GHSA-47xv-f877-7fwf](https://github.com/qiick-io/laravel-outbound/security/advisories/GHSA-47xv-f877-7fwf)
+and
+[GHSA-r3pv-xv7j-p946](https://github.com/qiick-io/laravel-outbound/security/advisories/GHSA-r3pv-xv7j-p946).
+Run `composer update qiick/laravel-mcp-oauth qiick/laravel-outbound --with-all-dependencies`.
+
 ### Erasure runs a second pass after the commit
 
 `McpOAuthEraser::erase()` repeats its pass once after the commit, in its own
