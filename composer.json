@@ -36,7 +36,7 @@
         "laravel/passport": "^13.12",
         "league/uri": "^7.8",
         "qiick/laravel-access": "^1.0",
-        "qiick/laravel-outbound": "^1.0"
+        "qiick/laravel-outbound": "^1.0.0-rc.5"
     },
     "require-dev": {
         "inertiajs/inertia-laravel": "^3.0",
