@@ -41,9 +41,12 @@ Published betas used disposable schemas and pre-release contracts. Follow
 - `laravel/passport ^13.12`, `laravel/mcp ^1.2`, `league/uri ^7.8`
 - `qiick/laravel-outbound ^1.0` and `qiick/laravel-access ^1.0`.
   Apply Access's principal and resource grant migrations, and Spatie's permission tables before
-  them, ahead of the OAuth binding migration. Access loads its own while
-  `access.resource_grants.migrations` is `true`; otherwise publish them with
-  `php artisan vendor:publish --tag=access-resource-migrations`.
+  them, ahead of the OAuth binding migration. Access loads its principal migration itself.
+  It loads the resource grant migration, or publishes it with
+  `php artisan vendor:publish --tag=access-resource-migrations`, only while
+  `access.resource_grants.enabled` is `true`. Access ships it `false`, because it also
+  needs Access's resource grant bindings. Without them, copy the file in
+  `vendor/qiick/laravel-access/database/migrations/resources` into `database/migrations`.
   `mcp-oauth:check` verifies the required live schema.
 - An integer user key and one default database connection shared by Passport,
   MCP OAuth and Laravel Access. Use PostgreSQL 14+, MySQL 8.4+, MariaDB
@@ -87,8 +90,9 @@ Order it after Passport creates `oauth_access_tokens` and use the key type of
 the product's grant table.
 `php artisan vendor:publish --tag=mcp-oauth-binding-stub` copies examples for
 both key types into `database/stubs/mcp-oauth`. They are Blueprint callbacks to
-copy into that migration, not migrations. In the same migration, index
-`client_id` on `oauth_access_tokens` and `oauth_auth_codes`. Run
+copy into that migration, not migrations. They already index `client_id` on
+`oauth_access_tokens`. In the same migration, index `client_id` on
+`oauth_auth_codes` too. Run
 `php artisan mcp-oauth:check` after migrating and wiring the host adapters.
 
 The service provider is auto-discovered. Products implement the contracts
