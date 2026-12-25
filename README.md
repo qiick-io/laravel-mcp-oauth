@@ -438,12 +438,13 @@ export and erasure accept an optional `organisationId` to scope the request.
 | Shared proxy addresses | Trust only your reverse proxies so address-based limits and consent evidence use the caller address |
 | Hostile redirect hosts | League URI only; ASCII hosts; UTS #46; exact/subdomain block |
 | Host-header discovery poisoning | Issuer and resource from `APP_URL` only |
-| Refresh-token theft / races | Atomic rotation; family + grant revocation; live binding required |
+| Refresh-token theft / races | Atomic rotation in one transaction, so a refresh that failed can be retried; family + grant revocation on reuse; live binding required |
 | Code replay | One-shot codes; a replay revokes the grant and every token issued with it |
 | A token used after revocation | `/mcp` re-checks token, audience, client, blocked hosts and bound grant on every call; nothing cached |
 | Credential guessing at `/mcp` | Per-address failure brake (429 before the credential is read). Clients behind one shared address (carrier NAT, a corporate egress) share the counter: raise `mcp_auth_failures_per_minute` or throttle sharper at the edge |
 | Missing Passport keys | 503 `temporarily_unavailable`; switch refuses to turn on |
 | Cache store down | 503 `temporarily_unavailable` on register, authorize, token, revoke and `/mcp`, API keys included: no request passes without its limiter |
+| Database failure during a token request | 503 `temporarily_unavailable` on token; a refresh is rolled back whole and its token still works |
 
 See the [security checklist](docs/security-checklist.md) for tested controls.
 
