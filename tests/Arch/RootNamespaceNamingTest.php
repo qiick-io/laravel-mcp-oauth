@@ -73,7 +73,7 @@ it('gives every public class outside the root a role suffix or a recorded except
             continue;
         }
 
-        $isPublic = preg_match('/^ \* @api\b/m', (string) file_get_contents($sourceFile->getPathname())) === 1;
+        $isPublic = preg_match('/^(?:\/\*\*| \*)[^\n]*@api\b/m', (string) file_get_contents($sourceFile->getPathname())) === 1;
 
         if ($isPublic && preg_match('/('.implode('|', [...FLEET_ROLE_SUFFIXES, 'ServiceProvider']).')\.php$/', $relativePath) !== 1) {
             $unsuffixed[] = $namingArchitecture['namespace'].'\\'.str_replace('/', '\\', substr($relativePath, 0, -4));
