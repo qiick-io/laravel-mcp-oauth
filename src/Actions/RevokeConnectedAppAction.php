@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Qiick\McpOAuth\Actions;
 
 use Closure;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Support\Facades\Auth;
@@ -42,12 +43,18 @@ final class RevokeConnectedAppAction
     ) {}
 
     /**
-     * The caller has checked that the grant is the user's own (ConnectedAppsService::activeGrantOf()).
+     * Find the grant with ConnectedAppsService::activeGrantOf(), which only returns the user's own.
      *
      * @return bool whether the grant is revoked or gone. On false its credentials are disabled and another request holds the revocation.
+     *
+     * @throws AuthorizationException if the grant is not the user's own
      */
     public function execute(GrantRecordData $grant, Authenticatable $user): bool
     {
+        if ($grant->userIdentifier !== PassportUserIdentifier::of($user)) {
+            throw new AuthorizationException;
+        }
+
         return $this->revoke($grant, $user, RevocationReasonEnum::User);
     }
 

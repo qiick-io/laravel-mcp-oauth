@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
@@ -568,3 +569,16 @@ it('revokes the product grant before it writes any binding, token, code or audit
         ->and(DB::table('oauth_auth_codes')->where('id', $code)->value('revoked'))->toBeTruthy()
         ->and(array_column($auditLogger->entries, 'event'))->toBe(['oauth_grant_revoked']);
 })->with(['user', 'expiry']);
+
+it('refuses to revoke a grant that is not the user\'s own', function (): void {
+    $this->enableOAuth();
+    $owner = TestUser::query()->create(['email_verified_at' => now()]);
+    $otherUser = TestUser::query()->create(['email_verified_at' => now()]);
+    $grant = new GrantRecordData((string) Str::uuid7(), (string) $this->createClient()->getKey(), (string) $owner->getKey(), false, ['mcp:read'], new DateTimeImmutable('2026-11-20T10:00:00Z'), null, ['role' => 'editor']);
+    $this->grantStore()->seed($grant);
+
+    expect(fn () => app(RevokeConnectedAppAction::class)->execute($grant, $otherUser))->toThrow(AuthorizationException::class)
+        ->and($this->grantStore()->find($grant->id)?->isRevoked)->toBeFalse()
+        ->and(app(RevokeConnectedAppAction::class)->execute($grant, $owner))->toBeTrue()
+        ->and($this->grantStore()->find($grant->id)?->isRevoked)->toBeTrue();
+});
