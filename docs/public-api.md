@@ -185,7 +185,7 @@ own page resolves these two classes from the container instead:
   answer 404 on null. `pendingRevocationsOf($grantIds)` returns the ids whose
   revocation has started and is not recorded yet.
 - `RevokeConnectedAppAction::execute($grant, $user)` revokes the user's own
-  grant. `revokeAfterAccountSecurityChange($grant, $reason)` does it without a
+  grant and throws `AuthorizationException` for another user's. `revokeAfterAccountSecurityChange($grant, $reason)` does it without a
   user, for a password or two-factor change or a retry job. Both return false
   while another request holds the revocation: the credentials are already
   disabled and `mcp-oauth:complete-revocations` finishes it.
@@ -552,7 +552,8 @@ blueprints into `database/stubs/mcp-oauth` for the
 The `error` values on the wire are OAuth's, by surface. Every OAuth endpoint
 also answers `temporarily_unavailable` (503) while the Passport keys are
 missing. `/mcp` and the endpoints with a rate limit do so while the cache store
-is unreachable.
+is unreachable. `/oauth/token` also does so when the database fails while it
+issues tokens: a refresh was rolled back and can be repeated with the same token.
 
 | Surface | `error` values |
 | --- | --- |

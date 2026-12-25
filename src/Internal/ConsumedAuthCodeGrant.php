@@ -20,6 +20,11 @@ final class ConsumedAuthCodeGrant
         $this->grantId = $grantId;
     }
 
+    public function grantId(): ?string
+    {
+        return $this->grantId;
+    }
+
     /** A later mint must supply its own verified grant. */
     public function take(): ?string
     {
