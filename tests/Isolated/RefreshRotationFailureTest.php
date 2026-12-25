@@ -2,10 +2,13 @@
 
 declare(strict_types=1);
 
+use Illuminate\Contracts\Hashing\Hasher;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Exceptions;
+use Illuminate\Support\Once;
 use Laravel\Passport\Client;
 use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Events\McpRefreshTokenReusedEvent;
@@ -57,6 +60,7 @@ function afterFirstStatement(string $pattern, Closure $callback): void
  */
 it('lets a client retry a refresh that failed halfway', function (string $failingStatement): void {
     $refresh = refreshRequestOfNewConnection($this);
+    Exceptions::fake();
     afterFirstStatement($failingStatement, static fn () => throw new QueryException(
         'testing', 'statement', [], new PDOException('Lock wait timeout exceeded; try restarting transaction'),
     ));
@@ -65,6 +69,8 @@ it('lets a client retry a refresh that failed halfway', function (string $failin
         ->assertStatus(503)
         ->assertJsonPath('error', 'temporarily_unavailable')
         ->assertJsonMissingPath('access_token');
+    // The client only learns that it can retry, so the operator has to.
+    Exceptions::assertReported(QueryException::class);
 
     expect(DB::table('oauth_access_tokens')->where('revoked', false)->count())->toBe(1)
         ->and(DB::table('oauth_refresh_tokens')->where('revoked', false)->count())->toBe(1);
@@ -97,4 +103,33 @@ it('commits the family revocation when a parallel refresh won the rotation', fun
         ->and(DB::table('oauth_refresh_tokens')->where('revoked', false)->count())->toBe(0)
         ->and(DB::table('oauth_grant_bindings')->whereNull('revoked_at')->count())->toBe(0);
     Event::assertDispatchedTimes(McpRefreshTokenReusedEvent::class, 1);
+});
+
+/*
+ * Validation can revoke a reused token's family, which must commit, so none of
+ * it belongs in the transaction that a refusal rolls back. A client secret
+ * checked there would also hold the binding lock for a slow hash.
+ */
+it('validates the client secret and the refresh token once, before the transaction', function (): void {
+    $transactionLevels = ['secret' => [], 'refresh token' => []];
+    $hasher = Mockery::mock(Hasher::class);
+    $hasher->shouldReceive('check')->andReturnUsing(static function (string $secret) use (&$transactionLevels): bool {
+        $transactionLevels['secret'][] = DB::transactionLevel();
+
+        return $secret === 'client-secret';
+    });
+    app()->instance('hash.driver', $hasher);
+    $refresh = refreshRequestOfNewConnection($this);
+    DB::table('oauth_clients')->update(['secret' => 'stored-hash']);
+    // Passport remembers the client it read for the code exchange.
+    Once::flush();
+    DB::listen(static function (QueryExecuted $query) use (&$transactionLevels): void {
+        if (preg_match('/^select \* from .oauth_refresh_tokens./i', $query->sql) === 1) {
+            $transactionLevels['refresh token'][] = $query->connection->transactionLevel();
+        }
+    });
+
+    $this->postJson('/oauth/token', [...$refresh, 'client_secret' => 'client-secret'])->assertOk();
+
+    expect($transactionLevels)->toBe(['secret' => [0], 'refresh token' => [0]]);
 });
