@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Qiick\McpOAuth\Services;
 
 use Illuminate\Database\Query\Builder;
+use Illuminate\Database\Query\Expression;
+use Illuminate\Database\SQLiteConnection;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Str;
 use Laravel\Passport\Passport;
@@ -22,6 +24,18 @@ final class GrantBindingsService
     public static function query(): Builder
     {
         return Passport::token()->getConnection()->table(GrantBindingData::TABLE)->useWritePdo();
+    }
+
+    /** Locks the grant's binding until the caller's transaction ends. Returns whether it exists. */
+    public static function lock(string $grantId): bool
+    {
+        if (Passport::token()->getConnection() instanceof SQLiteConnection) {
+            // SQLite ignores FOR UPDATE. Acquire its writer lock before
+            // reading the binding so a competing write cannot stale the snapshot.
+            self::query()->whereRaw('1 = 0')->update(['grant_id' => new Expression('grant_id')]);
+        }
+
+        return self::query()->where('grant_id', $grantId)->lockForUpdate()->first(['grant_id']) !== null;
     }
 
     public function principalId(string $userIdentifier, ?string $organisationId): ?string

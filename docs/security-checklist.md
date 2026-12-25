@@ -80,7 +80,7 @@ on SQLite, PostgreSQL 17, MySQL 8.4, and MariaDB 10.11 and 11.4.
 | S53 | Old refresh token after re-consent does not revoke the new grant | `Isolated/FamilyRevokingRefreshTokenRepositoryTest` "does not revoke a newer grant…"; `Isolated/RevocationRouteTest` "never revokes a newer consent" | Covered |
 | S54 | Code exchange refuses a grant already revoked and revokes an in-flight token if revocation races with binding | `Isolated/TokenEndpointRouteTest` "refuses to mint a token when its grant was revoked before the exchange" and "keeps the approved grant when new consent lands during code consumption" | Covered |
 | S55 | A grant row never authenticates as an API key | `ApiKeyAuthenticatorContract` | Product |
-| S56 | Atomic rotation; reuse revokes the family | `Isolated/TokenEndpointRouteTest` "revokes the family and the grant when a used refresh token comes back"; `Isolated/FamilyRevokingRefreshTokenRepositoryTest`; `Http/RealHttpFlowTest` step 4 | Covered |
+| S56 | Atomic rotation; reuse revokes the family | `Isolated/TokenEndpointRouteTest` "revokes the family and the grant when a used refresh token comes back"; `Isolated/FamilyRevokingRefreshTokenRepositoryTest`; `Isolated/RefreshRotationFailureTest` (a rotation that failed halfway can be retried); `Http/RealHttpFlowTest` step 4 | Covered |
 | S57 | Parallel refresh from two processes: at most one usable pair | `Http/RealHttpFlowTest` "S57" (two `php -S` processes; SQLite, PostgreSQL, MySQL, MariaDB) | Covered |
 | S58 | A purged refresh token is refused | `Isolated/FamilyRevokingRefreshTokenRepositoryTest` "treats a missing refresh token as revoked" | Covered |
 | S59 | Refresh refused without an active bound grant | `Isolated/FamilyRevokingRefreshTokenRepositoryTest` S59 tests | Covered |
