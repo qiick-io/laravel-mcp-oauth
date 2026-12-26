@@ -226,6 +226,8 @@ final class McpOAuthRoutes
      * `passport.*` routes and laravel/mcp's own OAuth routes.
      *
      * @return list<string>
+     *
+     * @internal
      */
     public static function servingProblems(): array
     {
@@ -301,6 +303,8 @@ final class McpOAuthRoutes
      * package registered those paths.
      *
      * @return list<string>
+     *
+     * @internal
      */
     public static function laravelMcpOAuthRouteNames(): array
     {
@@ -323,6 +327,8 @@ final class McpOAuthRoutes
      * for `mcp-oauth:check`.
      *
      * @return list<string>
+     *
+     * @internal
      */
     public static function foreignPassportRouteNames(): array
     {
