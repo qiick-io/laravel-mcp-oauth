@@ -635,6 +635,9 @@ it('refuses client fields it cannot accept (RFC 7591 §3.2.2)', function (array 
     'software_id over 255 characters' => [['software_id' => str_repeat('i', 256)]],
     'software_version not a string' => [['software_version' => [2]]],
     'software_version over 255 characters' => [['software_version' => str_repeat('9', 256)]],
+    'a contact with a right-to-left override' => [['contacts' => ["security\u{202E}moc.elpmaxe@"]]],
+    'software_id with a line break' => [['software_id' => "editor\nVerified client"]],
+    'software_version with a zero-width space' => [['software_version' => "1\u{200B}.0"]],
 ]);
 
 it('returns no client field the client did not send, or sent as null', function (array $sentFields): void {
