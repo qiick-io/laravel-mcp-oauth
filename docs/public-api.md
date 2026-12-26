@@ -34,10 +34,6 @@ commands are public by name and signature (below), not as PHP classes.
 - `RevokeUserOAuthGrantsAction` (class)
 - `SwitchMcpOAuthAction` (class)
 
-### `Qiick\McpOAuth\Bridge`
-
-- `FamilyRevokingRefreshTokenRepository` (class)
-
 ### `Qiick\McpOAuth\Contracts`
 
 Products can implement these contracts. `AdminSwitchContract` is the

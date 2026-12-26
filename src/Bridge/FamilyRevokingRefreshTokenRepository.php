@@ -44,7 +44,7 @@ use Qiick\McpOAuth\Services\PendingRevocationsService;
  * {@see rotate()} makes the whole rotation one transaction. What a refusal must
  * still commit (the family revoke, an expiry) then runs after its rollback.
  *
- * @api
+ * @internal
  */
 final class FamilyRevokingRefreshTokenRepository extends RefreshTokenRepository
 {

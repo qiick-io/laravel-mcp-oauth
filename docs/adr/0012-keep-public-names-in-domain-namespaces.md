@@ -33,6 +33,13 @@ Keep the four names. Nothing is renamed for `1.0.0`.
 
 The list is closed, as in ADR 0011: adding to it needs a new record. A rename is a breaking change for `2.0.0`.
 
+## Amendment (2026-12-26)
+
+`FamilyRevokingRefreshTokenRepository` became `@internal` before `1.0.0` after a
+fleet usage check found no direct consumers. It keeps its name and Passport
+container binding. The public naming exception now covers only the eraser,
+its report and the exporter.
+
 ## Links
 
 - [Public API and deprecation policy](../public-api.md)
