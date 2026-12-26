@@ -234,8 +234,8 @@ final class FamilyRevokingRefreshTokenRepository extends RefreshTokenRepository
     /**
      * Revokes every access token sharing (client, user, binding), their refresh
      * tokens, and the bound grant. A purged access token still revokes refresh
-     * tokens that point at its id. Public so the RFC 7009 revoke endpoint can
-     * call it when that route lands.
+     * tokens that point at its id. Public for the RFC 7009 revoke endpoint
+     * (RevokeTokenAction).
      */
     public function revokeFamilyForRefreshToken(string $refreshTokenId): void
     {
