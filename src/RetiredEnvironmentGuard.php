@@ -163,8 +163,6 @@ final class RetiredEnvironmentGuard
      * configuration so subsequent serving processes still refuse to boot.
      *
      * @throws InvalidArgumentException
-     *
-     * @internal
      */
     public static function assertMayBoot(Repository $config): void
     {
@@ -196,7 +194,6 @@ final class RetiredEnvironmentGuard
         self::refuse($present);
     }
 
-    /** @internal */
     public static function isAllowedMaintenanceProcess(string $sapi = PHP_SAPI): bool
     {
         $command = self::currentArtisanCommand($sapi);
