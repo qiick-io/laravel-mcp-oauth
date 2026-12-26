@@ -87,6 +87,8 @@ abstract class PackageTestCase extends TestCase
         // The Testbench schema only contains the package's tables.
         $app['config']->set('cache.default', 'array');
         $app['config']->set('session.driver', 'array');
+        // Most tests exercise consent itself. Those about the browser binding turn it on.
+        $app['config']->set('mcp-oauth.bind_consent_to_browser', false);
         // mcp_enabled stays null: missing product adapters must not fail boot.
         // Passport gives a client without a provider this guard's provider, and
         // export and erasure attribute credentials to it.
