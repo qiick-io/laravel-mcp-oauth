@@ -5,7 +5,12 @@ The first release candidate, `1.0.0-rc.1`, freezes the package's
 betas used disposable schemas and could change the public API. From
 `1.0.0` on, the API follows Semantic Versioning and the deprecation policy.
 
-## Unreleased
+## 1.0.0-rc.10
+
+From `1.0.0-rc.9`, run `composer require qiick/laravel-mcp-oauth:1.0.0-rc.10 --with-all-dependencies`,
+then `php artisan mcp-oauth:check`. There is no migration. Restart long-lived
+workers and rebuild the config and route caches after deploying the updated
+code. One config default changes: `bind_consent_to_browser` is now `true`.
 
 ### Outbound 1.0.0-rc.6 and Access 1.0.0-rc.7 or later
 
