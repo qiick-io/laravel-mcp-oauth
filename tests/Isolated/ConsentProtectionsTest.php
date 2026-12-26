@@ -253,9 +253,7 @@ it('clears cached consent pages and bounds the cancellation marker during an acc
 
 it('discards an old page without a browser proof when binding is newly enabled', function (): void {
     $this->enableOAuth();
-    $productConfig = config()->array('mcp-oauth');
-    unset($productConfig['bind_consent_to_browser']);
-    config()->set('mcp-oauth', $productConfig);
+    config()->set('mcp-oauth.bind_consent_to_browser', false);
     McpOAuthRoutes::register();
     $this->actingAs($this->createUser());
     $page = $this->get($this->authorizeUrl($this->createClient()), ['X-Inertia' => 'true'])->assertOk();
@@ -409,4 +407,16 @@ it('restarts consent when sensitivity changes after the user saw the scope', fun
     $this->postJson('/oauth/authorize', $approval)->assertConflict();
     $this->postJson('/oauth/authorize', $approval)->assertForbidden();
     expect(OAuthConsentRecord::query()->count())->toBe(0);
+});
+
+it('binds consent to the browser by default', function (): void {
+    $this->enableOAuth();
+    $productConfig = config()->array('mcp-oauth');
+    unset($productConfig['bind_consent_to_browser']);
+    config()->set('mcp-oauth', $productConfig);
+    McpOAuthRoutes::register();
+
+    expect((require __DIR__.'/../../config/mcp-oauth.php')['bind_consent_to_browser'])->toBeTrue();
+    $this->actingAs($this->createUser())->get('https://mcp-oauth.test'.$this->authorizeUrl($this->createClient()))
+        ->assertRedirect()->assertCookie('__Host-mcp-oauth-consent');
 });
