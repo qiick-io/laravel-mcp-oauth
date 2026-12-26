@@ -37,7 +37,9 @@ resources, and only the user can choose that again. It is served with
 
 ## Browser and confirmation protections
 
-Enable `mcp-oauth.bind_consent_to_browser` on the product's HTTPS issuer.
+`mcp-oauth.bind_consent_to_browser` is on by default. Set it to `false` only
+for a plain-HTTP localhost issuer whose browser drops `Secure` cookies there
+(Safari does): consent then answers 403. Never turn it off on an HTTPS issuer.
 The initial validated authorize GET issues the `__Host-mcp-oauth-consent`
 cookie and redirects to a continuation on the same route. The cookie has
 `Secure`, `HttpOnly`, `SameSite=Lax`, path `/` and no Domain. Keep it covered
