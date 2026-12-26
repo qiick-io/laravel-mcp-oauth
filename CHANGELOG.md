@@ -8,6 +8,85 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-rc.10] - 2026-12-26
+
+### Changed
+
+- `Bridge\FamilyRevokingRefreshTokenRepository` is now internal and outside the public API for `1.0.0`.
+
+- **Consent is bound to the browser by default.** `mcp-oauth.bind_consent_to_browser` now defaults to `true`: the first `GET /oauth/authorize` redirects to a continuation and sets the `__Host-mcp-oauth-consent` cookie, which every consent step then requires. A product that set the key changes nothing.
+
+- **Erasure** no longer deletes the refresh tokens that Passport's purge left
+  without an access token. They name no one, and `mcp-oauth:prune-unused-clients`
+  deletes them. The report has no `detached:oauth_refresh_tokens` store any more,
+  so `changed()` is 0 for a person with no data.
+
+- **README.** The client administration routes act on the whole instance, so the permission middleware you name for `McpOAuthAdminRoutes::register()` must be an instance-level one. `docs/public-api.md` lists the default port warning of `mcp-oauth:check`.
+
+- Seven methods that only the package calls are now `@internal` and outside the public API for `1.0.0`: `McpOAuthRoutes::servingProblems()`, `laravelMcpOAuthRouteNames()` and `foreignPassportRouteNames()`, and `RetiredEnvironmentGuard::retiredSwitches()`, `presentVariables()`, `assertMayBoot()` and `isAllowedMaintenanceProcess()`. `mcp-oauth:check` reports what they return.
+
+- **`mcp-oauth:check`** warns about a default port in `APP_URL`, such as
+  `https://host:443`: it becomes part of the issuer, which clients compare as an
+  exact string.
+
+- **Support policy.** `SECURITY.md` says how long a major version is supported. The current major version gets every fix. The previous one gets security fixes for 6 months after the next one ships, and never past the end of security support of the newest Laravel version it supports. New Laravel versions are added in minor releases.
+
+### Fixed
+
+- **Failed refresh.** A refresh is one database transaction now. A lock wait
+  timeout, a deadlock or a lost connection halfway used to leave the old tokens
+  revoked with nothing issued, so the client's retry counted as reuse and
+  revoked the whole grant. The old pair now stays valid and the retry works.
+  A refresh token presented again after a refresh that succeeded is still reuse.
+- **`POST /oauth/token`** answers 503 `temporarily_unavailable` as JSON instead
+  of the framework's 500 when the database fails while it issues tokens.
+
+- **Erasure on MySQL and MariaDB** no longer blocks the token refreshes of other
+  users until it commits, and no longer scans both token tables. With 1,300,000
+  refresh tokens it takes well under a second. It locks the person's own rows only,
+  one by one by primary key, also inside a transaction of the product.
+- **`mcp-oauth:prune-unused-clients`** walks Passport's tables by primary key, 1,000
+  rows at a time, in the dry run too. On MariaDB each page used to read every
+  access token, about an hour for 200,000 rows without an access token; on MySQL
+  the dry run took a minute or more.
+
+- **README.** The steps for Access's resource grant migration work in a new app,
+  and no longer ask for an index on `oauth_access_tokens.client_id` that the
+  published blueprint already adds.
+- **Blocking a broad host** that revokes one client says "1 active client".
+
+- **Discovery documents** answer 404 to every method while OAuth is off, like a
+  path that does not exist. `POST`, `PUT`, `PATCH` and `DELETE` answered 405 and
+  `OPTIONS` 200, which showed that the package is installed. With OAuth on, a
+  plain `OPTIONS` now answers 405, like the other endpoints; CORS preflights are
+  still answered by Laravel's `HandleCors`.
+
+- **`RevokeConnectedAppAction::execute()`** throws `AuthorizationException` for a
+  grant that is not the given user's own. It used to revoke it and record the
+  user as the one who revoked their own grant, unless the caller had checked.
+
+### Security
+
+- **`/mcp` challenge.** A line break or NUL in a product-supplied `error_description` or `scope` becomes a space in `WWW-Authenticate`, so the value stays on one header line.
+
+- **Dependency minimums.** The package requires `qiick/laravel-outbound:^1.0.0-rc.6` and `qiick/laravel-access:^1.0.0-rc.7`. Outbound releases up to rc.5 are affected by [GHSA-47xv-f877-7fwf](https://github.com/qiick-io/laravel-outbound/security/advisories/GHSA-47xv-f877-7fwf), [GHSA-r3pv-xv7j-p946](https://github.com/qiick-io/laravel-outbound/security/advisories/GHSA-r3pv-xv7j-p946) or [GHSA-rhg7-5ff2-679h](https://github.com/qiick-io/laravel-outbound/security/advisories/GHSA-rhg7-5ff2-679h). Access releases up to rc.6 are affected by [GHSA-8x9w-22g5-6xwx](https://github.com/qiick-io/laravel-access/security/advisories/GHSA-8x9w-22g5-6xwx).
+
+### Upgrade notes
+
+- Listeners of Passport's `AccessTokenCreated`, `AccessTokenRevoked` and
+  `RefreshTokenCreated` now run inside the refresh transaction. Dispatch queued
+  jobs from them with `afterCommit()`. Update monitoring that expects the 500.
+
+- A product that never set `bind_consent_to_browser` gets the binding. Set it to `false` only for a plain-HTTP localhost issuer. See [UPGRADING](UPGRADING.md#consent-is-bound-to-the-browser-by-default).
+
+- Keep `mcp-oauth:prune-unused-clients` scheduled: it is the only job that deletes
+  refresh tokens without an access token. Remove any code that reads the
+  `detached:oauth_refresh_tokens` store of an `ErasureReport`.
+- `McpOAuthEraser::erase()` repeats its pass after the commit. Inside a transaction
+  of your own, a failure there throws when everything is already committed and
+  stops the remaining after-commit callbacks. See
+  [UPGRADING](UPGRADING.md#erasure-runs-a-second-pass-after-the-commit).
+
 ## [1.0.0-rc.9] - 2026-12-24
 
 ### Added
@@ -856,7 +935,8 @@ migrations (`UPGRADING.md`).
   `composer.json` `require` entry with constraint rationale, usage,
   maintainer, license, known risk and an in-package exit plan.
 
-[Unreleased]: https://github.com/qiick-io/laravel-mcp-oauth/compare/v1.0.0-rc.9...develop
+[Unreleased]: https://github.com/qiick-io/laravel-mcp-oauth/compare/v1.0.0-rc.10...develop
+[1.0.0-rc.10]: https://github.com/qiick-io/laravel-mcp-oauth/compare/v1.0.0-rc.9...v1.0.0-rc.10
 [1.0.0-rc.9]: https://github.com/qiick-io/laravel-mcp-oauth/compare/v1.0.0-rc.8...v1.0.0-rc.9
 [1.0.0-rc.8]: https://github.com/qiick-io/laravel-mcp-oauth/compare/v1.0.0-rc.7...v1.0.0-rc.8
 [1.0.0-rc.7]: https://github.com/qiick-io/laravel-mcp-oauth/compare/v1.0.0-rc.6...v1.0.0-rc.7

@@ -5,16 +5,24 @@ The first release candidate, `1.0.0-rc.1`, freezes the package's
 betas used disposable schemas and could change the public API. From
 `1.0.0` on, the API follows Semantic Versioning and the deprecation policy.
 
-## Unreleased
+## 1.0.0-rc.10
 
-### Outbound 1.0.0-rc.5 or later
+From `1.0.0-rc.9`, run `composer require qiick/laravel-mcp-oauth:1.0.0-rc.10 --with-all-dependencies`,
+then `php artisan mcp-oauth:check`. There is no migration. Restart long-lived
+workers and rebuild the config and route caches after deploying the updated
+code. One config default changes: `bind_consent_to_browser` is now `true`.
 
-The package requires `qiick/laravel-outbound:^1.0.0-rc.5`. Releases up to
-rc.4 are affected by
-[GHSA-47xv-f877-7fwf](https://github.com/qiick-io/laravel-outbound/security/advisories/GHSA-47xv-f877-7fwf)
-and
-[GHSA-r3pv-xv7j-p946](https://github.com/qiick-io/laravel-outbound/security/advisories/GHSA-r3pv-xv7j-p946).
-Run `composer update qiick/laravel-mcp-oauth qiick/laravel-outbound --with-all-dependencies`.
+### Outbound 1.0.0-rc.6 and Access 1.0.0-rc.7 or later
+
+The package requires `qiick/laravel-outbound:^1.0.0-rc.6` and
+`qiick/laravel-access:^1.0.0-rc.7`. Outbound releases up to rc.5 are affected by
+[GHSA-47xv-f877-7fwf](https://github.com/qiick-io/laravel-outbound/security/advisories/GHSA-47xv-f877-7fwf),
+[GHSA-r3pv-xv7j-p946](https://github.com/qiick-io/laravel-outbound/security/advisories/GHSA-r3pv-xv7j-p946)
+or
+[GHSA-rhg7-5ff2-679h](https://github.com/qiick-io/laravel-outbound/security/advisories/GHSA-rhg7-5ff2-679h).
+Access releases up to rc.6 are affected by
+[GHSA-8x9w-22g5-6xwx](https://github.com/qiick-io/laravel-access/security/advisories/GHSA-8x9w-22g5-6xwx).
+Run `composer update qiick/laravel-mcp-oauth qiick/laravel-access qiick/laravel-outbound --with-all-dependencies`.
 
 ### Erasure runs a second pass after the commit
 
@@ -34,6 +42,34 @@ inside a transaction of your own:
 The report no longer has a `detached:oauth_refresh_tokens` store. Keep
 `mcp-oauth:prune-unused-clients` scheduled: it is the only job that deletes
 refresh tokens without an access token.
+
+### Consent is bound to the browser by default
+
+`mcp-oauth.bind_consent_to_browser` now defaults to `true`. A product that
+never set the key, or whose published `config/mcp-oauth.php` has no such key,
+gets the binding with this release:
+
+- The first `GET /oauth/authorize` answers a redirect to a continuation on the
+  same route and sets the `__Host-mcp-oauth-consent` cookie. A signed-in user
+  makes two authorize GETs, a guest commonly three, and each counts toward the
+  authorize limits. Tests that expect the consent page on the first GET must
+  follow the redirect with the cookie.
+- Rendering the page, previewing access, approving and denying need the
+  matching cookie. An authorization that is open during the deploy answers 403:
+  the user starts it again.
+- The cookie is `Secure`. On a plain-HTTP localhost issuer a browser that drops
+  `Secure` cookies there (Safari) gets a 403 on consent.
+- Adopt the consent page contract first if you have not:
+  [Browser and confirmation protections](docs/consent-page.md#browser-and-confirmation-protections).
+
+To keep the old behaviour, set the key in the product's `config/mcp-oauth.php`.
+Do this only for local plain-HTTP development, for example:
+
+```php
+'bind_consent_to_browser' => str_starts_with((string) config('app.url'), 'https://'),
+```
+
+A product that already sets the key changes nothing.
 
 ## 1.0.0-rc.9
 

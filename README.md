@@ -39,7 +39,7 @@ Published betas used disposable schemas and pre-release contracts. Follow
 - illuminate/console, contracts, database, http, routing, support
   `^12.41.1 \|\| ^13.0` (never `laravel/framework`)
 - `laravel/passport ^13.12`, `laravel/mcp ^1.2`, `league/uri ^7.8`
-- `qiick/laravel-outbound ^1.0.0-rc.5` and `qiick/laravel-access ^1.0`.
+- `qiick/laravel-outbound ^1.0.0-rc.6` and `qiick/laravel-access ^1.0.0-rc.7`.
   Apply Access's principal and resource grant migrations, and Spatie's permission tables before
   them, ahead of the OAuth binding migration. Access loads its principal migration itself.
   It loads the resource grant migration, or publishes it with
@@ -198,6 +198,11 @@ Route::middleware(['web', 'auth'])->prefix('admin')->group(
     fn () => McpOAuthAdminRoutes::register('permission:can-manage-mcp-clients'),
 );
 ```
+
+These routes act on the whole instance: they list every registered client and
+block clients and redirect hosts for everyone. Their only authorization is the
+middleware you name, so name an instance-level permission. In a product with
+organisations, never use one that an organisation admin holds.
 
 | Route | Does |
 | --- | --- |

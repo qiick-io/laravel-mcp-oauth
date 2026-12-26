@@ -377,7 +377,7 @@ A present invalid value stops boot with an error naming the key.
 | --- | --- |
 | `mcp_enabled` | none: the product's own MCP flag |
 | `mcp_path` | none |
-| `bind_consent_to_browser` | none (boolean, defaults to false) |
+| `bind_consent_to_browser` | none (boolean, defaults to true) |
 | `access_token_ttl_minutes` | `MCP_OAUTH_ACCESS_TOKEN_TTL_MINUTES` |
 | `refresh_token_ttl_days` | `MCP_OAUTH_REFRESH_TOKEN_TTL_DAYS` |
 | `auth_code_ttl_minutes` | `MCP_OAUTH_AUTH_CODE_TTL_MINUTES` |
@@ -420,7 +420,8 @@ A present invalid value stops boot with an error naming the key.
   exits 1 beside a foreign Passport or laravel/mcp OAuth route, or when
   enabled OAuth is unready, unavailable at the origin or has no session guard
   in `passport.guard`. It warns about the `array` cache store and about an
-  `APP_URL` with an upper-case scheme or host. With Companion
+  `APP_URL` with an upper-case scheme or host, or with the default port
+  (`https://host:443`). With Companion
   enabled, it exits 1 and warns when a shipped definition is missing,
   blocked by a host rule or its host policy cannot be read. It also prints
   how many client metadata rows have no Passport client left. It checks the

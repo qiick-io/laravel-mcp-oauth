@@ -62,6 +62,8 @@ final class RetiredEnvironmentGuard
      * initializers are invisible to coverage and leave RemoveArrayItem uncovered).
      *
      * @return array<string, string>
+     *
+     * @internal
      */
     public static function retiredSwitches(): array
     {
@@ -103,6 +105,8 @@ final class RetiredEnvironmentGuard
      * Read switch names from the environment and, when available, the cache marker.
      *
      * @return list<string>
+     *
+     * @internal
      */
     public static function presentVariables(?Repository $config = null): array
     {
@@ -159,6 +163,8 @@ final class RetiredEnvironmentGuard
      * configuration so subsequent serving processes still refuse to boot.
      *
      * @throws InvalidArgumentException
+     *
+     * @internal
      */
     public static function assertMayBoot(Repository $config): void
     {
@@ -190,6 +196,7 @@ final class RetiredEnvironmentGuard
         self::refuse($present);
     }
 
+    /** @internal */
     public static function isAllowedMaintenanceProcess(string $sapi = PHP_SAPI): bool
     {
         $command = self::currentArtisanCommand($sapi);
