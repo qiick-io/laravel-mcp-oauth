@@ -39,7 +39,7 @@ Published betas used disposable schemas and pre-release contracts. Follow
 - illuminate/console, contracts, database, http, routing, support
   `^12.41.1 \|\| ^13.0` (never `laravel/framework`)
 - `laravel/passport ^13.12`, `laravel/mcp ^1.2`, `league/uri ^7.8`
-- `qiick/laravel-outbound ^1.0.0-rc.6` and `qiick/laravel-access ^1.0.0-rc.7`.
+- `qiick/laravel-outbound ^1.0.0-rc.6` and `qiick/laravel-access ^1.0.0-rc.9`.
   Apply Access's principal and resource grant migrations, and Spatie's permission tables before
   them, ahead of the OAuth binding migration. Access loads its principal migration itself.
   It loads the resource grant migration, or publishes it with

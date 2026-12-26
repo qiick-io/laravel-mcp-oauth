@@ -7,16 +7,18 @@ betas used disposable schemas and could change the public API. From
 
 ## Unreleased
 
-### Outbound 1.0.0-rc.6 and Access 1.0.0-rc.7 or later
+### Outbound 1.0.0-rc.6 and Access 1.0.0-rc.9 or later
 
 The package requires `qiick/laravel-outbound:^1.0.0-rc.6` and
-`qiick/laravel-access:^1.0.0-rc.7`. Outbound releases up to rc.5 are affected by
+`qiick/laravel-access:^1.0.0-rc.9`. Outbound releases up to rc.5 are affected by
 [GHSA-47xv-f877-7fwf](https://github.com/qiick-io/laravel-outbound/security/advisories/GHSA-47xv-f877-7fwf),
 [GHSA-r3pv-xv7j-p946](https://github.com/qiick-io/laravel-outbound/security/advisories/GHSA-r3pv-xv7j-p946)
 or
 [GHSA-rhg7-5ff2-679h](https://github.com/qiick-io/laravel-outbound/security/advisories/GHSA-rhg7-5ff2-679h).
-Access releases up to rc.6 are affected by
-[GHSA-8x9w-22g5-6xwx](https://github.com/qiick-io/laravel-access/security/advisories/GHSA-8x9w-22g5-6xwx).
+Access releases up to rc.8 are affected by
+[GHSA-8x9w-22g5-6xwx](https://github.com/qiick-io/laravel-access/security/advisories/GHSA-8x9w-22g5-6xwx)
+or
+[GHSA-cp83-pm58-gq9c](https://github.com/qiick-io/laravel-access/security/advisories/GHSA-cp83-pm58-gq9c).
 Run `composer update qiick/laravel-mcp-oauth qiick/laravel-access qiick/laravel-outbound --with-all-dependencies`.
 
 ### Erasure runs a second pass after the commit
