@@ -14,6 +14,7 @@ it('fills missing keys in older published sections and keeps their overrides', f
     $published['companion'] = ['grant_max_age_days' => '21'];
     $published['retention'] = [];
     $published['migrations'] = [];
+    unset($published['bind_consent_to_browser']);
     config()->set('mcp-oauth', $published);
 
     $provider = new McpOAuthServiceProvider($this->app);
@@ -21,7 +22,7 @@ it('fills missing keys in older published sections and keeps their overrides', f
     $provider->boot();
 
     expect(config('mcp-oauth.cimd.consent_displays_metadata_document_host'))->toBeFalse()
-        ->and(config('mcp-oauth.bind_consent_to_browser'))->toBeFalse()
+        ->and(config('mcp-oauth.bind_consent_to_browser'))->toBeTrue()
         ->and(config('mcp-oauth.cimd.max_document_bytes'))->toBe('2048')
         ->and(config('mcp-oauth.cimd.timeout_seconds'))->toBe($shipped['cimd']['timeout_seconds'])
         ->and(config('mcp-oauth.cimd.cache_min_seconds'))->toBe($shipped['cimd']['cache_min_seconds'])
