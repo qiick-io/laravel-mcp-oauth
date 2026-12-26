@@ -199,6 +199,11 @@ Route::middleware(['web', 'auth'])->prefix('admin')->group(
 );
 ```
 
+These routes act on the whole instance: they list every registered client and
+block clients and redirect hosts for everyone. Their only authorization is the
+middleware you name, so name an instance-level permission. In a product with
+organisations, never use one that an organisation admin holds.
+
 | Route | Does |
 | --- | --- |
 | `GET mcp-oauth-clients` | JSON: the package's clients (50 a page) and the blocked hosts |
