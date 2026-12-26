@@ -373,9 +373,21 @@ it('S9: no package table name collides with any Passport 13 table', function ():
     }
 
     $alteredPassportTables = [];
+    $indexMigration = '2026_12_23_100000_add_client_id_indexes_to_passport_token_tables.php';
 
     foreach (glob($packageMigrationsDirectory.'/*.php') ?: [] as $migrationFile) {
         $source = file_get_contents($migrationFile) ?: '';
+
+        // The one exception names the tables through Passport's models, and may only index them.
+        if (basename($migrationFile) === $indexMigration) {
+            preg_match_all('/\$table->(\w+)\(/', $source, $blueprintCalls);
+            expect($blueprintCalls[1])->toBe(['index', 'dropIndex'])
+                ->and($source)->not->toContain('statement(');
+
+            continue;
+        }
+
+        expect($source)->not->toMatch('/Passport::\w+\(\)->getTable\(\)|Schema::table\(\$/', basename($migrationFile));
 
         if (preg_match_all("/Schema::table\\('([^']+)'/", $source, $matches) === false) {
             continue;
@@ -409,4 +421,14 @@ it('S4: oauth_consent_records Eloquent model refuses update and delete', functio
         ->toThrow(LogicException::class)
         ->and(fn () => $consent->delete())
         ->toThrow(LogicException::class);
+});
+
+it('installs using the auto-loaded package migrations in the default README steps', function (): void {
+    $readme = file_get_contents(__DIR__.'/../../../README.md');
+    expect($readme)->toBeString();
+    $installSteps = substr($readme, (int) strpos($readme, 'composer require'));
+    $installSteps = substr($installSteps, 0, (int) strpos($installSteps, '```'));
+
+    expect($installSteps)->toContain('php artisan vendor:publish --tag=passport-migrations')
+        ->not->toContain('--tag=mcp-oauth-migrations');
 });

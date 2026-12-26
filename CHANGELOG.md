@@ -8,6 +8,96 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-rc.9] - 2026-12-24
+
+### Added
+
+- **Connected apps API.** `ConnectedAppsService` and `RevokeConnectedAppAction` are
+  public, so a product can render its own Connected apps page without internal
+  classes. `ConnectedAppsService::pendingRevocationsOf()` tells which grants have
+  a revocation in progress. See
+  [Connected apps pages of your own](docs/public-api.md#connected-apps-pages-of-your-own).
+
+### Changed
+
+- **Contributing:** a pull request now records its changes in its own file in `changelog.d/` instead of `CHANGELOG.md`. The release pull request folds the files into the new version section. CI fails when a pull request adds lines under `[Unreleased]`.
+
+- **Blocking a broad redirect host** now needs `is_confirmed`. For loopback, a bare
+  top-level domain with its subdomains and the server's own host,
+  `POST mcp-oauth-clients/blocked-hosts` answers 422 with the number of active
+  clients the block would revoke. Lifting a block does not restore them.
+
+- **Per-client lookups.** A new migration indexes `client_id` on Passport's
+  `oauth_access_tokens` and `oauth_auth_codes`, so blocking, deleting or purging
+  a client no longer scans them. `mcp-oauth:check` fails while an index is missing.
+
+- **`mcp-oauth:check`** fails while OAuth is on and `passport.guard` is not a
+  session guard, which made the authorization page answer 500. It warns about
+  the `array` cache store, with which no consent can be approved, and about
+  upper case in the scheme or host of `APP_URL`.
+- **`mcp_path`** with a dot segment such as `../admin` is refused at boot.
+
+### Fixed
+
+- **Cache store down:** register, authorize, token, revoke and `/mcp` answer 503
+  `temporarily_unavailable` instead of 500 while the cache store is unreachable. The
+  failure is reported to the application's exception handler.
+
+- **Consent page:** the authorization routes send `frame-ancestors 'none'` once. The
+  package repeated the policy that laravel/mcp already adds to these routes.
+- **OAuth off:** `/oauth/authorize` answers exactly like a missing path. Its 404 no
+  longer carries the framing headers.
+
+- **Pruning and erasure on large PostgreSQL databases.** `mcp-oauth:prune-unused-clients`
+  and every erasure no longer hang once the Passport token tables pass roughly
+  40,000 rows. Orphaned rows are found with anti-joins and deleted 1,000 at a time.
+- **Blocking a redirect host with many clients.** The sweep reads the blocklist
+  once instead of once per active client. A match is checked against the live
+  blocklist before the client is revoked.
+
+- **Erasure and export** refuse an empty or whitespace-padded user key instead of
+  returning a report with no rows.
+- **README:** the install steps name the Access wiring that `composer require`
+  needs, and say when `mcp-oauth:check` exits 1 while OAuth is off.
+
+### Upgrade notes
+
+- Run `php artisan migrate`, or add the two indexes yourself when
+  `mcp-oauth.migrations.load` is off. See [UPGRADING](UPGRADING.md#100-rc9).
+
+## [1.0.0-rc.8] - 2026-12-23
+
+### Upgrade notes
+
+- Update the Composer pin and check any client that sends `prompt=none`. See
+  [UPGRADING](UPGRADING.md#100-rc8).
+
+### Security
+
+- `prompt=none` returns its OAuth error to the client only when the signed-in
+  user has an active grant for that client. Other requests get a local 400
+  `interaction_required` (#191,
+  [GHSA-hfwj-wjw8-8w2w](https://github.com/qiick-io/laravel-mcp-oauth/security/advisories/GHSA-hfwj-wjw8-8w2w)).
+- `prompt=none` treats an expired installation grant like a revoked one and
+  answers with the local 400 `interaction_required` (#192).
+
+### Changed
+
+- README and install docs no longer pin the current release candidate. The
+  first install command lists MCP OAuth, Access and Outbound with `^1.0@rc`
+  until `1.0.0`. The Packagist badge includes prereleases (#189).
+- Code comments and CONTRIBUTING no longer cite private design documents
+  (#190).
+
+## [1.0.0-rc.7] - 2026-12-22
+
+Security: fixes GHSA-m87h-48h8-j552
+
+### Upgrade notes
+
+- Update the Composer pin and Passport purge schedule. See
+  [UPGRADING](UPGRADING.md#100-rc7).
+
 ## [1.0.0-rc.6] - 2026-12-21
 
 ### Upgrade notes
@@ -766,7 +856,10 @@ migrations (`UPGRADING.md`).
   `composer.json` `require` entry with constraint rationale, usage,
   maintainer, license, known risk and an in-package exit plan.
 
-[Unreleased]: https://github.com/qiick-io/laravel-mcp-oauth/compare/v1.0.0-rc.6...develop
+[Unreleased]: https://github.com/qiick-io/laravel-mcp-oauth/compare/v1.0.0-rc.9...develop
+[1.0.0-rc.9]: https://github.com/qiick-io/laravel-mcp-oauth/compare/v1.0.0-rc.8...v1.0.0-rc.9
+[1.0.0-rc.8]: https://github.com/qiick-io/laravel-mcp-oauth/compare/v1.0.0-rc.7...v1.0.0-rc.8
+[1.0.0-rc.7]: https://github.com/qiick-io/laravel-mcp-oauth/compare/v1.0.0-rc.6...v1.0.0-rc.7
 [1.0.0-rc.6]: https://github.com/qiick-io/laravel-mcp-oauth/compare/v1.0.0-rc.5...v1.0.0-rc.6
 [1.0.0-rc.5]: https://github.com/qiick-io/laravel-mcp-oauth/compare/v1.0.0-rc.4...v1.0.0-rc.5
 [1.0.0-rc.4]: https://github.com/qiick-io/laravel-mcp-oauth/compare/v1.0.0-rc.3...v1.0.0-rc.4

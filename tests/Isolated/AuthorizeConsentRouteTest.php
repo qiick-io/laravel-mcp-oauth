@@ -9,6 +9,7 @@ use Illuminate\Cache\ArrayStore;
 use Illuminate\Cache\Events\KeyWritten;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Cache\Repository;
+use Illuminate\Container\Container;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Contracts\Cache\Repository as CacheRepository;
@@ -39,6 +40,7 @@ use Inertia\SupportsLiveUpdates;
 use Laravel\Passport\Bridge\ClientRepository as PassportClientRepository;
 use Laravel\Passport\Bridge\User;
 use Laravel\Passport\Client;
+use Laravel\Passport\Contracts\AuthorizationViewResponse;
 use Laravel\Passport\Passport;
 use League\OAuth2\Server\AuthorizationServer;
 use League\OAuth2\Server\Entities\ClientEntityInterface;
@@ -48,6 +50,7 @@ use League\OAuth2\Server\RequestTypes\AuthorizationRequest;
 use League\Uri\UriString;
 use Qiick\McpOAuth\Actions\BlockClientAction;
 use Qiick\McpOAuth\Contracts\ConsentProviderContract;
+use Qiick\McpOAuth\Contracts\ConsentViewContract;
 use Qiick\McpOAuth\Data\ClientInfoData;
 use Qiick\McpOAuth\Data\ConsentDecisionData;
 use Qiick\McpOAuth\Data\ConsentOptionData;
@@ -64,6 +67,7 @@ use Qiick\McpOAuth\Models\OAuthBlockedRedirectHost;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Qiick\McpOAuth\Models\OAuthConsentRecord;
 use Qiick\McpOAuth\Services\ConsentPreviewService;
+use Qiick\McpOAuth\Services\GrantBindingsService;
 use Qiick\McpOAuth\Services\PendingAuthorizationRequestService;
 use Qiick\McpOAuth\Testing\FakeConsentProvider;
 use Qiick\McpOAuth\Tests\Support\AuthorizeFlowTestCase;
@@ -594,7 +598,7 @@ it('renders the consent page with the client as self-asserted, the return host a
         ->assertJsonPath('props.options.canGrant', true)
         ->assertJsonPath('props.options.notices', []);
 
-    expect($response->headers->all('content-security-policy'))->toContain("frame-ancestors 'none'")
+    expect($response->headers->all('content-security-policy'))->toBe(["frame-ancestors 'none'"])
         ->and($consentProvider->askedClients[0]->redirectUris)->toBe(['https://app.example/callback', 'https://other.example/cb'])
         ->and($consentProvider->askedClients[0]->redirectHost)->toBe('app.example');
 });
@@ -706,8 +710,9 @@ it('answers prompt=none with consent_required on the registered URI, keeping sta
     $this->enableOAuth();
     McpOAuthRoutes::register();
     $client = $this->createClient();
+    ['user' => $user] = $this->obtainAuthorizationCode($client);
 
-    $response = $this->actingAs($this->createUser())->get($this->authorizeUrl($client, ['prompt' => 'none']));
+    $response = $this->actingAs($user)->get($this->authorizeUrl($client, ['prompt' => 'none']));
 
     $location = (string) $response->headers->get('Location');
     $parameters = queryOfLocation($location);
@@ -717,6 +722,32 @@ it('answers prompt=none with consent_required on the registered URI, keeping sta
         ->and($parameters['state'])->toBe('state-1234')
         ->and($parameters['iss'])->toBe('https://mcp-oauth.test');
 });
+
+it('answers prompt=none locally for a client the user has not approved', function (string $viewer, string $prompt): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    $client = $this->createClient();
+    ['user' => $approver] = $this->obtainAuthorizationCode($client);
+
+    if ($viewer === 'other user') {
+        $this->actingAs($this->createUser());
+    }
+
+    if ($viewer === 'revoked grant') {
+        GrantBindingsService::retire(GrantBindingsService::query()->where('client_id', $client->getKey()));
+        $this->actingAs($approver);
+    }
+
+    if ($viewer === 'other client') {
+        $client = $this->createClient();
+        $this->actingAs($approver);
+    }
+
+    $this->get($this->authorizeUrl($client, ['prompt' => $prompt]))
+        ->assertStatus(400)
+        ->assertHeaderMissing('Location')
+        ->assertJsonPath('error', 'interaction_required');
+})->with(['guest', 'other user', 'revoked grant', 'other client'])->with(['none', "none\t consent"]);
 
 it('throttles the authorization endpoint with mcp-oauth-authorize', function (): void {
     $this->enableOAuth();
@@ -1866,8 +1897,8 @@ it('keeps the framing headers on a CSRF failure and an unsupported method', func
     $csrfFailure->assertStatus(419)->assertHeader('X-Frame-Options', 'DENY');
     $unsupportedMethod->assertStatus(405)->assertHeader('X-Frame-Options', 'DENY');
 
-    expect($csrfFailure->headers->all('content-security-policy'))->toContain("frame-ancestors 'none'")
-        ->and($unsupportedMethod->headers->all('content-security-policy'))->toContain("frame-ancestors 'none'");
+    expect($csrfFailure->headers->all('content-security-policy'))->toBe(["frame-ancestors 'none'"])
+        ->and($unsupportedMethod->headers->all('content-security-policy'))->toBe(["frame-ancestors 'none'"]);
 });
 
 it('keeps the framing headers on the browser 503 page', function (): void {
@@ -1883,7 +1914,7 @@ it('keeps the framing headers on the browser 503 page', function (): void {
 
     $response->assertStatus(503)->assertHeader('X-Frame-Options', 'DENY');
 
-    expect($response->headers->all('content-security-policy'))->toContain("frame-ancestors 'none'");
+    expect($response->headers->all('content-security-policy'))->toBe(["frame-ancestors 'none'"]);
 });
 
 it('replaces an iss the registered redirect URI already carries', function (): void {
@@ -1891,9 +1922,11 @@ it('replaces an iss the registered redirect URI already carries', function (): v
     McpOAuthRoutes::register();
     $redirectUri = 'https://app.example/callback?iss=https%3A%2F%2Fevil.example&next=/a?b=1&tenant=7';
     $client = $this->createClient([$redirectUri]);
+    $user = $this->createUser();
+    $consentPage = $this->actingAs($user)->get($this->authorizeUrl($client, ['redirect_uri' => $redirectUri]), INERTIA_HEADERS);
+    $this->post('/oauth/authorize', validApproval($consentPage->json('props.authToken')))->assertRedirect();
 
-    $response = $this->actingAs($this->createUser())
-        ->get($this->authorizeUrl($client, ['prompt' => 'none', 'redirect_uri' => $redirectUri]));
+    $response = $this->get($this->authorizeUrl($client, ['prompt' => 'none', 'redirect_uri' => $redirectUri]));
 
     $query = Str::after((string) $response->headers->get('Location'), '?');
     $issValues = array_values(array_filter(
@@ -2013,3 +2046,48 @@ it('resolves the pending consent user through the configured Passport guard', fu
     'default guard' => [null, null],
     'empty guard' => ['', null],
 ]);
+
+it('records a valid UTF-8 snapshot of an invalid user agent', function (): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    $props = renderConsentPage($this, $this->createUser(), $this->createClient());
+
+    $this->delete('/oauth/authorize', ['auth_token' => $props['authToken']], ['User-Agent' => "Test/\xff"])->assertRedirect();
+
+    $agent = OAuthConsentRecord::query()->sole()->user_agent;
+    expect(mb_check_encoding($agent, 'UTF-8'))->toBeTrue()
+        ->and($agent)->toStartWith('Test/');
+});
+
+it('resolves consent options from the current worker request container', function (): void {
+    $bootConsent = $this->enableOAuth();
+    $client = $this->createClient();
+    $user = $this->createUser();
+    $this->mock(ConsentViewContract::class)
+        ->shouldReceive('render')->once()->andReturn(response('consent'));
+    $boot = $this->app;
+    $sandbox = clone $boot;
+    $requestConsent = new FakeConsentProvider(AuthorizeFlowTestCase::defaultConsentOptions());
+    $sandbox->instance(ConsentProviderContract::class, $requestConsent);
+    $sandbox->instance('app', $sandbox);
+    Container::setInstance($sandbox);
+
+    try {
+        $request = Request::create($this->authorizeUrl($client));
+        $request->setLaravelSession($sandbox->make('session')->driver());
+        $view = $sandbox->make(AuthorizationViewResponse::class);
+        $response = $view->withParameters([
+            'request' => $request,
+            'user' => $user,
+            'client' => $client,
+            'scopes' => [],
+            'authToken' => 'test-session-token',
+        ])->toResponse($request);
+
+        expect($response->getStatusCode())->toBe(200)
+            ->and($requestConsent->askedClients)->toHaveCount(1)
+            ->and($bootConsent->askedClients)->toBe([]);
+    } finally {
+        Container::setInstance($boot);
+    }
+});

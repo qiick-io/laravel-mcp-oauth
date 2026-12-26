@@ -14,6 +14,7 @@ use Illuminate\Support\Facades\Date;
 use Qiick\McpOAuth\Contracts\BatchGrantLookupContract;
 use Qiick\McpOAuth\Contracts\GrantStoreContract;
 use Qiick\McpOAuth\Contracts\RevokedGrantHistoryContract;
+use Qiick\McpOAuth\Data\GrantBindingData;
 use Qiick\McpOAuth\Data\RevokedRecordsPurgeData;
 use Qiick\McpOAuth\Events\McpRevokedRecordsPurgedEvent;
 use Qiick\McpOAuth\Internal\BoundedPositiveInt;
@@ -24,7 +25,7 @@ use Qiick\McpOAuth\Services\GrantBindingsService;
 use Qiick\McpOAuth\Services\PendingRevocationsService;
 
 /**
- * Retention (decisions of 2026-11-22): what was revoked
+ * Retention: what was revoked
  * more than `revoked_retention_days` (90) ago is deleted, and nothing sooner.
  * A row is kept for the full window: at exactly 90 days it stays.
  *
@@ -94,7 +95,8 @@ final class PurgeRevokedRecordsAction
 
         if ($isDryRun) {
             // The client purge deletes all of its bindings before this sweep.
-            return $retiredBindings->whereNotIn('client_id', $this->expiredClients($cutoff)->select('client_id')->toBase())->count();
+            return $retiredBindings->whereNotExists($this->expiredClients($cutoff)->selectRaw('1')
+                ->whereColumn((new OAuthClientMetadata)->qualifyColumn('client_id'), GrantBindingData::TABLE.'.client_id')->toBase())->count();
         }
 
         $deletedCount = 0;

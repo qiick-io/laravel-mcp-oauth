@@ -11,6 +11,7 @@ declare(strict_types=1);
 
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Database\MySqlConnection;
+use Illuminate\Database\QueryException;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Artisan;
@@ -285,6 +286,7 @@ it('formats every credential row with its booleans and RFC 3339 UTC instants', f
             'created_at' => '2026-11-01T01:02:03Z',
             'updated_at' => '2026-11-02T01:02:03Z',
             'expires_at' => '2026-11-03T01:02:03Z',
+            'audience' => $accessToken->audience,
             'client_registered' => true,
         ]])
         ->and($export['oauth_auth_code_exchanges']['rows'])->toBe([[
@@ -303,6 +305,8 @@ it('formats every credential row with its booleans and RFC 3339 UTC instants', f
             'created_at' => '2026-11-30T05:00:00Z',
             'revoked_at' => '2026-12-01T07:00:00Z',
             'expires_at' => '2027-01-02T07:00:00Z',
+            'revocation_reason' => $binding->revocation_reason,
+            'metadata' => $binding->metadata,
         ]]);
 });
 
@@ -652,7 +656,7 @@ it('erases a token in one statement even when its client gains metadata during t
         ->and(DB::table('oauth_access_tokens')->where('user_id', $subject->userId)->exists())->toBeFalse();
 });
 
-it('erases refresh tokens Passport\'s purge detached from their access token, as their own store', function (): void {
+it('leaves refresh tokens Passport\'s purge detached from their access token to the prune', function (): void {
     [, $subject] = seededSubjectAndBystander();
     $clientId = (string) DB::table('oauth_access_tokens')->where('user_id', $subject->userId)->value('client_id');
     DB::table('oauth_access_tokens')->insert(['id' => 'expired-token', 'user_id' => $subject->userId, 'client_id' => $clientId, 'scopes' => '[]', 'revoked' => false, 'created_at' => now()->subDays(11), 'updated_at' => now()->subDays(11), 'expires_at' => now()->subDays(10)]);
@@ -666,9 +670,14 @@ it('erases refresh tokens Passport\'s purge detached from their access token, as
     $dryRun = app(McpOAuthEraser::class)->erase(...$subject->arguments(McpOAuthEraser::DELETE, isDryRun: true));
     $report = app(McpOAuthEraser::class)->erase(...$subject->arguments(McpOAuthEraser::DELETE));
 
-    expect($dryRun->stores['detached:oauth_refresh_tokens']['deleted'])->toBe(1)
-        ->and($report->stores['detached:oauth_refresh_tokens']['deleted'])->toBe(1)
-        ->and(DB::table('oauth_refresh_tokens')->where('id', 'detached-refresh')->exists())->toBeFalse();
+    // It names no one, so it is in no one's report.
+    expect($report->stores)->toBe($dryRun->stores)
+        ->and($report->stores)->not->toHaveKey('detached:oauth_refresh_tokens')
+        ->and(DB::table('oauth_refresh_tokens')->where('id', 'detached-refresh')->exists())->toBeTrue();
+
+    Artisan::call('mcp-oauth:prune-unused-clients');
+
+    expect(DB::table('oauth_refresh_tokens')->where('id', 'detached-refresh')->exists())->toBeFalse();
 });
 
 it('checks attribution on the primary, not a lagging read replica', function (): void {
@@ -777,5 +786,77 @@ it('exports the same UTC instant for package and Passport rows written in a non-
             ->and($export['oauth_access_tokens']['rows'][0]['created_at'])->toBe('2026-11-30T09:15:42Z');
     } finally {
         date_default_timezone_set($previousTimezone);
+    }
+});
+
+it('exports audience and binding evidence', function (): void {
+    [, $subject] = seededSubjectAndBystander();
+    $export = app(McpOAuthExporter::class)->export($subject->userId, $subject->userPublicId, $subject->publicIds);
+
+    expect($export['oauth_access_tokens']['rows'][0])->toHaveKey('audience')
+        ->and($export['oauth_grant_bindings']['rows'][0])->toHaveKeys(['revocation_reason', 'metadata']);
+});
+
+it('erases refresh and access tokens before locking codes and deleting exchange evidence', function (): void {
+    $driver = DB::connection()->getDriverName();
+
+    [, $subject] = seededSubjectAndBystander();
+    DB::table('oauth_grant_bindings')->where('user_identifier', $subject->userId)->update(['revoked_at' => now('UTC')]);
+    $codeId = DB::table('oauth_auth_codes')->where('user_id', $subject->userId)->value('id');
+    config()->set('database.connections.code_exchange_peer', DB::connection()->getConfig());
+    $peer = DB::connection('code_exchange_peer');
+    $credentialQueries = [];
+
+    DB::listen(static function (QueryExecuted $query) use ($codeId, $driver, $peer, &$credentialQueries): void {
+        $sql = str_replace(['`', '"'], '', strtolower($query->sql));
+
+        if (str_starts_with($sql, 'delete from oauth_refresh_tokens')) {
+            $credentialQueries[] = 'delete refresh tokens';
+        }
+
+        if (str_starts_with($sql, 'delete from oauth_access_tokens')) {
+            $credentialQueries[] = 'delete access tokens';
+        }
+
+        if (str_starts_with($sql, 'delete from oauth_auth_code_exchanges')) {
+            $credentialQueries[] = 'delete exchange';
+
+            return;
+        }
+
+        if (! str_starts_with($sql, 'select * from oauth_auth_codes where id = ')) {
+            return;
+        }
+
+        $credentialQueries[] = 'lock code';
+
+        if ($driver === 'sqlite') {
+            return;
+        }
+
+        expect($sql)->toEndWith('for update');
+        $peer->beginTransaction();
+
+        try {
+            $peer->table('oauth_auth_codes')->where('id', $codeId)->lock('for update nowait')->first();
+            test()->fail('The exchange connection acquired a code lock during erasure.');
+        } catch (QueryException $exception) {
+            $expectedSqlState = match (true) {
+                $driver === 'pgsql' => '55P03',
+                $peer instanceof MySqlConnection && $peer->isMaria() => 1205,
+                default => 3572,
+            };
+            expect($driver === 'pgsql' ? $exception->errorInfo[0] : $exception->errorInfo[1])->toBe($expectedSqlState);
+        } finally {
+            $peer->rollBack();
+        }
+    });
+
+    try {
+        app(McpOAuthEraser::class)->erase(...$subject->arguments(McpOAuthEraser::DELETE));
+
+        expect($credentialQueries)->toBe(['delete refresh tokens', 'delete access tokens', 'lock code', 'delete exchange']);
+    } finally {
+        DB::purge('code_exchange_peer');
     }
 });

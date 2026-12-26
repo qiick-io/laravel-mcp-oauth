@@ -8,7 +8,6 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Str;
 use Laravel\Mcp\Server\Http\Controllers\OAuthRegisterController;
-use Laravel\Mcp\Server\Middleware\AddAuthorizationFramingHeaders;
 use LogicException;
 use Qiick\McpOAuth\Http\Controllers\ApproveClientController;
 use Qiick\McpOAuth\Http\Controllers\AuthorizationServerJwksController;
@@ -20,6 +19,7 @@ use Qiick\McpOAuth\Http\Controllers\ProtectedResourceMetadataController;
 use Qiick\McpOAuth\Http\Controllers\RegisterClientController;
 use Qiick\McpOAuth\Http\Controllers\RevokeTokenController;
 use Qiick\McpOAuth\Http\Middleware\BindConsentBrowserMiddleware;
+use Qiick\McpOAuth\Http\Middleware\EnsureCacheAvailableMiddleware;
 use Qiick\McpOAuth\Http\Middleware\EnsureMcpOAuthEnabledMiddleware;
 use Qiick\McpOAuth\Http\Middleware\EnsureRevocationEnabledMiddleware;
 use Qiick\McpOAuth\Http\Middleware\UsePrimaryPassportConnectionMiddleware;
@@ -62,7 +62,7 @@ final class McpOAuthRoutes
             );
 
             Route::post('oauth/register', RegisterClientController::class)
-                ->middleware('throttle:mcp-oauth-register')
+                ->middleware([EnsureCacheAvailableMiddleware::class, 'throttle:mcp-oauth-register'])
                 ->name('mcp-oauth.register');
 
             self::registerTokenRoutes();
@@ -74,9 +74,7 @@ final class McpOAuthRoutes
             self::registerDiscoveryRoutes();
 
             Route::get('oauth/jwks', AuthorizationServerJwksController::class)->name('mcp-oauth.jwks');
-            Route::match(['POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'QUERY'], 'oauth/jwks', static function (): never {
-                throw new MethodNotAllowedHttpException(['GET', 'HEAD']);
-            });
+            self::refuseWrites('oauth/jwks');
         });
 
         // ->name() is applied after addRoute; rebuild so Route::has() sees it.
@@ -95,7 +93,7 @@ final class McpOAuthRoutes
         });
 
         Route::post('oauth/token', [IssueTokenController::class, 'issueToken'])
-            ->middleware(['throttle:mcp-oauth-token', UsePrimaryPassportConnectionMiddleware::class, ValidateTokenRequestMiddleware::class])
+            ->middleware([EnsureCacheAvailableMiddleware::class, 'throttle:mcp-oauth-token', UsePrimaryPassportConnectionMiddleware::class, ValidateTokenRequestMiddleware::class])
             ->name('passport.token');
     }
 
@@ -110,7 +108,7 @@ final class McpOAuthRoutes
         })->middleware(EnsureRevocationEnabledMiddleware::class);
 
         Route::post('oauth/revoke', RevokeTokenController::class)
-            ->middleware([EnsureRevocationEnabledMiddleware::class, 'throttle:mcp-oauth-revoke', UsePrimaryPassportConnectionMiddleware::class])
+            ->middleware([EnsureRevocationEnabledMiddleware::class, EnsureCacheAvailableMiddleware::class, 'throttle:mcp-oauth-revoke', UsePrimaryPassportConnectionMiddleware::class])
             ->name('mcp-oauth.revoke');
     }
 
@@ -128,14 +126,17 @@ final class McpOAuthRoutes
 
         Route::get('.well-known/oauth-authorization-server', AuthorizationServerMetadataController::class)
             ->name('mcp-oauth.authorization-server');
+        self::refuseWrites('.well-known/oauth-authorization-server');
 
         // Some MCP clients look for it under the resource path; any other path
         // would name an issuer that is not this one (RFC 8414 §3.3).
         Route::get('.well-known/oauth-authorization-server/'.$mcpPath, AuthorizationServerMetadataController::class)
             ->name('mcp-oauth.authorization-server.mcp');
+        self::refuseWrites('.well-known/oauth-authorization-server/'.$mcpPath);
 
         Route::get('.well-known/oauth-protected-resource', ProtectedResourceMetadataController::class)
             ->name('mcp-oauth.protected-resource');
+        self::refuseWrites('.well-known/oauth-protected-resource');
 
         // Never laravel/mcp's `mcp.oauth.protected-resource.nested` name: its
         // AddWwwAuthenticateHeader adds a `resource_metadata` pointer to the
@@ -145,26 +146,36 @@ final class McpOAuthRoutes
         // clients find these documents at the well-known paths.
         Route::get('.well-known/oauth-protected-resource/'.$mcpPath, ProtectedResourceMetadataController::class)
             ->name('mcp-oauth.protected-resource.mcp');
+        self::refuseWrites('.well-known/oauth-protected-resource/'.$mcpPath);
 
         foreach ($mcpOAuthServer->registeredResources() as $resource) {
             $resourcePath = Str::after($resource->identifier, $mcpOAuthServer->issuer().'/');
+            self::refuseWrites('.well-known/oauth-protected-resource/'.$resourcePath);
             Route::get('.well-known/oauth-protected-resource/'.$resourcePath, ProtectedResourceMetadataController::class)
                 ->defaults('resourceIdentifier', $resource->identifier);
         }
+    }
+
+    /** Every other method, so the router cannot answer 405 or a synthesized OPTIONS before the off-gate. */
+    private static function refuseWrites(string $path): void
+    {
+        Route::match(['POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'QUERY'], $path, static function (): never {
+            throw new MethodNotAllowedHttpException(['GET', 'HEAD']);
+        });
     }
 
     /**
      * Authorization endpoint and consent. Inside the
      * off-gate, so `web` (session, CSRF) and the framing headers only run once
      * OAuth is on: off, the path answers exactly like a missing route.
-     * AddAuthorizationFramingHeaders sets `X-Frame-Options: DENY` and
-     * `frame-ancestors 'none'` on the `passport.authorizations.*` names,
-     * error responses included.
+     * laravel/mcp's global AddAuthorizationFramingHeaders sets
+     * `X-Frame-Options: DENY` and `frame-ancestors 'none'` on the
+     * `passport.authorizations.*` names, error responses included. It appends
+     * its policy, so adding the middleware here would send the header twice.
      */
     private static function registerAuthorizationRoutes(?string $consentPreviewController): void
     {
-        // Framing outside `web`, so a CSRF 419 thrown inside `web` carries it too.
-        Route::middleware([AddAuthorizationFramingHeaders::class, 'web', 'throttle:mcp-oauth-authorize'])
+        Route::middleware([EnsureCacheAvailableMiddleware::class, 'web', 'throttle:mcp-oauth-authorize'])
             ->group(static function () use ($consentPreviewController): void {
                 // Named under passport.authorizations.* so the framing middleware covers it.
                 Route::match(['PUT', 'PATCH', 'OPTIONS', 'QUERY'], 'oauth/authorize', static function (): never {

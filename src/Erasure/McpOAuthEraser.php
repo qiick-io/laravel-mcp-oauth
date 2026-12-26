@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Qiick\McpOAuth\Erasure;
 
+use Closure;
 use Illuminate\Contracts\Cache\Repository as CacheRepository;
 use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Contracts\Events\Dispatcher;
@@ -28,11 +29,12 @@ use SensitiveParameter;
  *
  * It deletes all of the person's Passport codes, access tokens and refresh
  * tokens of existing clients, forgets their cached pending consent request
- * after commit, registered by the package or not, one
- * statement per table. It refuses before touching anything when the Passport
+ * after commit, registered by the package or not. Only
+ * the person's own rows are ever locked. It refuses before touching anything when the Passport
  * setup does not tie a user key to one person (SubjectAttribution). A
- * credential whose client row is gone names no one and is left to
- * `mcp-oauth:prune-unused-clients`.
+ * credential whose client row is gone, or a refresh token whose access token
+ * is, names no one and is left to `mcp-oauth:prune-unused-clients`: deleting
+ * the whole instance's here held other users' refreshes until the commit.
  *
  * @api
  */
@@ -77,35 +79,7 @@ final class McpOAuthEraser
             // transaction on the primary.
             return $connection->transaction(function () use ($connection, $userId, $publicIds, $mode, $organisationId, $dryRun): ErasureReport {
                 $subjectStores = SubjectStores::of($userId, $publicIds, 'erasure', $organisationId === null ? null : strtolower($organisationId));
-                // Delete credentials and replay keys in dependency order. They have no anonymous form.
-                $subjectCredentials = $subjectStores->credentials;
-                $subjectBlocks = $subjectStores->blockedHosts;
-                $subjectConsent = $subjectStores->consentRecords;
-
-                if (! $dryRun) {
-                    // Refresh reuse locks bindings before Passport credentials.
-                    // Keep the locked rows until scoped token attribution is finished.
-                    (clone $subjectCredentials[$subjectStores->tables['bindings']])
-                        ->orderBy('grant_id')->lockForUpdate()->get(['grant_id']);
-                }
-
-                $stores = [];
-                $refreshTable = $subjectStores->tables['refresh_tokens'];
-                // Housekeeping: refresh tokens Passport's purge detached from their
-                // access token name no user, so no erasure could ever reach them.
-                $stores["detached:{$refreshTable}"] = self::counts(deleted: self::deleteOrCount($subjectStores->detachedRefreshTokens, $dryRun));
-
-                foreach ($subjectCredentials as $table => $query) {
-                    $stores[$table] = self::counts(deleted: self::deleteOrCount($query, $dryRun));
-                }
-
-                $stores[$subjectStores->blockedHostsTable] = self::counts(anonymised: $dryRun ? $subjectBlocks->count() : $subjectBlocks->update([
-                    'created_by' => null,
-                    'reason' => null,
-                    'metadata' => null,
-                ]));
-                $scrubbedConsent = $this->scrubConsent($subjectConsent, $dryRun);
-                $stores[$subjectStores->consentRecordsTable] = self::counts(anonymised: $scrubbedConsent, kept: $scrubbedConsent);
+                $stores = $this->eraseStores($subjectStores, $organisationId !== null, $dryRun);
                 // Pending consent and its cancellation version belong to the account, so an
                 // organisation-scoped run leaves both cache keys alone.
                 $pendingKey = PendingAuthorizationRequestService::pendingKey($userId);
@@ -123,6 +97,7 @@ final class McpOAuthEraser
                         $connection->afterCommit(fn () => $this->pendingRequests->forgetFor($userId));
                     }
 
+                    $connection->afterCommit(fn () => $this->eraseStragglers($subjectStores, $organisationId !== null));
                     $connection->afterCommit(fn () => $this->events->dispatch(new SubjectErasedEvent($report)));
                 }
 
@@ -132,6 +107,85 @@ final class McpOAuthEraser
             // The framework includes bound subject values in QueryException messages.
             throw new RuntimeException('MCP OAuth erasure could not access its data stores.');
         }
+    }
+
+    /** @return array<string, array{deleted: int, anonymised: int, kept: int, reason: ?string}> */
+    private function eraseStores(SubjectStores $subjectStores, bool $isOrganisationScoped, bool $dryRun): array
+    {
+        // Delete credentials and replay keys in dependency order. They have no anonymous form.
+        $subjectCredentials = $subjectStores->credentials;
+        ['bindings' => $bindingsTable, 'exchanges' => $exchangesTable, 'auth_codes' => $authCodesTable] = $subjectStores->tables;
+        $lock = static fn (Builder $row): int => (int) ($row->lockForUpdate()->first() !== null);
+
+        if (! $dryRun) {
+            // Refresh reuse locks bindings before Passport credentials.
+            // Keep the locked rows until scoped token attribution is finished.
+            self::writeEachRow($subjectCredentials[$bindingsTable], 'grant_id', $lock);
+        }
+
+        $stores = [];
+
+        foreach ($subjectCredentials as $table => $query) {
+            if (! $dryRun && ! $isOrganisationScoped && $table === $exchangesTable) {
+                // Exchange locks the code before it writes its evidence.
+                self::writeEachRow($subjectCredentials[$authCodesTable], 'id', $lock);
+            }
+
+            $key = match ($table) {
+                $bindingsTable => 'grant_id',
+                $exchangesTable => 'auth_code_id',
+                default => 'id',
+            };
+            $stores[$table] = self::counts(deleted: $dryRun
+                ? $query->count()
+                : self::writeEachRow($query, $key, static fn (Builder $row): int => $row->delete()));
+        }
+
+        $stores[$subjectStores->blockedHostsTable] = self::counts(anonymised: $dryRun
+            ? $subjectStores->blockedHosts->count()
+            : self::writeEachRow($subjectStores->blockedHosts, 'id', static fn (Builder $row): int => $row->update([
+                'created_by' => null,
+                'reason' => null,
+                'metadata' => null,
+            ])));
+        $scrubbedConsent = $this->scrubConsent($subjectStores->consentRecords, $dryRun);
+        $stores[$subjectStores->consentRecordsTable] = self::counts(anonymised: $scrubbedConsent, kept: $scrubbedConsent);
+
+        return $stores;
+    }
+
+    /**
+     * Under MySQL's REPEATABLE READ the erasure read its rows as of the first
+     * read of its transaction, or of the caller's. A refresh that committed
+     * between that read and the binding lock left tokens it could not see.
+     */
+    private function eraseStragglers(SubjectStores $subjectStores, bool $isOrganisationScoped): void
+    {
+        try {
+            $subjectStores->connection->transaction(fn (): array => $this->eraseStores($subjectStores, $isOrganisationScoped, dryRun: false));
+        } catch (QueryException) {
+            // As in erase(): the message carries subject values, and the caller's commit would rethrow it.
+            throw new RuntimeException('MCP OAuth erasure could not access its data stores.');
+        }
+    }
+
+    /**
+     * Reads the rows without a lock, then writes them one by one by primary key.
+     * InnoDB locks every row and gap a write scans, also of other users, until
+     * the commit, and scans a small table even for a list of primary keys.
+     *
+     * @param  Closure(Builder): int  $write
+     * @return int how many rows were written
+     */
+    private static function writeEachRow(Builder $rows, string $key, Closure $write): int
+    {
+        $writtenCount = 0;
+
+        foreach ((clone $rows)->orderBy($key)->pluck($key) as $identifier) {
+            $writtenCount += $write($rows->newQuery()->from($rows->from)->where($key, $identifier));
+        }
+
+        return $writtenCount;
     }
 
     /**
@@ -169,37 +223,36 @@ final class McpOAuthEraser
             'revoked_retention_days',
             BoundedPositiveInt::REVOKED_RETENTION_DAYS_MAX,
         );
-        (clone $consent)->whereNull('retention_until')->update(['retention_until' => Date::now('UTC')->addDays($retentionDays)]);
+        $retentionUntil = Date::now('UTC')->addDays($retentionDays);
 
-        return $consent->update([
-            'user_identifier' => null,
-            'grant_id' => null,
-            'principal_id' => null,
-            'redirect_uri' => null,
-            'redirect_host' => null,
-            // A DCR client name can carry a person's name ("Ana's laptop").
-            'client_name' => null,
-            'metadata_document_host' => null,
-            'resource' => null,
-            'resource_scopes' => null,
-            'requested_scopes' => '[]',
-            'granted_scopes' => null,
-            'role' => null,
-            'resources' => null,
-            'all_resources' => false,
-            'attributes' => null,
-            'consent_version' => null,
-            'locale' => null,
-            'ip_address' => null,
-            'user_agent' => null,
-            'correlation_id' => null,
-            'metadata' => null,
-        ]);
-    }
+        return self::writeEachRow($consent, 'id', static function (Builder $record) use ($retentionUntil): int {
+            (clone $record)->whereNull('retention_until')->update(['retention_until' => $retentionUntil]);
 
-    private static function deleteOrCount(Builder $query, bool $dryRun): int
-    {
-        return $dryRun ? $query->count() : $query->delete();
+            return $record->update([
+                'user_identifier' => null,
+                'grant_id' => null,
+                'principal_id' => null,
+                'redirect_uri' => null,
+                'redirect_host' => null,
+                // A DCR client name can carry a person's name ("Ana's laptop").
+                'client_name' => null,
+                'metadata_document_host' => null,
+                'resource' => null,
+                'resource_scopes' => null,
+                'requested_scopes' => '[]',
+                'granted_scopes' => null,
+                'role' => null,
+                'resources' => null,
+                'all_resources' => false,
+                'attributes' => null,
+                'consent_version' => null,
+                'locale' => null,
+                'ip_address' => null,
+                'user_agent' => null,
+                'correlation_id' => null,
+                'metadata' => null,
+            ]);
+        });
     }
 
     /** @return array{deleted: int, anonymised: int, kept: int, reason: ?string} */

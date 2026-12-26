@@ -5,6 +5,110 @@ The first release candidate, `1.0.0-rc.1`, freezes the package's
 betas used disposable schemas and could change the public API. From
 `1.0.0` on, the API follows Semantic Versioning and the deprecation policy.
 
+## Unreleased
+
+### Outbound 1.0.0-rc.5 or later
+
+The package requires `qiick/laravel-outbound:^1.0.0-rc.5`. Releases up to
+rc.4 are affected by
+[GHSA-47xv-f877-7fwf](https://github.com/qiick-io/laravel-outbound/security/advisories/GHSA-47xv-f877-7fwf)
+and
+[GHSA-r3pv-xv7j-p946](https://github.com/qiick-io/laravel-outbound/security/advisories/GHSA-r3pv-xv7j-p946).
+Run `composer update qiick/laravel-mcp-oauth qiick/laravel-outbound --with-all-dependencies`.
+
+### Erasure runs a second pass after the commit
+
+`McpOAuthEraser::erase()` repeats its pass once after the commit, in its own
+transaction, to erase a token issued while it was starting. If you call it
+inside a transaction of your own:
+
+- The second pass runs after your commit, not inside `erase()`.
+- If it fails, a `RuntimeException` leaves your `DB::transaction()` call although
+  everything in that transaction is already committed. Do not treat it as a
+  rollback. Call `erase()` again with the same arguments.
+- The failure also stops the other after-commit callbacks still waiting on the
+  shared transaction: for example queued jobs, and the events of erasers called
+  after this one. `SubjectErasedEvent` is not dispatched either. Run them again yourself,
+  or call the eraser in a transaction of its own.
+
+The report no longer has a `detached:oauth_refresh_tokens` store. Keep
+`mcp-oauth:prune-unused-clients` scheduled: it is the only job that deletes
+refresh tokens without an access token.
+
+## 1.0.0-rc.9
+
+From `1.0.0-rc.8`, run `composer require qiick/laravel-mcp-oauth:1.0.0-rc.9`,
+then `php artisan migrate` and `php artisan mcp-oauth:check`. Restart
+long-lived workers and rebuild the route cache after deploying the updated
+code. No config key changes.
+
+### Indexes on Passport's tables
+
+One new migration indexes `client_id` on Passport's `oauth_access_tokens` and
+`oauth_auth_codes`. It changes no column or row and skips a table that already
+has an index starting with `client_id`. PostgreSQL blocks writes to a table
+while it builds the index, so run it in a quiet period when the table holds
+millions of tokens, or create the index `CONCURRENTLY` first.
+
+With `mcp-oauth.migrations.load` set to `false`, publish the new migration or
+add the two indexes yourself. `mcp-oauth:check` exits 1 while either is missing.
+
+### Before you deploy
+
+- **`mcp_path`:** a value with a dot segment, such as `../admin` or an encoded
+  `%2e%2e`, now stops the application at boot. Write the resolved path.
+- **`passport.guard`:** `mcp-oauth:check` exits 1 while OAuth is on and this is
+  not a session guard. Consent already answered 500 in that state.
+- **New warnings:** `mcp-oauth:check` also warns about the `array` cache store
+  and an upper-case scheme or host in `APP_URL`. These do not change its exit code.
+
+### Changed responses
+
+- **Blocking a broad redirect host:** `POST mcp-oauth-clients/blocked-hosts`
+  answers 422 on `is_confirmed` for loopback, a bare top-level domain with its
+  subdomains, and the server's own host or, with subdomains, a parent domain of
+  it. An admin page of your own must show that message and repeat the request
+  with `is_confirmed` set to true. Other hosts need no confirmation.
+- **Cache outage:** register, authorize, token, revoke and `/mcp` answer 503
+  `temporarily_unavailable` instead of 500 while the cache store is
+  unreachable. Update monitoring that expects the 500.
+- **Erasure and export:** an empty user key, or one with surrounding
+  whitespace, throws `InvalidArgumentException` instead of returning a report
+  with no rows.
+
+### Connected apps pages
+
+`ConnectedAppsService` and `RevokeConnectedAppAction` are now public API. If
+your product reached its own grants through internal classes, switch to these.
+See [Connected apps pages of your own](docs/public-api.md#connected-apps-pages-of-your-own).
+
+## 1.0.0-rc.8
+
+From `1.0.0-rc.7`, run `composer require qiick/laravel-mcp-oauth:1.0.0-rc.8`.
+Restart long-lived workers after deploying the updated code. There are no
+config or database changes.
+
+An authorization request with `prompt=none` now redirects back to the client
+only when the signed-in user has an active grant for it. Any other request
+gets a 400 `interaction_required` on the server. A client that uses
+`prompt=none` to detect a missing sign-in or consent must start a normal
+authorization request instead. Other requests are unaffected.
+
+## 1.0.0-rc.7
+
+From `1.0.0-rc.6`, run `composer require qiick/laravel-mcp-oauth:1.0.0-rc.7`.
+Restart long-lived workers after deploying the updated code. No database
+migration is required. New callback registrations reject percent-encoded dot
+segments, including those exposed when a server decodes a path separator.
+
+### Scheduled Passport purges
+
+Update existing Passport retention jobs to `passport:purge --expired --hours=720`
+for the default 30-day refresh token lifetime. Use at least 24 hours per day
+of the longest refresh token lifetime still in use. Run `php artisan mcp-oauth:check`
+to check Laravel's scheduled commands. Update any external cron entries that
+run the purge as well.
+
 ## 1.0.0-rc.6
 
 From `1.0.0-rc.5`, run `composer require qiick/laravel-mcp-oauth:1.0.0-rc.6`.

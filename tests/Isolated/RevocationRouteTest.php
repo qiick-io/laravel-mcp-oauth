@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Defuse\Crypto\Key;
+use Illuminate\Contracts\Encryption\Encrypter;
 use Illuminate\Foundation\Http\Middleware\ConvertEmptyStringsToNull;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
@@ -10,7 +11,10 @@ use Illuminate\Support\Facades\Hash;
 use Illuminate\Testing\TestResponse;
 use Laravel\Passport\Client;
 use Laravel\Passport\Passport;
+use League\OAuth2\Server\AuthorizationServer;
 use League\OAuth2\Server\CryptTrait;
+use League\OAuth2\Server\Exception\OAuthServerException;
+use Qiick\McpOAuth\Actions\RevokeTokenAction;
 use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Events\McpRefreshTokenReusedEvent;
 use Qiick\McpOAuth\Events\McpTokenRevokedEvent;
@@ -594,4 +598,31 @@ it('changes nothing for a refresh token whose access token was purged', function
         ->and(DB::table('oauth_refresh_tokens')->count())->toBe(1);
     Event::assertNotDispatched(McpTokenRevokedEvent::class);
     Event::assertNotDispatched(McpRefreshTokenReusedEvent::class);
+});
+
+it('requires refresh-specific fields in an authenticated token payload', function (): void {
+    $this->enableOAuth();
+    $action = app(RevokeTokenAction::class);
+    $encrypt = new class
+    {
+        use CryptTrait;
+
+        public function fixture(): string
+        {
+            $this->setEncryptionKey(TokenEncryptionKeyService::resolve(app(Encrypter::class)));
+
+            return $this->encrypt('{"fixture":"no credentials"}');
+        }
+    };
+    $parse = new ReflectionMethod($action, 'refreshTokenPayloadOf');
+
+    expect($parse->invoke($action, $encrypt->fixture()))->toBeNull();
+
+    $server = app(AuthorizationServer::class);
+    $grants = new ReflectionProperty($server, 'enabledGrantTypes');
+    $refreshGrant = $grants->getValue($server)['refresh_token'];
+    $decrypt = new ReflectionMethod($refreshGrant, 'decrypt');
+
+    expect(fn () => $decrypt->invoke($refreshGrant, $encrypt->fixture()))
+        ->toThrow(OAuthServerException::class);
 });

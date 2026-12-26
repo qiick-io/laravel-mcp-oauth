@@ -18,6 +18,7 @@ use Psr\Http\Message\ServerRequestInterface;
 use Qiick\McpOAuth\Data\ManagedSigningKeysData;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Qiick\McpOAuth\Services\ManagedSigningKeysService;
+use SensitiveParameter;
 use stdClass;
 
 /**
@@ -174,7 +175,7 @@ final class PassportBearerValidator implements AuthorizationValidatorInterface
     }
 
     /** The claims the parser accepted; a JSON array instead of an object has none. */
-    private static function payloadOf(string $jwt): stdClass
+    private static function payloadOf(#[SensitiveParameter] string $jwt): stdClass
     {
         $payload = json_decode((new JoseEncoder)->base64UrlDecode(explode('.', $jwt)[1]), flags: JSON_THROW_ON_ERROR);
 

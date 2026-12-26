@@ -6,6 +6,7 @@ namespace Qiick\McpOAuth\Actions;
 
 use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Laravel\Passport\Passport;
+use League\OAuth2\Server\Exception\OAuthServerException;
 use Qiick\McpOAuth\Contracts\GrantStoreContract;
 use Qiick\McpOAuth\Data\TokenResourceSelectionData;
 use Qiick\McpOAuth\Internal\ConsumedAuthCodeGrant;
@@ -58,26 +59,47 @@ final class BindAccessTokenAction
         $bindingColumn = GrantBindingColumn::from($this->config);
         $selection = TokenResourceSelectionData::from(request());
         $grantId = $this->consumedAuthCodeGrant->take();
-        $grant = $grantId === null ? null : $this->grantStore->find($grantId);
-        $accessTokenQuery = Passport::token()->newQuery()->whereKey($accessTokenId);
+        $token = Passport::token();
+        $connection = $token->getConnection();
+        /** @var bool $hasBinding Laravel 12 types transaction() as mixed. */
+        $hasBinding = $connection->transaction(function () use ($token, $accessTokenId, $userIdentifier, $clientId, $bindingColumn, $selection, $grantId): bool {
+            $accessTokenQuery = $token->newQuery()->whereKey($accessTokenId);
 
-        if ($grant === null || $grant->isRevoked || $grant->clientId !== $clientId || $grant->userIdentifier !== $userIdentifier
-            || $this->grantBindings->activeFor($grant) === null) {
-            $accessTokenQuery->update(['revoked' => true]);
+            // Erasure takes the same lock before scanning for credentials. If
+            // it won, this read sees the binding deletion even when Passport
+            // inserted the token after the eraser scanned for access tokens.
+            if ($grantId === null || ! GrantBindingsService::lock($grantId)) {
+                $accessTokenQuery->delete();
 
-            return;
-        }
+                return false;
+            }
 
-        $accessTokenQuery->update([
-            $bindingColumn => $this->grantStore->bindingKey($grant),
-            'audience' => $selection->identifier ?? $this->mcpOAuthServer->resourceIdentifier(),
-        ]);
+            $grant = $this->grantStore->find($grantId);
 
-        // Bound first, then the grant read again: a concurrent replay of the
-        // code either selects this token by its binding, or has already
-        // revoked the grant, which this read then sees.
-        if ($this->grantStore->find($grant->id)?->isRevoked !== false || $this->grantBindings->activeFor($grant) === null) {
-            $accessTokenQuery->update(['revoked' => true]);
+            if ($grant === null || $grant->isRevoked || $grant->clientId !== $clientId || $grant->userIdentifier !== $userIdentifier
+                || $this->grantBindings->activeFor($grant) === null) {
+                $accessTokenQuery->update(['revoked' => true]);
+
+                return true;
+            }
+
+            $accessTokenQuery->update([
+                $bindingColumn => $this->grantStore->bindingKey($grant),
+                'audience' => $selection->identifier ?? $this->mcpOAuthServer->resourceIdentifier(),
+            ]);
+
+            $currentGrant = $this->grantStore->find($grantId);
+
+            if ($currentGrant?->isRevoked !== false || $this->grantBindings->activeFor($currentGrant) === null) {
+                $accessTokenQuery->update(['revoked' => true]);
+            }
+
+            return true;
+        });
+
+        if (! $hasBinding) {
+            // Commit the deletion before refusing issuance of the refresh token.
+            throw OAuthServerException::invalidGrant();
         }
     }
 }

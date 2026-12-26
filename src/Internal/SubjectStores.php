@@ -8,7 +8,7 @@ use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Database\Connection;
 use Illuminate\Database\MySqlConnection;
 use Illuminate\Database\Query\Builder;
-use Illuminate\Database\Query\Expression;
+use InvalidArgumentException;
 use Laravel\Passport\Passport;
 use LogicException;
 use Qiick\McpOAuth\Data\GrantBindingData;
@@ -45,7 +45,6 @@ final readonly class SubjectStores
         public Connection $connection,
         public array $tables,
         public array $credentials,
-        public Builder $detachedRefreshTokens,
         public string $clientMetadataTable,
         public string $blockedHostsTable,
         public Builder $blockedHosts,
@@ -56,11 +55,18 @@ final readonly class SubjectStores
     /**
      * @param  list<string>  $publicIds  validated grant UUIDs of the person
      *
+     * @throws InvalidArgumentException if the user key is empty or has surrounding whitespace
      * @throws LogicException if the stores do not share one connection
      * @throws AmbiguousSubjectAttributionException if a user key may name more than one person
      */
     public static function of(#[SensitiveParameter] string $userId, #[SensitiveParameter] array $publicIds, string $operation, ?string $organisationId = null): self
     {
+        // An empty or padded key matches no row, and an all-zero report would
+        // read as a completed erasure. Text keys stay as they are, '0042' included.
+        if ($userId === '' || trim($userId) !== $userId) {
+            throw new InvalidArgumentException("Invalid MCP OAuth {$operation} user identifier.");
+        }
+
         $consent = new OAuthConsentRecord;
         $blockedHost = new OAuthBlockedRedirectHost;
         $exchange = new OAuthAuthCodeExchange;
@@ -116,13 +122,8 @@ final readonly class SubjectStores
         self::whereUserKey($subjectCodes, 'user_id', $userId, $engine);
         $subjectTokens = $connection->table($accessToken->getTable())->useWritePdo()->whereIn('client_id', clone $subjectClientIds);
         self::whereUserKey($subjectTokens, 'user_id', $userId, $engine);
-        $accessTokenId = self::exactAccessTokenId($connection);
         $refreshTokensOf = static fn (Builder $tokens): Builder => $connection->table($refreshToken->getTable())->useWritePdo()
-            ->whereIn($accessTokenId, (clone $tokens)->select('id'));
-        // Passport's own purge deletes an expired access token before its refresh
-        // token: such a refresh token names no user any more, so it is nobody's.
-        $detachedRefreshTokens = $connection->table($refreshToken->getTable())->useWritePdo()
-            ->whereNotIn($accessTokenId, $connection->table($accessToken->getTable())->select('id'));
+            ->whereIn(new ExactAccessTokenIdExpression, (clone $tokens)->select('id'));
         $subjectExchanges = $connection->table($exchange->getTable())->useWritePdo()
             ->where(function (Builder $rows) use ($userId, $subjectCodes, $subjectConsent, $publicIds): void {
                 $rows->where('user_identifier', $userId)
@@ -144,10 +145,9 @@ final readonly class SubjectStores
             // A revoke in flight has the tenant of its grant's binding.
             $subjectPendingRevocations->whereIn('grant_id', (clone $subjectBindings)->select('grant_id'));
             // Only package credentials with a verified tenant snapshot qualify.
-            // There is no tenant attribution on unrelated Passport credentials,
-            // detached refresh tokens or the instance-wide blocklist.
+            // There is no tenant attribution on unrelated Passport credentials
+            // or the instance-wide blocklist.
             $subjectBlocks->whereRaw('1 = 0');
-            $detachedRefreshTokens->whereRaw('1 = 0');
             $subjectCodes->whereIn(new ExactTextColumnExpression('id', $engine), $connection->table($exchange->getTable())->select('auth_code_id')
                 ->where('organisation_id', $organisationId)->where('user_identifier', $userId));
 
@@ -158,16 +158,17 @@ final readonly class SubjectStores
                 ->whereColumn(new ExactTextColumnExpression("{$accessTokenTable}.{$bindingColumn}", $engine), GrantBindingData::TABLE.'.passport_binding_key'));
         }
 
-        // Use the revocation write order even when a retired binding cannot serialize a retry.
-        $passportCredentials = [
+        // Revocation and erasure both acquire refresh, access and code locks
+        // in that order. Full erasure retains the codes until their legacy
+        // exchange evidence has been attributed; scoped code attribution uses
+        // the exchange snapshots so the same dependency runs in reverse.
+        $tokens = [
             $refreshToken->getTable() => $refreshTokensOf($subjectTokens),
             $accessToken->getTable() => $subjectTokens,
-            $authCode->getTable() => $subjectCodes,
         ];
-        $exchangeRows = [$exchange->getTable() => $subjectExchanges];
-        // Full erasure still reads legacy exchange attribution through Passport.
-        // Scoped deletion removes codes first while their tenant snapshots exist.
-        $credentials = $organisationId === null ? $exchangeRows + $passportCredentials : $passportCredentials + $exchangeRows;
+        $codes = [$authCode->getTable() => $subjectCodes];
+        $exchanges = [$exchange->getTable() => $subjectExchanges];
+        $credentials = $tokens + ($organisationId === null ? $exchanges + $codes : $codes + $exchanges);
 
         return new self($connection, [
             'exchanges' => $exchange->getTable(),
@@ -183,24 +184,34 @@ final readonly class SubjectStores
             // writes, as this does, and a client's lock row (no grant) is never read here.
             PendingRevocationsService::TABLE => $subjectPendingRevocations,
             GrantBindingData::TABLE => $subjectBindings,
-        ], $detachedRefreshTokens, $clientMetadata->getTable(), $blockedHost->getTable(), $subjectBlocks, $consent->getTable(), $subjectConsent);
+        ], $clientMetadata->getTable(), $blockedHost->getTable(), $subjectBlocks, $consent->getTable(), $subjectConsent);
     }
 
     /**
-     * `access_token_id` of Passport's refresh tokens, compared byte for byte.
-     * SQLite and PostgreSQL keep a column's declared collation through a
-     * comparison, so a NOCASE or nondeterministic ICU column would match
-     * another token's id; MySQL and MariaDB compare these ids as declared.
+     * Refresh tokens whose access token is gone, on the primary: Passport's own
+     * purge deletes an expired access token before its refresh token, which then
+     * names no user and is nobody's. An anti-join,
+     * never NOT IN: past work_mem PostgreSQL rescans a NOT IN list for every
+     * refresh token, which does not finish on a large table.
      *
-     * @return Expression<'"access_token_id" collate binary'>|Expression<'"access_token_id" collate "C"'>|'access_token_id'
+     * @param  bool  $isClientRequired  also treat an access token whose client is gone as gone
      */
-    public static function exactAccessTokenId(Connection $connection): Expression|string
+    public static function detachedRefreshTokens(Connection $connection, bool $isClientRequired = false): Builder
     {
-        return match ($connection->getDriverName()) {
-            'sqlite' => new Expression('"access_token_id" collate binary'),
-            'pgsql' => new Expression('"access_token_id" collate "C"'),
-            default => 'access_token_id',
-        };
+        $refreshTokenTable = Passport::refreshToken()->getTable();
+        $accessTokenTable = Passport::token()->getTable();
+        $client = Passport::client();
+        $accessTokens = $connection->table($accessTokenTable)->selectRaw('1')
+            // The exact comparison decides. The plain one, never stricter, lets
+            // PostgreSQL use the primary key, whose collation is the column's.
+            ->whereColumn("{$accessTokenTable}.id", "{$refreshTokenTable}.access_token_id")
+            ->whereColumn(new ExactAccessTokenIdExpression, "{$accessTokenTable}.id");
+
+        if ($isClientRequired) {
+            $accessTokens->join($client->getTable(), $client->getQualifiedKeyName(), '=', "{$accessTokenTable}.client_id");
+        }
+
+        return $connection->table($refreshTokenTable)->useWritePdo()->whereNotExists($accessTokens);
     }
 
     /**

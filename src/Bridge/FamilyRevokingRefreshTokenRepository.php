@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Qiick\McpOAuth\Bridge;
 
+use Closure;
 use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Support\Facades\Log;
@@ -40,8 +41,10 @@ use Qiick\McpOAuth\Services\PendingRevocationsService;
  * “Token has been revoked”); path details go to logs and audit events only.
  * {@see isRefreshTokenRevoked()} also refuses a live refresh whose access
  * token has no active bound grant.
+ * {@see rotate()} makes the whole rotation one transaction. What a refusal must
+ * still commit (the family revoke, an expiry) then runs after its rollback.
  *
- * @api
+ * @internal
  */
 final class FamilyRevokingRefreshTokenRepository extends RefreshTokenRepository
 {
@@ -52,6 +55,11 @@ final class FamilyRevokingRefreshTokenRepository extends RefreshTokenRepository
      */
     private const string CLIENT_INVALID_REFRESH_HINT = 'Token has been revoked';
 
+    private bool $isRotating = false;
+
+    /** @var (Closure(): void)|null what a refused rotation must still commit */
+    private ?Closure $refusalWork = null;
+
     public function __construct(
         Dispatcher $events,
         private readonly GrantStoreContract $grantStore,
@@ -59,6 +67,51 @@ final class FamilyRevokingRefreshTokenRepository extends RefreshTokenRepository
         private readonly GrantBindingsService $grantBindings,
     ) {
         parent::__construct($events);
+    }
+
+    /**
+     * Runs the writes of one refresh, all or nothing, on Passport's connection.
+     *
+     * The binding of the grant that {@see isRefreshTokenRevoked()} verified is
+     * locked first: revocation and erasure take it before the tokens too, so the
+     * three wait for one another instead of deadlocking. As the first statement
+     * it also keeps the grant checks that follow current, because under
+     * REPEATABLE READ the snapshot is only taken after the wait.
+     *
+     * @internal
+     *
+     * @template TResult
+     *
+     * @param  Closure(): TResult  $rotation
+     * @return TResult
+     *
+     * @throws OAuthServerException when the rotation is refused
+     */
+    public function rotate(Closure $rotation): mixed
+    {
+        $grantId = app(ConsumedAuthCodeGrant::class)->grantId();
+        $this->isRotating = true;
+
+        try {
+            /** @var TResult $result Laravel 12 types transaction() as mixed */
+            $result = Passport::token()->getConnection()->transaction(static function () use ($grantId, $rotation): mixed {
+                if ($grantId === null || ! GrantBindingsService::lock($grantId)) {
+                    // Erased since the validation.
+                    throw OAuthServerException::invalidRefreshToken(self::CLIENT_INVALID_REFRESH_HINT);
+                }
+
+                return $rotation();
+            });
+
+            return $result;
+        } catch (OAuthServerException $refusal) {
+            $this->refusalWork?->__invoke();
+
+            throw $refusal;
+        } finally {
+            $this->isRotating = false;
+            $this->refusalWork = null;
+        }
     }
 
     /**
@@ -80,7 +133,7 @@ final class FamilyRevokingRefreshTokenRepository extends RefreshTokenRepository
             ->update(['revoked' => true]);
 
         if ($affectedRows === 0) {
-            $this->revokeFamilyForRefreshToken($tokenId);
+            $this->commitDespiteRefusal(fn () => $this->revokeFamilyForRefreshToken($tokenId));
             Log::warning('MCP OAuth refresh refused: reuse or race (CAS miss).');
 
             throw OAuthServerException::invalidRefreshToken(self::CLIENT_INVALID_REFRESH_HINT);
@@ -103,7 +156,7 @@ final class FamilyRevokingRefreshTokenRepository extends RefreshTokenRepository
 
         if ($grant?->installation !== null) {
             if (InstallationGrantLifetimeService::hasExpired($grant, $this->config)) {
-                app(RevokeConnectedAppAction::class)->expire($grant);
+                $this->commitDespiteRefusal(static fn () => app(RevokeConnectedAppAction::class)->expire($grant));
 
                 throw OAuthServerException::invalidRefreshToken(self::CLIENT_INVALID_REFRESH_HINT);
             }
@@ -117,6 +170,23 @@ final class FamilyRevokingRefreshTokenRepository extends RefreshTokenRepository
 
             app(ConsumedAuthCodeGrant::class)->record($grant->id);
         }
+    }
+
+    /**
+     * Work that outlives the refusal it belongs to. Inside a rotation it waits
+     * for the rollback, which would undo it.
+     *
+     * @param  Closure(): void  $work
+     */
+    private function commitDespiteRefusal(Closure $work): void
+    {
+        if ($this->isRotating) {
+            $this->refusalWork = $work;
+
+            return;
+        }
+
+        $work();
     }
 
     /**
@@ -150,14 +220,22 @@ final class FamilyRevokingRefreshTokenRepository extends RefreshTokenRepository
             return true;
         }
 
-        return $this->grantBindings->activeFor($grant) === null;
+        if ($this->grantBindings->activeFor($grant) === null) {
+            return true;
+        }
+
+        // Passport can leave the old refresh token in place, skipping the CAS
+        // hook. Record the verified grant here before League revokes its access token.
+        app(ConsumedAuthCodeGrant::class)->record($grant->id);
+
+        return false;
     }
 
     /**
      * Revokes every access token sharing (client, user, binding), their refresh
      * tokens, and the bound grant. A purged access token still revokes refresh
-     * tokens that point at its id. Public so the RFC 7009 revoke endpoint can
-     * call it when that route lands.
+     * tokens that point at its id. Public for the RFC 7009 revoke endpoint
+     * (RevokeTokenAction).
      */
     public function revokeFamilyForRefreshToken(string $refreshTokenId): void
     {

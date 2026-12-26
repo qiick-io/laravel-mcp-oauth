@@ -13,7 +13,7 @@ use Qiick\McpOAuth\Tests\Support\AuthorizeFlowTestCase;
 use Symfony\Component\Process\Process;
 
 /**
- * Design §11.1 and §11.2 over real HTTP: two `php -S` processes serve the
+ * The whole flow over real HTTP: two `php -S` processes serve the
  * test product app (tests/Http/Server) from one database on the suite's
  * engine, and Guzzle drives them. No test kernel, no mocked PSR request: what
  * a real MCP client sees. Both servers answer for the first one's origin

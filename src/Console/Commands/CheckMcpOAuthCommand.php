@@ -4,10 +4,18 @@ declare(strict_types=1);
 
 namespace Qiick\McpOAuth\Console\Commands;
 
+use Carbon\Constants\UnitValue;
+use Illuminate\Cache\ArrayStore;
 use Illuminate\Console\Command;
+use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Contracts\Auth\StatefulGuard;
 use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
+use InvalidArgumentException;
 use Qiick\McpOAuth\Contracts\ClientMetadataDocumentFetcherContract;
+use Qiick\McpOAuth\Exceptions\InvalidMcpOAuthConfigException;
 use Qiick\McpOAuth\Internal\OutboundClientMetadataDocumentFetcher;
 use Qiick\McpOAuth\Internal\SubjectAttribution;
 use Qiick\McpOAuth\McpOAuthReadiness;
@@ -17,6 +25,7 @@ use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Qiick\McpOAuth\RetiredEnvironmentGuard;
 use Qiick\McpOAuth\Services\ClientMetadataRegistryService;
 use Qiick\McpOAuth\Services\OAuthSchemaService;
+use Symfony\Component\Console\Input\StringInput;
 
 /**
  * `mcp-oauth:check`: reports whether OAuth is on, the issuer
@@ -24,7 +33,8 @@ use Qiick\McpOAuth\Services\OAuthSchemaService;
  * they are usable, any foreign `passport.*` route, and whether
  * the package alone serves its routes at the origin, the same check the
  * admin switch makes. It exits 1 beside a foreign Passport or laravel/mcp
- * OAuth route, when OAuth is on but not ready or not served, or when the
+ * OAuth route, when OAuth is on but not ready, not served or without a
+ * session guard for consent, or when the
  * enabled Companion client has an unusable definition. It also counts
  * client metadata rows whose Passport client is gone (informational: the
  * hourly prune deletes them) and fails when the installed package schema
@@ -48,6 +58,7 @@ final class CheckMcpOAuthCommand extends Command
         ClientMetadataRegistryService $clientMetadata,
         SubjectAttribution $subjectAttribution,
         OAuthSchemaService $schema,
+        Schedule $schedule,
     ): int {
         $checks = $readiness->checks();
         $isEnabled = $checks !== [];
@@ -78,6 +89,15 @@ final class CheckMcpOAuthCommand extends Command
         if ($isEnabled && ! $hasValidIssuer) {
             $this->error('APP_URL must be an HTTPS origin. HTTP is allowed only on localhost, 127.0.0.1 or [::1].');
         }
+
+        if (preg_match('~\A[^:/]+://[^/]*~', $mcpOAuthServer->issuer(), $origin) === 1 && strtolower($origin[0]) !== $origin[0]) {
+            $this->warn('Write the scheme and host of APP_URL in lower case: clients compare the issuer as an exact string.');
+        }
+
+        if (preg_match('~\A(https://[^/]*:443|http://[^/]*:80)(/|\z)~i', $mcpOAuthServer->issuer()) === 1) {
+            $this->warn('Leave the default port out of APP_URL: clients compare the issuer as an exact string.');
+        }
+
         $this->line('Resource: '.$mcpOAuthServer->resourceIdentifier());
         $this->line('Passport keys: '.$keySource.', '.($hasUsableKeys ? 'usable' : 'missing or unusable'));
         $this->line('Foreign Passport routes: '.($foreignRouteNames === [] ? 'none' : implode(', ', $foreignRouteNames)));
@@ -93,6 +113,18 @@ final class CheckMcpOAuthCommand extends Command
         if (app()->bound(ClientMetadataDocumentFetcherContract::class)
             && ! app(ClientMetadataDocumentFetcherContract::class) instanceof OutboundClientMetadataDocumentFetcher) {
             $this->warn('ClientMetadataDocumentFetcherContract is bound to a product fetcher, not the package\'s guarded one: it must apply the qiick/laravel-outbound SSRF guard itself.');
+        }
+
+        $this->reportPassportPurgeSchedule($schedule, $mcpOAuthServer);
+
+        if ($isEnabled && Cache::getStore() instanceof ArrayStore) {
+            $this->warn('The array cache store forgets a consent request before the user can approve it, so every approval gets a 403. Use a database or Redis store.');
+        }
+
+        $hasSessionGuard = self::hasSessionGuard($config);
+
+        if ($isEnabled && ! $hasSessionGuard) {
+            $this->error(InvalidMcpOAuthConfigException::passportGuardNotStateful()->getMessage());
         }
 
         $this->line('Orphaned client metadata: '.self::orphanedMetadataReport());
@@ -119,9 +151,46 @@ final class CheckMcpOAuthCommand extends Command
         }
 
         $isHealthy = $foreignRouteNames === [] && $laravelMcpRouteNames === [] && $companionProblems === [] && $schemaProblems === []
-            && (! $isEnabled || ($hasUsableKeys && $hasValidIssuer && $servingProblems === []));
+            && (! $isEnabled || ($hasUsableKeys && $hasValidIssuer && $hasSessionGuard && $servingProblems === []));
 
         return $isHealthy ? self::SUCCESS : self::FAILURE;
+    }
+
+    private static function hasSessionGuard(ConfigRepository $config): bool
+    {
+        $guardName = $config->get('passport.guard');
+
+        try {
+            return Auth::guard(is_string($guardName) ? $guardName : null) instanceof StatefulGuard;
+        } catch (InvalidArgumentException) {
+            // The guard, its driver or its user provider is not defined.
+            return false;
+        }
+    }
+
+    private function reportPassportPurgeSchedule(Schedule $schedule, McpOAuthServer $server): void
+    {
+        foreach ($schedule->events() as $scheduledEvent) {
+            $command = $scheduledEvent->command;
+
+            if ($command === null || preg_match('~(?:^|\s)[\x22\x27]?passport:purge[\x22\x27]?(?:\s|$)~', $command) !== 1) {
+                continue;
+            }
+
+            $input = new StringInput($command);
+            $minimumHours = $server->refreshTokenLifetime()->d * UnitValue::HOURS_PER_DAY;
+            $hasEnoughHistory = filter_var(
+                $input->getParameterOption('--hours', onlyParams: true),
+                FILTER_VALIDATE_INT,
+                ['options' => ['min_range' => $minimumHours]],
+            ) !== false;
+
+            if (! $input->hasParameterOption('--expired', true) || $input->hasParameterOption('--revoked', true) || ! $hasEnoughHistory) {
+                $this->warn("Schedule passport:purge --expired --hours={$minimumHours} or greater to preserve refresh-token reuse detection.");
+
+                return;
+            }
+        }
     }
 
     private static function clientOrganisationTriggerReport(): string

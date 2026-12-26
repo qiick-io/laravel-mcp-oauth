@@ -9,10 +9,11 @@
 # qiick/laravel-mcp-oauth
 
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/qiick-io/laravel-mcp-oauth/badge)](https://scorecard.dev/viewer/?uri=github.com/qiick-io/laravel-mcp-oauth)
+[![Packagist](https://img.shields.io/packagist/v/qiick/laravel-mcp-oauth?include_prereleases)](https://packagist.org/packages/qiick/laravel-mcp-oauth)
 
 PHPStan at `max` and the existing CI checks cover PHP. CodeQL covers GitHub Actions and JavaScript/TypeScript.
 
-> **Pre-release.** These instructions target `1.0.0-rc.6`. Pin an exact release candidate; the public API may still change before `1.0.0`.
+> **Pre-release.** Public API may still change before `1.0.0`. Until then install with the RC stability flag. See [CHANGELOG.md](./CHANGELOG.md).
 
 OAuth authorization server for laravel/mcp endpoints in qiick Laravel products.
 
@@ -38,9 +39,14 @@ Published betas used disposable schemas and pre-release contracts. Follow
 - illuminate/console, contracts, database, http, routing, support
   `^12.41.1 \|\| ^13.0` (never `laravel/framework`)
 - `laravel/passport ^13.12`, `laravel/mcp ^1.2`, `league/uri ^7.8`
-- `qiick/laravel-outbound ^1.0` and `qiick/laravel-access ^1.0`.
-  Bind the product's required Access adapters before boot.
-  Apply the Access principal and resource grant migrations before the OAuth binding migration.
+- `qiick/laravel-outbound ^1.0.0-rc.5` and `qiick/laravel-access ^1.0`.
+  Apply Access's principal and resource grant migrations, and Spatie's permission tables before
+  them, ahead of the OAuth binding migration. Access loads its principal migration itself.
+  It loads the resource grant migration, or publishes it with
+  `php artisan vendor:publish --tag=access-resource-migrations`, only while
+  `access.resource_grants.enabled` is `true`. Access ships it `false`, because it also
+  needs Access's resource grant bindings. Without them, copy the file in
+  `vendor/qiick/laravel-access/database/migrations/resources` into `database/migrations`.
   `mcp-oauth:check` verifies the required live schema.
 - An integer user key and one default database connection shared by Passport,
   MCP OAuth and Laravel Access. Use PostgreSQL 14+, MySQL 8.4+, MariaDB
@@ -61,22 +67,32 @@ Published betas used disposable schemas and pre-release contracts. Follow
 Use these commands after the release candidate is published.
 
 ```bash
-composer require qiick/laravel-mcp-oauth:1.0.0-rc.6
+composer require 'qiick/laravel-mcp-oauth:^1.0@rc' 'qiick/laravel-access:^1.0@rc' 'qiick/laravel-outbound:^1.0@rc'
 php artisan vendor:publish --tag=mcp-oauth-config
 php artisan vendor:publish --tag=passport-migrations
-php artisan vendor:publish --tag=mcp-oauth-migrations
 ```
+
+The first command installs the packages, but Composer's `package:discover` step
+fails until the app is wired for Access: bind its five contracts
+(`ActorResolverContract`, `RoleCatalogContract`, `TwoFactorPolicyContract`,
+`TwoFactorResponderContract`, `AuthorizationResponderContract`) and set
+`permission.register_permission_check_method` to `false` and
+`permission.events_enabled` to `true`. Then run `php artisan package:discover`
+and the two publish commands.
 
 If your app pins Access or Outbound to 0.x, update those Composer constraints
 before installing the release candidate. While a dependency has only an RC,
-opt into that dependency with `^1.0@RC` in the app's root Composer requirements.
+opt into that dependency with `^1.0@rc` in the app's root Composer requirements.
 
-Before running `php artisan migrate`, add a migration in the host app for
+The package auto-loads its own migrations. Before running `php artisan migrate`, add a migration in the host app for
 [the Passport token binding columns](./docs/reference-schema.md#passport-token-binding).
 Order it after Passport creates `oauth_access_tokens` and use the key type of
-the product's grant table. On `develop`,
+the product's grant table.
 `php artisan vendor:publish --tag=mcp-oauth-binding-stub` copies examples for
-both key types into `database/stubs/mcp-oauth`. Run
+both key types into `database/stubs/mcp-oauth`. They are Blueprint callbacks to
+copy into that migration, not migrations. They already index `client_id` on
+`oauth_access_tokens`. In the same migration, index `client_id` on
+`oauth_auth_codes` too. Run
 `php artisan mcp-oauth:check` after migrating and wiring the host adapters.
 
 The service provider is auto-discovered. Products implement the contracts
@@ -183,13 +199,18 @@ Route::middleware(['web', 'auth'])->prefix('admin')->group(
 );
 ```
 
+These routes act on the whole instance: they list every registered client and
+block clients and redirect hosts for everyone. Their only authorization is the
+middleware you name, so name an instance-level permission. In a product with
+organisations, never use one that an organisation admin holds.
+
 | Route | Does |
 | --- | --- |
 | `GET mcp-oauth-clients` | JSON: the package's clients (50 a page) and the blocked hosts |
 | `POST mcp-oauth-clients/{client}/block` | revokes the client, its grants, tokens and codes |
 | `POST mcp-oauth-clients/bulk-block` | the same for 1 to 100 distinct client UUIDs |
 | `POST mcp-oauth-clients/prune-unused` | runs the unused-client prune now; JSON `prunedClientCount` |
-| `POST mcp-oauth-clients/blocked-hosts` | blocks a host (`match_mode` `exact` or, by default, with its subdomains) and every client that redirects there; a host already blocked keeps its first mode and reason |
+| `POST mcp-oauth-clients/blocked-hosts` | blocks a host (`match_mode` `exact` or, by default, with its subdomains) and every client that redirects there; a host already blocked keeps its first mode and reason. Loopback, a bare top-level domain with its subdomains and the server's own host answer 422 on `is_confirmed`, with the number of active clients the block would revoke, until the request sends `is_confirmed` as true |
 | `DELETE mcp-oauth-clients/blocked-hosts/{id}` | lifts a block; blocked clients stay revoked |
 
 Writes answer 204 to a JSON call (the prune 200, with `prunedClientCount`) and
@@ -237,8 +258,9 @@ DynamoDB); with a local store each server runs the jobs.
   only while `oauth_clients` has no row with that id (checked in the same
   statement), then every Passport code and access token whose client row is
   gone, registered or not, then every refresh token whose access token is
-  gone. It reads Passport's tables past any global scope on their models and
-  deletes by subquery, whatever the number of rows.
+  gone. It reads Passport's tables past any global scope on their models, walks
+  them by primary key 1,000 rows at a time and commits each page on its own,
+  whatever the number of rows.
 - `mcp-oauth:prune-auth-code-exchanges` walks the exchange rows one at a time.
 - `mcp-oauth:complete-revocations` completes the Connected apps revokes whose
   request failed or stopped (an audit sink down, say), once the operation's
@@ -250,8 +272,9 @@ DynamoDB); with a local store each server runs the jobs.
   operation.
 
 Every prune command takes `--dry-run`.
-`mcp-oauth:check` reports whether OAuth is on and ready and exits 1 when it is
-on but not ready. The schedule the package registers:
+`mcp-oauth:check` reports whether OAuth is on and ready. It exits 1 when OAuth
+is on but not ready, and on a schema problem even while OAuth is off, unless no
+package table exists yet. The schedule the package registers:
 
 ```php
 Schedule::command('mcp-oauth:prune-unused-clients')->hourly()->onOneServer()->withoutOverlapping();
@@ -290,8 +313,7 @@ codes, access tokens and refresh tokens of existing clients, forget their
 pending consent requests in the cache after commit (`cache:pending-authorization`;
 an organisation-scoped run keeps them as `outside_organisation_scope`; a write
 already in flight can store one more entry, encrypted, unused once the user row
-is gone and expired within ten minutes), one statement
-per table, registered by the package or not (a client whose
+is gone and expired within ten minutes), registered by the package or not (a client whose
 `oauth_client_metadata` row was lost looks exactly like the product's own).
 They unlink the author of each affected redirect-host block and erase its
 notes while keeping the block active. Consent decisions remain as evidence
@@ -322,10 +344,29 @@ A credential whose client row is gone names no provider, so export and
 erasure attribute it to no one. `mcp-oauth:prune-unused-clients` deletes every
 such code and access token, registered or not; run it before an erasure if
 those must be gone too. A refresh token whose access token is gone, as
-Passport's `passport:purge` leaves one (it deletes expired access tokens
-first), holds no user key either: erasure deletes all such rows as
-housekeeping and reports them as the `detached:<table>` store, the export
-cannot include them, and the prune deletes them too.
+Passport's `passport:purge --expired` leaves one (it deletes expired access tokens
+first), holds no user key either: export and erasure leave it out, and the
+same prune deletes it. An erasure therefore only locks and counts the
+person's own rows: it reads their keys without a lock and writes row by row.
+After the commit it repeats the pass once, in its own transaction, for a token
+issued while it was starting.
+
+Inside a transaction of your own, that second pass runs after your commit. If it
+fails, it throws a `RuntimeException` out of your `DB::transaction()` call, or
+out of `erase()` without one, when everything before it is already committed:
+nothing is rolled back. Laravel then skips the after-commit callbacks still
+waiting on that transaction, such as jobs dispatched with `afterCommit()` after
+the erasure, and `SubjectErasedEvent` is not dispatched. Catch it outside the
+transaction, call `erase()` again with the same arguments, and run again what
+those callbacks do. Keep the person's identifiers until the erasure has succeeded.
+
+Schedule `passport:purge --expired --hours=720` at the default 30-day refresh
+token lifetime. Set `--hours` to at least 24 times the longest refresh token
+lifetime in days still in use, including any previous setting whose tokens
+remain live. Refresh-token reuse detection needs both the rotated refresh token
+and its access-token row until the refresh token expires. Bare
+`passport:purge`, `--revoked`, and the default 168-hour expiration window can
+delete this evidence early.
 
 An open consent record starts its configured retention period at erasure.
 The scheduled `mcp-oauth:prune-revoked` job still removes expired evidence.
@@ -417,11 +458,13 @@ export and erasure accept an optional `organisationId` to scope the request.
 | Shared proxy addresses | Trust only your reverse proxies so address-based limits and consent evidence use the caller address |
 | Hostile redirect hosts | League URI only; ASCII hosts; UTS #46; exact/subdomain block |
 | Host-header discovery poisoning | Issuer and resource from `APP_URL` only |
-| Refresh-token theft / races | Atomic rotation; family + grant revocation; live binding required |
+| Refresh-token theft / races | Atomic rotation in one transaction, so a refresh that failed can be retried; family + grant revocation on reuse; live binding required |
 | Code replay | One-shot codes; a replay revokes the grant and every token issued with it |
 | A token used after revocation | `/mcp` re-checks token, audience, client, blocked hosts and bound grant on every call; nothing cached |
 | Credential guessing at `/mcp` | Per-address failure brake (429 before the credential is read). Clients behind one shared address (carrier NAT, a corporate egress) share the counter: raise `mcp_auth_failures_per_minute` or throttle sharper at the edge |
 | Missing Passport keys | 503 `temporarily_unavailable`; switch refuses to turn on |
+| Cache store down | 503 `temporarily_unavailable` on register, authorize, token, revoke and `/mcp`, API keys included: no request passes without its limiter |
+| Database failure during a token request | 503 `temporarily_unavailable` on token; a refresh is rolled back whole and its token still works |
 
 See the [security checklist](docs/security-checklist.md) for tested controls.
 

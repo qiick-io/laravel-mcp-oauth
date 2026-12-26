@@ -372,7 +372,7 @@ final class McpOAuthServiceProvider extends ServiceProvider
         Passport::authorizationView(function (array $parameters): Response {
             // The shape AuthorizationController passes to withParameters().
             /** @var array{request: Request, user: Authenticatable, client: Client, scopes: list<Scope>, authToken: string} $parameters */
-            return $this->app->make(ConsentPageService::class)->render($parameters);
+            return app(ConsentPageService::class)->render($parameters);
         });
     }
 
@@ -444,6 +444,11 @@ final class McpOAuthServiceProvider extends ServiceProvider
             throw new InvalidMcpOAuthConfigException('mcp-oauth config [mcp_path] must be a URL path with no query or fragment.');
         }
 
+        // Clients resolve dot segments, so the resource would name another path.
+        if (array_intersect(explode('/', rawurldecode($resourcePath)), ['.', '..']) !== []) {
+            throw new InvalidMcpOAuthConfigException('mcp-oauth config [mcp_path] must not contain dot segments.');
+        }
+
         $mcpEnabled = $config->get('mcp-oauth.mcp_enabled');
 
         if ($mcpEnabled !== null && ! is_bool($mcpEnabled)
@@ -479,7 +484,7 @@ final class McpOAuthServiceProvider extends ServiceProvider
                 return;
             }
 
-            $this->app->make(BindAccessTokenAction::class)->execute($event->tokenId, $event->userId, $event->clientId);
+            app(BindAccessTokenAction::class)->execute($event->tokenId, $event->userId, $event->clientId);
         });
     }
 
@@ -487,11 +492,11 @@ final class McpOAuthServiceProvider extends ServiceProvider
     private function forgetPendingAuthorizationOnLogout(): void
     {
         $this->app->make(Dispatcher::class)->listen(Logout::class, function (Logout $event): void {
-            $request = $this->app->make('request');
+            $request = request();
             $authToken = $request instanceof Request && $request->hasSession() ? $request->session()->get('authToken') : null;
 
             if ($event->user !== null && is_string($authToken)) {
-                $this->app->make(PendingAuthorizationRequestService::class)->forgetPage($event->user, $authToken);
+                app(PendingAuthorizationRequestService::class)->forgetPage($event->user, $authToken);
             }
         });
     }
@@ -533,7 +538,7 @@ final class McpOAuthServiceProvider extends ServiceProvider
      */
     private function isMcpOAuthEnabled(): bool
     {
-        return $this->app->make(McpOAuthServer::class)->hasProductMcpFlag();
+        return app(McpOAuthServer::class)->hasProductMcpFlag();
     }
 
     /**
@@ -607,7 +612,7 @@ final class McpOAuthServiceProvider extends ServiceProvider
         // product's own createToken() keeps working. A local list, not a
         // class constant: pcov never covers a constant.
         $serverGrantTypes = [...McpOAuthServer::supportedGrantTypes(), 'personal_access'];
-        $hasAdditionalResources = $isMcpOAuthEnabled && $this->app->make(McpOAuthServer::class)->registeredResources() !== [];
+        $hasAdditionalResources = $isMcpOAuthEnabled && app(McpOAuthServer::class)->registeredResources() !== [];
 
         foreach ($enabledGrantTypes as $grantIdentifier => $grant) {
             // Password, implicit, client credentials, device: whatever Passport enables.
@@ -623,10 +628,10 @@ final class McpOAuthServiceProvider extends ServiceProvider
 
             if ($isMcpOAuthEnabled) {
                 $grant = new McpAuthCodeGrant(
-                    $this->app->make(PassportAuthCodeRepository::class),
-                    $this->app->make(PassportRefreshTokenRepository::class),
+                    app(PassportAuthCodeRepository::class),
+                    app(PassportRefreshTokenRepository::class),
                     $authCodeInterval,
-                    $this->app->make(RedirectUriGuard::class),
+                    app(RedirectUriGuard::class),
                 );
                 $grant->setRefreshTokenTTL(Passport::refreshTokensExpireIn());
                 $authorizationServer->enableGrantType($grant, Passport::tokensExpireIn());
@@ -637,31 +642,34 @@ final class McpOAuthServiceProvider extends ServiceProvider
             }
 
             if ($hasAdditionalResources) {
-                $grant->setScopeRepository($this->app->make(ResourceScopeRepository::class));
+                $grant->setScopeRepository(app(ResourceScopeRepository::class));
             }
         }
 
         $enabledGrantTypesProperty->setValue($authorizationServer, $enabledGrantTypes);
 
-        if ($hasAdditionalResources && isset($enabledGrantTypes['refresh_token'])) {
-            $this->enableResourceRefreshGrant($authorizationServer);
+        if ($isMcpOAuthEnabled && isset($enabledGrantTypes['refresh_token'])) {
+            $this->enableResourceRefreshGrant($authorizationServer, $hasAdditionalResources);
         }
     }
 
     /**
      * Replaces Passport's refresh grant with one that keeps each token's resource.
      */
-    private function enableResourceRefreshGrant(AuthorizationServer $authorizationServer): void
+    private function enableResourceRefreshGrant(AuthorizationServer $authorizationServer, bool $hasAdditionalResources): void
     {
         $refreshGrant = new ResourceRefreshGrant(
-            $this->app->make(PassportRefreshTokenRepository::class),
-            $this->app->make(ConfigRepository::class),
-            $this->app->make(ResourceIndicatorsService::class),
+            app(FamilyRevokingRefreshTokenRepository::class),
+            app(ConfigRepository::class),
+            app(ResourceIndicatorsService::class),
         );
         $refreshGrant->setRefreshTokenTTL(Passport::refreshTokensExpireIn());
         $authorizationServer->enableGrantType($refreshGrant, Passport::tokensExpireIn());
-        $refreshGrant->setScopeRepository($this->app->make(ResourceScopeRepository::class));
-        $refreshGrant->setAccessTokenRepository($this->app->make(ResourceAccessTokenRepository::class));
+
+        if ($hasAdditionalResources) {
+            $refreshGrant->setScopeRepository(app(ResourceScopeRepository::class));
+            $refreshGrant->setAccessTokenRepository(app(ResourceAccessTokenRepository::class));
+        }
     }
 
     /**

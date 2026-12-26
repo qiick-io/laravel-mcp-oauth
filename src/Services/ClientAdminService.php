@@ -10,6 +10,8 @@ use Illuminate\Database\Eloquent\Builder;
 use Laravel\Passport\Client;
 use Laravel\Passport\Passport;
 use Qiick\McpOAuth\Contracts\GrantStoreContract;
+use Qiick\McpOAuth\Data\BlockedRedirectHostData;
+use Qiick\McpOAuth\Internal\BlockedHostCatalog;
 use Qiick\McpOAuth\Models\OAuthBlockedRedirectHost;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Qiick\McpOAuth\RedirectUriGuard;
@@ -91,6 +93,16 @@ final class ClientAdminService
         )->all();
 
         return $blockedHosts;
+    }
+
+    /** How many active clients a block of this normalised host would revoke. */
+    public function countClientsBlockedBy(string $normalizedHost, bool $isSubdomainMatched): int
+    {
+        $guard = new RedirectUriGuard(new BlockedHostCatalog([new BlockedRedirectHostData($normalizedHost, $isSubdomainMatched)]));
+
+        return self::packageClients()->where('revoked', false)->lazyById()
+            ->filter(static fn (Client $client): bool => $guard->clientHasBlockedRedirectHost($client))
+            ->count();
     }
 
     private static function iso8601(mixed $dateTime): ?string

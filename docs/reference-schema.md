@@ -11,12 +11,13 @@ Core migrations are auto-loaded when `mcp-oauth.migrations.load` is true
 `database/migrations`). After `vendor:publish --tag=mcp-oauth-migrations`, set
 `mcp-oauth.migrations.load` to `false` (or `MCP_OAUTH_MIGRATIONS_LOAD=false`)
 so only the app-owned copies run. Optional/future tables (PAR, DPoP) stay
-publish-only. Edited in place until `1.0.0`. Each table has its own `create_`
+publish-only. Frozen since `1.0.0-rc.1`. Changes use additive migrations. Each table has its own `create_`
 file so a product that already has `oauth_blocked_redirect_hosts` can
-publish and customise only what it needs. Passport’s tables are never altered;
+publish and customise only what it needs. Passport’s columns are never altered
+(one migration [indexes `client_id`](#passport-base-tables));
 a schema test scrapes Passport 13 migration `Schema::create` names (plus the
-reserved `oauth_personal_access_clients`) and asserts no package
-`Schema::create` / `Schema::table` touches them.
+reserved `oauth_personal_access_clients`) and asserts that no other package
+migration touches those tables, and that this one only adds and drops an index.
 
 `oauth_blocked_redirect_hosts.created_by` references the table of
 `config('mcp-oauth.user_model')`, falling back to
@@ -268,7 +269,7 @@ The host application adds these columns in its own migration. Run it after
 Passport creates `oauth_access_tokens`, on the same connection. Make the
 binding column's type match the referenced product grant key.
 
-On `develop`, run `php artisan vendor:publish --tag=mcp-oauth-binding-stub`
+Run `php artisan vendor:publish --tag=mcp-oauth-binding-stub`
 to copy the bigint and UUID examples to `database/stubs/mcp-oauth`. Copy the
 matching blueprint statements into the host migration, and adjust the column
 and target table to match the host's `grant_binding_column` setting and grant
@@ -298,3 +299,12 @@ single-tenant case where the organisation is null.
 Publish Passport’s own `passport-migrations` tag unchanged
 (`oauth_auth_codes`, `oauth_access_tokens`, `oauth_refresh_tokens`,
 `oauth_clients`). Device codes may be omitted (device grant off).
+
+`oauth_access_tokens` and `oauth_auth_codes` need an index that starts with
+`client_id`: blocking, deleting and purging a client look its rows up by it.
+The package migration `add_client_id_indexes_to_passport_token_tables` adds it
+to an existing install and skips a table that already has one. A new install
+publishes Passport's migrations with a later date, so add
+`$table->index('client_id')` for `oauth_auth_codes` in the host migration that
+adds the binding columns. The published blueprint already adds it to
+`oauth_access_tokens`. `mcp-oauth:check` fails while either index is missing.
