@@ -7,6 +7,12 @@ betas used disposable schemas and could change the public API. From
 
 ## Unreleased
 
+### Redirect URI hosts
+
+Clients with a bracketed redirect host that canonicalises to IPv4 must register
+again with a supported redirect URI. For local callbacks, use the direct loopback
+address `127.0.0.1` or `[::1]`.
+
 ### Outbound 1.0.0-rc.6 and Access 1.0.0-rc.9 or later
 
 The package requires `qiick/laravel-outbound:^1.0.0-rc.6` and

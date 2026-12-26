@@ -285,6 +285,30 @@ it('refuses a fragment redirect_uri via the guard before Passport create (B3)', 
     expect(Client::query()->count())->toBe(0);
 });
 
+it('refuses registration for a redirect host with embedded IPv4', function (string $host): void {
+    enableMcpOAuthWithKeys();
+    config()->set('mcp.redirect_domains', ['http://127.0.0.1']);
+    McpOAuthRoutes::register();
+
+    $this->postJson('/oauth/register', [
+        'redirect_uris' => ['http://'.$host.':8080/cb'],
+    ])->assertStatus(400)
+        ->assertJsonPath('error', 'invalid_redirect_uri');
+
+    expect(Client::query()->count())->toBe(0);
+})->with('redirect hosts with embedded IPv4');
+
+it('registers IPv4 and IPv6 loopback redirects as native', function (string $redirect): void {
+    enableMcpOAuthWithKeys();
+    config()->set('mcp.redirect_domains', ['http://127.0.0.1']);
+    McpOAuthRoutes::register();
+
+    $this->postJson('/oauth/register', ['redirect_uris' => [$redirect]])
+        ->assertCreated()
+        ->assertJsonPath('redirect_uris.0', $redirect)
+        ->assertJsonPath('application_type', 'native');
+})->with(['http://127.0.0.1:8080/cb', 'http://[::1]:8080/cb']);
+
 it('refuses registration for a blocked redirect host', function (): void {
     enableMcpOAuthWithKeys();
     OAuthBlockedRedirectHost::query()->create([

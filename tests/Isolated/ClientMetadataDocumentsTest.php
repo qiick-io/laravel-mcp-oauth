@@ -457,6 +457,23 @@ it('applies the configured callback domains before associating a client', functi
     expect(OAuthClientMetadata::query()->exists())->toBeFalse();
 });
 
+it('refuses a metadata document with a redirect host that embeds IPv4 (S23a)', function (string $host): void {
+    config()->set('mcp.redirect_domains', ['*']);
+    $this->mock(ClientMetadataDocumentFetcherContract::class)->shouldReceive('fetch')->once()
+        ->with(CIMD_CLIENT_IDENTIFIER, null)
+        ->andReturn(fetchedMetadata([
+            'redirect_uris' => [AuthorizeFlowTestCase::REGISTERED_REDIRECT_URI, 'https://'.$host.'/callback'],
+        ]));
+
+    $this->actingAs($this->createUser())->get(metadataAuthorizeUrl())
+        ->assertBadRequest()
+        ->assertJsonPath('error', 'invalid_client')
+        ->assertHeaderMissing('Location');
+
+    expect(OAuthClientMetadata::query()->exists())->toBeFalse()
+        ->and(Client::query()->exists())->toBeFalse();
+})->with('redirect hosts with embedded IPv4');
+
 it('refuses metadata that does not describe a public authorization code client', function (array $documentFields): void {
     $fetcher = $this->mock(ClientMetadataDocumentFetcherContract::class);
     $fetcher->shouldReceive('fetch')->once()->andReturn(fetchedMetadata($documentFields));
