@@ -7,34 +7,6 @@ betas used disposable schemas and could change the public API. From
 
 ## Unreleased
 
-### Consent is bound to the browser by default
-
-`mcp-oauth.bind_consent_to_browser` now defaults to `true`. A product that
-never set the key, or whose published `config/mcp-oauth.php` has no such key,
-gets the binding with this release:
-
-- The first `GET /oauth/authorize` answers a redirect to a continuation on the
-  same route and sets the `__Host-mcp-oauth-consent` cookie. A signed-in user
-  makes two authorize GETs, a guest commonly three, and each counts toward the
-  authorize limits. Tests that expect the consent page on the first GET must
-  follow the redirect with the cookie.
-- Rendering the page, previewing access, approving and denying need the
-  matching cookie. An authorization that is open during the deploy answers 403:
-  the user starts it again.
-- The cookie is `Secure`. On a plain-HTTP localhost issuer a browser that drops
-  `Secure` cookies there (Safari) gets a 403 on consent.
-- Adopt the consent page contract first if you have not:
-  [Browser and confirmation protections](docs/consent-page.md#browser-and-confirmation-protections).
-
-To keep the old behaviour, set the key in the product's `config/mcp-oauth.php`.
-Do this only for local plain-HTTP development, for example:
-
-```php
-'bind_consent_to_browser' => str_starts_with((string) config('app.url'), 'https://'),
-```
-
-A product that already sets the key changes nothing.
-
 ### Outbound 1.0.0-rc.5 or later
 
 The package requires `qiick/laravel-outbound:^1.0.0-rc.5`. Releases up to
@@ -62,6 +34,34 @@ inside a transaction of your own:
 The report no longer has a `detached:oauth_refresh_tokens` store. Keep
 `mcp-oauth:prune-unused-clients` scheduled: it is the only job that deletes
 refresh tokens without an access token.
+
+### Consent is bound to the browser by default
+
+`mcp-oauth.bind_consent_to_browser` now defaults to `true`. A product that
+never set the key, or whose published `config/mcp-oauth.php` has no such key,
+gets the binding with this release:
+
+- The first `GET /oauth/authorize` answers a redirect to a continuation on the
+  same route and sets the `__Host-mcp-oauth-consent` cookie. A signed-in user
+  makes two authorize GETs, a guest commonly three, and each counts toward the
+  authorize limits. Tests that expect the consent page on the first GET must
+  follow the redirect with the cookie.
+- Rendering the page, previewing access, approving and denying need the
+  matching cookie. An authorization that is open during the deploy answers 403:
+  the user starts it again.
+- The cookie is `Secure`. On a plain-HTTP localhost issuer a browser that drops
+  `Secure` cookies there (Safari) gets a 403 on consent.
+- Adopt the consent page contract first if you have not:
+  [Browser and confirmation protections](docs/consent-page.md#browser-and-confirmation-protections).
+
+To keep the old behaviour, set the key in the product's `config/mcp-oauth.php`.
+Do this only for local plain-HTTP development, for example:
+
+```php
+'bind_consent_to_browser' => str_starts_with((string) config('app.url'), 'https://'),
+```
+
+A product that already sets the key changes nothing.
 
 ## 1.0.0-rc.9
 
