@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Carbon\CarbonInterval;
 use Defuse\Crypto\Crypto;
 use GuzzleHttp\Psr7\Response as PsrResponse;
 use GuzzleHttp\Psr7\ServerRequest;
@@ -19,6 +20,7 @@ use Lcobucci\JWT\Encoding\JoseEncoder;
 use Lcobucci\JWT\Token\Parser;
 use League\OAuth2\Server\AuthorizationServer;
 use League\OAuth2\Server\Exception\OAuthServerException;
+use League\OAuth2\Server\Grant\AbstractGrant;
 use Qiick\McpOAuth\AccessTokenAuthenticator;
 use Qiick\McpOAuth\Bridge\ResourceAccessTokenRepository;
 use Qiick\McpOAuth\Bridge\ResourceScopeRepository;
@@ -33,6 +35,7 @@ use Qiick\McpOAuth\Events\McpConsentApprovedEvent;
 use Qiick\McpOAuth\Http\Controllers\ProtectedResourceMetadataController;
 use Qiick\McpOAuth\Http\Middleware\ValidateAuthorizationRequestMiddleware;
 use Qiick\McpOAuth\Internal\TokenEncryptionKeyService;
+use Qiick\McpOAuth\Laravel\McpOAuthServiceProvider;
 use Qiick\McpOAuth\McpOAuthRoutes;
 use Qiick\McpOAuth\McpOAuthServer;
 use Qiick\McpOAuth\Models\OAuthAuthCodeExchange;
@@ -115,6 +118,24 @@ it('limits the legacy grant scope to the MCP audience', function (): void {
     expect($service->scopeInGrant($legacyGrant, $mcpResource))->toBe('mcp:use')
         ->and($service->scopeInGrant($legacyGrant, COMPANION_RESOURCE))->toBeNull()
         ->and($service->scopeInGrant($companionGrant, $mcpResource))->toBeNull();
+});
+
+it('gives both grants the configured refresh lifetime, and resource-aware repositories for a second resource', function (): void {
+    $this->enableOAuth();
+    config(['mcp-oauth.refresh_token_ttl_days' => 7]);
+    (new McpOAuthServiceProvider($this->app))->boot();
+    registerCompanionResource();
+
+    $server = app(AuthorizationServer::class);
+    $grants = (new ReflectionProperty($server, 'enabledGrantTypes'))->getValue($server);
+    $read = fn (string $grantType, string $property): mixed => (new ReflectionProperty(AbstractGrant::class, $property))->getValue($grants[$grantType]);
+
+    foreach (['authorization_code', 'refresh_token'] as $grantType) {
+        expect(CarbonInterval::instance($read($grantType, 'refreshTokenTTL'))->totalDays)->toBe(7.0)
+            ->and($read($grantType, 'scopeRepository'))->toBeInstanceOf(ResourceScopeRepository::class);
+    }
+
+    expect($read('refresh_token', 'accessTokenRepository'))->toBeInstanceOf(ResourceAccessTokenRepository::class);
 });
 
 it('advertises the wire scope and protected resource metadata of a registered audience', function (): void {

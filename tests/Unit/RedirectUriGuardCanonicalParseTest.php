@@ -50,6 +50,22 @@ it('N1: registration refuses non-loopback http (RFC 8252)', function (): void {
         ->and($guard->isAcceptableForRegistration('http://[::1]/cb'))->toBeTrue();
 });
 
+it('refuses redirect hosts with embedded IPv4 in every URI check', function (string $host): void {
+    config()->set('mcp.custom_schemes', ['cursor']);
+    $guard = new RedirectUriGuard;
+    $redirect = 'http://'.$host.':8080/cb';
+
+    expect($guard->isAcceptableForRegistration($redirect))->toBeFalse()
+        ->and($guard->isAllowedForRegistration($redirect, ['http://127.0.0.1']))->toBeFalse()
+        ->and($guard->isAcceptableForRegistration('https://'.$host.'/cb'))->toBeFalse()
+        ->and($guard->isAcceptableForRegistration('cursor://'.$host.'/cb'))->toBeFalse()
+        ->and($guard->isNativeRedirectUri($redirect))->toBeFalse()
+        ->and($guard->isLoopbackRedirectUri($redirect))->toBeFalse()
+        ->and($guard->displayHostOf($redirect))->toBe('')
+        ->and($guard->hasBlockedRedirectHost([$redirect]))->toBeTrue()
+        ->and(fn () => $guard->hostOf($redirect))->toThrow(InvalidArgumentException::class);
+})->with('redirect hosts with embedded IPv4');
+
 it('N8: leading-zero IPv4 octets are refused with a glibc-independent message', function (): void {
     $guard = new RedirectUriGuard;
 
@@ -80,6 +96,8 @@ it('registration applies the canonical redirect policy', function (string $uri, 
     expect($guard->isAcceptableForRegistration($uri))->toBe($isAccepted);
 })->with([
     'https ok' => ['https://app.example/cb', true],
+    'https IPv4' => ['https://192.0.2.1/cb', true],
+    'https IPv6' => ['https://[2001:db8::1]/cb', true],
     'http loopback' => ['http://127.0.0.1/cb', true],
     'http non-loopback' => ['http://evil.example/cb', false],
     'fragment' => ['https://app.example/cb#x', false],

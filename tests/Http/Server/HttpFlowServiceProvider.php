@@ -111,6 +111,8 @@ final class HttpFlowServiceProvider extends ServiceProvider
         $config->set('passport.guard', 'web');
         $config->set('mcp.redirect_domains', ['*']);
         $config->set('mcp-oauth.mcp_enabled', true);
+        // The servers speak plain HTTP on loopback, where the HTTP client drops the Secure consent cookie.
+        $config->set('mcp-oauth.bind_consent_to_browser', false);
         // All browser scenarios share loopback and this cache until the group ends.
         $config->set('mcp-oauth.registrations_per_minute', 60);
         $config->set('mcp-oauth.authorize_requests_per_minute', 120);

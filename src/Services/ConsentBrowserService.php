@@ -34,7 +34,7 @@ final class ConsentBrowserService
 
     public static function isEnabled(): bool
     {
-        return config()->boolean('mcp-oauth.bind_consent_to_browser', false);
+        return config()->boolean('mcp-oauth.bind_consent_to_browser', true);
     }
 
     /** The first request returns a continuation. Only the matching browser can render it. */

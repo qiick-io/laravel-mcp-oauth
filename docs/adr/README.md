@@ -19,6 +19,7 @@ Format: [MADR-light](https://github.com/adr/madr/blob/main/docs/madr-light/templ
 | 0009 | Consent and grant lifecycle protections | 2026-12-15 | Accepted |
 | 0010 | Ship Laravel Boost guidance in the package | 2026-12-16 | Accepted |
 | 0011 | Keep the public design names at 1.0 | 2026-12-17 | Accepted |
+| 0012 | Keep the public names in the domain namespaces at 1.0 | 2026-12-25 | Accepted |
 
 ## Fleet decisions this package implements
 

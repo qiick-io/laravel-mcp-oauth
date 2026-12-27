@@ -1289,6 +1289,20 @@ it('warns about a cache store that forgets consent requests and an issuer in upp
     $this->artisan('mcp-oauth:check')->doesntExpectOutput($cacheWarning)->expectsOutput($issuerWarning);
 });
 
+it('warns about a default port in the issuer', function (string $appUrl, bool $isWarned): void {
+    config(['app.url' => $appUrl]);
+    $warning = 'Leave the default port out of APP_URL: clients compare the issuer as an exact string.';
+    $check = $this->artisan('mcp-oauth:check');
+
+    $isWarned ? $check->expectsOutput($warning) : $check->doesntExpectOutput($warning);
+})->with([
+    'https with 443' => ['https://mcp-oauth.test:443', true],
+    'http with 80' => ['http://localhost:80', true],
+    'a port of its own' => ['https://mcp-oauth.test:8443', false],
+    'http with 443' => ['http://localhost:443', false],
+    'no port' => ['https://mcp-oauth.test', false],
+]);
+
 it('reports a Passport connection separate from the OAuth and Access database', function (): void {
     $this->enableOAuth();
     McpOAuthRoutes::register();

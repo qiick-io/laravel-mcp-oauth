@@ -114,6 +114,41 @@ it('with OAuth off answers every discovery document like a missing route', funct
     '/.well-known/oauth-protected-resource/mcp',
 ]);
 
+it('with OAuth off matches an unregistered discovery path on every method', function (string $method, string $path): void {
+    config()->set('app.debug', false);
+    $this->unwireProduct();
+    $unregisteredResponse = $this->call($method, $path, server: ['HTTP_ACCEPT' => 'application/json']);
+
+    McpOAuthRoutes::register();
+
+    $gatedResponse = $this->call($method, $path, server: ['HTTP_ACCEPT' => 'application/json']);
+
+    expect($gatedResponse->getStatusCode())->toBe(404)
+        ->and($gatedResponse->getStatusCode())->toBe($unregisteredResponse->getStatusCode())
+        ->and($gatedResponse->headers->get('Allow'))->toBeNull();
+
+    if ($method !== 'HEAD') {
+        expect($gatedResponse->getContent())->toBe($unregisteredResponse->getContent());
+    }
+})->with(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'QUERY'])->with([
+    '/.well-known/oauth-authorization-server',
+    '/.well-known/oauth-authorization-server/mcp',
+    '/.well-known/oauth-protected-resource',
+    '/.well-known/oauth-protected-resource/mcp',
+]);
+
+it('with OAuth on answers 405 to a write on a discovery document', function (string $method, string $path): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+
+    $this->json($method, $path)->assertStatus(405)->assertHeader('Allow', 'GET, HEAD');
+})->with(['POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'])->with([
+    '/.well-known/oauth-authorization-server',
+    '/.well-known/oauth-authorization-server/mcp',
+    '/.well-known/oauth-protected-resource',
+    '/.well-known/oauth-protected-resource/mcp',
+]);
+
 it('follows the admin setting between requests in the same worker, with no reset', function (): void {
     $this->enableOAuth();
     McpOAuthRoutes::register();

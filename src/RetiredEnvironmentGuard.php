@@ -62,6 +62,8 @@ final class RetiredEnvironmentGuard
      * initializers are invisible to coverage and leave RemoveArrayItem uncovered).
      *
      * @return array<string, string>
+     *
+     * @internal
      */
     public static function retiredSwitches(): array
     {
@@ -103,6 +105,8 @@ final class RetiredEnvironmentGuard
      * Read switch names from the environment and, when available, the cache marker.
      *
      * @return list<string>
+     *
+     * @internal
      */
     public static function presentVariables(?Repository $config = null): array
     {

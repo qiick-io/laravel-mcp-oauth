@@ -285,6 +285,30 @@ it('refuses a fragment redirect_uri via the guard before Passport create (B3)', 
     expect(Client::query()->count())->toBe(0);
 });
 
+it('refuses registration for a redirect host with embedded IPv4', function (string $host): void {
+    enableMcpOAuthWithKeys();
+    config()->set('mcp.redirect_domains', ['http://127.0.0.1']);
+    McpOAuthRoutes::register();
+
+    $this->postJson('/oauth/register', [
+        'redirect_uris' => ['http://'.$host.':8080/cb'],
+    ])->assertStatus(400)
+        ->assertJsonPath('error', 'invalid_redirect_uri');
+
+    expect(Client::query()->count())->toBe(0);
+})->with('redirect hosts with embedded IPv4');
+
+it('registers IPv4 and IPv6 loopback redirects as native', function (string $redirect): void {
+    enableMcpOAuthWithKeys();
+    config()->set('mcp.redirect_domains', ['http://127.0.0.1']);
+    McpOAuthRoutes::register();
+
+    $this->postJson('/oauth/register', ['redirect_uris' => [$redirect]])
+        ->assertCreated()
+        ->assertJsonPath('redirect_uris.0', $redirect)
+        ->assertJsonPath('application_type', 'native');
+})->with(['http://127.0.0.1:8080/cb', 'http://[::1]:8080/cb']);
+
 it('refuses registration for a blocked redirect host', function (): void {
     enableMcpOAuthWithKeys();
     OAuthBlockedRedirectHost::query()->create([
@@ -635,6 +659,9 @@ it('refuses client fields it cannot accept (RFC 7591 §3.2.2)', function (array 
     'software_id over 255 characters' => [['software_id' => str_repeat('i', 256)]],
     'software_version not a string' => [['software_version' => [2]]],
     'software_version over 255 characters' => [['software_version' => str_repeat('9', 256)]],
+    'a contact with a right-to-left override' => [['contacts' => ["security\u{202E}moc.elpmaxe@"]]],
+    'software_id with a line break' => [['software_id' => "editor\nVerified client"]],
+    'software_version with a zero-width space' => [['software_version' => "1\u{200B}.0"]],
 ]);
 
 it('returns no client field the client did not send, or sent as null', function (array $sentFields): void {

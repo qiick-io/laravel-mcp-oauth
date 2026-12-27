@@ -34,10 +34,6 @@ commands are public by name and signature (below), not as PHP classes.
 - `RevokeUserOAuthGrantsAction` (class)
 - `SwitchMcpOAuthAction` (class)
 
-### `Qiick\McpOAuth\Bridge`
-
-- `FamilyRevokingRefreshTokenRepository` (class)
-
 ### `Qiick\McpOAuth\Contracts`
 
 Products can implement these contracts. `AdminSwitchContract` is the
@@ -185,7 +181,7 @@ own page resolves these two classes from the container instead:
   answer 404 on null. `pendingRevocationsOf($grantIds)` returns the ids whose
   revocation has started and is not recorded yet.
 - `RevokeConnectedAppAction::execute($grant, $user)` revokes the user's own
-  grant. `revokeAfterAccountSecurityChange($grant, $reason)` does it without a
+  grant and throws `AuthorizationException` for another user's. `revokeAfterAccountSecurityChange($grant, $reason)` does it without a
   user, for a password or two-factor change or a retry job. Both return false
   while another request holds the revocation: the credentials are already
   disabled and `mcp-oauth:complete-revocations` finishes it.
@@ -381,7 +377,7 @@ A present invalid value stops boot with an error naming the key.
 | --- | --- |
 | `mcp_enabled` | none: the product's own MCP flag |
 | `mcp_path` | none |
-| `bind_consent_to_browser` | none (boolean, defaults to false) |
+| `bind_consent_to_browser` | none (boolean, defaults to true) |
 | `access_token_ttl_minutes` | `MCP_OAUTH_ACCESS_TOKEN_TTL_MINUTES` |
 | `refresh_token_ttl_days` | `MCP_OAUTH_REFRESH_TOKEN_TTL_DAYS` |
 | `auth_code_ttl_minutes` | `MCP_OAUTH_AUTH_CODE_TTL_MINUTES` |
@@ -424,7 +420,8 @@ A present invalid value stops boot with an error naming the key.
   exits 1 beside a foreign Passport or laravel/mcp OAuth route, or when
   enabled OAuth is unready, unavailable at the origin or has no session guard
   in `passport.guard`. It warns about the `array` cache store and about an
-  `APP_URL` with an upper-case scheme or host. With Companion
+  `APP_URL` with an upper-case scheme or host, or with the default port
+  (`https://host:443`). With Companion
   enabled, it exits 1 and warns when a shipped definition is missing,
   blocked by a host rule or its host policy cannot be read. It also prints
   how many client metadata rows have no Passport client left. It checks the
@@ -552,7 +549,8 @@ blueprints into `database/stubs/mcp-oauth` for the
 The `error` values on the wire are OAuth's, by surface. Every OAuth endpoint
 also answers `temporarily_unavailable` (503) while the Passport keys are
 missing. `/mcp` and the endpoints with a rate limit do so while the cache store
-is unreachable.
+is unreachable. `/oauth/token` also does so when the database fails while it
+issues tokens: a refresh was rolled back and can be repeated with the same token.
 
 | Surface | `error` values |
 | --- | --- |

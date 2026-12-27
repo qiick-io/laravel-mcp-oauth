@@ -94,6 +94,10 @@ final class CheckMcpOAuthCommand extends Command
             $this->warn('Write the scheme and host of APP_URL in lower case: clients compare the issuer as an exact string.');
         }
 
+        if (preg_match('~\A(https://[^/]*:443|http://[^/]*:80)(/|\z)~i', $mcpOAuthServer->issuer()) === 1) {
+            $this->warn('Leave the default port out of APP_URL: clients compare the issuer as an exact string.');
+        }
+
         $this->line('Resource: '.$mcpOAuthServer->resourceIdentifier());
         $this->line('Passport keys: '.$keySource.', '.($hasUsableKeys ? 'usable' : 'missing or unusable'));
         $this->line('Foreign Passport routes: '.($foreignRouteNames === [] ? 'none' : implode(', ', $foreignRouteNames)));

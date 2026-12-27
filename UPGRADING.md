@@ -5,6 +5,111 @@ The first release candidate, `1.0.0-rc.1`, freezes the package's
 betas used disposable schemas and could change the public API. From
 `1.0.0` on, the API follows Semantic Versioning and the deprecation policy.
 
+## 1.0.0-rc.10
+
+From `1.0.0-rc.9`, run `composer require qiick/laravel-mcp-oauth:1.0.0-rc.10 --with-all-dependencies`,
+then `php artisan mcp-oauth:check`. There is no migration. Restart long-lived
+workers and rebuild the config and route caches after deploying the updated
+code. One config default changes: `bind_consent_to_browser` is now `true`.
+
+This release contains a security fix. Upgrade promptly.
+
+### Redirect URI hosts
+
+Clients with a bracketed redirect host that canonicalises to IPv4 must register
+again with a supported redirect URI. For local callbacks, use the direct loopback
+address `127.0.0.1` or `[::1]`.
+
+### Outbound 1.0.0-rc.6 and Access 1.0.0-rc.9 or later
+
+The package requires `qiick/laravel-outbound:^1.0.0-rc.6` and
+`qiick/laravel-access:^1.0.0-rc.9`. Outbound releases up to rc.5 are affected by
+[GHSA-47xv-f877-7fwf](https://github.com/qiick-io/laravel-outbound/security/advisories/GHSA-47xv-f877-7fwf),
+[GHSA-r3pv-xv7j-p946](https://github.com/qiick-io/laravel-outbound/security/advisories/GHSA-r3pv-xv7j-p946)
+or
+[GHSA-rhg7-5ff2-679h](https://github.com/qiick-io/laravel-outbound/security/advisories/GHSA-rhg7-5ff2-679h).
+Access releases up to rc.8 are affected by
+[GHSA-8x9w-22g5-6xwx](https://github.com/qiick-io/laravel-access/security/advisories/GHSA-8x9w-22g5-6xwx)
+or
+[GHSA-cp83-pm58-gq9c](https://github.com/qiick-io/laravel-access/security/advisories/GHSA-cp83-pm58-gq9c).
+Run `composer update qiick/laravel-mcp-oauth qiick/laravel-access qiick/laravel-outbound --with-all-dependencies`.
+
+### Erasure runs a second pass after the commit
+
+`McpOAuthEraser::erase()` repeats its pass once after the commit, in its own
+transaction, to erase a token issued while it was starting. If you call it
+inside a transaction of your own:
+
+- The second pass runs after your commit, not inside `erase()`.
+- If it fails, a `RuntimeException` leaves your `DB::transaction()` call although
+  everything in that transaction is already committed. Do not treat it as a
+  rollback. Call `erase()` again with the same arguments.
+- The failure also stops the other after-commit callbacks still waiting on the
+  shared transaction: for example queued jobs, and the events of erasers called
+  after this one. `SubjectErasedEvent` is not dispatched either. Run them again yourself,
+  or call the eraser in a transaction of its own.
+
+The report no longer has a `detached:oauth_refresh_tokens` store. Keep
+`mcp-oauth:prune-unused-clients` scheduled: it is the only job that deletes
+refresh tokens without an access token.
+
+### Consent is bound to the browser by default
+
+`mcp-oauth.bind_consent_to_browser` now defaults to `true`. A product that
+never set the key, or whose published `config/mcp-oauth.php` has no such key,
+gets the binding with this release:
+
+- The first `GET /oauth/authorize` answers a redirect to a continuation on the
+  same route and sets the `__Host-mcp-oauth-consent` cookie. A signed-in user
+  makes two authorize GETs, a guest commonly three, and each counts toward the
+  authorize limits. Tests that expect the consent page on the first GET must
+  follow the redirect with the cookie.
+- Rendering the page, previewing access, approving and denying need the
+  matching cookie. An authorization that is open during the deploy answers 403:
+  the user starts it again.
+- The cookie is `Secure`. On a plain-HTTP localhost issuer a browser that drops
+  `Secure` cookies there (Safari) gets a 403 on consent.
+- Adopt the consent page contract first if you have not:
+  [Browser and confirmation protections](docs/consent-page.md#browser-and-confirmation-protections).
+
+To keep the old behaviour, set the key in the product's `config/mcp-oauth.php`.
+Do this only for local plain-HTTP development, for example:
+
+```php
+'bind_consent_to_browser' => str_starts_with((string) config('app.url'), 'https://'),
+```
+
+A product that already sets the key changes nothing.
+
+### Changed responses
+
+- **Client registration:** `contacts`, `software_id` and `software_version` with
+  control or invisible formatting characters are refused with
+  `invalid_client_metadata`, like the client name.
+- **`POST /oauth/token`** answers 503 `temporarily_unavailable` instead of 500
+  when the database fails while it issues tokens. Update monitoring that
+  expects the 500.
+- **Discovery documents** answer 404 to every method while OAuth is off. With
+  OAuth on, a plain `OPTIONS` answers 405. CORS preflights do not change.
+- **`mcp-oauth:check`** also warns about a default port in `APP_URL`, such as
+  `https://host:443`. The warning does not change its exit code.
+
+### Changes for product code
+
+- **Token events:** listeners of Passport's `AccessTokenCreated`,
+  `AccessTokenRevoked` and `RefreshTokenCreated` now run inside the refresh
+  transaction. Dispatch queued jobs from them with `afterCommit()`.
+- **`RevokeConnectedAppAction::execute()`** throws `AuthorizationException` for
+  a grant that is not the given user's own. Find the grant with
+  `ConnectedAppsService::activeGrantOf()`.
+- **Client administration routes:** the permission middleware you name for
+  `McpOAuthAdminRoutes::register()` must be an instance-level one, because these
+  routes act on the whole instance.
+- **No longer public API:** `Bridge\FamilyRevokingRefreshTokenRepository`,
+  `McpOAuthRoutes::servingProblems()`, `laravelMcpOAuthRouteNames()` and
+  `foreignPassportRouteNames()`, and `RetiredEnvironmentGuard::retiredSwitches()`
+  and `presentVariables()`. Use `mcp-oauth:check` for what the five methods report.
+
 ## 1.0.0-rc.9
 
 From `1.0.0-rc.8`, run `composer require qiick/laravel-mcp-oauth:1.0.0-rc.9`,

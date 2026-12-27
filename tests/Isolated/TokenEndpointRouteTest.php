@@ -1211,12 +1211,24 @@ it('does not leave an access or refresh token when the binding is erased before 
         $parameters = refreshRequest($client, (string) $issued->json('refresh_token'));
     }
 
-    Passport::token()::creating(static function (): void {
-        // This is the data-store state after erasure, immediately before Passport writes.
+    $erase = static function (): void {
         GrantBindingsService::query()->delete();
         Passport::refreshToken()->newQuery()->delete();
         Passport::token()->newQuery()->delete();
-    });
+    };
+
+    if ($isRefresh) {
+        // A refresh holds the binding while it writes, so an erasure can only commit
+        // between the check of the ceiling, the last of the validation, and that lock.
+        DB::listen(static function (QueryExecuted $query) use ($erase): void {
+            if ($query->connection->transactionLevel() === 0 && str_contains($query->sql, 'resource_grants')) {
+                $erase();
+            }
+        });
+    } else {
+        // This is the data-store state after erasure, immediately before Passport writes.
+        Passport::token()::creating($erase);
+    }
 
     postToken($this, $parameters)->assertStatus(400)->assertExactJson(INVALID_GRANT_BODY);
     expect(Passport::token()->newQuery()->count())->toBe(0)
@@ -1284,7 +1296,9 @@ it('holds the grant binding lock while writing the new access token', function (
     try {
         postToken($this, $parameters)->assertOk();
         expect($wasBoundInTransaction)->toBeTrue();
-        expect($bindingQueries)->toBe($driver === 'sqlite' ? ['reserve SQLite writer', 'read binding'] : ['read binding']);
+        $lockQueries = $driver === 'sqlite' ? ['reserve SQLite writer', 'read binding'] : ['read binding'];
+        // A refresh takes the lock before its first write, and binding the token takes it again.
+        expect($bindingQueries)->toBe($isRefresh ? [...$lockQueries, ...$lockQueries] : $lockQueries);
     } finally {
         DB::purge('binding_peer');
     }

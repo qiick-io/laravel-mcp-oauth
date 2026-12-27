@@ -39,11 +39,14 @@ Published betas used disposable schemas and pre-release contracts. Follow
 - illuminate/console, contracts, database, http, routing, support
   `^12.41.1 \|\| ^13.0` (never `laravel/framework`)
 - `laravel/passport ^13.12`, `laravel/mcp ^1.2`, `league/uri ^7.8`
-- `qiick/laravel-outbound ^1.0` and `qiick/laravel-access ^1.0`.
+- `qiick/laravel-outbound ^1.0.0-rc.6` and `qiick/laravel-access ^1.0.0-rc.9`.
   Apply Access's principal and resource grant migrations, and Spatie's permission tables before
-  them, ahead of the OAuth binding migration. Access loads its own while
-  `access.resource_grants.migrations` is `true`; otherwise publish them with
-  `php artisan vendor:publish --tag=access-resource-migrations`.
+  them, ahead of the OAuth binding migration. Access loads its principal migration itself.
+  It loads the resource grant migration, or publishes it with
+  `php artisan vendor:publish --tag=access-resource-migrations`, only while
+  `access.resource_grants.enabled` is `true`. Access ships it `false`, because it also
+  needs Access's resource grant bindings. Without them, copy the file in
+  `vendor/qiick/laravel-access/database/migrations/resources` into `database/migrations`.
   `mcp-oauth:check` verifies the required live schema.
 - An integer user key and one default database connection shared by Passport,
   MCP OAuth and Laravel Access. Use PostgreSQL 14+, MySQL 8.4+, MariaDB
@@ -87,8 +90,9 @@ Order it after Passport creates `oauth_access_tokens` and use the key type of
 the product's grant table.
 `php artisan vendor:publish --tag=mcp-oauth-binding-stub` copies examples for
 both key types into `database/stubs/mcp-oauth`. They are Blueprint callbacks to
-copy into that migration, not migrations. In the same migration, index
-`client_id` on `oauth_access_tokens` and `oauth_auth_codes`. Run
+copy into that migration, not migrations. They already index `client_id` on
+`oauth_access_tokens`. In the same migration, index `client_id` on
+`oauth_auth_codes` too. Run
 `php artisan mcp-oauth:check` after migrating and wiring the host adapters.
 
 The service provider is auto-discovered. Products implement the contracts
@@ -195,6 +199,11 @@ Route::middleware(['web', 'auth'])->prefix('admin')->group(
 );
 ```
 
+These routes act on the whole instance: they list every registered client and
+block clients and redirect hosts for everyone. Their only authorization is the
+middleware you name, so name an instance-level permission. In a product with
+organisations, never use one that an organisation admin holds.
+
 | Route | Does |
 | --- | --- |
 | `GET mcp-oauth-clients` | JSON: the package's clients (50 a page) and the blocked hosts |
@@ -249,8 +258,9 @@ DynamoDB); with a local store each server runs the jobs.
   only while `oauth_clients` has no row with that id (checked in the same
   statement), then every Passport code and access token whose client row is
   gone, registered or not, then every refresh token whose access token is
-  gone. It reads Passport's tables past any global scope on their models and
-  deletes by subquery, whatever the number of rows.
+  gone. It reads Passport's tables past any global scope on their models, walks
+  them by primary key 1,000 rows at a time and commits each page on its own,
+  whatever the number of rows.
 - `mcp-oauth:prune-auth-code-exchanges` walks the exchange rows one at a time.
 - `mcp-oauth:complete-revocations` completes the Connected apps revokes whose
   request failed or stopped (an audit sink down, say), once the operation's
@@ -303,8 +313,7 @@ codes, access tokens and refresh tokens of existing clients, forget their
 pending consent requests in the cache after commit (`cache:pending-authorization`;
 an organisation-scoped run keeps them as `outside_organisation_scope`; a write
 already in flight can store one more entry, encrypted, unused once the user row
-is gone and expired within ten minutes), one statement
-per table, registered by the package or not (a client whose
+is gone and expired within ten minutes), registered by the package or not (a client whose
 `oauth_client_metadata` row was lost looks exactly like the product's own).
 They unlink the author of each affected redirect-host block and erase its
 notes while keeping the block active. Consent decisions remain as evidence
@@ -336,9 +345,20 @@ erasure attribute it to no one. `mcp-oauth:prune-unused-clients` deletes every
 such code and access token, registered or not; run it before an erasure if
 those must be gone too. A refresh token whose access token is gone, as
 Passport's `passport:purge --expired` leaves one (it deletes expired access tokens
-first), holds no user key either: erasure deletes all such rows as
-housekeeping and reports them as the `detached:<table>` store, the export
-cannot include them, and the prune deletes them too.
+first), holds no user key either: export and erasure leave it out, and the
+same prune deletes it. An erasure therefore only locks and counts the
+person's own rows: it reads their keys without a lock and writes row by row.
+After the commit it repeats the pass once, in its own transaction, for a token
+issued while it was starting.
+
+Inside a transaction of your own, that second pass runs after your commit. If it
+fails, it throws a `RuntimeException` out of your `DB::transaction()` call, or
+out of `erase()` without one, when everything before it is already committed:
+nothing is rolled back. Laravel then skips the after-commit callbacks still
+waiting on that transaction, such as jobs dispatched with `afterCommit()` after
+the erasure, and `SubjectErasedEvent` is not dispatched. Catch it outside the
+transaction, call `erase()` again with the same arguments, and run again what
+those callbacks do. Keep the person's identifiers until the erasure has succeeded.
 
 Schedule `passport:purge --expired --hours=720` at the default 30-day refresh
 token lifetime. Set `--hours` to at least 24 times the longest refresh token
@@ -438,12 +458,13 @@ export and erasure accept an optional `organisationId` to scope the request.
 | Shared proxy addresses | Trust only your reverse proxies so address-based limits and consent evidence use the caller address |
 | Hostile redirect hosts | League URI only; ASCII hosts; UTS #46; exact/subdomain block |
 | Host-header discovery poisoning | Issuer and resource from `APP_URL` only |
-| Refresh-token theft / races | Atomic rotation; family + grant revocation; live binding required |
+| Refresh-token theft / races | Atomic rotation in one transaction, so a refresh that failed can be retried; family + grant revocation on reuse; live binding required |
 | Code replay | One-shot codes; a replay revokes the grant and every token issued with it |
 | A token used after revocation | `/mcp` re-checks token, audience, client, blocked hosts and bound grant on every call; nothing cached |
 | Credential guessing at `/mcp` | Per-address failure brake (429 before the credential is read). Clients behind one shared address (carrier NAT, a corporate egress) share the counter: raise `mcp_auth_failures_per_minute` or throttle sharper at the edge |
 | Missing Passport keys | 503 `temporarily_unavailable`; switch refuses to turn on |
 | Cache store down | 503 `temporarily_unavailable` on register, authorize, token, revoke and `/mcp`, API keys included: no request passes without its limiter |
+| Database failure during a token request | 503 `temporarily_unavailable` on token; a refresh is rolled back whole and its token still works |
 
 See the [security checklist](docs/security-checklist.md) for tested controls.
 

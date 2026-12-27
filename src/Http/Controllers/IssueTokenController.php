@@ -7,9 +7,11 @@ namespace Qiick\McpOAuth\Http\Controllers;
 use Laravel\Passport\Http\Controllers\AccessTokenController;
 use League\OAuth2\Server\AuthorizationServer;
 use League\OAuth2\Server\Exception\OAuthServerException;
+use PDOException;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Qiick\McpOAuth\Actions\RevokeAuthCodeTokensAction;
+use Qiick\McpOAuth\Http\Middleware\EnsureCacheAvailableMiddleware;
 use Qiick\McpOAuth\Services\TokenErrorResponseService;
 use SensitiveParameter;
 use Symfony\Component\HttpFoundation\Response;
@@ -23,10 +25,11 @@ use Symfony\Component\HttpFoundation\Response;
  * already removed client_credentials. AccessTokenCreated binds each new
  * token to its grant.
  *
- * Two changes: TokenErrorResponseService renders every refusal, so the
+ * Three changes: TokenErrorResponseService renders every refusal, so the
  * endpoint never says which check failed (RFC 6749 §5.2); and a used code
  * replayed after it expired still revokes the tokens issued with it, because
- * league refuses it for its expiry before OneShotAuthCodeRepository sees it.
+ * league refuses it for its expiry before OneShotAuthCodeRepository sees it;
+ * and a database failure answers a 503 the client can retry, not a 500.
  *
  * @internal
  */
@@ -52,6 +55,11 @@ final class IssueTokenController extends AccessTokenController
             }
 
             return $this->tokenErrorResponses->fromException($exception);
+        } catch (PDOException $exception) {
+            // A lock wait, a deadlock or a lost database. A refresh was rolled back whole, so its token still works.
+            report($exception);
+
+            return EnsureCacheAvailableMiddleware::unavailable();
         }
     }
 }

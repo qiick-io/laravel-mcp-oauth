@@ -4,12 +4,14 @@ declare(strict_types=1);
 
 namespace Qiick\McpOAuth\Bridge;
 
+use DateInterval;
 use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Laravel\Passport\Passport;
 use Laravel\Passport\Token;
+use League\OAuth2\Server\Entities\ClientEntityInterface;
 use League\OAuth2\Server\Exception\OAuthServerException;
 use League\OAuth2\Server\Grant\RefreshTokenGrant;
-use League\OAuth2\Server\Repositories\RefreshTokenRepositoryInterface;
+use League\OAuth2\Server\ResponseTypes\ResponseTypeInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Qiick\McpOAuth\Contracts\GrantStoreContract;
 use Qiick\McpOAuth\Data\TokenResourceSelectionData;
@@ -21,18 +23,47 @@ use SensitiveParameter;
 /**
  * RFC 8707 refresh across audiences consented in one grant. League validates
  * the original refresh, then receives the single scope approved for this
- * resource. Its existing compare-and-set rotation remains in force.
+ * resource. Its existing compare-and-set rotation remains in force, and runs in
+ * one transaction: a refresh that fails halfway leaves the old pair usable, so
+ * the client's retry is not taken for reuse (RFC 9700 §4.14.2).
  *
  * @internal
  */
 final class ResourceRefreshGrant extends RefreshTokenGrant
 {
+    /** The PSR request attribute that carries what was validated before the transaction. */
+    private const string VALIDATED_ATTRIBUTE = 'mcp-oauth.validated-refresh';
+
     public function __construct(
-        RefreshTokenRepositoryInterface $refreshTokens,
+        private readonly FamilyRevokingRefreshTokenRepository $refreshTokens,
         private readonly ConfigRepository $config,
         private readonly ResourceIndicatorsService $resourceIndicators,
     ) {
         parent::__construct($refreshTokens);
+    }
+
+    /**
+     * League validates, revokes the old pair and issues the new one in one call.
+     * Validation runs first, on its own: it revokes the family of a reused token,
+     * and that must commit although the request is refused.
+     */
+    public function respondToAccessTokenRequest(ServerRequestInterface $request, ResponseTypeInterface $responseType, DateInterval $accessTokenTTL): ResponseTypeInterface
+    {
+        $client = $this->validateClient($request);
+        $oldRefreshToken = $this->validateOldRefreshToken($request, $client->getIdentifier());
+        $validatedRequest = $request->withAttribute(self::VALIDATED_ATTRIBUTE, ['client' => $client, 'old_refresh_token' => $oldRefreshToken]);
+
+        return $this->refreshTokens->rotate(
+            fn (): ResponseTypeInterface => parent::respondToAccessTokenRequest($validatedRequest, $responseType, $accessTokenTTL),
+        );
+    }
+
+    protected function validateClient(ServerRequestInterface $request): ClientEntityInterface
+    {
+        /** @var array{client: ClientEntityInterface}|null $validated */
+        $validated = $request->getAttribute(self::VALIDATED_ATTRIBUTE);
+
+        return $validated['client'] ?? parent::validateClient($request);
     }
 
     /** Validate the payload before League reads its refresh-specific fields. */
@@ -50,6 +81,13 @@ final class ResourceRefreshGrant extends RefreshTokenGrant
     /** @return array<string, mixed> League's decrypted and validated refresh credential */
     protected function validateOldRefreshToken(ServerRequestInterface $request, string $clientId): array
     {
+        /** @var array{old_refresh_token: array<string, mixed>}|null $validated */
+        $validated = $request->getAttribute(self::VALIDATED_ATTRIBUTE);
+
+        if ($validated !== null) {
+            return $validated['old_refresh_token'];
+        }
+
         $oldRefreshToken = parent::validateOldRefreshToken($request, $clientId);
         $currentRequest = request();
         $selection = TokenResourceSelectionData::from($currentRequest);

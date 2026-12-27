@@ -45,7 +45,6 @@ final readonly class SubjectStores
         public Connection $connection,
         public array $tables,
         public array $credentials,
-        public Builder $detachedRefreshTokens,
         public string $clientMetadataTable,
         public string $blockedHostsTable,
         public Builder $blockedHosts,
@@ -125,9 +124,6 @@ final readonly class SubjectStores
         self::whereUserKey($subjectTokens, 'user_id', $userId, $engine);
         $refreshTokensOf = static fn (Builder $tokens): Builder => $connection->table($refreshToken->getTable())->useWritePdo()
             ->whereIn(new ExactAccessTokenIdExpression, (clone $tokens)->select('id'));
-        // Passport's own purge deletes an expired access token before its refresh
-        // token: such a refresh token names no user any more, so it is nobody's.
-        $detachedRefreshTokens = self::detachedRefreshTokens($connection);
         $subjectExchanges = $connection->table($exchange->getTable())->useWritePdo()
             ->where(function (Builder $rows) use ($userId, $subjectCodes, $subjectConsent, $publicIds): void {
                 $rows->where('user_identifier', $userId)
@@ -149,10 +145,9 @@ final readonly class SubjectStores
             // A revoke in flight has the tenant of its grant's binding.
             $subjectPendingRevocations->whereIn('grant_id', (clone $subjectBindings)->select('grant_id'));
             // Only package credentials with a verified tenant snapshot qualify.
-            // There is no tenant attribution on unrelated Passport credentials,
-            // detached refresh tokens or the instance-wide blocklist.
+            // There is no tenant attribution on unrelated Passport credentials
+            // or the instance-wide blocklist.
             $subjectBlocks->whereRaw('1 = 0');
-            $detachedRefreshTokens->whereRaw('1 = 0');
             $subjectCodes->whereIn(new ExactTextColumnExpression('id', $engine), $connection->table($exchange->getTable())->select('auth_code_id')
                 ->where('organisation_id', $organisationId)->where('user_identifier', $userId));
 
@@ -189,11 +184,13 @@ final readonly class SubjectStores
             // writes, as this does, and a client's lock row (no grant) is never read here.
             PendingRevocationsService::TABLE => $subjectPendingRevocations,
             GrantBindingData::TABLE => $subjectBindings,
-        ], $detachedRefreshTokens, $clientMetadata->getTable(), $blockedHost->getTable(), $subjectBlocks, $consent->getTable(), $subjectConsent);
+        ], $clientMetadata->getTable(), $blockedHost->getTable(), $subjectBlocks, $consent->getTable(), $subjectConsent);
     }
 
     /**
-     * Refresh tokens whose access token is gone, on the primary. An anti-join,
+     * Refresh tokens whose access token is gone, on the primary: Passport's own
+     * purge deletes an expired access token before its refresh token, which then
+     * names no user and is nobody's. An anti-join,
      * never NOT IN: past work_mem PostgreSQL rescans a NOT IN list for every
      * refresh token, which does not finish on a large table.
      *

@@ -422,6 +422,20 @@ it('refuses a client with a blocked redirect host as JSON', function (): void {
         ->assertJsonPath('error', 'invalid_client');
 });
 
+it('refuses authorization for a stored redirect host that embeds IPv4 (S23a)', function (string $host): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    $client = $this->createClient([
+        AuthorizeFlowTestCase::REGISTERED_REDIRECT_URI,
+        'https://'.$host.'/callback',
+    ]);
+
+    $this->actingAs($this->createUser())->get($this->authorizeUrl($client))
+        ->assertBadRequest()
+        ->assertJsonPath('error', 'invalid_client')
+        ->assertHeaderMissing('Location');
+})->with('redirect hosts with embedded IPv4');
+
 it('never redirects to a redirect_uri that does not match the registration', function (string $redirectUri, array $registeredUris): void {
     $this->enableOAuth();
     McpOAuthRoutes::register();

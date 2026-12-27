@@ -456,7 +456,7 @@ it('blocks a broad host only once confirmed, and says how many clients it revoke
     foreach ([[], ['is_confirmed' => false]] as $refused) {
         $this->actingAs($admin)->postJson('/mcp-oauth-clients/blocked-hosts', [...$payload, ...$refused])
             ->assertStatus(422)
-            ->assertJsonPath('errors.is_confirmed.0', static fn (string $message): bool => str_contains($message, " revokes {$clientCount} active clients"));
+            ->assertJsonPath('errors.is_confirmed.0', static fn (string $message): bool => str_contains($message, " revokes {$clientCount} active ".($clientCount === 1 ? 'client,' : 'clients,')));
     }
 
     expect(OAuthBlockedRedirectHost::query()->count())->toBe(0)

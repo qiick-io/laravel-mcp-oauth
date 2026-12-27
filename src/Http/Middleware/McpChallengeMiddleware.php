@@ -69,7 +69,9 @@ final class McpChallengeMiddleware
 
     /**
      * `Bearer realm="mcp"` and the parameters given, in RFC 6750 order; a
-     * quote or backslash in a value becomes an apostrophe (§3: not allowed).
+     * quote or backslash in a value becomes an apostrophe (§3: not allowed),
+     * and a line break or NUL a space, so a description the product wrote
+     * from request data cannot start another header.
      *
      * @param  array<string, string|null>  $parameters
      */
@@ -81,7 +83,7 @@ final class McpChallengeMiddleware
             $value = $parameters[$name] ?? null;
 
             if ($value !== null) {
-                $challenge .= ', '.$name.'="'.str_replace(['"', '\\'], "'", $value).'"';
+                $challenge .= ', '.$name.'="'.str_replace(['"', '\\', "\r", "\n", "\0"], ["'", "'", ' ', ' ', ' '], $value).'"';
             }
         }
 
