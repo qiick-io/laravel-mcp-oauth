@@ -8,6 +8,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-rc.11] - 2026-12-27
+
+### Changed
+
+- The README links to the security policy, and the release history covers RC1 and RC2 (#233).
+
+### Security
+
+- Harden MCP OAuth host policy enforcement.
+
+### Upgrade notes
+
+- Update from `1.0.0-rc.10` and reapply existing MCP OAuth host blocks. See [UPGRADING.md](UPGRADING.md#1000-rc11).
+
 ## [1.0.0-rc.10] - 2026-12-27
 
 ### Changed
@@ -254,13 +268,45 @@ Security: fixes GHSA-m87h-48h8-j552
 - Account security revocation action, refresh reuse activity listener,
   30-day Connected apps history and opt-in organisation grant oversight.
 
-- Root `llms.txt` and a README "what / who / not for" section so agents, GitHub and Packagist share one description.
+### Fixed
+
+- Account security revocation attempts every grant and reports incomplete
+  revocations. Held operations disable credentials while bookkeeping finishes.
+- Browser-bound consent gives the rendered page its own decision window and
+  accepts an upstream Basic challenge with a valid application session.
+
+### Upgrade notes
+
+- From `1.0.0-rc.2`, bump the Composer pin to `1.0.0-rc.3` and adopt the
+  consent and grant lifecycle protections (browser-bound consent, sensitive
+  scopes, account revocation, Connected apps history). No schema migration.
+  See [UPGRADING.md](UPGRADING.md#1000-rc3).
+- From a beta, follow the full release-candidate path in
+  [UPGRADING.md](UPGRADING.md) (Access and Outbound `^1.0`, admin switches,
+  Companion and revocation contracts, pending-revocation migration).
+
+## [1.0.0-rc.2] - 2026-12-15
+
+### Added
+
 - `RetiredEnvironmentGuard` allow-lists build and maintenance Artisan commands
   (`package:discover`, config / optimize / view / route / event cache clears,
   `migrate:status`, `*:upgrade`, plus `allowCommands()`) while retired
   `MCP_OAUTH_*` switches remain set, so Composer `post-autoload-dump` and
   product upgrades can run. Ordinary boots still refuse; OAuth stays forced
   off until the variables are removed.
+- Optional `BatchGrantLookupContract`: a product implements it on its
+  `GrantStoreContract` binding to read grants in bulk during consent
+  retention. A store using the original contract receives one `find()` call
+  per distinct grant.
+- `McpOAuthServer::userPseudonym()` derives the pseudonym that OAuth events
+  use for `userIdentifier` and `actorIdentifier` from a known Passport user key.
+
+## [1.0.0-rc.1] - 2026-12-14
+
+### Added
+
+- Root `llms.txt` and a README "what / who / not for" section so agents, GitHub and Packagist share one description.
 
 ### Changed
 
@@ -273,11 +319,6 @@ Security: fixes GHSA-m87h-48h8-j552
   [UPGRADING](./UPGRADING.md#companion-and-revocation-switches-admin-settings-not-env).
 
 ### Fixed
-
-- Account security revocation attempts every grant and reports incomplete
-  revocations. Held operations disable credentials while bookkeeping finishes.
-- Browser-bound consent gives the rendered page its own decision window and
-  accepts an upstream Basic challenge with a valid application session.
 
 - The pending authorization request no longer lives in the session. With the
   `cookie` session driver, the serialized request made the encrypted session
@@ -522,16 +563,6 @@ Security: fixes GHSA-m87h-48h8-j552
   named, and comments give the reason instead of a private design id; the
   Signaculum-guard error no longer cites one. No behaviour changes (#99).
 - Pint now requires a blank line before control-flow statements (#99).
-
-### Upgrade notes
-
-- From `1.0.0-rc.2`, bump the Composer pin to `1.0.0-rc.3` and adopt the
-  consent and grant lifecycle protections (browser-bound consent, sensitive
-  scopes, account revocation, Connected apps history). No schema migration.
-  See [UPGRADING.md](UPGRADING.md#1000-rc3).
-- From a beta, follow the full release-candidate path in
-  [UPGRADING.md](UPGRADING.md) (Access and Outbound `^1.0`, admin switches,
-  Companion and revocation contracts, pending-revocation migration).
 
 ## [1.0.0-beta.2] - 2026-11-28
 
@@ -941,7 +972,8 @@ migrations (`UPGRADING.md`).
   `composer.json` `require` entry with constraint rationale, usage,
   maintainer, license, known risk and an in-package exit plan.
 
-[Unreleased]: https://github.com/qiick-io/laravel-mcp-oauth/compare/v1.0.0-rc.10...develop
+[Unreleased]: https://github.com/qiick-io/laravel-mcp-oauth/compare/v1.0.0-rc.11...develop
+[1.0.0-rc.11]: https://github.com/qiick-io/laravel-mcp-oauth/compare/v1.0.0-rc.10...v1.0.0-rc.11
 [1.0.0-rc.10]: https://github.com/qiick-io/laravel-mcp-oauth/compare/v1.0.0-rc.9...v1.0.0-rc.10
 [1.0.0-rc.9]: https://github.com/qiick-io/laravel-mcp-oauth/compare/v1.0.0-rc.8...v1.0.0-rc.9
 [1.0.0-rc.8]: https://github.com/qiick-io/laravel-mcp-oauth/compare/v1.0.0-rc.7...v1.0.0-rc.8
@@ -950,5 +982,7 @@ migrations (`UPGRADING.md`).
 [1.0.0-rc.5]: https://github.com/qiick-io/laravel-mcp-oauth/compare/v1.0.0-rc.4...v1.0.0-rc.5
 [1.0.0-rc.4]: https://github.com/qiick-io/laravel-mcp-oauth/compare/v1.0.0-rc.3...v1.0.0-rc.4
 [1.0.0-rc.3]: https://github.com/qiick-io/laravel-mcp-oauth/compare/v1.0.0-rc.2...v1.0.0-rc.3
+[1.0.0-rc.2]: https://github.com/qiick-io/laravel-mcp-oauth/compare/v1.0.0-rc.1...v1.0.0-rc.2
+[1.0.0-rc.1]: https://github.com/qiick-io/laravel-mcp-oauth/compare/v1.0.0-beta.2...v1.0.0-rc.1
 [1.0.0-beta.2]: https://github.com/qiick-io/laravel-mcp-oauth/compare/v1.0.0-beta.1...v1.0.0-beta.2
 [1.0.0-beta.1]: https://github.com/qiick-io/laravel-mcp-oauth/releases/tag/v1.0.0-beta.1

@@ -45,6 +45,21 @@ final class ClientAdminService
     }
 
     /**
+     * Load the document identifier alongside each client for bounded host scans.
+     *
+     * @return Builder<Client>
+     */
+    public static function packageClientsWithMetadataDocumentUrl(): Builder
+    {
+        $clients = self::packageClients();
+
+        return $clients->addSelect([
+            'metadata_document_url' => OAuthClientMetadata::query()->select('metadata_document_url')
+                ->whereColumn('client_id', $clients->getModel()->qualifyColumn('id')),
+        ]);
+    }
+
+    /**
      * @return LengthAwarePaginator<int, array{id: string, name: string, redirectHosts: list<string>, isRevoked: bool, hasEverAuthorized: bool, createdAt: string|null}>
      */
     public function clients(): LengthAwarePaginator
@@ -100,8 +115,13 @@ final class ClientAdminService
     {
         $guard = new RedirectUriGuard(new BlockedHostCatalog([new BlockedRedirectHostData($normalizedHost, $isSubdomainMatched)]));
 
-        return self::packageClients()->where('revoked', false)->lazyById()
-            ->filter(static fn (Client $client): bool => $guard->clientHasBlockedRedirectHost($client))
+        return self::packageClientsWithMetadataDocumentUrl()->useWritePdo()->where('revoked', false)->lazyById()
+            ->filter(static function (Client $client) use ($guard): bool {
+                /** @var string|null $metadataDocumentUrl The nullable document URL selected alongside the client */
+                $metadataDocumentUrl = $client->getAttribute('metadata_document_url');
+
+                return $guard->clientHasBlockedHost($client, $metadataDocumentUrl);
+            })
             ->count();
     }
 

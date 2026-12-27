@@ -624,6 +624,12 @@ The fleet erasure suite runs on SQLite, MySQL, MariaDB and PostgreSQL 17 and
 18. The PostgreSQL provider comparison test uses the ICU collations in the
 official PostgreSQL images pulled through `mirror.gcr.io`.
 
+## Security
+
+Report vulnerabilities privately, as described in [SECURITY.md](./SECURITY.md).
+Its [supported versions](./SECURITY.md#supported-versions) section is the
+support policy: which lines get fixes, and for how long.
+
 ## License
 
 [MIT](./LICENSE)
