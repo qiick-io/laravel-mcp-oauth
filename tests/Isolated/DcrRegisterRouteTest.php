@@ -298,6 +298,18 @@ it('refuses registration for a redirect host with embedded IPv4', function (stri
     expect(Client::query()->count())->toBe(0);
 })->with('redirect hosts with embedded IPv4');
 
+it('refuses invalid URI syntax during dynamic client registration', function (string $redirectUri): void {
+    enableMcpOAuthWithKeys();
+    config()->set('mcp.redirect_domains', ['*']);
+    McpOAuthRoutes::register();
+
+    $this->postJson('/oauth/register', ['redirect_uris' => [$redirectUri]])
+        ->assertBadRequest()
+        ->assertJsonPath('error', 'invalid_redirect_uri');
+
+    expect(Client::query()->exists())->toBeFalse();
+})->with('invalid registration redirect URIs');
+
 it('registers IPv4 and IPv6 loopback redirects as native', function (string $redirect): void {
     enableMcpOAuthWithKeys();
     config()->set('mcp.redirect_domains', ['http://127.0.0.1']);
@@ -647,6 +659,10 @@ it('refuses client fields it cannot accept (RFC 7591 §3.2.2)', function (array 
     'application_type not a string' => [['application_type' => ['native']]],
     'tos_uri over http' => [['tos_uri' => 'http://app.example/terms']],
     'policy_uri on a private address' => [['policy_uri' => 'https://10.0.0.1/privacy']],
+    'logo_uri with a bidi override' => [['logo_uri' => "https://app.example/lo\u{202E}go"]],
+    'client_uri with a zero-width space' => [['client_uri' => "https://app.example/cl\u{200B}ient"]],
+    'tos_uri with a bidi isolate' => [['tos_uri' => "https://app.example/te\u{2067}rms"]],
+    'policy_uri with a word joiner' => [['policy_uri' => "https://app.example/pri\u{2060}vacy"]],
     'tos_uri over 2048 characters' => [['tos_uri' => 'https://app.example/'.str_repeat('t', 2029)]],
     'policy_uri over 2048 characters' => [['policy_uri' => 'https://app.example/'.str_repeat('p', 2029)]],
     'contacts a string' => [['contacts' => 'a@b.c']],

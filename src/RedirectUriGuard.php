@@ -26,7 +26,7 @@ use Throwable;
  */
 final class RedirectUriGuard
 {
-    private const int MAX_HTTP_PORT = 65535;
+    private const int MAX_PORT = 65535;
 
     public function __construct(
         private readonly BlockedHostCatalog $blockedHosts = new BlockedHostCatalog,
@@ -196,7 +196,7 @@ final class RedirectUriGuard
             return null;
         }
 
-        if (isset($matches[2]) && (int) $matches[2] > self::MAX_HTTP_PORT) {
+        if (isset($matches[2]) && (int) $matches[2] > self::MAX_PORT) {
             return null;
         }
 
@@ -380,7 +380,8 @@ final class RedirectUriGuard
      * Single parse for every guard check, shared with ClientMetadataUriGuard.
      * Refuses fragment, backslash, userinfo, hostless http(s), percent-encoded
      * hosts, non-ASCII hosts, non-dotted-decimal IPv4 forms and bracketed
-     * literals that canonicalise to IPv4.
+     * literals that canonicalise to IPv4. Raw invisible formatting, invalid
+     * port numbers and ambiguous trailing dots are refused here as well.
      *
      * Parsing only, not validation: it does not apply the scheme allow-list
      * (dangerous schemes pass), the loopback-only rule for http, the
@@ -394,6 +395,12 @@ final class RedirectUriGuard
      */
     public function parseCanonical(string $redirectUri): ParsedRedirectUriData
     {
+        // Check the raw URI before parsing so formatting characters cannot affect its display.
+        // A Unicode match error also refuses malformed UTF-8.
+        if (preg_match('/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u', $redirectUri) !== 0) {
+            throw new InvalidArgumentException('URI contains control or invisible formatting characters or invalid UTF-8.');
+        }
+
         if (str_contains($redirectUri, '#')) {
             throw new InvalidArgumentException('Redirect URI must not contain a fragment.');
         }
@@ -429,6 +436,11 @@ final class RedirectUriGuard
         }
 
         $port = $parts['port'];
+
+        if ($port !== null && $port > self::MAX_PORT) {
+            throw new InvalidArgumentException('URI port must not exceed '.self::MAX_PORT.'.');
+        }
+
         $path = $parts['path'];
         // `cb?` and `cb` are the same redirect: an empty query is no query.
         $query = $parts['query'] === '' ? null : $parts['query'];
@@ -444,6 +456,13 @@ final class RedirectUriGuard
         $this->assertRedirectHostIsAscii($rawHost);
 
         $normalizedHost = $this->normalizeHost($rawHost);
+
+        // A DNS name may have one root dot. Loopback uses the literal host spelling.
+        if (str_ends_with($rawHost, '.')
+            && (str_ends_with($rawHost, '..') || in_array($normalizedHost, $this->loopbackHosts(), true))) {
+            throw new InvalidArgumentException('URI host has an invalid trailing dot.');
+        }
+
         $isIpv6Literal = str_starts_with($rawHost, '[');
 
         // A browser uses the literal IPv6 destination. Folding serves host blocks only.
