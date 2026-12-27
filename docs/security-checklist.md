@@ -48,6 +48,7 @@ on SQLite, PostgreSQL 17, MySQL 8.4, and MariaDB 10.11 and 11.4.
 | S21 | Token response names `scope=mcp:use` | `Unit/McpBearerTokenResponseTest`; `Isolated/TokenEndpointRouteTest` | Covered |
 | S22 | Fragments and dangerous schemes refused, even when listed | `Unit/RedirectUriGuardTest` "refuses fragments and dangerous schemes even when listed as custom"; `Unit/RedirectUriGuardAdversarialTest` | Covered |
 | S23 | `https`, loopback `http`, listed schemes accepted; other `http` refused | `Unit/RedirectUriGuardTest` "accepts https and loopback http including IPv6"; `Unit/RedirectUriGuardCanonicalParseTest` N1; `Http/RealHttpFlowTest` step 2 | Covered |
+| S23a | Bracketed redirect hosts that canonicalise to IPv4 are refused during client registration and authorization | `Unit/RedirectUriGuardCanonicalParseTest`; `Isolated/DcrRegisterRouteTest`; `Isolated/ClientMetadataDocumentsTest` S23a; `Isolated/AuthorizeConsentRouteTest` S23a | Covered |
 | S24 | `http://[::1]` completes the whole flow | `Http/RealHttpFlowTest` "runs the whole flow to tools/list with an IPv6 loopback callback" | Covered |
 | S25 | Non-ASCII registered hosts refused | `Unit/RedirectUriGuardTest` "refuses non-ASCII registered hosts"; `Unit/RedirectUriGuardAdversarialTest` | Covered |
 | S26 | League `UriString` only; no `parse_url` in `src/` | `Arch/PackageArchitectureTest` "src never calls parse_url"; `Unit/RedirectUriGuardAdversarialTest` "forbids parse_url anywhere under src" | Covered |

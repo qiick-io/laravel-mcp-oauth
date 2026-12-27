@@ -18,9 +18,9 @@ use Throwable;
  * UTS #46 nontransitional STD3 for admin input, exact or subdomain block.
  * One canonical parse feeds registration, scheme, hostOf and blocklist checks. Fragment, backslash and
  * userinfo are refused.
- * http(s) always requires a non-empty authority host; IP hosts are canonicalised
- * (IPv6 via inet_pton/ntop, ::ffff: unmapped) and non-dotted-decimal IPv4 forms
- * are refused. Non-loopback http is refused (RFC 8252).
+ * http(s) always requires a non-empty authority host. Redirects refuse
+ * ambiguous IPv4 forms and IPv6 literals that canonicalise to IPv4.
+ * Non-loopback http is refused (RFC 8252).
  *
  * @api
  */
@@ -379,7 +379,8 @@ final class RedirectUriGuard
     /**
      * Single parse for every guard check, shared with ClientMetadataUriGuard.
      * Refuses fragment, backslash, userinfo, hostless http(s), percent-encoded
-     * hosts, non-ASCII hosts and non-dotted-decimal IPv4 forms.
+     * hosts, non-ASCII hosts, non-dotted-decimal IPv4 forms and bracketed
+     * literals that canonicalise to IPv4.
      *
      * Parsing only, not validation: it does not apply the scheme allow-list
      * (dangerous schemes pass), the loopback-only rule for http, the
@@ -442,13 +443,21 @@ final class RedirectUriGuard
 
         $this->assertRedirectHostIsAscii($rawHost);
 
+        $normalizedHost = $this->normalizeHost($rawHost);
+        $isIpv6Literal = str_starts_with($rawHost, '[');
+
+        // A browser uses the literal IPv6 destination. Folding serves host blocks only.
+        if ($isIpv6Literal && filter_var($normalizedHost, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false) {
+            throw new InvalidArgumentException('Redirect host must use a direct IPv4 or IPv6 address.');
+        }
+
         return new ParsedRedirectUriData(
             $normalizedScheme,
-            $this->normalizeHost($rawHost),
+            $normalizedHost,
             $port,
             $path,
             $query,
-            isIpv6Literal: str_starts_with($rawHost, '['),
+            isIpv6Literal: $isIpv6Literal,
         );
     }
 

@@ -14,7 +14,7 @@ use Qiick\McpOAuth\Internal\BlockedHostCatalog;
  *
  * Starts from {@see RedirectUriGuard::parseCanonical()}, so fragment,
  * backslash, userinfo, percent-encoded or non-ASCII hosts and every
- * non-dotted-decimal IPv4 spelling are refused exactly as for redirect URIs.
+ * ambiguous IPv4 form are refused exactly as for redirect URIs.
  * On top of that, nothing a browser or a future server-side fetch could reach
  * inside the operator's network is accepted:
  *
@@ -59,10 +59,6 @@ final class ClientMetadataUriGuard
 
         if (filter_var($host, FILTER_VALIDATE_IP) === false) {
             return $this->isPublicHostname($host);
-        }
-
-        if ($parsedUri->isIpv6Literal && filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false) {
-            return false;
         }
 
         return $this->isPublicIpLiteral($host);
