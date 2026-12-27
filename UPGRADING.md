@@ -5,7 +5,14 @@ The first release candidate, `1.0.0-rc.1`, freezes the package's
 betas used disposable schemas and could change the public API. From
 `1.0.0` on, the API follows Semantic Versioning and the deprecation policy.
 
-## Unreleased
+## 1.0.0-rc.10
+
+From `1.0.0-rc.9`, run `composer require qiick/laravel-mcp-oauth:1.0.0-rc.10 --with-all-dependencies`,
+then `php artisan mcp-oauth:check`. There is no migration. Restart long-lived
+workers and rebuild the config and route caches after deploying the updated
+code. One config default changes: `bind_consent_to_browser` is now `true`.
+
+This release contains a security fix. Upgrade promptly.
 
 ### Redirect URI hosts
 
@@ -73,6 +80,35 @@ Do this only for local plain-HTTP development, for example:
 ```
 
 A product that already sets the key changes nothing.
+
+### Changed responses
+
+- **Client registration:** `contacts`, `software_id` and `software_version` with
+  control or invisible formatting characters are refused with
+  `invalid_client_metadata`, like the client name.
+- **`POST /oauth/token`** answers 503 `temporarily_unavailable` instead of 500
+  when the database fails while it issues tokens. Update monitoring that
+  expects the 500.
+- **Discovery documents** answer 404 to every method while OAuth is off. With
+  OAuth on, a plain `OPTIONS` answers 405. CORS preflights do not change.
+- **`mcp-oauth:check`** also warns about a default port in `APP_URL`, such as
+  `https://host:443`. The warning does not change its exit code.
+
+### Changes for product code
+
+- **Token events:** listeners of Passport's `AccessTokenCreated`,
+  `AccessTokenRevoked` and `RefreshTokenCreated` now run inside the refresh
+  transaction. Dispatch queued jobs from them with `afterCommit()`.
+- **`RevokeConnectedAppAction::execute()`** throws `AuthorizationException` for
+  a grant that is not the given user's own. Find the grant with
+  `ConnectedAppsService::activeGrantOf()`.
+- **Client administration routes:** the permission middleware you name for
+  `McpOAuthAdminRoutes::register()` must be an instance-level one, because these
+  routes act on the whole instance.
+- **No longer public API:** `Bridge\FamilyRevokingRefreshTokenRepository`,
+  `McpOAuthRoutes::servingProblems()`, `laravelMcpOAuthRouteNames()` and
+  `foreignPassportRouteNames()`, and `RetiredEnvironmentGuard::retiredSwitches()`
+  and `presentVariables()`. Use `mcp-oauth:check` for what the five methods report.
 
 ## 1.0.0-rc.9
 
