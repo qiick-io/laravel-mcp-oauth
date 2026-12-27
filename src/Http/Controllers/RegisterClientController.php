@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Qiick\McpOAuth\Http\Controllers;
 
+use Closure;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Http\JsonResponse;
@@ -154,14 +155,20 @@ final class RegisterClientController extends OAuthRegisterController
     {
         // refusalOfMetadataUris() already refused a non-string URI, and `in`
         // refuses an array, so no `string` rule is needed on those fields.
+        // The consent page shows these self-asserted values, so they follow the client name's rule.
+        $displayable = static function (string $attribute, mixed $value, Closure $fail): void {
+            if (is_string($value) && ! ClientName::isDisplayable($value)) {
+                $fail("The {$attribute} field must not contain control or invisible formatting characters.");
+            }
+        };
         $additionalFieldsValidator = Validator::make($request->all(), [
             'application_type' => ['nullable', 'in:web,native'],
             'tos_uri' => ['max:2048'],
             'policy_uri' => ['max:2048'],
             'contacts' => ['nullable', 'list', 'max:10'],
-            'contacts.*' => ['required', 'string', 'max:320'],
-            'software_id' => ['nullable', 'string', 'max:255'],
-            'software_version' => ['nullable', 'string', 'max:255'],
+            'contacts.*' => ['required', 'string', 'max:320', $displayable],
+            'software_id' => ['nullable', 'string', 'max:255', $displayable],
+            'software_version' => ['nullable', 'string', 'max:255', $displayable],
         ]);
 
         if ($additionalFieldsValidator->fails()) {
