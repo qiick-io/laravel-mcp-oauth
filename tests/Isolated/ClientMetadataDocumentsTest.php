@@ -15,6 +15,8 @@ use Laravel\Passport\Passport;
 use Lcobucci\JWT\Encoding\JoseEncoder;
 use Lcobucci\JWT\Token\Parser;
 use Qiick\McpOAuth\AccessTokenAuthenticator;
+use Qiick\McpOAuth\Actions\BlockRedirectHostAction;
+use Qiick\McpOAuth\Actions\UnblockRedirectHostAction;
 use Qiick\McpOAuth\Contracts\AuditLoggerContract;
 use Qiick\McpOAuth\Contracts\ClientMetadataDocumentFetcherContract;
 use Qiick\McpOAuth\Contracts\ClientMetadataDocumentSwitchContract;
@@ -614,6 +616,31 @@ it('rechecks a cached client against current host restrictions', function (strin
     expect($registry->resolve(CIMD_CLIENT_IDENTIFIER, canRegister: true))->toBeNull()
         ->and($registry->findForRevocation(CIMD_CLIENT_IDENTIFIER)?->getKey())->toBe($canRevoke ? $client->getKey() : null);
 })->with(['metadata host' => ['client.example', false], 'callback host' => ['app.example', true]]);
+
+it('refuses refresh for a blocked document host before the sweep and after unblock (S37)', function (): void {
+    $this->mock(ClientMetadataDocumentFetcherContract::class)->shouldNotReceive('fetch');
+    $client = $this->createClient();
+    ['code' => $code] = $this->obtainAuthorizationCode($client);
+    identifyAsMetadataClient($client);
+    $exchange = $this->codeExchange($client, $code, ['client_id' => CIMD_CLIENT_IDENTIFIER]);
+    $tokens = $this->post('/oauth/token', $exchange)->assertOk();
+    $refresh = [
+        'client_id' => CIMD_CLIENT_IDENTIFIER,
+        'grant_type' => 'refresh_token',
+        'refresh_token' => $tokens->json('refresh_token'),
+        'resource' => AuthorizeFlowTestCase::RESOURCE,
+    ];
+
+    OAuthBlockedRedirectHost::query()->create(['host' => 'client.example', 'match_mode' => 'exact']);
+    $this->post('/oauth/token', $refresh)->assertUnauthorized()->assertJsonPath('error', 'invalid_client');
+    expect(Passport::refreshToken()->newQuery()->sole()->getAttribute('revoked'))->toBeFalse();
+
+    $block = app(BlockRedirectHostAction::class)->execute('client.example', null, isSubdomainMatched: false);
+    app(UnblockRedirectHostAction::class)->execute($block, null);
+
+    $this->post('/oauth/token', $refresh)->assertUnauthorized()->assertJsonPath('error', 'invalid_client');
+    expect(Passport::refreshToken()->newQuery()->sole()->getAttribute('revoked'))->toBeTrue();
+});
 
 it('does not recreate a client revoked while its document is fetched', function (): void {
     $client = $this->createClient();

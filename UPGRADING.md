@@ -5,6 +5,12 @@ The first release candidate, `1.0.0-rc.1`, freezes the package's
 betas used disposable schemas and could change the public API. From
 `1.0.0` on, the API follows Semantic Versioning and the deprecation policy.
 
+## Next release
+
+Reapply existing MCP OAuth host blocks after upgrading so the current policy
+applies to existing client registrations. Reapplying an active block preserves
+its match mode and reason.
+
 ## 1.0.0-rc.10
 
 From `1.0.0-rc.9`, run `composer require qiick/laravel-mcp-oauth:1.0.0-rc.10 --with-all-dependencies`,

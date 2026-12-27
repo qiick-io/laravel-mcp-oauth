@@ -251,6 +251,29 @@ it('answers 503 for an OAuth token while the keys are missing, and still takes A
 
 // --- The use-time checks --------------------------------------------
 
+it('enforces a metadata document host block before the client sweep (S37)', function (): void {
+    $this->enableOAuth();
+    $this->enableClientMetadataDocuments();
+    McpOAuthRoutes::register();
+    registerMcpRoute();
+    $issued = mcpAccessToken($this);
+
+    $metadataUrl = 'https://client.example/oauth-client.json';
+    OAuthClientMetadata::query()->where('client_id', $issued['client']->getKey())->sole()->update([
+        'registration_source' => 'cimd',
+        'metadata_document_url' => $metadataUrl,
+        'metadata_document_url_digest' => 'sha256:'.hash('sha256', $metadataUrl),
+        'metadata_document_status' => 'valid',
+    ]);
+    callMcp($this, $issued['access_token'])->assertOk();
+
+    OAuthBlockedRedirectHost::query()->create(['host' => 'client.example', 'match_mode' => 'exact']);
+
+    callMcp($this, $issued['access_token'])->assertUnauthorized()
+        ->assertHeader('WWW-Authenticate', refusedChallenge('The access token was revoked.'))
+        ->assertJsonPath('error', 'invalid_token');
+});
+
 it('refuses a token with a description that says why (S60)', function (Closure $tokenOf, string $description): void {
     $this->enableOAuth();
     McpOAuthRoutes::register();

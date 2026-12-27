@@ -22,8 +22,8 @@ use Qiick\McpOAuth\Services\ClientAdminService;
  * to ASCII (UTS #46; Unicode input accepted) and stored once; blocking it
  * again keeps the first row, its match mode and reason included: unblock,
  * then block again, to change them. Then, outside any transaction, so a large client
- * table never holds a lock open, every non-revoked package client whose redirect URIs
- * the block now matches is blocked with {@see BlockClientAction}, in chunks
+ * table never holds a lock open, every non-revoked package client whose redirect
+ * or document host matches is blocked with {@see BlockClientAction}, in chunks
  * of `host_block_chunk_size`.
  *
  * The block also takes effect without that loop: authorize, token and every
@@ -84,12 +84,15 @@ final class BlockRedirectHostAction
         // again on the live list, so a block lifted meanwhile revokes no one.
         $sweepGuard = $this->redirectUriGuard->withLoadedBlockedHosts();
 
-        ClientAdminService::packageClients()->useWritePdo()
+        ClientAdminService::packageClientsWithMetadataDocumentUrl()->useWritePdo()
             ->where('revoked', false)
             ->chunkById($chunkSize, function (Collection $clients) use ($actor, $sweepGuard): void {
                 /** @var Client $client */
                 foreach ($clients as $client) {
-                    if ($sweepGuard->clientHasBlockedRedirectHost($client) && $this->redirectUriGuard->clientHasBlockedRedirectHost($client)) {
+                    /** @var string|null $metadataDocumentUrl The nullable document URL selected alongside the client */
+                    $metadataDocumentUrl = $client->getAttribute('metadata_document_url');
+
+                    if ($sweepGuard->clientHasBlockedHost($client, $metadataDocumentUrl) && $this->redirectUriGuard->clientHasBlockedHost($client, $metadataDocumentUrl)) {
                         $this->blockClientAction->execute($client, $actor);
                     }
                 }
