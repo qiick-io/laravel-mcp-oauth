@@ -347,6 +347,32 @@ Run the normal package upgrade. There is no data migration for these features.
 Products still on a beta or an earlier release candidate should apply the
 sections below as well.
 
+## 1.0.0-rc.2
+
+Update from `1.0.0-rc.1` with:
+
+```bash
+composer require qiick/laravel-mcp-oauth:1.0.0-rc.2
+```
+
+There is no schema migration for this release.
+
+- Build and maintenance Artisan commands (`package:discover`, config, optimize,
+  view, route and event cache commands, `migrate:status` and any `*:upgrade`
+  command) now continue with a warning while a retired `MCP_OAUTH_*` switch is
+  still set, so Composer `post-autoload-dump` and the product upgrade can run.
+  Ordinary boots still refuse it and OAuth stays off. If you published
+  `config/mcp-oauth.php` with the older hard throw, replace that block with
+  `RetiredEnvironmentGuard::assertMayLoadConfiguration()` or delete the
+  published file. See [OAuth on/off](#oauth-onoff-the-admin-setting-only).
+- Optionally implement `BatchGrantLookupContract` on the product's
+  `GrantStoreContract` binding to read grants in bulk during consent retention.
+  See the [public API](docs/public-api.md).
+
+## 1.0.0-rc.1
+
+From a beta, apply every section below.
+
 The release candidate requires both `qiick/laravel-outbound:^1.0` and
 `qiick/laravel-access:^1.0`. Update any explicit 0.x pins in the product.
 While a dependency is available only as a release candidate, opt into that
