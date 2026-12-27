@@ -128,9 +128,7 @@ final class AccessTokenAuthenticator
             ->where('revoked', false)
             ->first();
 
-        if ($client === null
-            || ! $this->hasUsableClientMetadata($client, $definition)
-            || $this->redirectUriGuard->clientHasBlockedRedirectHost($client)) {
+        if ($client === null || ! $this->hasUsableClientMetadata($client, $definition)) {
             return AuthorizationDecisionData::invalidToken(self::REVOKED);
         }
 
@@ -188,8 +186,12 @@ final class AccessTokenAuthenticator
 
         $metadataUrl = $metadata->getAttribute('metadata_document_url');
 
-        if (! is_string($metadataUrl)) {
-            return $metadataUrl === null;
+        if (($metadataUrl !== null && ! is_string($metadataUrl)) || $this->redirectUriGuard->clientHasBlockedHost($client, $metadataUrl)) {
+            return false;
+        }
+
+        if ($metadataUrl === null) {
+            return true;
         }
 
         $companion = $this->mcpOAuthServer->companionClientFor($metadataUrl);

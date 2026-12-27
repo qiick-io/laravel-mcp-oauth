@@ -8,6 +8,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-rc.11] - 2026-12-27
+
+### Changed
+
+- The README links to the security policy, and the release history covers RC1 and RC2 (#233).
+
+### Security
+
+- Harden MCP OAuth host policy enforcement.
+
+### Upgrade notes
+
+- Update from `1.0.0-rc.10` and reapply existing MCP OAuth host blocks. See [UPGRADING.md](UPGRADING.md#1000-rc11).
+
 ## [1.0.0-rc.10] - 2026-12-27
 
 ### Changed
@@ -958,7 +972,8 @@ migrations (`UPGRADING.md`).
   `composer.json` `require` entry with constraint rationale, usage,
   maintainer, license, known risk and an in-package exit plan.
 
-[Unreleased]: https://github.com/qiick-io/laravel-mcp-oauth/compare/v1.0.0-rc.10...develop
+[Unreleased]: https://github.com/qiick-io/laravel-mcp-oauth/compare/v1.0.0-rc.11...develop
+[1.0.0-rc.11]: https://github.com/qiick-io/laravel-mcp-oauth/compare/v1.0.0-rc.10...v1.0.0-rc.11
 [1.0.0-rc.10]: https://github.com/qiick-io/laravel-mcp-oauth/compare/v1.0.0-rc.9...v1.0.0-rc.10
 [1.0.0-rc.9]: https://github.com/qiick-io/laravel-mcp-oauth/compare/v1.0.0-rc.8...v1.0.0-rc.9
 [1.0.0-rc.8]: https://github.com/qiick-io/laravel-mcp-oauth/compare/v1.0.0-rc.7...v1.0.0-rc.8

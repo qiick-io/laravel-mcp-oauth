@@ -320,6 +320,22 @@ final class RedirectUriGuard
     }
 
     /**
+     * The same host policy covers the URL that identifies a CIMD client and its callbacks.
+     *
+     * @internal
+     */
+    public function clientHasBlockedHost(Client $client, ?string $metadataDocumentUrl): bool
+    {
+        if ($this->clientHasBlockedRedirectHost($client)) {
+            return true;
+        }
+
+        $metadataHost = $metadataDocumentUrl === null ? null : $this->parseClientIdentifierUrl($metadataDocumentUrl)?->normalizedHost;
+
+        return $metadataHost !== null && $this->isHostBlocked($metadataHost);
+    }
+
+    /**
      * @internal
      *
      * @param  array<mixed>  $redirectUris

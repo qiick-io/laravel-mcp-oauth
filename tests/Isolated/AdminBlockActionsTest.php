@@ -475,6 +475,41 @@ it('blocks a broad host only once confirmed, and says how many clients it revoke
     'a parent of the server' => ['product.test', null, 0],
 ]);
 
+it('counts and revokes clients by metadata document host and retains revocation after unblock', function (string $host, string $matchMode): void {
+    config()->set('app.url', 'https://mcp.product.test');
+    registerAdminRoutes();
+    $admin = adminUser($this);
+    ['client' => $client, 'user' => $user] = clientWithCredentials($this);
+    $client->forceFill(['redirect_uris' => ['http://127.0.0.1/callback']])->save();
+    $metadataUrl = 'https://MCP.product.test/oauth-client.json';
+    OAuthClientMetadata::query()->where('client_id', $client->getKey())->sole()->update([
+        'registration_source' => 'cimd',
+        'metadata_document_url' => $metadataUrl,
+        'metadata_document_url_digest' => 'sha256:'.hash('sha256', $metadataUrl),
+        'metadata_document_status' => 'valid',
+    ]);
+    $otherClient = $this->createClient(['http://127.0.0.1/callback']);
+    $payload = ['host' => $host, 'match_mode' => $matchMode];
+
+    $this->actingAs($admin)->postJson('/mcp-oauth-clients/blocked-hosts', $payload)
+        ->assertUnprocessable()
+        ->assertJsonPath('errors.is_confirmed.0', static fn (string $message): bool => str_contains($message, ' revokes 1 active client,'));
+
+    $this->postJson('/mcp-oauth-clients/blocked-hosts', [...$payload, 'is_confirmed' => true])->assertNoContent();
+
+    expect(isClientFullyRevoked($client))->toBeTrue()
+        ->and(isClientRevoked($otherClient))->toBeFalse()
+        ->and($this->grantStore()->activeFor((string) $client->getKey(), (string) $user->getKey()))->toBeNull();
+
+    $blockedHost = OAuthBlockedRedirectHost::query()->sole();
+    $this->deleteJson("/mcp-oauth-clients/blocked-hosts/{$blockedHost->public_id}")->assertNoContent();
+
+    expect(isClientFullyRevoked($client))->toBeTrue();
+})->with([
+    'exact host' => ['mcp.product.test', 'exact'],
+    'parent host' => ['product.test', 'host_and_subdomains'],
+]);
+
 it('needs no confirmation for a host that is not broad', function (string $host, string $matchMode): void {
     config()->set('app.url', 'https://mcp.product.test');
     registerAdminRoutes();
