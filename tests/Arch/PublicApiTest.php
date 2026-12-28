@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Artisan;
+use Qiick\McpOAuth\Services\ConnectedAppsService;
 
 /*
  * docs/public-api.md is the frozen 1.0 surface: every class, interface and enum in
@@ -72,6 +73,18 @@ it('lists every @api class in docs/public-api.md, and nothing else', function ()
     sort($listedClasses);
 
     expect($listedClasses)->toBe($apiClasses);
+});
+
+it('keeps ConnectedAppsService::pendingRevocationGrantIds(array $grantIds): array public', function (): void {
+    $method = new ReflectionMethod(ConnectedAppsService::class, 'pendingRevocationGrantIds');
+
+    expect($method->isPublic())->toBeTrue()
+        ->and($method->isStatic())->toBeFalse()
+        ->and((string) $method->getReturnType())->toBe('array')
+        ->and($method->getNumberOfParameters())->toBe(1)
+        ->and($method->getNumberOfRequiredParameters())->toBe(1)
+        ->and($method->getParameters()[0]->getName())->toBe('grantIds')
+        ->and((string) $method->getParameters()[0]->getType())->toBe('array');
 });
 
 it('finds a declaration that has no docblock, so the marks check fails on it', function (): void {

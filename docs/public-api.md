@@ -178,8 +178,13 @@ own page resolves these two classes from the container instead:
   `historyForUser($user)` those revoked in the last 30 days, or null when the
   grant store does not implement `RevokedGrantHistoryContract`.
   `activeGrantOf($user, $grantId)` returns the user's own active grant or null:
-  answer 404 on null. `pendingRevocationsOf($grantIds)` returns the ids whose
-  revocation has started and is not recorded yet.
+  answer 404 on null.
+- `ConnectedAppsService::pendingRevocationGrantIds(array $grantIds): array`
+  returns the subset of the supplied `list<string>` with unfinished revocations,
+  including operations whose claim has expired. Pass only IDs from the page
+  already scoped to the viewer's permissions. The result is a `list<string>`
+  of distinct IDs in unspecified order. `pendingRevocationsOf($grantIds)`
+  provides the same lookup.
 - `RevokeConnectedAppAction::execute($grant, $user)` revokes the user's own
   grant and throws `AuthorizationException` for another user's. `revokeAfterAccountSecurityChange($grant, $reason)` does it without a
   user, for a password or two-factor change or a retry job. Both return false
@@ -188,6 +193,22 @@ own page resolves these two classes from the container instead:
 
 `PendingRevocationsService`, its table and the other Connected apps classes
 stay internal.
+
+### Testing blocking and revocation
+
+- Block a client through `mcp-oauth.admin.block` (`POST /mcp-oauth-clients/{clientId}/block`)
+  as a user with the product's instance-wide client administration permission.
+- Revoke an owned grant through `mcp-oauth.connected-apps.destroy`
+  (`DELETE /settings/connected-apps/{grantId}`) as the grant owner. For
+  organisation grant administration, use `mcp-oauth.admin.grants.destroy`
+  with the product's permission and step-up confirmation.
+- Observe unfinished revocation through `pendingRevocationGrantIds()` and run
+  `mcp-oauth:complete-revocations` to complete expired operations in recovery
+  tests. Tests that need exact claim or lock timing can use a package-owned
+  fixture. Keep storage assertions in the package tests.
+- Apply browser-test OAuth configuration before booting the application that
+  handles the request. When a scenario needs a different boot-time configuration,
+  start a fresh test application and exercise the registered routes.
 
 ## Additional protected resources
 

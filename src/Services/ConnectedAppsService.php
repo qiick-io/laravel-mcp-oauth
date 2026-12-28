@@ -125,6 +125,19 @@ final class ConnectedAppsService
     }
 
     /**
+     * List the grants with unfinished revocations so product pages can show their pending state.
+     * Pass only grant IDs the viewer is authorized to see. An expired claim still counts until
+     * the revocation is completed.
+     *
+     * @param  list<string>  $grantIds
+     * @return list<string>
+     */
+    public function pendingRevocationGrantIds(array $grantIds): array
+    {
+        return $this->pendingRevocationsOf($grantIds);
+    }
+
+    /**
      * @return array{id: string, name: string|null, redirectHosts: list<string>}
      */
     private function clientSummary(string $clientId, ?Client $client): array

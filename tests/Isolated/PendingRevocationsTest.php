@@ -107,6 +107,29 @@ it('names only the asked grants whose revocation is in progress', function (): v
     expect($connectedApps->pendingRevocationsOf([$active->id, $pending->id]))->toBe([]);
 });
 
+it('lists pending revocation grant IDs until the operation is complete', function (): void {
+    $this->freezeSecond();
+    $pending = pendingGrant($this);
+    $other = pendingGrant($this);
+    $active = pendingGrant($this);
+    $operation = claimOperation($this, $pending);
+    claimOperation($this, $other);
+
+    $connectedApps = app(ConnectedAppsService::class);
+    $grantIds = [$active->id, $pending->id, $pending->id];
+
+    expect($connectedApps->pendingRevocationGrantIds($grantIds))->toBe([$pending->id])
+        ->and($connectedApps->pendingRevocationGrantIds([]))->toBe([]);
+
+    $this->travel(301)->seconds();
+
+    expect($connectedApps->pendingRevocationGrantIds($grantIds))->toBe([$pending->id]);
+
+    PendingRevocationsService::close((string) $operation?->id);
+
+    expect($connectedApps->pendingRevocationGrantIds($grantIds))->toBe([]);
+});
+
 it('takes an operation over only once its lease ran out, as a new claim with its reason and age', function (): void {
     $this->freezeSecond();
     $grant = pendingGrant($this);
