@@ -54,6 +54,8 @@ Live settings, read with `gh api` on 2026-12-29:
 - Default branch is `develop`. Squash merge and merge commits are allowed; rebase merge is off. Head branches are deleted after merge.
 - Classic protection on `develop` and `main` requires the same checks: `No-dev boot (no Inertia)`, `PHP 8.5 Laravel 13 stable`, `Real HTTP (Laravel 12)`, `Real HTTP (Laravel 13)`, `standards / standards`, `package-matrix / export`, `Mutation (per-class ≥95%)`, `Pest on PostgreSQL 17`, `Pest on MySQL 8.4`, `Pest on MariaDB 11.4`, `Erasure (E1–E14)`, `pr-title / commitlint`. Classic enforcement is `non_admins`.
 - Ruleset `F15: protected branches` applies to `develop` and `main`: pull request required with 0 approving reviews, deletion and non-fast-forward pushes blocked, extra approval required for unattributed changes, and the same required checks. Strict up-to-date checking is off.
+- The F15 ruleset allows a repository-role pull-request bypass. GitHub reports `sha_pinning_required=true` for the repository.
+- The shared standards job is required under its local name `standards / standards`; the fleet name is `app-ui-drift / standards`. The local name stays until the maintainer coordinates the workflow and protection updates.
 - Ruleset `main: merge commits only` allows only merge commits into `main`.
 - Rulesets `release tags: created by admins only` and `release tags: immutable` apply to tags matching `v*`.
 
