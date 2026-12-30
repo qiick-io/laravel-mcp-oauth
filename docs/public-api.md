@@ -455,6 +455,20 @@ public too; `docs/audit.md` lists them with their properties.
 
 ## Routes
 
+### Fleet convention F3 (off means off)
+
+The instance admin switch (`AdminSwitchContract`) can turn MCP OAuth off in the
+settings UI. That switch is read on every request, so OAuth routes stay
+registered (the F3 config-off test does not apply here). While OAuth is off,
+`EnsureMcpOAuthEnabledMiddleware` answers every mounted OAuth and discovery path
+like Laravel's router does for an unknown path: **404** with the same body and
+headers on every HTTP method that the package registers for that path (see the
+table below), including fallback handlers such as `PUT` on `/oauth/authorize`.
+Those same fallback routes answer **405** only when OAuth is on and the request
+has passed the off-gate middleware. Isolated route tests compare off-gate
+answers with an unregistered path. This is the written exception to fleet
+convention F3; see `standards/rules/conventions.md` in app-ui.
+
 `McpOAuthRoutes::register()` mounts, at the origin (Laravel adds `HEAD` to
 every `GET`; `{mcp_path}` is `mcp-oauth.mcp_path`):
 
