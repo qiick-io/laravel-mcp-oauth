@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   release-sbom:
-    uses: qiick-io/app-ui/.github/workflows/release-sbom.yml@5f6a3fc9e61119ca4d6ba02f25c17ff9f99896d4 # app-ui develop after #480
+    uses: qiick-io/app-ui/.github/workflows/release-sbom.yml@191068cc04cd84ad55ebf923dc65f3482724afb6 # app-ui develop after #526
     permissions:
       contents: write
       # The attest job signs provenance and the SBOM attestation (fleet F36).
