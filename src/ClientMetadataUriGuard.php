@@ -10,11 +10,11 @@ use LogicException;
 use Qiick\McpOAuth\Internal\BlockedHostCatalog;
 
 /**
- * Validation for DCR logo_uri / client_uri only: http(s) to a public host.
+ * Validation for client metadata URIs: http(s) to a public host.
  *
  * Starts from {@see RedirectUriGuard::parseCanonical()}, so fragment,
- * backslash, userinfo, percent-encoded or non-ASCII hosts and every
- * ambiguous IPv4 form are refused exactly as for redirect URIs.
+ * backslash, userinfo, raw invisible formatting, percent-encoded or
+ * non-ASCII hosts and ambiguous IPv4 forms are refused as for redirect URIs.
  * On top of that, nothing a browser or a future server-side fetch could reach
  * inside the operator's network is accepted:
  *

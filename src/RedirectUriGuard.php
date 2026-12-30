@@ -26,7 +26,7 @@ use Throwable;
  */
 final class RedirectUriGuard
 {
-    private const int MAX_HTTP_PORT = 65535;
+    private const int MAX_PORT = 65535;
 
     public function __construct(
         private readonly BlockedHostCatalog $blockedHosts = new BlockedHostCatalog,
@@ -196,7 +196,7 @@ final class RedirectUriGuard
             return null;
         }
 
-        if (isset($matches[2]) && (int) $matches[2] > self::MAX_HTTP_PORT) {
+        if (isset($matches[2]) && (int) $matches[2] > self::MAX_PORT) {
             return null;
         }
 
@@ -396,7 +396,8 @@ final class RedirectUriGuard
      * Single parse for every guard check, shared with ClientMetadataUriGuard.
      * Refuses fragment, backslash, userinfo, hostless http(s), percent-encoded
      * hosts, non-ASCII hosts, non-dotted-decimal IPv4 forms and bracketed
-     * literals that canonicalise to IPv4.
+     * literals that canonicalise to IPv4. Raw spaces and invisible formatting,
+     * invalid port numbers and ambiguous trailing dots are refused here as well.
      *
      * Parsing only, not validation: it does not apply the scheme allow-list
      * (dangerous schemes pass), the loopback-only rule for http, the
@@ -410,6 +411,18 @@ final class RedirectUriGuard
      */
     public function parseCanonical(string $redirectUri): ParsedRedirectUriData
     {
+        // Check the raw URI before parsing so invisible characters cannot affect its display.
+        // Explicit default-ignorable ranges work before PCRE2 10.40. A match error refuses malformed UTF-8.
+        if (preg_match(
+            '/[\p{Cc}\p{Cf}\p{Z}\x{2800}]
+            |[\x{00AD}\x{034F}\x{061C}\x{115F}-\x{1160}\x{17B4}-\x{17B5}\x{180B}-\x{180F}]
+            |[\x{200B}-\x{200F}\x{202A}-\x{202E}\x{2060}-\x{206F}\x{3164}\x{FE00}-\x{FE0F}\x{FEFF}\x{FFA0}]
+            |[\x{FFF0}-\x{FFF8}\x{1BCA0}-\x{1BCA3}\x{1D173}-\x{1D17A}\x{E0000}-\x{E0FFF}]/ux',
+            $redirectUri,
+        ) !== 0) {
+            throw new InvalidArgumentException('URI contains raw spaces, control or invisible formatting characters, or invalid UTF-8.');
+        }
+
         if (str_contains($redirectUri, '#')) {
             throw new InvalidArgumentException('Redirect URI must not contain a fragment.');
         }
@@ -445,6 +458,12 @@ final class RedirectUriGuard
         }
 
         $port = $parts['port'];
+
+        // League parses the port as an integer, so check the spelling in the original authority.
+        if ($port !== null && ($port > self::MAX_PORT || preg_match('~\A[^:]+://[^/?]*:[1-9][0-9]*(?=[/?]|\z)~', $redirectUri) !== 1)) {
+            throw new InvalidArgumentException('URI port must be between 1 and 65535 with no leading zeroes.');
+        }
+
         $path = $parts['path'];
         // `cb?` and `cb` are the same redirect: an empty query is no query.
         $query = $parts['query'] === '' ? null : $parts['query'];
@@ -460,6 +479,13 @@ final class RedirectUriGuard
         $this->assertRedirectHostIsAscii($rawHost);
 
         $normalizedHost = $this->normalizeHost($rawHost);
+
+        // A DNS name may have one root dot. Loopback uses the literal host spelling.
+        if (str_ends_with($rawHost, '.')
+            && (str_ends_with($rawHost, '..') || in_array($normalizedHost, $this->loopbackHosts(), true))) {
+            throw new InvalidArgumentException('URI host has an invalid trailing dot.');
+        }
+
         $isIpv6Literal = str_starts_with($rawHost, '[');
 
         // A browser uses the literal IPv6 destination. Folding serves host blocks only.

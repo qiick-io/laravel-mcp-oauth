@@ -75,9 +75,8 @@ it('N8: leading-zero IPv4 octets are refused with a glibc-independent message', 
         ->and($guard->isAcceptableForRegistration('https://1.02.3.4/cb'))->toBeFalse();
 });
 
-it('canonical parse keeps scheme and host checks aligned for blocked hosts', function (): void {
+it('treats a stored client with an unparseable redirect URI as blocked', function (string $uri): void {
     $guard = new RedirectUriGuard(new BlockedHostCatalog(['evil.com']));
-    $uri = 'https://evil.com@good.example/cb';
 
     expect($guard->isAcceptableForRegistration($uri))->toBeFalse()
         ->and($guard->clientHasBlockedRedirectHost(
@@ -87,7 +86,27 @@ it('canonical parse keeps scheme and host checks aligned for blocked hosts', fun
                 ]);
             }),
         ))->toBeTrue();
-});
+})->with([
+    'userinfo' => 'https://evil.com@good.example/cb',
+    'loopback with a root dot' => 'http://localhost.:8080/cb',
+    'loopback with a leading-zero port' => 'http://localhost:08080/cb',
+]);
+
+it('refuses raw spaces and default-ignorable characters in URI paths and queries', function (string $character): void {
+    $guard = new RedirectUriGuard;
+
+    expect($guard->isAcceptableForRegistration("https://app.example/call{$character}back"))->toBeFalse()
+        ->and($guard->isAcceptableForRegistration("https://app.example/callback?value=a{$character}b"))->toBeFalse();
+})->with([
+    'nonbreaking space' => "\u{00A0}",
+    'en quad' => "\u{2000}",
+    'hair space' => "\u{200A}",
+    'ideographic space' => "\u{3000}",
+    'braille blank' => "\u{2800}",
+    'combining grapheme joiner' => "\u{034F}",
+    'reserved default-ignorable code point' => "\u{2065}",
+    'supplementary variation selector' => "\u{E0100}",
+]);
 
 it('registration applies the canonical redirect policy', function (string $uri, bool $isAccepted): void {
     config()->set('mcp.custom_schemes', ['cursor']);
@@ -96,9 +115,25 @@ it('registration applies the canonical redirect policy', function (string $uri, 
     expect($guard->isAcceptableForRegistration($uri))->toBe($isAccepted);
 })->with([
     'https ok' => ['https://app.example/cb', true],
+    'DNS root dot' => ['https://app.example./cb', true],
+    'international path' => ["https://app.example/caf\u{00E9}", true],
+    'percent-encoded path' => ['https://app.example/cb%20test', true],
+    'port-like text in path and query' => ['https://app.example/cb:080?value=:080', true],
     'https IPv4' => ['https://192.0.2.1/cb', true],
     'https IPv6' => ['https://[2001:db8::1]/cb', true],
     'http loopback' => ['http://127.0.0.1/cb', true],
+    'minimum port' => ['http://localhost:1/cb', true],
+    'maximum port' => ['http://[::1]:65535/cb', true],
+    'zero port' => ['http://localhost:0/cb', false],
+    'leading-zero port' => ['http://[::1]:08080/cb', false],
+    'first out-of-range port' => ['http://[::1]:65536/cb', false],
+    'IPv4 loopback with root dot' => ['http://127.0.0.1.:8080/cb', false],
+    'localhost with root dot' => ['http://localhost.:8080/cb', false],
+    'repeated DNS root dots' => ['https://app.example../cb', false],
+    'variation selector' => ["https://app.example/cb\u{FE0F}", false],
+    'line separator' => ["https://app.example/cb\u{2028}", false],
+    'C1 control' => ["https://app.example/cb\u{0085}", false],
+    'invalid UTF-8' => ["https://app.example/cb\xFF", false],
     'http non-loopback' => ['http://evil.example/cb', false],
     'fragment' => ['https://app.example/cb#x', false],
     'backslash' => ['https://evil.com\\@good.example/cb', false],

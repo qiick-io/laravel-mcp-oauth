@@ -476,6 +476,23 @@ it('refuses a metadata document with a redirect host that embeds IPv4 (S23a)', f
         ->and(Client::query()->exists())->toBeFalse();
 })->with('redirect hosts with embedded IPv4');
 
+it('refuses invalid URI syntax in an additional CIMD callback', function (string $redirectUri): void {
+    config()->set('mcp.redirect_domains', ['*']);
+    $this->mock(ClientMetadataDocumentFetcherContract::class)->shouldReceive('fetch')->once()
+        ->with(CIMD_CLIENT_IDENTIFIER, null)
+        ->andReturn(fetchedMetadata([
+            'redirect_uris' => [AuthorizeFlowTestCase::REGISTERED_REDIRECT_URI, $redirectUri],
+        ]));
+
+    $this->actingAs($this->createUser())->get(metadataAuthorizeUrl())
+        ->assertBadRequest()
+        ->assertJsonPath('error', 'invalid_client')
+        ->assertHeaderMissing('Location');
+
+    expect(OAuthClientMetadata::query()->exists())->toBeFalse()
+        ->and(Client::query()->exists())->toBeFalse();
+})->with('invalid registration redirect URIs');
+
 it('refuses metadata that does not describe a public authorization code client', function (array $documentFields): void {
     $fetcher = $this->mock(ClientMetadataDocumentFetcherContract::class);
     $fetcher->shouldReceive('fetch')->once()->andReturn(fetchedMetadata($documentFields));
@@ -503,6 +520,14 @@ it('rejects a dot segment before making an HTTP request', function (string $segm
 
     $this->get(metadataAuthorizeUrl('https://client.example/folder/'.$segment.'/client.json'))->assertBadRequest()->assertJsonPath('error', 'invalid_client');
 })->with(['.', '..', '%2e', '.%2E']);
+
+it('refuses invisible formatting in a CIMD identifier before fetching it', function (): void {
+    $this->mock(ClientMetadataDocumentFetcherContract::class)->shouldNotReceive('fetch');
+
+    $this->get(metadataAuthorizeUrl("https://client.example/oauth\u{200B}-client.json"))
+        ->assertBadRequest()
+        ->assertJsonPath('error', 'invalid_client');
+});
 
 it('uses the minimum fetch interval for a zero freshness lifetime', function (): void {
     $this->mock(ClientMetadataDocumentFetcherContract::class)->shouldReceive('fetch')->once()->andReturn(
