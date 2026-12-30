@@ -5,6 +5,25 @@ The first release candidate, `1.0.0-rc.1`, freezes the package's
 betas used disposable schemas and could change the public API. From
 `1.0.0` on, the API follows Semantic Versioning and the deprecation policy.
 
+## 1.0.0-rc.11
+
+From `1.0.0-rc.10`, run:
+
+```bash
+composer require qiick/laravel-mcp-oauth:1.0.0-rc.11 --with-all-dependencies
+php artisan mcp-oauth:check
+```
+
+Rebuild the config and route caches and restart long-lived workers after
+deploying. No migrations or configuration changes are required.
+
+Reapply existing MCP OAuth host blocks after upgrading so the current policy
+applies to existing client registrations. Reapplying an active block preserves
+its match mode and reason.
+
+The README links to the [security policy](SECURITY.md). The changelog and this
+guide now include the RC1 and RC2 release history (#233).
+
 ## 1.0.0-rc.10
 
 From `1.0.0-rc.9`, run `composer require qiick/laravel-mcp-oauth:1.0.0-rc.10 --with-all-dependencies`,
@@ -346,6 +365,32 @@ Run the normal package upgrade. There is no data migration for these features.
 
 Products still on a beta or an earlier release candidate should apply the
 sections below as well.
+
+## 1.0.0-rc.2
+
+Update from `1.0.0-rc.1` with:
+
+```bash
+composer require qiick/laravel-mcp-oauth:1.0.0-rc.2
+```
+
+There is no schema migration for this release.
+
+- Build and maintenance Artisan commands (`package:discover`, config, optimize,
+  view, route and event cache commands, `migrate:status` and any `*:upgrade`
+  command) now continue with a warning while a retired `MCP_OAUTH_*` switch is
+  still set, so Composer `post-autoload-dump` and the product upgrade can run.
+  Ordinary boots still refuse it and OAuth stays off. If you published
+  `config/mcp-oauth.php` with the older hard throw, replace that block with
+  `RetiredEnvironmentGuard::assertMayLoadConfiguration()` or delete the
+  published file. See [OAuth on/off](#oauth-onoff-the-admin-setting-only).
+- Optionally implement `BatchGrantLookupContract` on the product's
+  `GrantStoreContract` binding to read grants in bulk during consent retention.
+  See the [public API](docs/public-api.md).
+
+## 1.0.0-rc.1
+
+From a beta, apply every section below.
 
 The release candidate requires both `qiick/laravel-outbound:^1.0` and
 `qiick/laravel-access:^1.0`. Update any explicit 0.x pins in the product.
