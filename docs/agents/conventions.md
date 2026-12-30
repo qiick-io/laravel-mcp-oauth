@@ -1,4 +1,4 @@
-<!-- Generated from qiick-io/app-ui standards: do not edit, run the sync. -->
+> **Managed file.** Generated from qiick-io/app-ui standards. Do not edit in product repos; change `standards/` in app-ui and run the sync from your pinned app-ui ref.
 
 # Fleet conventions
 
@@ -7,7 +7,7 @@ One answer per topic for every qiick package and product (decision of 2026-11-24
 - **F1 Config:** `config/<package>.php` is published with every nested key present; a key missing from an older published copy takes the shipped default; a value present but invalid stops the boot with an error that names the key.
 - **F2 `<package>:check`:** every package validates its config, environment and live schema on the write connection and exits non-zero on drift. A schema regression test alters a real database before running the command. Failures give the fix, and `UPGRADING.md` records it.
 - **F3 Off means off:** a feature switched off in config registers nothing: no route, listener, binding, schedule or migration.
-- **F4 No static state:** no mutable `static` property or variable; per-request data in `scoped` bindings, so Octane and queue workers start each request and job clean.
+- **F4 No static state:** no mutable `static` property or variable; per-request data in `scoped` bindings, so Octane and queue workers start each request and job clean. Every package works under Laravel Octane.
 - **F5 Events** end with `Event`, in the past tense (`WebhookSignedEvent`).
 - **F6 Commands** are `<package>:<verb>` (one namespace, kebab-case verb); every command that deletes has `--dry-run`.
 - **F7 Environment variables** a package reads carry its prefix (`HTTP_BASICS_`, `MCP_OAUTH_`).
@@ -25,7 +25,7 @@ One answer per topic for every qiick package and product (decision of 2026-11-24
 - **F53 Wire formats:** instants in API output are RFC 3339 `date-time` in UTC, language tags are BCP 47, time zones are IANA zone IDs validated on input, and stored phone numbers are E.164; conformance C80–C83 run the shared fixtures of `FormatContract` against each product.
 - **F39 OpenAPI 3.1:** every OpenAPI file declares `openapi: 3.1.x` (JSON Schema 2020-12, never 3.0 or Swagger 2.0), and conformance C26 matches it with the routes in both directions: no route missing from the file, no documented operation without a route.
 - **F28 UI quality:** a product with a UI calls the shared `ui-quality` and drift checks, and proves its screens in a browser test in light and dark.
-- **F48 Date and time controls**, **F49 data tables**, **F50 select / combobox controls**, **F51 show and hide sections** and **F52 new-password fields** are in the UI rules. Products use the shared pickers, data table, Select, Combobox, PaginatedMultiSelect, CollapsibleSection and PasswordInput; native `<select>` is forbidden outside the exceptions in forms.md, a plain button never reveals a section, and a new-password field always shows the shared strength meter and guidance.
+- **F48 Date and time controls**, **F49 data tables**, **F50 select / combobox controls**, **F51 show and hide sections**, **F52 new-password fields** and **F63 bulk actions** are in the UI rules. Products use the shared pickers, data table, Select, Combobox, PaginatedMultiSelect, CollapsibleSection and PasswordInput; native `<select>` is forbidden outside the exceptions in forms.md, a plain button never reveals a section, bulk actions are a list passed to FilterBar, and a new-password field always shows the shared strength meter and guidance.
 - **F55 AI-readable docs:** every product and package ships [`llms.txt`](https://llmstxt.org/); repos with `conventions.site` also ship `llms-full.txt`, Markdown page alternates, product-page sections (what / who for and not for / alternatives / install / FAQ), schema.org `SoftwareApplication` (`FAQPage` only where an FAQ is rendered), identical one-line descriptions across README / Packagist / GitHub, Context7 listing for packages, and a robots.txt that blocks training crawlers while leaving retrieval on `*` (decision 2026-12-13). Full page: [`docs/ai-readable-docs.md`](https://github.com/qiick-io/app-ui/blob/develop/docs/ai-readable-docs.md).
 - **F15–F17** (repository settings, labels and project, agent rules) are in the repository rules. **F19–F24, F26, F29–F34, F36–F38, F40–F42, F54 and F56–F62** (security, supply chain, privacy, EU regulations, HSTS, CRA classification, identity and token standards, OpenTelemetry attribute naming and operations) are in the security, data and operations rules; **F43–F46** (governance files, licensing, reviews and docs, periodic cross-review) in the repository rules.
 
@@ -33,7 +33,7 @@ With a `conventions` object in `qiick-standards.json`, `app-ui-drift / standards
 
 ## How the conventions are checked
 
-`standards/scripts/check-conventions.mjs` runs from the standards drift check (`sync-standards.mjs --check`). F48, F49, F50, F51 and F52 run in products (F51 and F52 as warnings until adopted). The other checks run when `qiick-standards.json` has a `conventions` object. The checks read source text. The repo's tests and the fleet conformance suite prove behaviour. Run with `--all` to see what a repo would have to fix before it adopts the other checks.
+`standards/scripts/check-conventions.mjs` runs from the standards drift check (`sync-standards.mjs --check`). F48, F49, F50, F51, F52 and F63 run in products (F51, F52 and F63 as warnings until adopted). The other checks run when `qiick-standards.json` has a `conventions` object. The checks read source text. The repo's tests and the fleet conformance suite prove behaviour. Run with `--all` to see what a repo would have to fix before it adopts the other checks.
 
 ```json
 {
@@ -85,9 +85,19 @@ Inspect the writer's actual tables, columns and nullability, indexes, unique key
 
 **Exceptions.** A route that must answer while the feature is off (a discovery document saying it is off) is listed in the package's public API with the reason.
 
+A switch that an administrator changes in the UI is read on every request, so its routes stay registered. While it is off, each of them answers like a path that does not exist, for every HTTP method: same status, body and headers. A test compares the two answers, and the public API names the switch.
+
 ## F4 No static state
 
 **Rule.** No mutable `static` property or `static $variable` in `src/` or `app/`. State that lives for one request or job is a `scoped` binding (Laravel resets it between requests under Octane and between queue jobs); a `singleton` holds only configuration and stateless services. Caches of immutable data (a parsed public suffix list) may be singletons.
+
+**Octane.** Every package works under [Laravel Octane](https://laravel.com/docs/octane) (decision of the maintainer, 2026-12-26). No product has to run it. Whatever a package registers at boot outlives the request, so a listener, callback or macro resolves its services when it runs and never captures a service, the request or the container:
+
+```php
+$events->listen(Login::class, static fn (Login $event) => app(PromotePendingIdentityListener::class)->handle($event));
+```
+
+A listener registered by class name is not enough when it needs a scoped service: Octane does not give the event dispatcher the container of the current request. Each package adds one test that sends two requests through the same Octane worker, after its 1.0.
 
 **Why.** Octane and long-running queue workers reuse the process: a static value set by one request leaks into the next tenant's. laravel-access resolves permissions through a `scoped` resolver for this reason (analysis AC-e), while laravel-api-keys kept a static translator and laravel-outbound a static `WeakMap`.
 
@@ -138,6 +148,7 @@ Inspect the writer's actual tables, columns and nullability, indexes, unique key
 - Index names stay within 63 characters (PostgreSQL truncates longer names, MySQL refuses past 64); Laravel's generated name is fine within the limit, an explicit name otherwise.
 - Identifiers compared case-sensitively (OIDC `issuer` / `subject`, external ids, natural keys) use the binary NO PAD collation on MySQL / MariaDB: `utf8mb4_0900_bin` on MySQL, `utf8mb4_nopad_bin` on MariaDB (pick it with `MySqlConnection::isMaria()`, which reads the server). Never `utf8mb4_bin`: it is PAD SPACE, so `'abc'` and `'abc '` are one value on MySQL / MariaDB but two on PostgreSQL and SQLite. laravel-oidc, laravel-access and laravel-http-basics do this; test the collation on each engine.
 - Every foreign key is served by an index: its columns lead an index, a unique index or the primary key of its table (in any order: `unique(['user_group_id', 'user_id'])` serves `user_group_id`, not `user_id`). `->foreignId('user_id')->index()->constrained()` is the plain form. PostgreSQL and SQLite never add that index themselves, MySQL and MariaDB do, so a migration that looks fine on MySQL leaves PostgreSQL scanning the child table on every delete or update of a parent row.
+- A lookup value derived from `APP_KEY` (an HMAC of a user id) is searched with the hash of the current key and of every key in `APP_PREVIOUS_KEYS`. With the current key only, a key rotation hides the older rows from reads and from erasure. `laravel-access` and `laravel-http-basics` do this.
 
 **Why.** Each of these broke or was argued twice: `organization_id` and `string` organisation ids in signaculum-core, `meta` JSON columns in externa-core, `expires_at` as `TIMESTAMP` across the products, a 64-character generated index name in instituta-core, and three spellings of one id in logs and columns. On 2026-11-25 excubia's schema test found foreign keys without an index in laravel-access and laravel-outbound: on PostgreSQL, deleting a user or an organisation scanned and locked their child tables.
 
@@ -148,6 +159,13 @@ Inspect the writer's actual tables, columns and nullability, indexes, unique key
 ## F9 Retention
 
 **Rule.** Every table whose rows expire has a prune command (`<package>:prune-<rows>`). It deletes in chunks (`chunkById` or a `limit()` loop) so a backlog never locks the table, has `--dry-run` (F6) and an `--hours` / `--days` floor where useful. The package schedules it itself, at least daily with `onOneServer()` and `withoutOverlapping()`, behind a config switch (`<package>.<area>.schedule`, default on) so a product can schedule it differently.
+
+The same limits hold for every statement over a table without a size limit: prune, erasure, export and scan.
+
+- Find orphaned rows with an anti-join (`whereNotExists`, or a left join with a null check), not with `NOT IN` and a subquery, which PostgreSQL can run once per row.
+- Delete and update in batches of a fixed size.
+- When a row has no size limit (audit properties, webhook payloads), limit each page by bytes as well as by rows.
+- On MySQL, let an index give the order of a scan, so that no sort runs. A single row larger than `sort_buffer_size` can stop a sort with error 1038, even when the query selects only the id and just filters on a JSON column.
 
 **Why.** laravel-http-basics documented no schedule and deleted in one statement; laravel-mcp-oauth and laravel-oidc left the schedule to a README line every product had to copy (analysis X-f). laravel-audit schedules its own purge (Team Leader decision of 2026-11-24): that is the form that cannot be forgotten.
 
@@ -220,7 +238,11 @@ Date-only fields (`2026-12-12`, RFC 3339 `full-date`), epoch claims in JWTs and 
 
 `README.md`, `SECURITY.md`, `CONTRIBUTING.md` and `LICENSE` are there already in every package. When a repo adopts the conventions, the sync writes `docs/public-api.md` and `docs/security-checklist.md` from `standards/templates/` once, as starting points.
 
-Products use the F12 properties and named tests as evidence for inherited controls in the [F34 ASVS register](operations.md#f34-asvs-50-l2). The product verifies the package version and configuration it actually uses.
+Products use the F12 properties and named tests as evidence for inherited controls in the [F34 ASVS register](security.md#f34-asvs-50-l2). The product verifies the package version and configuration it actually uses.
+
+**`@internal` is closed to products** (decision of the maintainer, 2026-12-26). A product never calls, extends or binds a package class marked `@internal`, and never binds into private members. If it needs one, the package adds a public method first.
+
+**Isolation levels.** A package with tables supports the default transaction isolation of each engine (`REPEATABLE READ` on MySQL and MariaDB, `READ COMMITTED` on PostgreSQL) and says in `docs/public-api.md` what happens at other levels, as `laravel-settings` does.
 
 **Why.** On 2026-11-24 the public API list existed in three of seven packages under two names (`public-api.md`, `PUBLIC-API.md`), the deprecation policy lived in a README, an UPGRADING file or nowhere (analysis X-g), a security checklist mapped to tests existed only in http-basics, and laravel-oidc and laravel-outbound had no upgrade section for some released versions. A reviewer or a product could not find the same thing in the same place twice.
 
@@ -250,6 +272,11 @@ Products use the F12 properties and named tests as evidence for inherited contro
 - installs and upgrades with `<app>:install` and `<app>:upgrade` (the distribution rules); upgrade cache robustness is **F35**, not this check;
 - ships `.env.example` on SQLite, so a fresh clone runs without a database server; a local MySQL or PostgreSQL database is the app's one database, named after it (`excubia_app`), never a copy per branch or version;
 - pins tests to an in-memory database in `phpunit.xml` (`DB_DATABASE=:memory:`); a test never writes `.env` or touches the development database;
+- keeps the database and queue defaults safe under parallel work:
+    - `retry_after` of every queue connection is above the longest job timeout, otherwise a second worker starts a job that is still running. A test compares it with the timeouts in `app/Jobs`;
+    - every job sets its number of attempts (`$tries`, or `retryUntil()`);
+    - the `database` cache store uses the `deadlock-retrying-database` driver of `laravel-http-basics`, because parallel requests to a rate-limited route can deadlock on MySQL;
+    - the SQLite connection sets `transaction_mode` to `IMMEDIATE` and a `busy_timeout` (5000 ms);
 - sets in `qiick-standards.json` what its type needs:
 
 | Repo type     | `qiick-standards.json`                                                                        | Shared workflows (job id)                                                                                                                         | Rule pages                               |

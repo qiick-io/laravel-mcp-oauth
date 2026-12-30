@@ -461,19 +461,19 @@ jobs:
           php -r 'require "vendor/autoload.php"; echo class_exists("Qiick\McpOAuth\Laravel\McpOAuthServiceProvider") ? "ok\n" : exit(1);'
 
   standards:
-    uses: qiick-io/app-ui/.github/workflows/drift-check.yml@94a9bb9d3948f8f07d472854e0a58002745d18cd # app-ui develop after #503
+    uses: qiick-io/app-ui/.github/workflows/drift-check.yml@191068cc04cd84ad55ebf923dc65f3482724afb6 # app-ui develop after #526
     with:
       standards: true
       registry: false
 
   # Every file has a copyright and an SPDX licence (fleet F44).
   reuse:
-    uses: qiick-io/app-ui/.github/workflows/reuse.yml@5f6a3fc9e61119ca4d6ba02f25c17ff9f99896d4 # app-ui develop after #480
+    uses: qiick-io/app-ui/.github/workflows/reuse.yml@191068cc04cd84ad55ebf923dc65f3482724afb6 # app-ui develop after #526
 
   pr-title:
     if: github.event_name == 'pull_request'
     # Accepts the fleet's `security` commit type (fleet F45).
-    uses: qiick-io/app-ui/.github/workflows/pr-title.yml@5f6a3fc9e61119ca4d6ba02f25c17ff9f99896d4 # app-ui develop after #480
+    uses: qiick-io/app-ui/.github/workflows/pr-title.yml@191068cc04cd84ad55ebf923dc65f3482724afb6 # app-ui develop after #526
 
   # A failed nightly run opens an issue, so nobody has to watch it.
   nightly-failure:

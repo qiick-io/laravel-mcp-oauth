@@ -32,6 +32,7 @@ namespace Qiick\Standards\Conformance\Support;
  *     principalsTable?: string,
  *     userIdentitiesTable?: string,
  *     hasPhoneNumbers?: bool,
+ *     hasBrandingUploads?: bool,
  * }
  */
 final class ConformanceHooks
