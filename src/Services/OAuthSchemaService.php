@@ -180,6 +180,11 @@ final class OAuthSchemaService
                     $problems[] = "Passport token binding column [{$tokenTable}.{$bindingColumn}] must store a UUID or bigint, found [{$installed}].";
                 }
             }
+
+            // Token issuance writes it and /mcp filters on it: without it every code exchange answers 503.
+            if (! isset($tokenTypes['audience'])) {
+                $problems[] = "Passport token audience column [{$tokenTable}.audience] is missing. Add it with the host-owned binding migration.";
+            }
         } catch (QueryException $exception) {
             $problems[] = "Unable to inspect Passport token table [{$tokenTable}] (SQLSTATE {$exception->getCode()}).";
         }

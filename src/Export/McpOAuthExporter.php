@@ -5,11 +5,11 @@ declare(strict_types=1);
 namespace Qiick\McpOAuth\Export;
 
 use Illuminate\Database\Query\Builder;
-use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
 use LogicException;
+use PDOException;
 use Qiick\McpOAuth\Erasure\McpOAuthEraser;
 use Qiick\McpOAuth\Exceptions\AmbiguousSubjectAttributionException;
 use Qiick\McpOAuth\Internal\SubjectStores;
@@ -100,8 +100,8 @@ final class McpOAuthExporter
 
                 return $export;
             });
-        } catch (QueryException) {
-            // The framework includes bound subject values in QueryException messages.
+        } catch (PDOException) {
+            // QueryException and DeadlockException (inside a caller transaction) repeat the bound subject values.
             throw new RuntimeException('MCP OAuth export could not access its data stores.');
         }
 
