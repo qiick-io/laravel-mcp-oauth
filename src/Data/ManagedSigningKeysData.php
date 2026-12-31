@@ -7,6 +7,7 @@ namespace Qiick\McpOAuth\Data;
 use OpenSSLAsymmetricKey;
 use RuntimeException;
 use SensitiveParameter;
+use SensitiveParameterValue;
 
 /**
  * An authenticated key ring. The previous key retains only its public material.
@@ -18,17 +19,27 @@ final readonly class ManagedSigningKeysData
     /** @var non-empty-string */
     public string $publicKey;
 
-    /** @var non-empty-string */
-    public string $privateKey;
+    /** Wrapped so dumps, exports, casts and JSON never show it, and serialize() refuses it. */
+    private SensitiveParameterValue $privateKey;
 
     public function __construct(
         #[SensitiveParameter] string $privateKey,
         public ?string $previousPublicKey = null,
         public ?int $previousKeyExpiresAt = null,
     ) {
-        $this->privateKey = self::requireKeyMaterial($privateKey);
-        $details = self::rsaDetails(openssl_pkey_get_private($this->privateKey));
+        $privateKey = self::requireKeyMaterial($privateKey);
+        $this->privateKey = new SensitiveParameterValue($privateKey);
+        $details = self::rsaDetails(openssl_pkey_get_private($privateKey));
         $this->publicKey = self::requireKeyMaterial($details['key'] ?? null);
+    }
+
+    /** @return non-empty-string */
+    public function privateKey(): string
+    {
+        /** @var non-empty-string $privateKey checked in the constructor */
+        $privateKey = $this->privateKey->getValue();
+
+        return $privateKey;
     }
 
     public static function minimumRsaBits(): int

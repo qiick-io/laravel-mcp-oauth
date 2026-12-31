@@ -283,7 +283,8 @@ final class McpOAuthServer
         }
 
         try {
-            return $this->container?->make(ManagedSigningKeysService::class)->keys() !== null;
+            // Public keys, so an MCP request shares one key ring read without the private key.
+            return $this->container?->make(ManagedSigningKeysService::class)->publicKeys() !== [];
         } catch (Throwable) {
             return false;
         }

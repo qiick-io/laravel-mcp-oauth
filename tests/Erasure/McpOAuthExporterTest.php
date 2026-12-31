@@ -860,3 +860,20 @@ it('erases refresh and access tokens before locking codes and deleting exchange 
         DB::purge('code_exchange_peer');
     }
 });
+
+it('hides the values of the person when a deadlock inside the caller transaction is a bare PDOException', function (): void {
+    $userId = (string) TestUser::query()->create()->getKey();
+    $isArmed = true;
+    DB::connection()->beforeExecuting(static function (string $sql) use ($userId, &$isArmed): void {
+        if ($isArmed && DB::transactionLevel() === 2 && str_contains($sql, 'oauth_grant_bindings')) {
+            throw new PDOException("Deadlock found: {$sql} (user_identifier = {$userId})");
+        }
+    });
+
+    try {
+        expect(fn () => DB::transaction(fn () => app(McpOAuthExporter::class)->export($userId, (string) Str::uuid())))
+            ->toThrow(RuntimeException::class, 'MCP OAuth export could not access its data stores.');
+    } finally {
+        $isArmed = false;
+    }
+});

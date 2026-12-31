@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Qiick\McpOAuth\Services;
 
 use Qiick\McpOAuth\Data\BlockedRedirectHostData;
-use Qiick\McpOAuth\Data\ManagedSigningKeysData;
 
 /**
  * Holds reads shared by MCP authentication steps. The middleware attaches it
@@ -18,7 +17,8 @@ final class McpRequestMemoService
     /** @var list<BlockedRedirectHostData>|null */
     public ?array $blockedHosts = null;
 
-    public ?ManagedSigningKeysData $signingKeys = null;
+    /** @var non-empty-list<string>|null Verification PEMs only, never the private key. */
+    public ?array $publicKeys = null;
 
     public static function current(): ?self
     {

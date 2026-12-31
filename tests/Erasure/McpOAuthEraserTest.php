@@ -128,6 +128,27 @@ it('reports a failed pass after the commit without the values of the person, and
     Event::assertNotDispatched(SubjectErasedEvent::class);
 });
 
+it('hides the values of the person when a deadlock leaves the caller transaction as a bare PDOException', function (): void {
+    Event::fake([SubjectErasedEvent::class]);
+    $userId = (string) TestUser::query()->create()->getKey();
+    $isArmed = true;
+    // Inside a caller's transaction Laravel rethrows a deadlock as DeadlockException, a PDOException with the bindings.
+    DB::connection()->beforeExecuting(static function (string $sql) use ($userId, &$isArmed): void {
+        if ($isArmed && DB::transactionLevel() === 2 && str_contains($sql, 'oauth_grant_bindings')) {
+            throw new PDOException("Deadlock found: {$sql} (user_identifier = {$userId})");
+        }
+    });
+
+    try {
+        expect(fn () => DB::transaction(fn () => app(McpOAuthEraser::class)->erase($userId, (string) Str::uuid(), McpOAuthEraser::DELETE)))
+            ->toThrow(RuntimeException::class, 'MCP OAuth erasure could not access its data stores.');
+    } finally {
+        $isArmed = false;
+    }
+
+    Event::assertNotDispatched(SubjectErasedEvent::class);
+});
+
 it('retains the decision through its existing or newly started retention window', function (): void {
     $this->freezeSecond();
     $user = TestUser::query()->create();
