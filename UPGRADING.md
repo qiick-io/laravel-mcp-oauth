@@ -5,6 +5,36 @@ The first release candidate, `1.0.0-rc.1`, freezes the package's
 betas used disposable schemas and could change the public API. From
 `1.0.0` on, the API follows Semantic Versioning and the deprecation policy.
 
+## 1.0.0-rc.12
+
+From `1.0.0-rc.11`, run:
+
+```bash
+composer require qiick/laravel-mcp-oauth:1.0.0-rc.12 --with-all-dependencies
+php artisan mcp-oauth:check
+```
+
+Rebuild the config and route caches and restart long-lived workers after
+deploying. No migrations or configuration changes are required.
+
+### Redirect URI and client metadata parsing
+
+Registration and CIMD now reject redirect URIs and client metadata URLs that
+contain raw spaces, control characters, invisible formatting characters, ports
+outside 1–65535, ports with leading zeroes, repeated trailing dots, or trailing
+dots on loopback hosts (#230).
+
+After upgrading, clients whose stored redirect URI fails the stricter parsing are
+treated as blocked. Fix the redirect URI (for example replace
+`http://localhost.:8080/` with `http://localhost:8080/`) and unblock the client
+in administration, or register a new client.
+
+`docs/public-api.md` now documents how MCP OAuth off matches fleet convention
+F3 (administrator switch, 404 parity with unregistered routes, and 405 only when
+OAuth is on). Repository governance files (`GOVERNANCE.md`, `CONTRIBUTING.md`,
+`CODE_OF_CONDUCT.md`) were aligned with the fleet; they do not change runtime
+behaviour.
+
 ## 1.0.0-rc.11
 
 From `1.0.0-rc.10`, run:

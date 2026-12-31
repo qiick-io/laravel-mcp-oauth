@@ -1,4 +1,4 @@
-<!-- qiick-standards:begin. Generated from qiick-io/app-ui standards: do not edit inside this block, run the sync (see qiick-standards.json). -->
+> **qiick-standards:begin.** Generated from qiick-io/app-ui standards. Do not edit inside this block; run the sync (see `qiick-standards.json`).
 
 # qiick standards
 
@@ -23,6 +23,7 @@ If an Instituta MCP server is configured, start every task with `instituta_conte
 
 - Use English for code, comments, docs, commits, issues and PRs. Use Conventional Commits for commits and PR titles.
 - One issue, one branch, one PR into `develop`. Branch from `develop` as `<type>/<issue>-<kebab-slug>`. Never commit to `develop` or `main` directly. Explain what changed and why, add `Closes #<issue>`, and set the assignee, labels, milestone and project at creation.
+- For a user-visible change, add a fragment `changelog.d/<pr-or-branch-slug>.md` (see `changelog.d/README.md`). Never add entries to `CHANGELOG.md`.
 - Agents never merge PRs. Keep PRs current and wait for green required checks. Never bypass branch protection, use `--admin` or `--no-verify`, or force-push shared branches.
 - Verify the maintainer's GitHub login with `gh auth status` and use that account exclusively. Omit tool and AI attribution and `Co-authored-by` trailers.
 - Keep personal names, absolute local paths and personal editor or agent config out of tracked files. Use “the maintainer” in code and docs. Use Conventional Comments in reviews.
@@ -56,11 +57,15 @@ If an Instituta MCP server is configured, start every task with `instituta_conte
 - Read [docs/agents/dependencies.md](../docs/agents/dependencies.md) before changing Composer runtime requirements, comparing product dependency versions, or preparing a package release.
 - Read [docs/agents/testing.md](../docs/agents/testing.md) before changing behaviour, writing tests, or choosing which checks to run.
 - Read [docs/agents/git.md](../docs/agents/git.md) before creating a branch, committing, opening or reviewing a pull request, or changing repository metadata.
-- Read [docs/agents/repository.md](../docs/agents/repository.md) before changing repository settings, branch protection, labels or a workflow's `uses:` pins, writing agent instructions for a repo, changing GOVERNANCE.md, CODE_OF_CONDUCT.md, CONTRIBUTING.md, REUSE.toml or licence headers, reviewing a pull request, restructuring docs/, or changing the periodic review rotation.
-- Read [docs/agents/operations.md](../docs/agents/operations.md) before writing or changing SECURITY.md, an ASVS assessment, a security advisory or security release, the privacy page or a data export, an accessibility or AI transparency statement, the security traceability page, a secret, a runbook, a migration that drops, renames or changes a column or table, a backup, a release tag or release workflow, a dependency or an audit exception, monitoring or health endpoints, or anything that stores or sends personal data.
+- Read [docs/agents/repository.md](../docs/agents/repository.md) before changing repository settings, branch protection, labels or a workflow's `uses:` pins, writing agent instructions for a repo, changing GOVERNANCE.md, CODE_OF_CONDUCT.md, CONTRIBUTING.md, REUSE.toml or licence headers, reviewing a pull request, restructuring docs/, changing README or install-doc versions, or changing the periodic review rotation.
+- Read [docs/agents/operations.md](../docs/agents/operations.md) before writing or changing a secret, a runbook, a migration that drops, renames or changes a column or table, a backup, monitoring or health endpoints, or telemetry.
+- Read [docs/agents/security.md](../docs/agents/security.md) before writing or changing SECURITY.md, security.txt, an ASVS assessment, a security advisory or security release, the security traceability page, a CSP or security header, or loading anything from a third-party browser origin.
+- Read [docs/agents/supply-chain.md](../docs/agents/supply-chain.md) before changing a release tag or release workflow, a dependency, a lock file or an audit exception, an SBOM, VEX or provenance step, or code scanning.
+- Read [docs/agents/compliance.md](../docs/agents/compliance.md) before changing the privacy page or a data export, an accessibility or AI transparency statement, the support period or the regulatory role, or anything that stores or sends personal data.
+- Read [docs/agents/identity.md](../docs/agents/identity.md) before changing an OAuth, OpenID Connect or MCP authorization flow, issuing or verifying a JWT, or changing logout.
 - Read [docs/agents/release.md](../docs/agents/release.md) before preparing a release PR or the CHANGELOG, bumping a version, or asking for required checks.
 - Read [docs/agents/checks.md](../docs/agents/checks.md) before fixing a failing check, adding or changing a GitHub Actions workflow, or touching a baseline, `knip.json`, a ratchet, the conformance suite or the strict-model setup.
 
 Read the repository-specific rules in [AGENTS.md](../AGENTS.md).
 
-<!-- qiick-standards:end -->
+> **qiick-standards:end.**

@@ -1,4 +1,4 @@
-<!-- Generated from qiick-io/app-ui standards: do not edit, run the sync. -->
+> **Managed file.** Generated from qiick-io/app-ui standards. Do not edit in product repos; change `standards/` in app-ui and run the sync from your pinned app-ui ref.
 
 # Automated checks
 
@@ -36,6 +36,8 @@ Machines enforce these in CI; keep them green, and never silence one to get gree
 **GitHub bills per job, rounded up to the whole minute.** A job that runs for ten seconds costs a minute, so a seven-job workflow costs seven minutes however fast it is, and a workflow that runs twice per commit costs twice that. Measured on externa-core, one push cost ~95 billable minutes. Every rule below follows from that one fact: minutes are paid, and CI that burns them gets switched off, which blocks every repo behind it.
 
 - **A pull request runs only what its change can break; the full matrix runs after the merge and every night** (decision of 2026-11-24: the org's Actions queue was the bottleneck). Packages take the plan from `package-matrix.yml` (`pr` / `full` variants in `standards/package-matrix.json`). A docs-only PR runs no test steps. Other PRs run lint, PHPStan and Pest on the highest PHP / Laravel cell with SQLite. The lowest cell runs its steps when `composer.json` or `src/` changes. Server databases run on every non-docs PR because database behavior can change in services and tests outside database-specific paths. Mutation runs only on changed classes. Push to `develop`, the nightly `cron` and manual runs take the full matrix and mutation on every class, and a failed nightly run opens an issue. Both endpoint cells and the other jobs eligible to be required checks report on every PR by skipping steps when there is no work. Only a job that reports on every PR may be a required check. The repository settings audit reports required package cells outside the PR plan. Details: [`docs/package-matrix.md`](https://github.com/qiick-io/app-ui/blob/develop/docs/package-matrix.md).
+
+- **Size mutation shards from the slowest class.** One class is never split, so the slowest one sets the floor for `timeout-minutes`. Read the time per class from a full run on `develop`, and add shards until the slowest shard leaves at least 25% of its timeout free, because runner speed varies. Take the number of shards from `strategy.job-total`, in the job name and in the script, so that the matrix is the only place to change it.
 
 - **`push` only on `main` and `develop`.** Everything else arrives through `pull_request`. Without the branch filter, pushing to a branch that already has an open pull request runs every workflow twice on the same commit: twice the bill, no extra signal.
 
