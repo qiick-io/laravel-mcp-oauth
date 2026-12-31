@@ -8,6 +8,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-rc.12] - 2026-12-31
+
+### Changed
+
+- **Project governance.** The governance and contribution guides document maintainer responsibilities and private reporting. The code of conduct includes the full Contributor Covenant 2.1.
+
+- **Public API.** Document how MCP OAuth off matches fleet convention F3: admin-switch gating, 404 parity with unregistered routes for registered methods, and 405 only when OAuth is on.
+
+- **Standards sync.** Pinned app-ui to `191068cc` (visible agent markers, app-ui #526). HTML maintainer notes in `SECURITY.md` and `CODE_OF_CONDUCT.md` are plain text for Instituta.
+
+### Fixed
+
+- **OAuth client registration.** Client metadata and redirect URIs reject raw spaces, control characters, invisible formatting characters, ports outside 1–65535, ports with leading zeroes, repeated trailing dots, and trailing dots on loopback hosts (#230).
+
+### Upgrade notes
+
+- Update from `1.0.0-rc.11`. Stored clients with a redirect URI that fails the
+  stricter parsing are treated as blocked. See [UPGRADING.md](UPGRADING.md#1000-rc12).
+
 ## [1.0.0-rc.11] - 2026-12-27
 
 ### Changed
@@ -972,7 +991,8 @@ migrations (`UPGRADING.md`).
   `composer.json` `require` entry with constraint rationale, usage,
   maintainer, license, known risk and an in-package exit plan.
 
-[Unreleased]: https://github.com/qiick-io/laravel-mcp-oauth/compare/v1.0.0-rc.11...develop
+[Unreleased]: https://github.com/qiick-io/laravel-mcp-oauth/compare/v1.0.0-rc.12...develop
+[1.0.0-rc.12]: https://github.com/qiick-io/laravel-mcp-oauth/compare/v1.0.0-rc.11...v1.0.0-rc.12
 [1.0.0-rc.11]: https://github.com/qiick-io/laravel-mcp-oauth/compare/v1.0.0-rc.10...v1.0.0-rc.11
 [1.0.0-rc.10]: https://github.com/qiick-io/laravel-mcp-oauth/compare/v1.0.0-rc.9...v1.0.0-rc.10
 [1.0.0-rc.9]: https://github.com/qiick-io/laravel-mcp-oauth/compare/v1.0.0-rc.8...v1.0.0-rc.9
