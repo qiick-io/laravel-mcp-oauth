@@ -134,7 +134,7 @@ final class ManagedSigningKeysService
     private function encrypt(ManagedSigningKeysData $keys): string
     {
         return $this->container->make(StringEncrypter::class)->encryptString(json_encode([
-            'private_key' => $keys->privateKey,
+            'private_key' => $keys->privateKey(),
             'previous_public_key' => $keys->previousPublicKey,
             'previous_key_expires_at' => $keys->previousKeyExpiresAt,
         ], JSON_THROW_ON_ERROR));

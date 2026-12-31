@@ -432,8 +432,8 @@ A present invalid value stops boot with an error naming the key.
   indexes on Passport's token and code tables, and
   required Access column types and minimum declared string widths, including while OAuth is off.
   Schema problems cause exit 1, and so does
-  `Passport::$revokeRefreshTokenAfterUse = false`: MCP OAuth always rotates
-  refresh tokens. An off installation before any package
+  `Passport::$revokeRefreshTokenAfterUse = false` with the product MCP flag set:
+  MCP OAuth then always rotates refresh tokens. An off installation before any package
   migration can still report healthy.
   `mcp-oauth:prune-unused-clients` deletes orphaned rows.
 - `mcp-oauth:complete-revocations` completes leased Connected apps revocations

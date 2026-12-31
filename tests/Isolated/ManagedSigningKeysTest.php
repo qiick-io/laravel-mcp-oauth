@@ -38,6 +38,8 @@ use Qiick\McpOAuth\Services\ManagedSigningKeysService;
 use Qiick\McpOAuth\Services\McpRequestMemoService;
 use Qiick\McpOAuth\Testing\FakeAdminSwitch;
 use Qiick\McpOAuth\Tests\Support\AuthorizeFlowTestCase;
+use Symfony\Component\VarDumper\Cloner\VarCloner;
+use Symfony\Component\VarDumper\Dumper\CliDumper;
 
 uses(AuthorizeFlowTestCase::class);
 
@@ -171,6 +173,26 @@ it('keeps the private signing key off the request a product adapter sees during 
         ->and(print_r(app(ManagedSigningKeysService::class)->keys(), true))->not->toContain('PRIVATE KEY');
 });
 
+it('keeps the private signing key out of dumps, exports, casts, JSON and serialization', function (): void {
+    $keys = app(ManagedSigningKeysService::class)->keys();
+    $cloner = new VarCloner;
+    $dumper = new CliDumper;
+    $vardump = (string) $dumper->dump($cloner->cloneVar($keys), true);
+    ob_start();
+    var_dump($keys);
+    $nativeDump = (string) ob_get_clean();
+
+    expect($keys->privateKey())->toContain('PRIVATE KEY')
+        ->and($vardump)->toContain('PUBLIC KEY')
+        ->and($vardump)->not->toContain('PRIVATE KEY')
+        ->and($nativeDump)->not->toContain('PRIVATE KEY')
+        ->and(print_r($keys, true))->not->toContain('PRIVATE KEY')
+        ->and(var_export($keys, true))->not->toContain('PRIVATE KEY')
+        ->and(print_r((array) $keys, true))->not->toContain('PRIVATE KEY')
+        ->and(json_encode($keys, JSON_THROW_ON_ERROR))->not->toContain('PRIVATE KEY')
+        ->and(fn () => serialize($keys))->toThrow(Exception::class);
+});
+
 it('writes UTC signing ring timestamps at provisioning and rotation', function (): void {
     $this->travelTo(now('UTC')->startOfSecond());
     $provisionedAt = now('UTC')->toDateTimeString();
@@ -268,17 +290,17 @@ it('provides Passport the managed PEMs without materializing either key as a fil
     $private = new ManagedPassportCryptKey($keys, 'private');
     $initial = $keys->keys();
 
-    expect($private->getKeyContents())->toBe($initial->privateKey)
+    expect($private->getKeyContents())->toBe($initial->privateKey())
         ->and($public->getKeyContents())->toBe($initial->publicKey)
         ->and($private->getKeyPath())->toBe('')
         ->and($private->getPassPhrase())->toBeNull();
 
     $keys->rotate();
-    expect($private->getKeyContents())->not->toBe($initial->privateKey)
+    expect($private->getKeyContents())->not->toBe($initial->privateKey())
         ->and($public->getKeyContents())->not->toBe($initial->publicKey);
 
     $token = new McpOAuthAccessToken('user', [], new PassportClient('client', 'client', [], false), null, true);
-    expect(fn () => $token->setPrivateKey(new CryptKey($initial->privateKey)))->toThrow(LogicException::class, 'managed access token requires');
+    expect(fn () => $token->setPrivateKey(new CryptKey($initial->privateKey())))->toThrow(LogicException::class, 'managed access token requires');
 });
 
 it('rejects missing and malformed authorization headers for the managed verifier', function (string $header): void {
@@ -294,7 +316,7 @@ it('keeps an existing external pair authoritative and verifies it in the check',
     $keys->rotate();
     $current = $keys->keys();
     $this->travel(BoundedPositiveInt::ACCESS_TOKEN_TTL_MINUTES_MAX)->minutes();
-    config()->set(['passport.private_key' => $managed->privateKey, 'passport.public_key' => $managed->publicKey]);
+    config()->set(['passport.private_key' => $managed->privateKey(), 'passport.public_key' => $managed->publicKey]);
 
     expect(app(McpOAuthServer::class)->passportKeySource())->toBe('env');
     $this->getJson('/.well-known/oauth-authorization-server')->assertOk()->assertJsonMissingPath('jwks_uri');
@@ -487,7 +509,7 @@ it('reads an existing key ring without another insert and rotates only the curre
 it('fails closed on an invalid persisted signing ring', function (mixed $previousKey, mixed $expiry): void {
     $keys = app(ManagedSigningKeysService::class)->keys();
     $ciphertext = app(StringEncrypter::class)->encryptString(json_encode([
-        'private_key' => $keys->privateKey,
+        'private_key' => $keys->privateKey(),
         'previous_public_key' => $previousKey,
         'previous_key_expires_at' => $expiry,
     ], JSON_THROW_ON_ERROR));

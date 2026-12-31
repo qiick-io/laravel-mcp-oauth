@@ -124,7 +124,8 @@ final class CheckMcpOAuthCommand extends Command
         }
 
         $hasSessionGuard = self::hasSessionGuard($config);
-        $hasRefreshTokenRotation = Passport::$revokeRefreshTokenAfterUse;
+        // Without the product MCP flag Passport's own server runs, and rotation stays with the host.
+        $hasRefreshTokenRotation = ! $mcpOAuthServer->hasProductMcpFlag() || Passport::$revokeRefreshTokenAfterUse;
 
         if (! $hasRefreshTokenRotation) {
             $this->error('Remove Passport::$revokeRefreshTokenAfterUse = false: MCP OAuth always rotates refresh tokens, so the setting does not apply.');

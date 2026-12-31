@@ -12,7 +12,8 @@ betas used disposable schemas and could change the public API. From
 With the package wired, the token endpoint now always rotates refresh tokens,
 also when the product sets `Passport::$revokeRefreshTokenAfterUse = false`.
 Every MCP client is public, and reuse detection only works on a rotated
-token. `mcp-oauth:check` now fails while that setting is present: remove it.
+token. With the product MCP flag set, `mcp-oauth:check` now fails while that
+setting is present: remove it.
 
 ### `mcp-oauth:check` checks the audience column
 

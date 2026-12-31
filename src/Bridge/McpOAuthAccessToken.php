@@ -58,7 +58,7 @@ final class McpOAuthAccessToken extends AccessToken
         if ($this->signingKey instanceof ManagedPassportCryptKey) {
             // Take the PEM and its kid from a single read even if another replica rotates now.
             $keys = $this->signingKey->signingKeys();
-            $privateKey = InMemory::plainText($keys->privateKey);
+            $privateKey = InMemory::plainText($keys->privateKey());
             $keyId = ManagedSigningKeysData::jwk($keys->publicKey)['kid'];
         } else {
             $contents = $this->signingKey->getKeyContents();

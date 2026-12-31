@@ -1389,6 +1389,12 @@ it('fails mcp-oauth:check when Passport is told not to rotate refresh tokens', f
         $this->artisan('mcp-oauth:check')
             ->expectsOutput('Remove Passport::$revokeRefreshTokenAfterUse = false: MCP OAuth always rotates refresh tokens, so the setting does not apply.')
             ->assertFailed();
+
+        // Without the product MCP flag Passport's own server runs and the host owns rotation.
+        config()->set('mcp-oauth.mcp_enabled', null);
+        $this->artisan('mcp-oauth:check')
+            ->doesntExpectOutputToContain('revokeRefreshTokenAfterUse')
+            ->assertSuccessful();
     } finally {
         Passport::$revokeRefreshTokenAfterUse = $originalSetting;
     }

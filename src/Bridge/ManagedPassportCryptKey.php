@@ -27,7 +27,7 @@ final class ManagedPassportCryptKey extends CryptKey
     {
         $keys = $this->signingKeys();
 
-        return $this->type === 'private' ? $keys->privateKey : $keys->publicKey;
+        return $this->type === 'private' ? $keys->privateKey() : $keys->publicKey;
     }
 
     public function getKeyPath(): string
