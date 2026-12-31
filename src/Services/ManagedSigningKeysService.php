@@ -30,16 +30,9 @@ final class ManagedSigningKeysService
 
     public function __construct(private readonly Container $container) {}
 
-    /** Authentication steps in the same MCP request share a key ring snapshot. */
     public function keys(): ManagedSigningKeysData
     {
-        $memo = McpRequestMemoService::current();
-
-        if ($memo === null) {
-            return $this->loadKeys();
-        }
-
-        return $memo->signingKeys ??= $this->loadKeys();
+        return $this->loadKeys();
     }
 
     /** An insert race uses the winner's key ring. Reads always go to the primary. */
@@ -97,15 +90,31 @@ final class ManagedSigningKeysService
 
     }
 
-    /** @return non-empty-list<string> Verification PEMs, with the signing key first. */
+    /**
+     * Authentication steps in the same MCP request share this snapshot. Only
+     * public material goes on the request, where adapters and error reporters can read it.
+     *
+     * @return non-empty-list<string> Verification PEMs, with the signing key first.
+     */
     public function publicKeys(): array
     {
+        $memo = McpRequestMemoService::current();
+
+        if ($memo?->publicKeys !== null) {
+            return $memo->publicKeys;
+        }
+
         $keys = $this->keys();
         $previousKey = $this->previousPublicKey($keys);
-
-        return $previousKey !== null
+        $publicKeys = $previousKey !== null
             ? [$keys->publicKey, $previousKey]
             : [$keys->publicKey];
+
+        if ($memo !== null) {
+            $memo->publicKeys = $publicKeys;
+        }
+
+        return $publicKeys;
     }
 
     private function previousPublicKey(ManagedSigningKeysData $keys): ?string

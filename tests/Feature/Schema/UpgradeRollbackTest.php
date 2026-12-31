@@ -203,6 +203,7 @@ it('keeps the binding migration usable when the optional trigger creation is den
     config()->set('mcp-oauth.migrations.client_organisation_trigger', false);
     Schema::create('oauth_access_tokens', static function (Blueprint $table): void {
         $table->uuid('grant_binding_id');
+        $table->string('audience', 512)->nullable();
         $table->uuid('client_id')->index();
     });
     Schema::create('oauth_auth_codes', static fn (Blueprint $table) => $table->uuid('client_id')->index());

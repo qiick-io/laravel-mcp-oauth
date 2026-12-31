@@ -9,11 +9,11 @@ use Illuminate\Contracts\Cache\Repository as CacheRepository;
 use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Database\Query\Builder;
-use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
 use LogicException;
+use PDOException;
 use Qiick\McpOAuth\Events\SubjectErasedEvent;
 use Qiick\McpOAuth\Exceptions\AmbiguousSubjectAttributionException;
 use Qiick\McpOAuth\Internal\BoundedPositiveInt;
@@ -103,8 +103,8 @@ final class McpOAuthEraser
 
                 return $report;
             });
-        } catch (QueryException) {
-            // The framework includes bound subject values in QueryException messages.
+        } catch (PDOException) {
+            // QueryException and DeadlockException (inside a caller transaction) repeat the bound subject values.
             throw new RuntimeException('MCP OAuth erasure could not access its data stores.');
         }
     }
@@ -163,7 +163,7 @@ final class McpOAuthEraser
     {
         try {
             $subjectStores->connection->transaction(fn (): array => $this->eraseStores($subjectStores, $isOrganisationScoped, dryRun: false));
-        } catch (QueryException) {
+        } catch (PDOException) {
             // As in erase(): the message carries subject values, and the caller's commit would rethrow it.
             throw new RuntimeException('MCP OAuth erasure could not access its data stores.');
         }

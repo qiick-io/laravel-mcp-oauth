@@ -31,6 +31,17 @@ final readonly class ManagedSigningKeysData
         $this->publicKey = self::requireKeyMaterial($details['key'] ?? null);
     }
 
+    /** @return array{publicKey: string, privateKey: string, previousPublicKey: ?string, previousKeyExpiresAt: ?int} */
+    public function __debugInfo(): array
+    {
+        return [
+            'publicKey' => $this->publicKey,
+            'privateKey' => '[redacted]',
+            'previousPublicKey' => $this->previousPublicKey,
+            'previousKeyExpiresAt' => $this->previousKeyExpiresAt,
+        ];
+    }
+
     public static function minimumRsaBits(): int
     {
         return 2_048;

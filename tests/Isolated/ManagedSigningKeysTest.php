@@ -24,7 +24,9 @@ use Qiick\McpOAuth\Bridge\McpOAuthAccessToken;
 use Qiick\McpOAuth\Bridge\McpResourceServer;
 use Qiick\McpOAuth\Bridge\ResourceAccessTokenRepository;
 use Qiick\McpOAuth\Contracts\AdminSwitchContract;
+use Qiick\McpOAuth\Contracts\GrantAuthorizerContract;
 use Qiick\McpOAuth\Data\AuthorizationDecisionData;
+use Qiick\McpOAuth\Data\GrantOperationData;
 use Qiick\McpOAuth\Data\GrantRecordData;
 use Qiick\McpOAuth\Data\ManagedSigningKeysData;
 use Qiick\McpOAuth\Http\Middleware\McpBearerAuthenticationMiddleware;
@@ -142,6 +144,31 @@ it('reads managed keys and blocked hosts once during MCP authentication and refr
     $this->withToken($token)->postJson('/mcp')->assertUnauthorized();
     expect($reads)->toBe(['oauth_signing_keys' => 2, 'oauth_blocked_redirect_hosts' => 2])
         ->and(request()->attributes->has(McpRequestMemoService::class))->toBeFalse();
+});
+
+it('keeps the private signing key off the request a product adapter sees during MCP authentication', function (): void {
+    Route::post('/mcp', static fn (): array => [])->middleware(McpBearerAuthenticationMiddleware::class);
+    $client = $this->createClient();
+    $authorization = $this->obtainAuthorizationCode($client);
+    $token = $this->post('/oauth/token', $this->codeExchange($client, $authorization['code']))->assertOk()->json('access_token');
+    $authorizer = new class implements GrantAuthorizerContract
+    {
+        public ?string $requestDump = null;
+
+        public function authorize(Request $request, GrantRecordData $grant, GrantOperationData $requestedOperation): AuthorizationDecisionData
+        {
+            $this->requestDump = print_r($request->attributes->all(), true);
+
+            return AuthorizationDecisionData::allow();
+        }
+    };
+    app()->instance(GrantAuthorizerContract::class, $authorizer);
+
+    $this->withToken($token)->postJson('/mcp')->assertOk();
+
+    expect($authorizer->requestDump)->toContain('PUBLIC KEY')
+        ->and($authorizer->requestDump)->not->toContain('PRIVATE KEY')
+        ->and(print_r(app(ManagedSigningKeysService::class)->keys(), true))->not->toContain('PRIVATE KEY');
 });
 
 it('writes UTC signing ring timestamps at provisioning and rotation', function (): void {

@@ -5,6 +5,22 @@ The first release candidate, `1.0.0-rc.1`, freezes the package's
 betas used disposable schemas and could change the public API. From
 `1.0.0` on, the API follows Semantic Versioning and the deprecation policy.
 
+## Unreleased
+
+### Refresh token rotation is always on
+
+With the package wired, the token endpoint now always rotates refresh tokens,
+also when the product sets `Passport::$revokeRefreshTokenAfterUse = false`.
+Every MCP client is public, and reuse detection only works on a rotated
+token. `mcp-oauth:check` now fails while that setting is present: remove it.
+
+### `mcp-oauth:check` checks the audience column
+
+`mcp-oauth:check`, and the admin switch that relies on the same schema check,
+now fail when `oauth_access_tokens.audience` is missing. Before, the check
+passed and every code exchange answered 503. Add the column with the
+host-owned binding stub (`vendor:publish --tag=mcp-oauth-binding-stub`).
+
 ## 1.0.0-rc.12
 
 From `1.0.0-rc.11`, run:

@@ -1100,6 +1100,7 @@ it('reads the ownership trigger from the prefixed Passport primary instead of it
         Schema::create('users', static fn (Blueprint $table) => $table->id());
         Schema::create('oauth_access_tokens', static function (Blueprint $table): void {
             $table->uuid('grant_binding_id');
+            $table->string('audience', 512)->nullable();
             $table->uuid('client_id')->index();
         });
         Schema::create('oauth_auth_codes', static fn (Blueprint $table) => $table->uuid('client_id')->index());
@@ -1365,6 +1366,32 @@ it('reports a missing configured Passport binding column and accepts the legacy 
 
     config()->set('mcp-oauth.grant_binding_column', 'api_key_id');
     $this->artisan('mcp-oauth:check')->assertSuccessful();
+});
+
+it('fails mcp-oauth:check without the Passport token audience column, which the token endpoint writes', function (): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    Schema::table('oauth_access_tokens', static fn (Blueprint $table) => $table->dropColumn('audience'));
+
+    $this->artisan('mcp-oauth:check')
+        ->expectsOutput('Passport token audience column [oauth_access_tokens.audience] is missing. Add it with the host-owned binding migration.')
+        ->assertFailed();
+});
+
+it('fails mcp-oauth:check when Passport is told not to rotate refresh tokens', function (): void {
+    $this->enableOAuth();
+    McpOAuthRoutes::register();
+    $this->artisan('mcp-oauth:check')->assertSuccessful();
+    $originalSetting = Passport::$revokeRefreshTokenAfterUse;
+    Passport::$revokeRefreshTokenAfterUse = false;
+
+    try {
+        $this->artisan('mcp-oauth:check')
+            ->expectsOutput('Remove Passport::$revokeRefreshTokenAfterUse = false: MCP OAuth always rotates refresh tokens, so the setting does not apply.')
+            ->assertFailed();
+    } finally {
+        Passport::$revokeRefreshTokenAfterUse = $originalSetting;
+    }
 });
 
 it('fails readiness with OAuth off when the Passport binding and Access columns are missing', function (): void {

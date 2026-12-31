@@ -428,9 +428,12 @@ A present invalid value stops boot with an error naming the key.
   live package tables, column types, declared lengths, nullability, indexes,
   grant foreign keys and client ownership trigger when configured. With the
   package tables installed, it also checks the configured Passport binding
-  column, the `client_id` indexes on Passport's token and code tables, and
+  column, the `audience` column on Passport's token table, the `client_id`
+  indexes on Passport's token and code tables, and
   required Access column types and minimum declared string widths, including while OAuth is off.
-  Schema problems cause exit 1. An off installation before any package
+  Schema problems cause exit 1, and so does
+  `Passport::$revokeRefreshTokenAfterUse = false`: MCP OAuth always rotates
+  refresh tokens. An off installation before any package
   migration can still report healthy.
   `mcp-oauth:prune-unused-clients` deletes orphaned rows.
 - `mcp-oauth:complete-revocations` completes leased Connected apps revocations
@@ -552,8 +555,8 @@ The package's migrations create `oauth_client_metadata`,
 `oauth_auth_code_exchanges`, `oauth_grant_bindings`, `oauth_pending_revocations` and `oauth_signing_keys`, with the columns in
 `docs/reference-schema.md`.
 Passport's own tables stay as Passport publishes them, plus the product's grant
-binding column on `oauth_access_tokens` (`grant_binding_column`) and an index
-on `client_id` of `oauth_access_tokens` and `oauth_auth_codes`.
+binding column and the `audience` column on `oauth_access_tokens`
+(`grant_binding_column`), and an index on `client_id` of `oauth_access_tokens` and `oauth_auth_codes`.
 `vendor:publish --tag=mcp-oauth-binding-stub` publishes bigint and UUID
 blueprints into `database/stubs/mcp-oauth` for the
 [host-owned binding columns](reference-schema.md#passport-token-binding).

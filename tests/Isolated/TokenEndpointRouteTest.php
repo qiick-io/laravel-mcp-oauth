@@ -559,7 +559,7 @@ it('rotates a refresh token into a new bound pair', function (): void {
         ->and($liveTokens->sole()->audience)->toBe(AuthorizeFlowTestCase::RESOURCE);
 });
 
-it('preserves Passport settings for revoking the old refresh token', function (): void {
+it('rotates the refresh token even when Passport is told not to revoke it after use', function (): void {
     $originalSetting = Passport::$revokeRefreshTokenAfterUse;
     Passport::$revokeRefreshTokenAfterUse = false;
 
@@ -572,7 +572,8 @@ it('preserves Passport settings for revoking the old refresh token', function ()
 
         postToken($this, refreshRequest($client, $tokens['refresh_token']))->assertOk();
 
-        expect($original->refresh()->revoked)->toBeFalse()
+        // A public client must rotate (RFC 9700 §2.2.2), so reuse detection keeps working.
+        expect($original->refresh()->revoked)->toBeTrue()
             ->and(Passport::token()->newQuery()->where('revoked', false)->whereNotNull('grant_binding_id')->count())->toBe(1);
     } finally {
         Passport::$revokeRefreshTokenAfterUse = $originalSetting;

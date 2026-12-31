@@ -14,6 +14,7 @@ use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use InvalidArgumentException;
+use Laravel\Passport\Passport;
 use Qiick\McpOAuth\Contracts\ClientMetadataDocumentFetcherContract;
 use Qiick\McpOAuth\Exceptions\InvalidMcpOAuthConfigException;
 use Qiick\McpOAuth\Internal\OutboundClientMetadataDocumentFetcher;
@@ -34,7 +35,8 @@ use Symfony\Component\Console\Input\StringInput;
  * the package alone serves its routes at the origin, the same check the
  * admin switch makes. It exits 1 beside a foreign Passport or laravel/mcp
  * OAuth route, when OAuth is on but not ready, not served or without a
- * session guard for consent, or when the
+ * session guard for consent, when Passport is told not to rotate refresh
+ * tokens, or when the
  * enabled Companion client has an unusable definition. It also counts
  * client metadata rows whose Passport client is gone (informational: the
  * hourly prune deletes them) and fails when the installed package schema
@@ -122,6 +124,11 @@ final class CheckMcpOAuthCommand extends Command
         }
 
         $hasSessionGuard = self::hasSessionGuard($config);
+        $hasRefreshTokenRotation = Passport::$revokeRefreshTokenAfterUse;
+
+        if (! $hasRefreshTokenRotation) {
+            $this->error('Remove Passport::$revokeRefreshTokenAfterUse = false: MCP OAuth always rotates refresh tokens, so the setting does not apply.');
+        }
 
         if ($isEnabled && ! $hasSessionGuard) {
             $this->error(InvalidMcpOAuthConfigException::passportGuardNotStateful()->getMessage());
@@ -150,7 +157,7 @@ final class CheckMcpOAuthCommand extends Command
             $this->warn($problem);
         }
 
-        $isHealthy = $foreignRouteNames === [] && $laravelMcpRouteNames === [] && $companionProblems === [] && $schemaProblems === []
+        $isHealthy = $foreignRouteNames === [] && $laravelMcpRouteNames === [] && $companionProblems === [] && $schemaProblems === [] && $hasRefreshTokenRotation
             && (! $isEnabled || ($hasUsableKeys && $hasValidIssuer && $hasSessionGuard && $servingProblems === []));
 
         return $isHealthy ? self::SUCCESS : self::FAILURE;
