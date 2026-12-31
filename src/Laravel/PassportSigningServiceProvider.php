@@ -52,10 +52,10 @@ final class PassportSigningServiceProvider extends PassportServiceProvider
             $responseType ?? Passport::$authorizationServerResponseType,
         );
         $server->setDefaultScope(Passport::$defaultScope);
-        // Every MCP client is public: OAuth 2.1 and RFC 9700 §2.2.2 require refresh token
+        // Passport::$revokeRefreshTokenAfterUse is deliberately not passed: League rotates by
+        // default. Every MCP client is public, so OAuth 2.1 and RFC 9700 §2.2.2 require
         // rotation, and reuse detection runs only on a rotated token. mcp-oauth:check
-        // fails when Passport::$revokeRefreshTokenAfterUse asks for the opposite.
-        $server->revokeRefreshTokens(true);
+        // fails when the static asks for the opposite.
 
         return $server;
     }
