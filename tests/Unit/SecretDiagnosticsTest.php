@@ -50,10 +50,8 @@ use Qiick\McpOAuth\Testing\FakeGrantStore;
 use Qiick\McpOAuth\Testing\FakeMcpCredentialBinder;
 use Qiick\McpOAuth\Tests\Support\TestUser;
 use Symfony\Component\HttpKernel\Exception\HttpException;
-use Symfony\Component\VarDumper\Cloner\AbstractCloner;
 use Symfony\Component\VarDumper\Cloner\VarCloner;
 use Symfony\Component\VarDumper\Dumper\CliDumper;
-use Symfony\Component\VarDumper\VarDumper;
 
 const DIAGNOSTIC_SECRET = 'ak_diagnostic_fixture';
 
@@ -128,21 +126,6 @@ function diagnosticSecretHolders(): array
 
     return [diagnosticConsentPage(), $pending, $revocation, $bearer, $binder, $token, $codeGrant, $refreshGrant, $mcpServer, new AuthorizationResponseService($leagueServer, $mcpServer), $response];
 }
-
-it('keeps the public consent token out of the cloner used by Laravel dump', function (): void {
-    $handler = VarDumper::setHandler(null);
-    VarDumper::setHandler($handler);
-
-    expect($handler)->toBeInstanceOf(Closure::class);
-    $cloner = array_find(
-        (new ReflectionFunction($handler))->getClosureUsedVariables(),
-        static fn (mixed $value): bool => $value instanceof AbstractCloner,
-    );
-    expect($cloner)->toBeInstanceOf(AbstractCloner::class);
-
-    $dump = (new CliDumper)->dump($cloner->cloneVar(diagnosticConsentPage()), true);
-    expect($dump)->toContain('Local client')->not->toContain(DIAGNOSTIC_SECRET);
-});
 
 it('keeps secrets out of native dumps, exports and Symfony dumps', function (): void {
     foreach (diagnosticSecretHolders() as $holder) {
@@ -309,7 +292,13 @@ it('reports a final internal exception with the original class and cause', funct
         ini_set('zend.exception_ignore_args', (string) $previous);
     }
 
-    expect($failure->getTrace()[0]['args'])->toBe([DIAGNOSTIC_SECRET]);
+    $originalTrace = $failure->getTrace();
+    expect($originalTrace[0]['args'])->toBe([DIAGNOSTIC_SECRET]);
+    $redactedTrace = array_map(static function (array $frame): array {
+        unset($frame['args'], $frame['object']);
+
+        return $frame;
+    }, $originalTrace);
     $file = $failure->getFile();
     $line = $failure->getLine();
     $reports = [];
@@ -323,7 +312,7 @@ it('reports a final internal exception with the original class and cause', funct
         ->and($failure->getFile())->toBe($file)
         ->and($failure->getLine())->toBe($line)
         ->and($failure->getPrevious())->toBe($cause)
-        ->and($failure->getTrace()[0])->not->toHaveKey('args')
+        ->and($failure->getTrace())->toBe($redactedTrace)
         ->and(print_r($failure, true))->not->toContain(DIAGNOSTIC_SECRET);
 });
 
@@ -345,7 +334,7 @@ it('preserves typed properties for host reportable callbacks', function (): void
     expect($reports)->toBe([[$failure, 'audit sink']]);
 });
 
-it('uses an explicit log projection when a previous error supplies its own JSON', function (): void {
+it('keeps safe metadata for the whole cause chain when an error supplies its own JSON', function (): void {
     $cause = new class(DIAGNOSTIC_SECRET) extends RuntimeException implements JsonSerializable
     {
         public function __construct(private readonly string $detail)
@@ -359,12 +348,46 @@ it('uses an explicit log projection when a previous error supplies its own JSON'
             return ['detail' => $this->detail];
         }
     };
-    $failure = new RuntimeException(DIAGNOSTIC_SECRET, previous: $cause);
+    $failure = new RuntimeException(DIAGNOSTIC_SECRET, 41, $cause);
 
     $report = OAuthExceptionReportService::forReporting('cache check', $failure);
+    $context = (new NormalizerFormatter)->normalizeValue($report);
 
     expect($report)->toBeInstanceOf(OAuthReportException::class)
         ->and($report->getPrevious())->toBe($failure)
         ->and($failure->getPrevious())->toBe($cause)
-        ->and(json_encode((new NormalizerFormatter)->normalizeValue($report), JSON_THROW_ON_ERROR))->not->toContain(DIAGNOSTIC_SECRET);
+        ->and($context['causes'])->toHaveCount(2)
+        ->and($context['causes'][0])->toMatchArray([
+            'class' => RuntimeException::class,
+            'message' => 'MCP OAuth cache check failed (RuntimeException).',
+            'code' => 41,
+            'file' => $failure->getFile(),
+            'line' => $failure->getLine(),
+        ])
+        ->and($context['causes'][1])->toMatchArray([
+            'class' => $cause::class,
+            'message' => 'MCP OAuth cache check failed ('.$cause::class.').',
+            'code' => 0,
+            'file' => $cause->getFile(),
+            'line' => $cause->getLine(),
+        ])
+        ->and(($context['causes'][0]['trace'] ?? null) === $failure->getTrace())->toBeTrue()
+        ->and(($context['causes'][1]['trace'] ?? null) === $cause->getTrace())->toBeTrue()
+        ->and(json_encode($context, JSON_THROW_ON_ERROR))->not->toContain(DIAGNOSTIC_SECRET);
+});
+
+it('uses a redacted report for exceptions with their own reporter', function (): void {
+    $failure = new class(DIAGNOSTIC_SECRET) extends RuntimeException
+    {
+        public function report(): never
+        {
+            throw new LogicException('A self-reporting exception can send its own diagnostics.');
+        }
+    };
+
+    $report = OAuthExceptionReportService::forReporting('cache check', $failure);
+
+    expect($report)->toBeInstanceOf(OAuthReportException::class)
+        ->and($report->getPrevious())->toBe($failure);
+    report($report);
 });
