@@ -28,6 +28,7 @@ use Qiick\McpOAuth\Actions\RevokeAuthCodeTokensAction;
 use Qiick\McpOAuth\Bridge\FamilyRevokingRefreshTokenRepository;
 use Qiick\McpOAuth\Bridge\McpAuthCodeGrant;
 use Qiick\McpOAuth\Bridge\McpOAuthAccessToken;
+use Qiick\McpOAuth\Bridge\ProtectedPassportCryptKey;
 use Qiick\McpOAuth\Bridge\ResourceRefreshGrant;
 use Qiick\McpOAuth\Contracts\GrantStoreContract;
 use Qiick\McpOAuth\Data\ConsentOptionsData;
@@ -63,6 +64,14 @@ function diagnosticConsentPage(): ConsentPageData
         options: new ConsentOptionsData([], [], [], false, true),
     );
 }
+
+it('preserves a protected Passport key passphrase for signing', function (): void {
+    $key = Mockery::mock(CryptKeyInterface::class, ['getPassPhrase' => DIAGNOSTIC_SECRET]);
+    $protectedKey = new ProtectedPassportCryptKey($key);
+
+    expect($protectedKey->getPassPhrase())->toBe(DIAGNOSTIC_SECRET)
+        ->and(print_r($protectedKey, true))->not->toContain(DIAGNOSTIC_SECRET);
+});
 
 /** @return list<object> */
 function diagnosticSecretHolders(): array
@@ -316,22 +325,31 @@ it('reports a final internal exception with the original class and cause', funct
         ->and(print_r($failure, true))->not->toContain(DIAGNOSTIC_SECRET);
 });
 
-it('preserves typed properties for host reportable callbacks', function (): void {
+it('preserves typed host properties even when their names match database diagnostics', function (): void {
     $failure = new class('audit sink', DIAGNOSTIC_SECRET) extends RuntimeException
     {
+        public readonly array $errorInfo;
+
+        public readonly string $sql;
+
+        public readonly array $bindings;
+
         public function __construct(public readonly string $component, string $message)
         {
             parent::__construct($message);
+            $this->errorInfo = ['offline'];
+            $this->sql = 'unrelated host diagnostic';
+            $this->bindings = ['worker'];
         }
     };
     $reports = [];
     app(ExceptionHandler::class)->reportable(static function (RuntimeException $reported) use (&$reports): void {
-        $reports[] = [$reported, $reported->component];
+        $reports[] = [$reported, $reported->component, $reported->errorInfo, $reported->sql, $reported->bindings];
     });
 
     report(OAuthExceptionReportService::forReporting('connected app revocation', $failure));
 
-    expect($reports)->toBe([[$failure, 'audit sink']]);
+    expect($reports)->toBe([[$failure, 'audit sink', ['offline'], 'unrelated host diagnostic', ['worker']]]);
 });
 
 it('keeps safe metadata for the whole cause chain when an error supplies its own JSON', function (): void {

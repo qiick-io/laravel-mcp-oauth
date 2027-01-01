@@ -46,7 +46,7 @@ final class OAuthExceptionReportService
         foreach ([
             'message' => 'MCP OAuth '.$stage.' failed ('.$failure::class.').',
             'trace' => array_map(static fn (#[SensitiveParameter] array $frame): array => array_intersect_key(
-                $frame, ['file' => true, 'line' => true, 'function' => true, 'class' => true, 'type' => true],
+                $frame, array_fill_keys(['file', 'line', 'function', 'class', 'type'], null),
             ), $failure->getTrace()),
         ] as $property => $value) {
             (new ReflectionProperty($base, $property))->setValue($failure, $value);

@@ -99,12 +99,14 @@ final class AuthorizationResponseService
     {
         [$locationWithoutQuery, $query] = explode('?', $location, 2) + [1 => ''];
 
-        $keptPairs = array_filter(
-            explode('&', $query),
-            static fn (#[SensitiveParameter] string $pair): bool => $pair !== '' && urldecode(Str::before($pair, '=')) !== 'iss',
-        );
+        $keptPairs = array_filter(explode('&', $query), self::shouldKeepRedirectParameter(...));
         $keptPairs[] = http_build_query(['iss' => $this->mcpOAuthServer->issuer()]);
 
         return $locationWithoutQuery.'?'.implode('&', $keptPairs);
+    }
+
+    private static function shouldKeepRedirectParameter(#[SensitiveParameter] string $pair): bool
+    {
+        return $pair !== '' && urldecode(Str::before($pair, '=')) !== 'iss';
     }
 }

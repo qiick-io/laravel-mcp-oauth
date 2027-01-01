@@ -32,6 +32,16 @@ it('starts the query with iss when the client URI has none', function (): void {
     expect($response->headers->get('Location'))->toBe('cursor://callback?iss='.rawurlencode('https://mcp-oauth.test'));
 });
 
+it('replaces all existing issuer parameters and preserves the other encoded values', function (): void {
+    $response = authorizationResponseService()->forClient(
+        Request::create('/oauth/authorize'),
+        new RedirectResponse('https://app.example/cb?code=one%2Btwo&&%69ss=first&state=a%26b&iss=second&'),
+    );
+
+    expect($response->headers->get('Location'))
+        ->toBe('https://app.example/cb?code=one%2Btwo&state=a%26b&iss='.rawurlencode('https://mcp-oauth.test'));
+});
+
 it('answers an Inertia visit with an empty 409 and the client location', function (): void {
     $request = Request::create('/oauth/authorize', 'POST', server: ['HTTP_X_INERTIA' => 'true']);
 

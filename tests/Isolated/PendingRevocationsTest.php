@@ -394,7 +394,7 @@ it('keeps completing the other operations when one fails again, and reports it',
         ->and($reports[0]->getCode())->toBe(42)
         ->and($failure->getPrevious())->toBe($cause)
         ->and($failure->context())->toBe(['detail' => $failure->privateDetail])
-        ->and((string) $reports[0])->toContain($file.':'.$line)->not->toContain($failure->privateDetail)
+        ->and((string) $reports[0])->toBe('MCP OAuth pending revocation failed ('.$failure::class.'). in '.$file.':'.$line)
         ->and(print_r($reports[0], true))->not->toContain($failure->privateDetail)
         ->and(fn () => serialize($reports[0]))->toThrow(LogicException::class, 'An OAuth failure report cannot be serialized.')
         ->and(json_encode($logged, JSON_THROW_ON_ERROR))->toContain('pending revocation failed')->not->toContain($failure->privateDetail);
