@@ -82,6 +82,7 @@ use Qiick\McpOAuth\Services\PendingAuthorizationRequestService;
 use Qiick\McpOAuth\Services\ResourceIndicatorsService;
 use Qiick\McpOAuth\Views\InertiaConsentView;
 use ReflectionProperty;
+use SensitiveParameter;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
@@ -369,7 +370,7 @@ final class McpOAuthServiceProvider extends ServiceProvider
      */
     private function renderConsentWithThePackage(): void
     {
-        Passport::authorizationView(function (array $parameters): Response {
+        Passport::authorizationView(function (#[SensitiveParameter] array $parameters): Response {
             // The shape AuthorizationController passes to withParameters().
             /** @var array{request: Request, user: Authenticatable, client: Client, scopes: list<Scope>, authToken: string} $parameters */
             return app(ConsentPageService::class)->render($parameters);

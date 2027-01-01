@@ -1,0 +1,227 @@
+<?php
+
+declare(strict_types=1);
+
+use GuzzleHttp\Psr7\Response as PsrResponse;
+use GuzzleHttp\Psr7\ServerRequest;
+use Illuminate\Config\Repository;
+use Illuminate\Events\Dispatcher;
+use Illuminate\Hashing\BcryptHasher;
+use Illuminate\Http\Request;
+use Illuminate\Log\Events\MessageLogged;
+use Illuminate\Support\Facades\Event;
+use Laravel\Passport\Bridge\AccessTokenRepository;
+use Laravel\Passport\Bridge\AuthCodeRepository;
+use Laravel\Passport\Bridge\Client as BridgeClient;
+use Laravel\Passport\Bridge\ClientRepository as BridgeClientRepository;
+use Laravel\Passport\Bridge\RefreshTokenRepository;
+use Laravel\Passport\Bridge\ScopeRepository;
+use Laravel\Passport\Client;
+use Laravel\Passport\ClientRepository;
+use League\OAuth2\Server\AuthorizationServer;
+use League\OAuth2\Server\CryptKeyInterface;
+use League\OAuth2\Server\RequestTypes\AuthorizationRequest;
+use Monolog\Formatter\NormalizerFormatter;
+use Qiick\McpOAuth\Actions\RevokeAuthCodeTokensAction;
+use Qiick\McpOAuth\Bridge\FamilyRevokingRefreshTokenRepository;
+use Qiick\McpOAuth\Bridge\McpAuthCodeGrant;
+use Qiick\McpOAuth\Bridge\McpOAuthAccessToken;
+use Qiick\McpOAuth\Bridge\ResourceRefreshGrant;
+use Qiick\McpOAuth\Contracts\GrantStoreContract;
+use Qiick\McpOAuth\Data\ConsentOptionsData;
+use Qiick\McpOAuth\Data\ConsentPageData;
+use Qiick\McpOAuth\Data\PendingAuthorizationRequestData;
+use Qiick\McpOAuth\Data\PendingRevocationData;
+use Qiick\McpOAuth\Enums\RevocationReasonEnum;
+use Qiick\McpOAuth\Http\Controllers\IssueTokenController;
+use Qiick\McpOAuth\McpOAuthServer;
+use Qiick\McpOAuth\RedirectUriGuard;
+use Qiick\McpOAuth\Services\AuthorizationResponseService;
+use Qiick\McpOAuth\Services\GrantBindingsService;
+use Qiick\McpOAuth\Services\ResourceIndicatorsService;
+use Qiick\McpOAuth\Services\TokenErrorResponseService;
+use Qiick\McpOAuth\Testing\FakeApiKeyAuthenticator;
+use Qiick\McpOAuth\Testing\FakeGrantStore;
+use Qiick\McpOAuth\Testing\FakeMcpCredentialBinder;
+use Qiick\McpOAuth\Tests\Support\TestUser;
+use Symfony\Component\HttpKernel\Exception\HttpException;
+use Symfony\Component\VarDumper\Cloner\VarCloner;
+use Symfony\Component\VarDumper\Dumper\CliDumper;
+
+const DIAGNOSTIC_SECRET = 'ak_diagnostic_fixture';
+
+function diagnosticConsentPage(): ConsentPageData
+{
+    return new ConsentPageData(
+        ['id' => 'client', 'name' => 'Local client', 'redirectHost' => 'example.test', 'isNameSelfAsserted' => false, 'isRedirectLoopback' => false],
+        authToken: DIAGNOSTIC_SECRET,
+        options: new ConsentOptionsData([], [], [], false, true),
+    );
+}
+
+/** @return list<object> */
+function diagnosticSecretHolders(): array
+{
+    $request = Request::create('/mcp');
+    $bearer = new FakeApiKeyAuthenticator([DIAGNOSTIC_SECRET], [DIAGNOSTIC_SECRET.'-forbidden']);
+    $credential = $bearer->authenticate($request, DIAGNOSTIC_SECRET);
+    $binder = new FakeMcpCredentialBinder;
+    $binder->bindApiKey($request, $credential);
+
+    $pendingRequest = new AuthorizationRequest;
+    $pendingRequest->setState(DIAGNOSTIC_SECRET);
+    $pendingRequest->setCodeChallenge(DIAGNOSTIC_SECRET);
+    $pending = new PendingAuthorizationRequestData($pendingRequest, new Client, new TestUser, null, 'en', 'resource');
+    $revocation = new PendingRevocationData(DIAGNOSTIC_SECRET, 'client', 'grant', RevocationReasonEnum::User);
+
+    $key = new class(DIAGNOSTIC_SECRET) implements CryptKeyInterface
+    {
+        public function __construct(private readonly string $key) {}
+
+        public function getKeyPath(): string
+        {
+            return '';
+        }
+
+        public function getPassPhrase(): ?string
+        {
+            return null;
+        }
+
+        public function getKeyContents(): string
+        {
+            return $this->key;
+        }
+    };
+    $token = new McpOAuthAccessToken(null, [], new BridgeClient('client'), null, false);
+    $token->setPrivateKey($key);
+    $events = new Dispatcher;
+    $config = new Repository(['passport' => ['private_key' => DIAGNOSTIC_SECRET]]);
+    $mcpServer = new McpOAuthServer($config);
+    $codeGrant = new McpAuthCodeGrant(new AuthCodeRepository, new RefreshTokenRepository($events), new DateInterval('PT10M'), new RedirectUriGuard);
+    $refreshTokens = new FamilyRevokingRefreshTokenRepository($events, new FakeGrantStore, $config, new GrantBindingsService);
+    $refreshGrant = new ResourceRefreshGrant($refreshTokens, $config, new ResourceIndicatorsService($mcpServer));
+
+    foreach ([$codeGrant, $refreshGrant] as $grant) {
+        $grant->setPrivateKey($key);
+        $grant->setEncryptionKey(DIAGNOSTIC_SECRET);
+    }
+
+    $clientRepository = new ClientRepository;
+    $leagueServer = new AuthorizationServer(
+        new BridgeClientRepository($clientRepository, new BcryptHasher),
+        new AccessTokenRepository($events),
+        new ScopeRepository($clientRepository),
+        $key,
+        DIAGNOSTIC_SECRET,
+    );
+
+    return [diagnosticConsentPage(), $pending, $revocation, $bearer, $binder, $token, $codeGrant, $refreshGrant, $mcpServer, new AuthorizationResponseService($leagueServer, $mcpServer)];
+}
+
+it('keeps secrets out of native dumps, exports and Symfony dumps', function (): void {
+    foreach (diagnosticSecretHolders() as $holder) {
+        ob_start();
+
+        try {
+            var_dump($holder);
+            $dump = (string) ob_get_contents();
+        } finally {
+            ob_end_clean();
+        }
+        $symfonyDump = (new CliDumper)->dump((new VarCloner)->cloneVar($holder), true);
+
+        $class = $holder::class;
+        expect(str_contains($dump, DIAGNOSTIC_SECRET))->toBeFalse("var_dump exposed a secret in {$class}.")
+            ->and(str_contains(print_r($holder, true), DIAGNOSTIC_SECRET))->toBeFalse("print_r exposed a secret in {$class}.")
+            ->and(str_contains(var_export($holder, true), DIAGNOSTIC_SECRET))->toBeFalse("var_export exposed a secret in {$class}.")
+            ->and(str_contains((string) $symfonyDump, DIAGNOSTIC_SECRET))->toBeFalse("VarDumper exposed a secret in {$class}.");
+    }
+});
+
+it('keeps secrets out of PHP and JSON serialization and preserves direct consent and fake access', function (): void {
+    foreach (diagnosticSecretHolders() as $holder) {
+        expect(fn () => serialize($holder))->toThrow(Exception::class)
+            ->and(json_encode($holder, JSON_THROW_ON_ERROR))->not->toContain(DIAGNOSTIC_SECRET);
+    }
+
+    $page = diagnosticConsentPage();
+    $bearer = new FakeApiKeyAuthenticator([DIAGNOSTIC_SECRET]);
+    $binder = new FakeMcpCredentialBinder;
+    $request = Request::create('/mcp');
+    $credential = $bearer->authenticate($request, DIAGNOSTIC_SECRET);
+    $bearer->authenticatedBearers[] = 'new-entry';
+    $binder->boundApiKeys = [$credential];
+    $copy = clone $binder;
+    unset($copy->unknown);
+    expect(isset($copy->boundApiKeys))->toBeTrue();
+    unset($copy->boundApiKeys);
+
+    expect(isset($page->authToken, $bearer->authenticatedBearers, $binder->boundApiKeys))->toBeTrue()
+        ->and(isset($page->unknown) || isset($binder->unknown))->toBeFalse()
+        ->and($page->authToken)->toBe(DIAGNOSTIC_SECRET)
+        ->and($bearer->authenticatedBearers)->toBe([DIAGNOSTIC_SECRET, 'new-entry'])
+        ->and($binder->boundApiKeys)->toBe([$credential])
+        ->and(isset($copy->boundApiKeys))->toBeFalse()
+        ->and(fn () => $copy->boundApiKeys)->toThrow(Error::class, 'Credential history must be initialized before access.')
+        ->and(fn () => $copy->boundApiKeys = 'invalid')->toThrow(TypeError::class, 'Credential history can only be assigned an array.')
+        ->and(fn () => $copy->unknown = [])->toThrow(TypeError::class, 'Credential history can only be assigned an array.');
+
+    $warnings = [];
+    set_error_handler(static function (int $severity, string $message) use (&$warnings): bool {
+        $warnings[] = [$severity, $message];
+
+        return true;
+    });
+
+    try {
+        expect($page->unknown)->toBeNull()->and($binder->unknown)->toBeNull();
+    } finally {
+        restore_error_handler();
+    }
+
+    expect($warnings)->toBe([
+        [E_USER_WARNING, 'Undefined property: '.ConsentPageData::class.'::$unknown'],
+        [E_USER_WARNING, 'Undefined property: '.FakeMcpCredentialBinder::class.'::$unknown'],
+    ]);
+});
+
+it('redacts bearer and request arguments in exception traces with argument capture enabled', function (): void {
+    $previous = ini_set('zend.exception_ignore_args', '0');
+    $bearer = new FakeApiKeyAuthenticator([], [DIAGNOSTIC_SECRET]);
+    $request = Request::create('/mcp', server: ['HTTP_AUTHORIZATION' => 'Bearer '.DIAGNOSTIC_SECRET]);
+
+    try {
+        $bearer->authenticate($request, DIAGNOSTIC_SECRET);
+        test()->fail('Expected the fake to refuse the bearer.');
+    } catch (HttpException $exception) {
+        $arguments = $exception->getTrace()[0]['args'];
+        expect($exception->getStatusCode())->toBe(403)
+            ->and($arguments)->toHaveCount(2)
+            ->and($arguments[0])->toBeInstanceOf(SensitiveParameterValue::class)
+            ->and($arguments[1])->toBeInstanceOf(SensitiveParameterValue::class);
+    } finally {
+        ini_set('zend.exception_ignore_args', (string) $previous);
+    }
+});
+
+it('keeps secrets out of normalized log context and token outage reports', function (): void {
+    $formatter = new NormalizerFormatter;
+
+    foreach (diagnosticSecretHolders() as $holder) {
+        expect(json_encode($formatter->normalizeValue($holder), JSON_THROW_ON_ERROR))->not->toContain(DIAGNOSTIC_SECRET);
+    }
+
+    $messages = [];
+    Event::listen(MessageLogged::class, static function (MessageLogged $logged) use (&$messages, $formatter): void {
+        $messages[] = [$logged->message, $formatter->normalizeValue($logged->context)];
+    });
+    $server = Mockery::mock(AuthorizationServer::class);
+    $server->shouldReceive('respondToAccessTokenRequest')->once()->andThrow(new PDOException(DIAGNOSTIC_SECRET));
+    app()->instance(GrantStoreContract::class, new FakeGrantStore);
+    $controller = new IssueTokenController($server, app(TokenErrorResponseService::class), app(RevokeAuthCodeTokensAction::class));
+    $response = $controller->issueToken(new ServerRequest('POST', '/oauth/token'), new PsrResponse);
+
+    expect($response->getStatusCode())->toBe(503)
+        ->and(json_encode($messages, JSON_THROW_ON_ERROR))->toContain(PDOException::class)->not->toContain(DIAGNOSTIC_SECRET);
+});

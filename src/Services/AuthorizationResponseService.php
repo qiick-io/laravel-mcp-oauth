@@ -13,6 +13,8 @@ use League\OAuth2\Server\Exception\OAuthServerException;
 use League\OAuth2\Server\RequestTypes\AuthorizationRequestInterface;
 use Psr\Http\Message\ResponseInterface;
 use Qiick\McpOAuth\McpOAuthServer;
+use SensitiveParameter;
+use SensitiveParameterValue;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
@@ -31,29 +33,33 @@ final class AuthorizationResponseService
 {
     use ConvertsPsrResponses;
 
+    private readonly SensitiveParameterValue $authorizationServer;
+
     public function __construct(
-        private readonly AuthorizationServer $authorizationServer,
+        #[SensitiveParameter] AuthorizationServer $authorizationServer,
         private readonly McpOAuthServer $mcpOAuthServer,
-    ) {}
+    ) {
+        $this->authorizationServer = new SensitiveParameterValue($authorizationServer);
+    }
 
     /**
      * An approved request persists a code inside the caller's transaction.
      *
      * @throws OAuthServerException The caller renders the response after any rollback.
      */
-    public function complete(Request $request, AuthorizationRequestInterface $authorizationRequest): Response
+    public function complete(#[SensitiveParameter] Request $request, #[SensitiveParameter] AuthorizationRequestInterface $authorizationRequest): Response
     {
         /** @var ResponseInterface $psrResponse */
         $psrResponse = app(ResponseInterface::class);
 
-        $clientRedirect = $this->convertResponse(
-            $this->authorizationServer->completeAuthorizationRequest($authorizationRequest, $psrResponse),
-        );
+        /** @var AuthorizationServer $authorizationServer */
+        $authorizationServer = $this->authorizationServer->getValue();
+        $clientRedirect = $this->convertResponse($authorizationServer->completeAuthorizationRequest($authorizationRequest, $psrResponse));
 
         return $this->forClient($request, $clientRedirect);
     }
 
-    public function forError(Request $request, OAuthServerException $exception): Response
+    public function forError(#[SensitiveParameter] Request $request, #[SensitiveParameter] OAuthServerException $exception): Response
     {
         /** @var ResponseInterface $psrResponse */
         $psrResponse = app(ResponseInterface::class);
@@ -65,7 +71,7 @@ final class AuthorizationResponseService
      * Sets `iss` on a redirect to the client and adapts it to Inertia; any
      * other response is returned as is.
      */
-    public function forClient(Request $request, Response $response): Response
+    public function forClient(#[SensitiveParameter] Request $request, #[SensitiveParameter] Response $response): Response
     {
         $location = $response->headers->get('Location');
 
@@ -89,13 +95,13 @@ final class AuthorizationResponseService
      * may already carry an `iss` of its own (registered URIs have no
      * fragment), so every existing one is removed before ours is added.
      */
-    private function withIssuer(string $location): string
+    private function withIssuer(#[SensitiveParameter] string $location): string
     {
         [$locationWithoutQuery, $query] = explode('?', $location, 2) + [1 => ''];
 
         $keptPairs = array_filter(
             explode('&', $query),
-            static fn (string $pair): bool => $pair !== '' && urldecode(Str::before($pair, '=')) !== 'iss',
+            static fn (#[SensitiveParameter] string $pair): bool => $pair !== '' && urldecode(Str::before($pair, '=')) !== 'iss',
         );
         $keptPairs[] = http_build_query(['iss' => $this->mcpOAuthServer->issuer()]);
 

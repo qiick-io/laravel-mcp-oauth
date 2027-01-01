@@ -6,6 +6,8 @@ namespace Qiick\McpOAuth\Testing;
 
 use Illuminate\Http\Request;
 use Qiick\McpOAuth\Contracts\ApiKeyAuthenticatorContract;
+use SensitiveParameter;
+use SensitiveParameterValue;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 
 /**
@@ -17,32 +19,51 @@ use Symfony\Component\HttpKernel\Exception\HttpException;
  */
 final class FakeApiKeyAuthenticator implements ApiKeyAuthenticatorContract
 {
+    /** @use ProtectsCredentialHistoryTrait<string> */
+    use ProtectsCredentialHistoryTrait;
+
+    private const string CREDENTIAL_HISTORY_PROPERTY = 'authenticatedBearers';
+
     /** @var list<string> the bearers authenticate() was asked about, oldest first */
-    public array $authenticatedBearers = [];
+    public array $authenticatedBearers;
+
+    private readonly SensitiveParameterValue $validApiKeys;
+
+    private readonly SensitiveParameterValue $forbiddenApiKeys;
 
     /**
      * @param  list<string>  $validApiKeys
      * @param  list<string>  $forbiddenApiKeys  known keys the product refuses with 403
      */
     public function __construct(
-        private readonly array $validApiKeys = [],
-        private readonly array $forbiddenApiKeys = [],
-    ) {}
+        #[SensitiveParameter] array $validApiKeys = [],
+        #[SensitiveParameter] array $forbiddenApiKeys = [],
+    ) {
+        $this->initializeCredentialHistory();
+        $this->validApiKeys = new SensitiveParameterValue($validApiKeys);
+        $this->forbiddenApiKeys = new SensitiveParameterValue($forbiddenApiKeys);
+    }
 
-    public function isApiKeyShaped(string $bearer): bool
+    public function isApiKeyShaped(#[SensitiveParameter] string $bearer): bool
     {
         return str_starts_with($bearer, 'ak_');
     }
 
-    public function authenticate(Request $request, string $bearer): object
+    public function authenticate(#[SensitiveParameter] Request $request, #[SensitiveParameter] string $bearer): object
     {
         $this->authenticatedBearers[] = $bearer;
 
-        if (in_array($bearer, $this->forbiddenApiKeys, true)) {
+        /** @var list<string> $forbiddenApiKeys */
+        $forbiddenApiKeys = $this->forbiddenApiKeys->getValue();
+
+        if (in_array($bearer, $forbiddenApiKeys, true)) {
             throw new HttpException(403, 'This API key may not use MCP.');
         }
 
-        if (! in_array($bearer, $this->validApiKeys, true)) {
+        /** @var list<string> $validApiKeys */
+        $validApiKeys = $this->validApiKeys->getValue();
+
+        if (! in_array($bearer, $validApiKeys, true)) {
             throw new HttpException(401, 'Unknown API key.');
         }
 

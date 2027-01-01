@@ -12,6 +12,7 @@ use Inertia\ResponseFactory;
 use Inertia\Ssr\SsrState;
 use Qiick\McpOAuth\Contracts\ConsentViewContract;
 use Qiick\McpOAuth\Data\ConsentPageData;
+use SensitiveParameter;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
@@ -34,7 +35,7 @@ final class InertiaConsentView implements ConsentViewContract
 {
     public const string COMPONENT = 'oauth/authorize';
 
-    public function render(array $parameters, ConsentPageData $page): Response
+    public function render(#[SensitiveParameter] array $parameters, ConsentPageData $page): Response
     {
         // ConsentOptionsData and ConsentOptionData are readonly objects with public
         // properties: they serialise to exactly the documented props.

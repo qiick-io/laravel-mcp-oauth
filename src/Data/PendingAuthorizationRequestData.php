@@ -7,6 +7,8 @@ namespace Qiick\McpOAuth\Data;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Laravel\Passport\Client;
 use League\OAuth2\Server\RequestTypes\AuthorizationRequestInterface;
+use SensitiveParameter;
+use SensitiveParameterValue;
 
 /**
  * The pending authorization request a consent form was posted for, the
@@ -19,13 +21,15 @@ use League\OAuth2\Server\RequestTypes\AuthorizationRequestInterface;
  */
 final readonly class PendingAuthorizationRequestData
 {
+    private SensitiveParameterValue $authorizationRequest;
+
     /**
      * @param  array<string, string>  $resourceScopes
      * @param  list<string>  $requestedProductScopes
      * @param  list<string>  $renderedSensitiveScopes
      */
     public function __construct(
-        public AuthorizationRequestInterface $authorizationRequest,
+        #[SensitiveParameter] AuthorizationRequestInterface $authorizationRequest,
         public Client $client,
         public Authenticatable $user,
         public ?string $renderedConsentVersion,
@@ -35,5 +39,15 @@ final readonly class PendingAuthorizationRequestData
         public ?GrantInstallationData $installation = null,
         public array $requestedProductScopes = [],
         public array $renderedSensitiveScopes = [],
-    ) {}
+    ) {
+        $this->authorizationRequest = new SensitiveParameterValue($authorizationRequest);
+    }
+
+    public function authorizationRequest(): AuthorizationRequestInterface
+    {
+        /** @var AuthorizationRequestInterface $authorizationRequest */
+        $authorizationRequest = $this->authorizationRequest->getValue();
+
+        return $authorizationRequest;
+    }
 }

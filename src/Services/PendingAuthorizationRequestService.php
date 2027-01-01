@@ -77,7 +77,7 @@ final class PendingAuthorizationRequestService
      *
      * @param  array{authToken: string, consentVersion: ?string, locale: string, resource: string, requestedProductScopes: list<string>, resourceScopes?: array<string, string>, installation?: array{installId: string, keyThumbprint: string}, sensitiveScopes?: list<string>}  $renderedConsent
      */
-    public function remember(Request $request, Authenticatable $user, array $renderedConsent): void
+    public function remember(#[SensitiveParameter] Request $request, Authenticatable $user, #[SensitiveParameter] array $renderedConsent): void
     {
         $authRequest = $request->session()->pull('authRequest');
         $tokenHash = hash('sha256', $renderedConsent['authToken']);
@@ -183,7 +183,7 @@ final class PendingAuthorizationRequestService
      *
      * @throws AccessDeniedHttpException
      */
-    public function peek(Request $request, bool $isPreview = false): PendingAuthorizationRequestData
+    public function peek(#[SensitiveParameter] Request $request, bool $isPreview = false): PendingAuthorizationRequestData
     {
         $session = $request->session();
         $sessionAuthToken = $session->get('authToken');
@@ -287,7 +287,7 @@ final class PendingAuthorizationRequestService
      *
      * @throws AccessDeniedHttpException
      */
-    public function claim(Request $request): PendingAuthorizationRequestData
+    public function claim(#[SensitiveParameter] Request $request): PendingAuthorizationRequestData
     {
         $pendingAuthorizationRequest = $this->peek($request);
 
@@ -304,7 +304,7 @@ final class PendingAuthorizationRequestService
     }
 
     /** Capture the user's revocation version before fetching the pending page. */
-    public function claimApproval(Request $request): PendingAuthorizationRequestData
+    public function claimApproval(#[SensitiveParameter] Request $request): PendingAuthorizationRequestData
     {
         $user = self::signedInUser($request);
 
@@ -318,7 +318,7 @@ final class PendingAuthorizationRequestService
     }
 
     /** Check again under the lifecycle lock immediately before the approval transaction. */
-    public function requireCurrentAccountVersion(Request $request, string $userIdentifier): void
+    public function requireCurrentAccountVersion(#[SensitiveParameter] Request $request, string $userIdentifier): void
     {
         if ($request->attributes->get(self::LIFECYCLE_VERSION_ATTRIBUTE) !== $this->cache->get(self::lifecycleKey($userIdentifier))) {
             $this->refuse($request);
@@ -335,7 +335,7 @@ final class PendingAuthorizationRequestService
      * Gives the claim back after a failure that left nothing recorded, so the
      * user can correct the form and post again.
      */
-    public function release(Request $request): void
+    public function release(#[SensitiveParameter] Request $request): void
     {
         if ($request->attributes->get(self::DECIDED_ATTRIBUTE) === true) {
             return;
@@ -349,7 +349,7 @@ final class PendingAuthorizationRequestService
      * and a later failure (a throwing event listener) no longer releases the
      * claim, so the form cannot record a second decision.
      */
-    public function consume(Request $request): void
+    public function consume(#[SensitiveParameter] Request $request): void
     {
         $request->attributes->set(self::DECIDED_ATTRIBUTE, true);
         $this->browser->expire($request);
@@ -360,7 +360,7 @@ final class PendingAuthorizationRequestService
      * Consumes the pending request once the decision is recorded, so the same
      * form cannot be replayed.
      */
-    public function forget(Request $request): void
+    public function forget(#[SensitiveParameter] Request $request): void
     {
         $authToken = $request->session()->pull('authToken');
         $user = self::signedInUser($request);
@@ -454,7 +454,7 @@ final class PendingAuthorizationRequestService
     }
 
     /** The user of Passport's session guard. */
-    public static function signedInUser(Request $request): ?Authenticatable
+    public static function signedInUser(#[SensitiveParameter] Request $request): ?Authenticatable
     {
         $guard = config('passport.guard');
 
@@ -462,7 +462,7 @@ final class PendingAuthorizationRequestService
     }
 
     /** The posted `auth_token`, which peek() matched with the session's. */
-    private static function claimKey(Request $request): string
+    private static function claimKey(#[SensitiveParameter] Request $request): string
     {
         $browserHash = $request->attributes->get(ConsentBrowserService::REQUEST_ATTRIBUTE);
 
@@ -477,7 +477,7 @@ final class PendingAuthorizationRequestService
      * @throws AccessDeniedHttpException
      */
     /** Reject the pending request and discard its form so it cannot be submitted again. */
-    public function refuse(Request $request): never
+    public function refuse(#[SensitiveParameter] Request $request): never
     {
         $this->forget($request);
 

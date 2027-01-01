@@ -22,6 +22,7 @@ use Qiick\McpOAuth\Contracts\GrantStoreContract;
 use Qiick\McpOAuth\Data\GrantRecordData;
 use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Events\McpTokenRevokedEvent;
+use Qiick\McpOAuth\Exceptions\OAuthDiagnosticException;
 use Qiick\McpOAuth\Internal\GrantBindingColumn;
 use Qiick\McpOAuth\Internal\PassportUserIdentifier;
 use Qiick\McpOAuth\Internal\RefreshTokenPayloadData;
@@ -178,7 +179,7 @@ final class RevokeTokenAction
                 throw $transactionFailure;
             }
 
-            app(ExceptionHandler::class)->report($transactionFailure);
+            app(ExceptionHandler::class)->report(new OAuthDiagnosticException('refresh token revocation', $transactionFailure));
             $revocation = $connection->transaction($revoke);
         }
 

@@ -9,6 +9,7 @@ use League\OAuth2\Server\Exception\OAuthServerException;
 use Qiick\McpOAuth\Actions\ApproveConsentAction;
 use Qiick\McpOAuth\Services\AuthorizationResponseService;
 use Qiick\McpOAuth\Services\PendingAuthorizationRequestService;
+use SensitiveParameter;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
 use Throwable;
@@ -29,7 +30,7 @@ final class ApproveClientController
         private readonly AuthorizationResponseService $authorizationResponses,
     ) {}
 
-    public function __invoke(Request $request): Response
+    public function __invoke(#[SensitiveParameter] Request $request): Response
     {
         $pendingAuthorizationRequest = $this->pendingAuthorizationRequests->claimApproval($request);
 

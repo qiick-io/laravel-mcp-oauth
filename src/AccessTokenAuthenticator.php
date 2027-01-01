@@ -24,6 +24,7 @@ use Qiick\McpOAuth\Internal\GrantBindingColumn;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Qiick\McpOAuth\Services\GrantBindingsService;
 use Qiick\McpOAuth\Services\InstallationGrantLifetimeService;
+use SensitiveParameter;
 use Symfony\Bridge\PsrHttpMessage\Factory\PsrHttpFactory;
 
 /**
@@ -74,7 +75,7 @@ final class AccessTokenAuthenticator
      * token checked. Omit the resource identifier to check the MCP endpoint.
      * Pass the product-selected operation when authorizing a protected action.
      */
-    public function authenticate(Request $request, ?string $resource = null, ?string $operation = null): GrantRecordData|AuthorizationDecisionData
+    public function authenticate(#[SensitiveParameter] Request $request, ?string $resource = null, ?string $operation = null): GrantRecordData|AuthorizationDecisionData
     {
         if (! $this->mcpOAuthServer->isEnabled()) {
             return AuthorizationDecisionData::invalidToken(self::NOT_VALID);

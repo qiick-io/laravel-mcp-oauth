@@ -13,6 +13,7 @@ use League\OAuth2\Server\Repositories\RefreshTokenRepositoryInterface;
 use League\OAuth2\Server\RequestEvent;
 use Psr\Http\Message\ServerRequestInterface;
 use Qiick\McpOAuth\RedirectUriGuard;
+use SensitiveParameter;
 
 /**
  * Gives League the same registration match as the MCP middleware, including
@@ -22,6 +23,8 @@ use Qiick\McpOAuth\RedirectUriGuard;
  */
 final class McpAuthCodeGrant extends AuthCodeGrant
 {
+    use ProtectsGrantKeysTrait;
+
     public function __construct(
         AuthCodeRepositoryInterface $authCodes,
         RefreshTokenRepositoryInterface $refreshTokens,
@@ -31,7 +34,7 @@ final class McpAuthCodeGrant extends AuthCodeGrant
         parent::__construct($authCodes, $refreshTokens, $authCodeTtl);
     }
 
-    protected function validateRedirectUri(string $redirectUri, ClientEntityInterface $client, ServerRequestInterface $request): void
+    protected function validateRedirectUri(string $redirectUri, ClientEntityInterface $client, #[SensitiveParameter] ServerRequestInterface $request): void
     {
         if (! $this->redirectUriGuard->hasRegisteredRedirectUri((array) $client->getRedirectUri(), $redirectUri)) {
             $this->getEmitter()->emit(new RequestEvent(RequestEvent::CLIENT_AUTHENTICATION_FAILED, $request));

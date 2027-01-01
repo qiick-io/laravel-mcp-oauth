@@ -23,6 +23,8 @@ use Qiick\McpOAuth\Exceptions\InvalidMcpOAuthConfigException;
 use Qiick\McpOAuth\Internal\BoundedPositiveInt;
 use Qiick\McpOAuth\Internal\PassportUserIdentifier;
 use Qiick\McpOAuth\Services\ManagedSigningKeysService;
+use SensitiveParameter;
+use SensitiveParameterValue;
 use Throwable;
 
 /**
@@ -34,6 +36,10 @@ use Throwable;
 final class McpOAuthServer
 {
     public const string WIRE_SCOPE = Registrar::OAUTH_SCOPE;
+
+    private readonly SensitiveParameterValue $config;
+
+    private readonly SensitiveParameterValue $container;
 
     /** @var array<string, ProtectedResourceDefinitionData> Product resources registered during bootstrap */
     private array $registeredResources = [];
@@ -90,7 +96,7 @@ final class McpOAuthServer
         $container = $this->currentContainer();
 
         if ($container === null || ! $container->bound($contract)) {
-            return filter_var($this->config->get($configKey, $default), FILTER_VALIDATE_BOOLEAN);
+            return filter_var($this->config()->get($configKey, $default), FILTER_VALIDATE_BOOLEAN);
         }
 
         try {
@@ -123,7 +129,7 @@ final class McpOAuthServer
     }
 
     /** Derives the event user or actor identifier and JWT subject from a known Passport user key. */
-    public static function userPseudonym(#[\SensitiveParameter] string|int $passportUserIdentifier): string
+    public static function userPseudonym(#[SensitiveParameter] string|int $passportUserIdentifier): string
     {
         return PassportUserIdentifier::pseudonym((string) $passportUserIdentifier);
     }
@@ -138,11 +144,30 @@ final class McpOAuthServer
      *                                             provider's choice) resolves the product binding on every read
      */
     public function __construct(
-        private readonly ConfigRepository $config,
+        #[SensitiveParameter] ConfigRepository $config,
         private readonly ?AdminSwitchContract $adminSwitch = null,
         private readonly bool $skipUnixKeyModes = PHP_OS_FAMILY === 'Windows',
-        private readonly ?Container $container = null,
-    ) {}
+        #[SensitiveParameter] ?Container $container = null,
+    ) {
+        $this->config = new SensitiveParameterValue($config);
+        $this->container = new SensitiveParameterValue($container);
+    }
+
+    private function config(): ConfigRepository
+    {
+        /** @var ConfigRepository $config */
+        $config = $this->config->getValue();
+
+        return $config;
+    }
+
+    private function container(): ?Container
+    {
+        /** @var Container|null $container */
+        $container = $this->container->getValue();
+
+        return $container;
+    }
 
     /**
      * Whether the product declared its MCP flag (`mcp_enabled` not null). Until
@@ -205,7 +230,7 @@ final class McpOAuthServer
      */
     private function currentContainer(): ?Container
     {
-        return $this->container === null ? null : ContainerInstance::getInstance();
+        return $this->container() === null ? null : ContainerInstance::getInstance();
     }
 
     public function isEnabled(): bool
@@ -251,7 +276,7 @@ final class McpOAuthServer
             return 'env';
         }
 
-        if ($this->container === null || Passport::$keyPath !== null
+        if ($this->container() === null || Passport::$keyPath !== null
             || self::hasKeyFile('oauth-private.key') || self::hasKeyFile('oauth-public.key')) {
             return 'file';
         }
@@ -262,7 +287,7 @@ final class McpOAuthServer
     /** @param 'private'|'public' $type */
     private function hasConfiguredKey(string $type): bool
     {
-        $configuredKey = $this->config->get("passport.{$type}_key");
+        $configuredKey = $this->config()->get("passport.{$type}_key");
 
         return is_string($configuredKey) && $configuredKey !== '';
     }
@@ -284,7 +309,7 @@ final class McpOAuthServer
 
         try {
             // Public keys, so an MCP request shares one key ring read without the private key.
-            return $this->container?->make(ManagedSigningKeysService::class)->publicKeys() !== [];
+            return $this->container()?->make(ManagedSigningKeysService::class)->publicKeys() !== [];
         } catch (Throwable) {
             return false;
         }
@@ -368,7 +393,7 @@ final class McpOAuthServer
 
     public function issuer(): string
     {
-        $appUrl = $this->config->get('app.url');
+        $appUrl = $this->config()->get('app.url');
 
         return rtrim(is_string($appUrl) ? $appUrl : '', '/');
     }
@@ -453,7 +478,7 @@ final class McpOAuthServer
      */
     public function specRevision(): string
     {
-        $specRevision = $this->config->get('mcp-oauth.spec_revision');
+        $specRevision = $this->config()->get('mcp-oauth.spec_revision');
 
         if (! is_string($specRevision)
             || preg_match('/^(\d{4})-(\d{2})-(\d{2})\z/', $specRevision, $dateParts) !== 1
@@ -493,21 +518,23 @@ final class McpOAuthServer
      */
     public function clientMetadataDocumentReadinessProblems(): array
     {
-        if ($this->container === null) {
+        $container = $this->container();
+
+        if ($container === null) {
             return ['The product service container is unavailable.'];
         }
 
         $problems = [];
 
-        if (! $this->container->bound(ClientMetadataDocumentSwitchContract::class)) {
+        if (! $container->bound(ClientMetadataDocumentSwitchContract::class)) {
             $problems[] = 'Bind ClientMetadataDocumentSwitchContract to the product admin setting.';
         }
 
-        if ($this->config->get('mcp-oauth.cimd.consent_displays_metadata_document_host') !== true) {
+        if ($this->config()->get('mcp-oauth.cimd.consent_displays_metadata_document_host') !== true) {
             $problems[] = 'Declare that the product consent page displays metadataDocumentHost.';
         }
 
-        if (! $this->container->bound(ClientMetadataDocumentFetcherContract::class)) {
+        if (! $container->bound(ClientMetadataDocumentFetcherContract::class)) {
             $problems[] = 'Bind ClientMetadataDocumentFetcherContract to the guarded fetcher.';
         }
 
@@ -606,7 +633,7 @@ final class McpOAuthServer
         return new DateInterval(sprintf(
             'PT%dM',
             BoundedPositiveInt::require(
-                $this->config->get('mcp-oauth.access_token_ttl_minutes'),
+                $this->config()->get('mcp-oauth.access_token_ttl_minutes'),
                 'access_token_ttl_minutes',
                 BoundedPositiveInt::ACCESS_TOKEN_TTL_MINUTES_MAX,
             ),
@@ -618,7 +645,7 @@ final class McpOAuthServer
         return new DateInterval(sprintf(
             'P%dD',
             BoundedPositiveInt::require(
-                $this->config->get('mcp-oauth.refresh_token_ttl_days'),
+                $this->config()->get('mcp-oauth.refresh_token_ttl_days'),
                 'refresh_token_ttl_days',
                 BoundedPositiveInt::REFRESH_TOKEN_TTL_DAYS_MAX,
             ),
@@ -627,7 +654,7 @@ final class McpOAuthServer
 
     private function mcpPath(): string
     {
-        $path = $this->config->get('mcp-oauth.mcp_path', 'mcp');
+        $path = $this->config()->get('mcp-oauth.mcp_path', 'mcp');
         $trimmedPath = is_string($path) ? trim($path, '/') : '';
 
         // An empty or slash-only path would make the resource the bare origin.
@@ -670,7 +697,7 @@ final class McpOAuthServer
 
         // An empty key names no config entry, so it reads the `false` default.
         if (is_string($mcpEnabled)) {
-            return self::isExplicitlyTrue($this->config->get($mcpEnabled, false));
+            return self::isExplicitlyTrue($this->config()->get($mcpEnabled, false));
         }
 
         // Null / unset: gate 3 fails closed (OAuth cannot be on).
@@ -683,9 +710,9 @@ final class McpOAuthServer
      */
     private function productMcpFlag(): mixed
     {
-        return RetiredEnvironmentGuard::presentPublishedKeys($this->config) === []
-            && RetiredEnvironmentGuard::presentVariables($this->config) === []
-            ? $this->config->get('mcp-oauth.mcp_enabled')
+        return RetiredEnvironmentGuard::presentPublishedKeys($this->config()) === []
+            && RetiredEnvironmentGuard::presentVariables($this->config()) === []
+            ? $this->config()->get('mcp-oauth.mcp_enabled')
             : null;
     }
 
@@ -704,7 +731,7 @@ final class McpOAuthServer
      */
     private function passportKeyMaterial(string $keyType): string
     {
-        $envKey = $this->config->get("passport.{$keyType}_key");
+        $envKey = $this->config()->get("passport.{$keyType}_key");
 
         return is_string($envKey) && $envKey !== ''
             ? str_replace('\\n', "\n", $envKey)

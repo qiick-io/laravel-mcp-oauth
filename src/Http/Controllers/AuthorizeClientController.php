@@ -20,6 +20,7 @@ use LogicException;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Qiick\McpOAuth\Services\AuthorizationResponseService;
+use SensitiveParameter;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
@@ -50,8 +51,8 @@ final class AuthorizeClientController extends AuthorizationController
     }
 
     public function authorize(
-        ServerRequestInterface $psrRequest,
-        Request $request,
+        #[SensitiveParameter] ServerRequestInterface $psrRequest,
+        #[SensitiveParameter] Request $request,
         ResponseInterface $psrResponse,
         AuthorizationViewResponse $viewResponse,
     ): Response|AuthorizationViewResponse {
@@ -82,7 +83,7 @@ final class AuthorizeClientController extends AuthorizationController
      *
      * @throws LogicException always
      */
-    protected function approveRequest(AuthorizationRequestInterface $authRequest, ResponseInterface $psrResponse): Response
+    protected function approveRequest(#[SensitiveParameter] AuthorizationRequestInterface $authRequest, ResponseInterface $psrResponse): Response
     {
         throw new LogicException(
             'MCP OAuth never skips consent: the Passport client model must not return true from skipsAuthorization().',

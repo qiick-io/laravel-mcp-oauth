@@ -8,6 +8,7 @@ use Illuminate\Cache\Repository;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Route;
 use Qiick\McpOAuth\Contracts\ClientMetadataDocumentFetcherContract;
+use Qiick\McpOAuth\Exceptions\OAuthDiagnosticException;
 use Qiick\McpOAuth\Http\Middleware\EnsureCacheAvailableMiddleware;
 use Qiick\McpOAuth\Http\Middleware\McpBearerAuthenticationMiddleware;
 use Qiick\McpOAuth\McpOAuthRoutes;
@@ -52,9 +53,15 @@ function breakLimiterStore(string $method, string $keyPart = ''): void
     (new ReflectionProperty(CacheRateLimiter::class, 'cache'))->setValue(app(CacheRateLimiter::class), new Repository($store));
 }
 
-function assertOutageReportedOnce(): void
+function assertOutageReportedOnce(string $message = 'Connection refused'): void
 {
-    Exceptions::assertReported(static fn (RuntimeException $exception): bool => $exception->getMessage() === 'Connection refused');
+    if ($message === 'Connection refused') {
+        Exceptions::assertReported(static fn (RuntimeException $exception): bool => $exception->getMessage() === $message);
+    } else {
+        Exceptions::assertReported(static fn (OAuthDiagnosticException $exception): bool => $exception->getMessage() === $message
+            && $exception->getPrevious() === null);
+    }
+
     Exceptions::assertReportedCount(1);
 }
 
@@ -71,7 +78,7 @@ it('answers 503 to a client while the cache store is unreachable, and reports wh
     breakLimiterStore('get');
 
     $this->json($method, $path, [], ['Authorization' => 'Bearer ak_valid'])->assertStatus(503)->assertExactJson(OUTAGE_BODY);
-    assertOutageReportedOnce();
+    assertOutageReportedOnce($path === '/mcp' ? 'MCP OAuth bearer rate limiter failed (RuntimeException).' : 'MCP OAuth cache check failed (RuntimeException).');
 })->with([
     'register' => ['POST', '/oauth/register'],
     'token' => ['POST', '/oauth/token'],
@@ -84,7 +91,7 @@ it('answers 503 when the store fails between the check and the count', function 
     breakLimiterStore('increment');
 
     $this->json($method, $path)->assertStatus(503)->assertExactJson(OUTAGE_BODY);
-    assertOutageReportedOnce();
+    assertOutageReportedOnce($path === '/mcp' ? 'MCP OAuth bearer rate limiter failed (RuntimeException).' : 'Connection refused');
 })->with([
     'register' => ['POST', '/oauth/register'],
     'token' => ['POST', '/oauth/token'],
@@ -97,7 +104,7 @@ it('answers 503 at /mcp when a failure the product throws cannot be counted, and
     breakLimiterStore('increment');
 
     $this->postJson('/mcp', [], ['Authorization' => 'Bearer ak_unknown'])->assertStatus(503)->assertExactJson(OUTAGE_BODY);
-    assertOutageReportedOnce();
+    assertOutageReportedOnce('MCP OAuth bearer rate limiter failed (RuntimeException).');
     $this->postJson('/mcp', [], ['Authorization' => 'Bearer ak_valid'])->assertOk();
 });
 
@@ -124,7 +131,7 @@ it('shows a browser on the consent flow the 503 page, never framed', function (s
     expect($response->headers->all('content-security-policy'))->toBe(["frame-ancestors 'none'"]);
 
     expect($response->headers->get('content-type'))->toStartWith('text/html');
-    assertOutageReportedOnce();
+    assertOutageReportedOnce($failingMethod === 'get' ? 'MCP OAuth cache check failed (RuntimeException).' : 'Connection refused');
 })->with(['get', 'increment']);
 
 it('leaves an error that is not the rate limiter\'s as it is', function (): void {

@@ -9,6 +9,7 @@ use Illuminate\Http\Response;
 use Psr\Http\Message\ServerRequestInterface;
 use Qiick\McpOAuth\Actions\RevokeTokenAction;
 use Qiick\McpOAuth\Services\RevocationRequestService;
+use SensitiveParameter;
 
 /**
  * `POST oauth/revoke` (RFC 7009): authenticates the client, revokes the token
@@ -21,8 +22,8 @@ use Qiick\McpOAuth\Services\RevocationRequestService;
 final class RevokeTokenController
 {
     public function __invoke(
-        Request $request,
-        ServerRequestInterface $psrRequest,
+        #[SensitiveParameter] Request $request,
+        #[SensitiveParameter] ServerRequestInterface $psrRequest,
         RevocationRequestService $revocationRequests,
         RevokeTokenAction $revokeToken,
     ): Response {

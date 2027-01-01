@@ -72,7 +72,7 @@ callback URL, authorization header or request body. The causer is the
 | --- | --- | --- | --- |
 | `oauth_consent_approved` | the user | the new grant | `client_id`, `redirect_host`, `scopes`, `resources`, and nonempty `sensitive_scopes` |
 | `oauth_consent_denied` | the user | null | `client_id`, `redirect_host` |
-| `oauth_grant_revoked` | the grant owner for self-revocation, the initiating actor when supplied, or null for unattended revocations | the grant | `client_id`, `redirect_host` (from the approval's consent record), `reason`; claimed revocations include `operation_id` |
+| `oauth_grant_revoked` | the grant owner for self-revocation, the initiating actor when supplied, or null for unattended revocations | the grant | `client_id`, `redirect_host` (from the approval's consent record), `reason`. Claimed revocations include an opaque `operation_id` UUID. |
 | `oauth_refresh_token_reused` | null | the affected grant | `client_id`, `revoked_token_count`, optional `install_id` |
 | `oauth_client_blocked` | the admin | null | `client_id` |
 | `oauth_cimd_credentials_revoked` | null (the operator command or a refetch) | null | `client_id`, `cause` (`operator`, `metadata_document_changed` when a refetched document changes its callbacks or grant types, `metadata_document_client_id_mismatch` when a refetched document names another `client_id` (CIMD draft §6.1), `companion_definition_changed` when a shipped Companion definition changes) |

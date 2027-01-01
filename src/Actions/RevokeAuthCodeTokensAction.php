@@ -7,12 +7,13 @@ namespace Qiick\McpOAuth\Actions;
 use Defuse\Crypto\Key;
 use Illuminate\Support\Facades\Log;
 use Laravel\Passport\Passport;
-use League\OAuth2\Server\CryptTrait;
+use Qiick\McpOAuth\Bridge\GrantCryptService;
 use Qiick\McpOAuth\Contracts\GrantStoreContract;
 use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Models\OAuthAuthCodeExchange;
 use Qiick\McpOAuth\Services\PendingRevocationsService;
 use SensitiveParameter;
+use SensitiveParameterValue;
 
 /**
  * An authorization code came back after it was consumed: revoke every token
@@ -28,14 +29,14 @@ use SensitiveParameter;
  */
 final class RevokeAuthCodeTokensAction
 {
-    use CryptTrait;
+    private readonly SensitiveParameterValue $tokenEncryptionKey;
 
     public function __construct(
         private readonly GrantStoreContract $grantStore,
         private readonly RevokeGrantTokensAction $revokeGrantTokens,
         #[SensitiveParameter] Key|string $tokenEncryptionKey,
     ) {
-        $this->setEncryptionKey($tokenEncryptionKey);
+        $this->tokenEncryptionKey = new SensitiveParameterValue($tokenEncryptionKey);
     }
 
     public function execute(string $authCodeId): void
@@ -80,8 +81,10 @@ final class RevokeAuthCodeTokensAction
      */
     public function executeForExpiredCode(#[SensitiveParameter] string $encryptedAuthCode): void
     {
+        /** @var Key|string $tokenEncryptionKey */
+        $tokenEncryptionKey = $this->tokenEncryptionKey->getValue();
         /** @var array{auth_code_id?: mixed} $payload league's own payload */
-        $payload = json_decode($this->decrypt($encryptedAuthCode), true);
+        $payload = json_decode(GrantCryptService::decryptPayload($encryptedAuthCode, $tokenEncryptionKey), true);
         $authCodeId = $payload['auth_code_id'] ?? null;
 
         if (is_string($authCodeId)) {

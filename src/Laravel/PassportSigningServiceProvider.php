@@ -18,6 +18,7 @@ use League\OAuth2\Server\ResponseTypes\ResponseTypeInterface;
 use Qiick\McpOAuth\Bridge\ManagedPassportCryptKey;
 use Qiick\McpOAuth\Bridge\McpResourceServer;
 use Qiick\McpOAuth\Bridge\PassportBearerValidator;
+use Qiick\McpOAuth\Bridge\ProtectedPassportCryptKey;
 use Qiick\McpOAuth\Internal\TokenEncryptionKeyService;
 use Qiick\McpOAuth\McpOAuthServer;
 use Qiick\McpOAuth\Services\ManagedSigningKeysService;
@@ -64,7 +65,7 @@ final class PassportSigningServiceProvider extends PassportServiceProvider
     protected function makeCryptKey(string $type): CryptKey
     {
         if (! $this->useManagedKeys()) {
-            return parent::makeCryptKey($type);
+            return new ProtectedPassportCryptKey(parent::makeCryptKey($type));
         }
 
         return new ManagedPassportCryptKey($this->app->make(ManagedSigningKeysService::class), $type);

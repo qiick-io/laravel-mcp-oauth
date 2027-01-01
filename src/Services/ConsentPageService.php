@@ -20,6 +20,7 @@ use Qiick\McpOAuth\Data\GrantInstallationData;
 use Qiick\McpOAuth\McpOAuthServer;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Qiick\McpOAuth\RedirectUriGuard;
+use SensitiveParameter;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
@@ -51,7 +52,7 @@ final class ConsentPageService
      *
      * @throws LogicException when the version or the locale would not fit its consent record column
      */
-    public function render(array $parameters): Response
+    public function render(#[SensitiveParameter] array $parameters): Response
     {
         $request = $parameters['request'];
         $redirectUri = $request->query('redirect_uri');
@@ -130,7 +131,7 @@ final class ConsentPageService
     /**
      * Recompute grantability against the recognized request saved at render.
      */
-    public function options(Request $request, Authenticatable $user, ClientInfoData $client): ConsentOptionsData
+    public function options(#[SensitiveParameter] Request $request, Authenticatable $user, ClientInfoData $client): ConsentOptionsData
     {
         $options = $this->container->make(ConsentProviderContract::class)->options($request, $user, $client);
 

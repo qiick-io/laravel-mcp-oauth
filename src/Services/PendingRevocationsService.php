@@ -15,6 +15,7 @@ use Qiick\McpOAuth\Data\GrantRecordData;
 use Qiick\McpOAuth\Data\PendingRevocationData;
 use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
+use SensitiveParameter;
 
 /**
  * Connected apps revocations in flight (`oauth_pending_revocations`, on Passport's connection).
@@ -86,7 +87,7 @@ final class PendingRevocationsService
         $now = Date::now('UTC');
         $operation = new PendingRevocationData((string) Str::uuid7(), $grant->clientId, $grant->id, $reason);
         self::query()->insert([
-            'id' => $operation->id,
+            'id' => $operation->id(),
             'client_id' => $grant->clientId,
             'grant_id' => $grant->id,
             'user_identifier' => $grant->userIdentifier,
@@ -99,7 +100,7 @@ final class PendingRevocationsService
     }
 
     /** Under lockClient(): a new claim on the operation, if its lease ran out. */
-    public static function takeOver(string $operationId, string $clientId, string $grantId): ?PendingRevocationData
+    public static function takeOver(#[SensitiveParameter] string $operationId, string $clientId, string $grantId): ?PendingRevocationData
     {
         /** @var object{reason: string}|null $expired */
         $expired = self::query()->where('id', $operationId)->whereNotNull('grant_id')
@@ -116,7 +117,7 @@ final class PendingRevocationsService
     }
 
     /** Under lockClient(): a plain read, so it takes no lock before the grant's. */
-    public static function isClaimed(string $claimId): bool
+    public static function isClaimed(#[SensitiveParameter] string $claimId): bool
     {
         return self::query()->where('id', $claimId)->whereNotNull('grant_id')->exists();
     }
@@ -131,7 +132,7 @@ final class PendingRevocationsService
     }
 
     /** @return bool whether the claim was still there to delete */
-    public static function close(string $claimId): bool
+    public static function close(#[SensitiveParameter] string $claimId): bool
     {
         return self::query()->where('id', $claimId)->whereNotNull('grant_id')->delete() === 1;
     }

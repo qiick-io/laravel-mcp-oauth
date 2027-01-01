@@ -4,13 +4,20 @@ declare(strict_types=1);
 
 namespace Qiick\McpOAuth\Data;
 
+use SensitiveParameter;
+use SensitiveParameterValue;
+
 /**
  * Prop shape the default ConsentViewContract renders for the authorize page.
  *
  * @api
+ *
+ * @property-read string $authToken
  */
 final readonly class ConsentPageData
 {
+    private SensitiveParameterValue $authToken;
+
     /**
      * @param  list<array{key: string, label: string, value: string}>  $advanced  the Advanced section's rows, closed by default
      * @param  array{id: string, name: string, redirectHost: string, isNameSelfAsserted: bool, isRedirectLoopback: bool, metadataDocumentHost?: string, operatorName?: string}  $client
@@ -19,12 +26,30 @@ final readonly class ConsentPageData
      */
     public function __construct(
         public array $client,
-        public string $authToken,
+        #[SensitiveParameter] string $authToken,
         public ConsentOptionsData $options,
         public array $advanced = [],
         public array $resourceScopes = [],
         public bool $isInstallationPairing = false,
         public array $requestedProductScopes = [],
         public bool $isApprovalStepUpRequired = false,
-    ) {}
+    ) {
+        $this->authToken = new SensitiveParameterValue($authToken);
+    }
+
+    public function __get(string $name): mixed
+    {
+        if ($name !== 'authToken') {
+            trigger_error('Undefined property: '.self::class.'::$'.$name, E_USER_WARNING);
+
+            return null;
+        }
+
+        return $this->authToken->getValue();
+    }
+
+    public function __isset(string $name): bool
+    {
+        return $name === 'authToken';
+    }
 }

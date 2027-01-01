@@ -39,7 +39,7 @@ final class RevocationRequestService
     /**
      * @throws HttpResponseException with `invalid_request` or `invalid_client`
      */
-    public function authenticatedClient(Request $request): Client
+    public function authenticatedClient(#[SensitiveParameter] Request $request): Client
     {
         // RFC 7009 §2.1: application/x-www-form-urlencoded, never a JSON body.
         if ($request->isJson()) {
@@ -83,7 +83,7 @@ final class RevocationRequestService
     /**
      * @throws HttpResponseException with `invalid_request`
      */
-    public function token(Request $request): string
+    public function token(#[SensitiveParameter] Request $request): string
     {
         $token = $request->request->all()['token'] ?? null;
 

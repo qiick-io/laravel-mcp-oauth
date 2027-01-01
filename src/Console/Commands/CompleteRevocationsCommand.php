@@ -7,6 +7,7 @@ namespace Qiick\McpOAuth\Console\Commands;
 use Illuminate\Console\Command;
 use Illuminate\Contracts\Debug\ExceptionHandler;
 use Qiick\McpOAuth\Actions\RevokeConnectedAppAction;
+use Qiick\McpOAuth\Exceptions\OAuthDiagnosticException;
 use Qiick\McpOAuth\Services\PendingRevocationsService;
 use Throwable;
 
@@ -36,7 +37,7 @@ final class CompleteRevocationsCommand extends Command
                     $completedCount++;
                 }
             } catch (Throwable $exception) {
-                $exceptions->report($exception);
+                $exceptions->report(new OAuthDiagnosticException('pending revocation', $exception));
                 $failedCount++;
             }
         }

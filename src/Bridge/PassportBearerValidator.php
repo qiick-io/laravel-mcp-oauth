@@ -58,7 +58,7 @@ final class PassportBearerValidator implements AuthorizationValidatorInterface
         private readonly ?string $issuer,
     ) {}
 
-    public function validateAuthorization(ServerRequestInterface $request): ServerRequestInterface
+    public function validateAuthorization(#[SensitiveParameter] ServerRequestInterface $request): ServerRequestInterface
     {
         if (preg_match('/^\s*Bearer\s+(\S+)\s*$/iD', $request->getHeaderLine('Authorization'), $metadata) !== 1) {
             throw OAuthServerException::accessDenied('Missing "Bearer" token');
@@ -66,8 +66,8 @@ final class PassportBearerValidator implements AuthorizationValidatorInterface
 
         try {
             $token = (new Parser(new JoseEncoder))->parse($metadata[1]);
-        } catch (Exception $exception) {
-            throw OAuthServerException::accessDenied('Access token could not be verified', null, $exception);
+        } catch (Exception) {
+            throw OAuthServerException::accessDenied('Access token could not be verified');
         }
 
         // The parser decodes JSON objects to arrays and numeric strings to
