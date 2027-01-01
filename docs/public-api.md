@@ -183,8 +183,9 @@ own page resolves these two classes from the container instead:
 - `RevokeConnectedAppAction::execute($grant, $user)` revokes the user's own
   grant and throws `AuthorizationException` for another user's.
   `revokeAfterAccountSecurityChange($grant, $reason, actor: $actor)` revokes
-  a grant after a product account security change. The optional `actor` gives
-  the initiating user, with `null` for unattended changes. Both return false
+  a grant after a product account security change and can also be used from
+  a retry job. The optional `actor` is the initiating user resolved through
+  Passport's user provider. Pass `null` for unattended changes. Both return false
   while another request holds the revocation. The credentials are already
   disabled and `mcp-oauth:complete-revocations` finishes it.
 

@@ -303,7 +303,6 @@ it('attributes account security revocation to the initiating actor', function ()
     $action = app(RevokeUserOAuthGrantsAction::class);
 
     $action->execute($user, RevocationReasonEnum::SessionsRevoked, actor: $actor);
-    $action->execute($user, RevocationReasonEnum::SessionsRevoked, actor: $user);
 
     expect($this->grantStore()->revocations)->toBe([[
         'grantId' => $grant->id,

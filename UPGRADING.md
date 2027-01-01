@@ -14,8 +14,9 @@ Pass the initiating user as the optional `actor:` argument to
 `RevokeConnectedAppAction::revokeAfterAccountSecurityChange()`. For example,
 after an administrator resets a password and revokes the subject's sessions,
 call `execute($subject, RevocationReasonEnum::SessionsRevoked, actor: $administrator)`.
-Omit `actor` or pass `null` for unattended revocations. The existing grant
-store contract receives the actor's auth identifier for the product's
+Resolve the actor through Passport's user provider. Omit `actor` or pass
+`null` for unattended revocations. The existing grant store contract
+receives the actor's auth identifier for the product's
 `revoked_by` column. Products with that column can adopt this argument on
 their existing schema.
 

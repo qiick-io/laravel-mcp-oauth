@@ -111,8 +111,8 @@ After the product commits a global sign-out, a two-factor reset or disable,
 or an administrator session revocation, call
 `RevokeUserOAuthGrantsAction::execute($subject, $reason, actor: $actor)`
 synchronously for the account across all its organisations and installations.
-The optional `actor` identifies the initiating user. Omit it or pass `null`
-for unattended changes. Implement
+The optional `actor` is the initiating user resolved through Passport's user
+provider. Omit it or pass `null` for unattended changes. Implement
 `AccountGrantStoreContract` on the same bound grant store. Its dedicated
 account-wide query runs on the primary and must include grants outside the
 selected organisation. Use `SignedOutEverywhere`,

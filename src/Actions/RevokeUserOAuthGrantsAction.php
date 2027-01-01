@@ -27,7 +27,11 @@ final class RevokeUserOAuthGrantsAction
         private readonly RevokeConnectedAppAction $revokeGrant,
     ) {}
 
-    /** Call synchronously after the browser session or factor change commits, with its initiating actor when known. */
+    /**
+     * Call synchronously after the browser session or factor change commits.
+     * For attribution, pass the initiating user resolved by Passport's user provider,
+     * or null for unattended changes.
+     */
     public function execute(Authenticatable $user, RevocationReasonEnum $reason, ?Authenticatable $actor = null): void
     {
         if (! $reason->isAccountSecurityChange()) {

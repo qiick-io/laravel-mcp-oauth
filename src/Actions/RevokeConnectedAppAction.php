@@ -70,7 +70,8 @@ final class RevokeConnectedAppAction
 
     /**
      * The product has invalidated the associated browser sessions or authentication state.
-     * Pass the initiating actor for attribution, or null for unattended changes.
+     * For attribution, pass the initiating user resolved by Passport's user provider,
+     * or null for unattended changes.
      *
      * @return bool as {@see execute()}
      */
