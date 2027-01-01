@@ -9,6 +9,7 @@ use League\OAuth2\Server\Exception\OAuthServerException;
 use Qiick\McpOAuth\Actions\DenyConsentAction;
 use Qiick\McpOAuth\Services\AuthorizationResponseService;
 use Qiick\McpOAuth\Services\PendingAuthorizationRequestService;
+use SensitiveParameter;
 use Symfony\Component\HttpFoundation\Response;
 use Throwable;
 
@@ -28,7 +29,7 @@ final class DenyClientController
         private readonly AuthorizationResponseService $authorizationResponses,
     ) {}
 
-    public function __invoke(Request $request): Response
+    public function __invoke(#[SensitiveParameter] Request $request): Response
     {
         $pendingAuthorizationRequest = $this->pendingAuthorizationRequests->claim($request);
 
@@ -43,7 +44,7 @@ final class DenyClientController
         }
 
         try {
-            return $this->authorizationResponses->complete($request, $pendingAuthorizationRequest->authorizationRequest);
+            return $this->authorizationResponses->complete($request, $pendingAuthorizationRequest->authorizationRequest());
         } catch (OAuthServerException $denied) {
             return $this->authorizationResponses->forError($request, $denied);
         }

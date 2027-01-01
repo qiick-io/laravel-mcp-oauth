@@ -26,6 +26,8 @@ use Qiick\McpOAuth\Internal\PassportUserIdentifier;
 use Qiick\McpOAuth\Services\GrantBindingsService;
 use Qiick\McpOAuth\Services\InstallationGrantLifetimeService;
 use Qiick\McpOAuth\Services\PendingRevocationsService;
+use SensitiveParameter;
+use SensitiveParameterValue;
 
 /**
  * Passport refresh-token bridge with atomic reuse detection.
@@ -55,6 +57,8 @@ final class FamilyRevokingRefreshTokenRepository extends RefreshTokenRepository
      */
     private const string CLIENT_INVALID_REFRESH_HINT = 'Token has been revoked';
 
+    private readonly SensitiveParameterValue $config;
+
     private bool $isRotating = false;
 
     /** @var (Closure(): void)|null what a refused rotation must still commit */
@@ -63,10 +67,11 @@ final class FamilyRevokingRefreshTokenRepository extends RefreshTokenRepository
     public function __construct(
         Dispatcher $events,
         private readonly GrantStoreContract $grantStore,
-        private readonly ConfigRepository $config,
+        #[SensitiveParameter] ConfigRepository $config,
         private readonly GrantBindingsService $grantBindings,
     ) {
         parent::__construct($events);
+        $this->config = new SensitiveParameterValue($config);
     }
 
     /**
@@ -155,7 +160,7 @@ final class FamilyRevokingRefreshTokenRepository extends RefreshTokenRepository
         }
 
         if ($grant?->installation !== null) {
-            if (InstallationGrantLifetimeService::hasExpired($grant, $this->config)) {
+            if (InstallationGrantLifetimeService::hasExpired($grant, $this->config())) {
                 $this->commitDespiteRefusal(static fn () => app(RevokeConnectedAppAction::class)->expire($grant));
 
                 throw OAuthServerException::invalidRefreshToken(self::CLIENT_INVALID_REFRESH_HINT);
@@ -214,7 +219,7 @@ final class FamilyRevokingRefreshTokenRepository extends RefreshTokenRepository
             return true;
         }
 
-        if (InstallationGrantLifetimeService::hasExpired($grant, $this->config)) {
+        if (InstallationGrantLifetimeService::hasExpired($grant, $this->config())) {
             app(RevokeConnectedAppAction::class)->expire($grant);
 
             return true;
@@ -389,7 +394,15 @@ final class FamilyRevokingRefreshTokenRepository extends RefreshTokenRepository
 
     private function bindingColumn(): string
     {
-        return GrantBindingColumn::from($this->config);
+        return GrantBindingColumn::from($this->config());
+    }
+
+    private function config(): ConfigRepository
+    {
+        /** @var ConfigRepository $config */
+        $config = $this->config->getValue();
+
+        return $config;
     }
 
     /**

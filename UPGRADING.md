@@ -5,6 +5,25 @@ The first release candidate, `1.0.0-rc.1`, freezes the package's
 betas used disposable schemas and could change the public API. From
 `1.0.0` on, the API follows Semantic Versioning and the deprecation policy.
 
+## Unreleased
+
+### Custom consent views
+
+Build the consent page props explicitly and read `$page->authToken` for the
+form's `auth_token` value. The default Inertia view already does this.
+`json_encode($page)` omits the token, and PHP `serialize($page)` refuses live
+consent data. Direct access to the public readonly property remains available.
+Treat `var_export()`, array casts, `get_object_vars()`, and reflection on the
+object as sensitive because they can expose that public property.
+
+OAuth failure reports retain the exception type, origin, code, and cause chain.
+Reports use a stage-specific summary in place of free-form exception messages
+and omit trace arguments and SQL details that could contain credentials.
+Reports for exceptions with custom context, reporting, or JSON serialization
+hooks carry the original exception as their previous cause. Host report
+callbacks can inspect that cause explicitly. Treat its host-defined properties
+as sensitive.
+
 ## 1.0.0-rc.14
 
 From `1.0.0-rc.13`, run:

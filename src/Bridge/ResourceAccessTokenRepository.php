@@ -18,6 +18,8 @@ use Qiick\McpOAuth\Internal\GrantBindingColumn;
 use Qiick\McpOAuth\Internal\PassportUserIdentifier;
 use Qiick\McpOAuth\McpOAuthServer;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
+use SensitiveParameter;
+use SensitiveParameterValue;
 
 /**
  * League asks to retire the refresh's source access token. Retire this
@@ -28,9 +30,12 @@ use Qiick\McpOAuth\Models\OAuthClientMetadata;
  */
 final class ResourceAccessTokenRepository extends AccessTokenRepository
 {
-    public function __construct(Dispatcher $events, private readonly ConfigRepository $config)
+    private readonly SensitiveParameterValue $config;
+
+    public function __construct(Dispatcher $events, #[SensitiveParameter] ConfigRepository $config)
     {
         parent::__construct($events);
+        $this->config = new SensitiveParameterValue($config);
     }
 
     /**
@@ -79,7 +84,9 @@ final class ResourceAccessTokenRepository extends AccessTokenRepository
 
         /** @var Token|null $sourceToken League validated it, but the product can remove it concurrently */
         $sourceToken = Passport::token()->newQuery()->useWritePdo()->find($tokenId);
-        $bindingColumn = GrantBindingColumn::from($this->config);
+        /** @var ConfigRepository $config */
+        $config = $this->config->getValue();
+        $bindingColumn = GrantBindingColumn::from($config);
         $binding = $sourceToken?->getAttribute($bindingColumn);
 
         if ($sourceToken === null || (! is_string($binding) && ! is_int($binding))) {

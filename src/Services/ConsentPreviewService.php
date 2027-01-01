@@ -30,7 +30,7 @@ final readonly class ConsentPreviewService
     {
         $pending = $this->pending->peek($request, isPreview: true);
         $client = $this->pages->clientInfo(
-            $pending->client, $pending->authorizationRequest->getRedirectUri(), $pending->requestedProductScopes,
+            $pending->client, $pending->authorizationRequest()->getRedirectUri(), $pending->requestedProductScopes,
         );
 
         return $this->decisions->validate($request, $pending, $client);

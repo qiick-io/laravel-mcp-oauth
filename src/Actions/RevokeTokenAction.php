@@ -27,6 +27,7 @@ use Qiick\McpOAuth\Internal\PassportUserIdentifier;
 use Qiick\McpOAuth\Internal\RefreshTokenPayloadData;
 use Qiick\McpOAuth\Models\OAuthConsentRecord;
 use Qiick\McpOAuth\Services\GrantBindingsService;
+use Qiick\McpOAuth\Services\OAuthExceptionReportService;
 use Qiick\McpOAuth\Services\PendingRevocationsService;
 use SensitiveParameter;
 use Throwable;
@@ -178,7 +179,7 @@ final class RevokeTokenAction
                 throw $transactionFailure;
             }
 
-            app(ExceptionHandler::class)->report($transactionFailure);
+            app(ExceptionHandler::class)->report(OAuthExceptionReportService::forReporting('refresh token revocation', $transactionFailure));
             $revocation = $connection->transaction($revoke);
         }
 

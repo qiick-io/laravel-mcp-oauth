@@ -25,6 +25,7 @@ use Qiick\McpOAuth\Services\ClientMetadataRegistryService;
 use Qiick\McpOAuth\Services\GrantBindingsService;
 use Qiick\McpOAuth\Services\PendingAuthorizationRequestService;
 use Qiick\McpOAuth\Services\ResourceIndicatorsService;
+use SensitiveParameter;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 use Symfony\Component\HttpKernel\Exception\TooManyRequestsHttpException;
@@ -64,7 +65,7 @@ final class ValidateAuthorizationRequestMiddleware
     /**
      * @param  Closure(Request): Response  $next
      */
-    public function handle(Request $request, Closure $next): Response
+    public function handle(#[SensitiveParameter] Request $request, Closure $next): Response
     {
         $refusal = $this->refusalFor($request);
 

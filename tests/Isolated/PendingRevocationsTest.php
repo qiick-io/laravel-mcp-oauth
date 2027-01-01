@@ -3,12 +3,15 @@
 declare(strict_types=1);
 
 use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Str;
 use Laravel\Passport\Passport;
+use Monolog\Formatter\NormalizerFormatter;
 use Qiick\McpOAuth\Actions\RevokeConnectedAppAction;
 use Qiick\McpOAuth\Contracts\AuditLoggerContract;
 use Qiick\McpOAuth\Contracts\GrantStoreContract;
@@ -17,6 +20,7 @@ use Qiick\McpOAuth\Data\PendingRevocationData;
 use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Erasure\McpOAuthEraser;
 use Qiick\McpOAuth\Events\McpGrantRevokedEvent;
+use Qiick\McpOAuth\Exceptions\OAuthReportException;
 use Qiick\McpOAuth\McpOAuthRoutes;
 use Qiick\McpOAuth\Services\ConnectedAppsService;
 use Qiick\McpOAuth\Services\GrantBindingsService;
@@ -80,7 +84,7 @@ it('claims one leased operation per grant, only while the grant is active, and o
         ->and(DB::table('oauth_pending_revocations')->orderBy('created_at')->get(['id', 'client_id', 'grant_id', 'user_identifier', 'reason', 'leased_until'])->map(static fn (object $row): array => (array) $row)->all())->toEqualCanonicalizing([
             ['id' => $grant->clientId, 'client_id' => $grant->clientId, 'grant_id' => null, 'user_identifier' => null, 'reason' => null, 'leased_until' => null],
             ['id' => $revoked->clientId, 'client_id' => $revoked->clientId, 'grant_id' => null, 'user_identifier' => null, 'reason' => null, 'leased_until' => null],
-            ['id' => $operation?->id, 'client_id' => $grant->clientId, 'grant_id' => $grant->id, 'user_identifier' => $grant->userIdentifier, 'reason' => 'user', 'leased_until' => now('UTC')->addSeconds(300)->format('Y-m-d H:i:s')],
+            ['id' => $operation?->id(), 'client_id' => $grant->clientId, 'grant_id' => $grant->id, 'user_identifier' => $grant->userIdentifier, 'reason' => 'user', 'leased_until' => now('UTC')->addSeconds(300)->format('Y-m-d H:i:s')],
         ])
         // The lock row is never an operation.
         ->and(PendingRevocationsService::isClaimed($grant->clientId))->toBeFalse()
@@ -102,7 +106,7 @@ it('names only the asked grants whose revocation is in progress', function (): v
     expect($connectedApps->pendingRevocationsOf([$active->id, $pending->id]))->toBe([$pending->id])
         ->and($connectedApps->pendingRevocationsOf([]))->toBe([]);
 
-    PendingRevocationsService::close((string) $operation?->id);
+    PendingRevocationsService::close((string) $operation?->id());
 
     expect($connectedApps->pendingRevocationsOf([$active->id, $pending->id]))->toBe([]);
 });
@@ -114,18 +118,18 @@ it('takes an operation over only once its lease ran out, as a new claim with its
     $openedAt = DB::table('oauth_pending_revocations')->where('grant_id', $grant->id)->value('created_at');
 
     $this->travel(299)->seconds();
-    expect(PendingRevocationsService::takeOver((string) $operation?->id, $grant->clientId, $grant->id))->toBeNull()
+    expect(PendingRevocationsService::takeOver((string) $operation?->id(), $grant->clientId, $grant->id))->toBeNull()
         ->and(PendingRevocationsService::expired())->toBe([]);
 
     $this->travel(1)->seconds();
-    expect(array_column(PendingRevocationsService::expired(), 'id'))->toBe([$operation?->id]);
-    $takenOver = PendingRevocationsService::takeOver((string) $operation?->id, $grant->clientId, $grant->id);
+    expect(array_column(PendingRevocationsService::expired(), 'id'))->toBe([$operation?->id()]);
+    $takenOver = PendingRevocationsService::takeOver((string) $operation?->id(), $grant->clientId, $grant->id);
 
     expect($takenOver?->reason)->toBe(RevocationReasonEnum::Expired)
         ->and($takenOver?->isNew)->toBeFalse()
-        ->and($takenOver?->id)->not->toBe($operation?->id)
-        ->and(PendingRevocationsService::isClaimed((string) $operation?->id))->toBeFalse()
-        ->and(PendingRevocationsService::isClaimed((string) $takenOver?->id))->toBeTrue()
+        ->and($takenOver?->id())->not->toBe($operation?->id())
+        ->and(PendingRevocationsService::isClaimed((string) $operation?->id()))->toBeFalse()
+        ->and(PendingRevocationsService::isClaimed((string) $takenOver?->id()))->toBeTrue()
         ->and(DB::table('oauth_pending_revocations')->where('grant_id', $grant->id)->value('created_at'))->toBe($openedAt)
         ->and(PendingRevocationsService::expired())->toBe([]);
 });
@@ -178,7 +182,7 @@ it('keeps account revocation attribution when a retry takes over the claim', fun
         ]])
         ->and($auditLogger->entries)->toHaveCount(1)
         ->and($auditLogger->entries[0]['causer'])->toBeNull()
-        ->and($auditLogger->entries[0]['properties']['operation_id'])->not->toBe($operation?->id)
+        ->and($auditLogger->entries[0]['properties']['operation_id'])->not->toBe($operation?->id())
         ->and(PendingRevocationsService::query()->where('grant_id', $grant->id)->exists())->toBeFalse();
     Event::assertDispatched(McpGrantRevokedEvent::class, static fn (McpGrantRevokedEvent $event): bool => $event->actorIdentifier === null);
 })->with(['grant write committed' => true, 'grant write pending' => false]);
@@ -222,6 +226,11 @@ it('never discards an operation while its grant write is in flight, and complete
             if ($this->isDown) {
                 throw new RuntimeException('The audit sink is down.');
             }
+
+            $claimId = DB::table('oauth_pending_revocations')->where('grant_id', $grantId)->value('id');
+            expect($claimId)->toBeString()
+                ->and(Str::isUuid($properties['operation_id']))->toBeTrue()
+                ->and($properties['operation_id'])->not->toBe($claimId);
 
             $this->recorded->record($event, $causer, $grantId, $properties);
         }
@@ -314,24 +323,53 @@ it('keeps every grant revoked since the oldest open operation through retention'
 
     expect(array_column($auditLogger->entries, 'event'))->toBe(['oauth_grant_revoked'])
         // Recorded under the command's claim, which replaced the stopped request's.
-        ->and($auditLogger->entries[0]['properties']['operation_id'] ?? null)->not->toBe($operation?->id)
+        ->and($auditLogger->entries[0]['properties']['operation_id'] ?? null)->not->toBe($operation?->id())
         ->and($this->grantStore()->find($grant->id))->toBeNull();
 });
 
 it('keeps completing the other operations when one fails again, and reports it', function (): void {
     Event::fake([McpGrantRevokedEvent::class]);
-    Exceptions::fake();
     $failing = pendingGrant($this);
     $completing = pendingGrant($this);
     $recorded = new FakeAuditLogger;
-    app()->instance(AuditLoggerContract::class, new class($recorded, $failing->id) implements AuditLoggerContract
+
+    $failure = new class('audit-sink-diagnostic-fixture') extends RuntimeException
     {
-        public function __construct(private readonly FakeAuditLogger $recorded, private readonly string $failingGrantId) {}
+        public function __construct(public readonly string $privateDetail)
+        {
+            parent::__construct($privateDetail, 42, new LogicException($privateDetail));
+        }
+
+        /** @return array{detail: string} */
+        public function context(): array
+        {
+            return ['detail' => $this->privateDetail];
+        }
+    };
+    $file = $failure->getFile();
+    $line = $failure->getLine();
+    $cause = $failure->getPrevious();
+    $reports = [];
+    app(ExceptionHandler::class)->reportable(static function (OAuthReportException $reported) use (&$reports): void {
+        $reports[] = $reported;
+    });
+    $logged = [];
+    Event::listen(MessageLogged::class, static function (MessageLogged $event) use (&$logged): void {
+        $logged[] = [$event->message, (new NormalizerFormatter)->normalizeValue($event->context)];
+    });
+
+    app()->instance(AuditLoggerContract::class, new class($recorded, $failing->id, $failure) implements AuditLoggerContract
+    {
+        public function __construct(
+            private readonly FakeAuditLogger $recorded,
+            private readonly string $failingGrantId,
+            private readonly Throwable $failure,
+        ) {}
 
         public function record(string $event, ?Authenticatable $causer, ?string $grantId, array $properties): void
         {
             if ($grantId === $this->failingGrantId) {
-                throw new RuntimeException('The audit sink rejects this entry.');
+                throw $this->failure;
             }
 
             $this->recorded->record($event, $causer, $grantId, $properties);
@@ -349,7 +387,17 @@ it('keeps completing the other operations when one fails again, and reports it',
     expect(array_column($recorded->entries, 'grantId'))->toBe([$completing->id])
         ->and(DB::table('oauth_pending_revocations')->whereNotNull('grant_id')->pluck('grant_id')->all())->toBe([$failing->id]);
     Event::assertDispatchedTimes(McpGrantRevokedEvent::class, 1);
-    Exceptions::assertReported(static fn (RuntimeException $exception): bool => $exception->getMessage() === 'The audit sink rejects this entry.');
+    expect($reports)->toHaveCount(1)
+        ->and($reports[0]->getPrevious())->toBe($failure)
+        ->and($reports[0]->getFile())->toBe($file)
+        ->and($reports[0]->getLine())->toBe($line)
+        ->and($reports[0]->getCode())->toBe(42)
+        ->and($failure->getPrevious())->toBe($cause)
+        ->and($failure->context())->toBe(['detail' => $failure->privateDetail])
+        ->and((string) $reports[0])->toBe('MCP OAuth pending revocation failed ('.$failure::class.'). in '.$file.':'.$line)
+        ->and(print_r($reports[0], true))->not->toContain($failure->privateDetail)
+        ->and(fn () => serialize($reports[0]))->toThrow(LogicException::class, 'An OAuth failure report cannot be serialized.')
+        ->and(json_encode($logged, JSON_THROW_ON_ERROR))->toContain('pending revocation failed')->not->toContain($failure->privateDetail);
 });
 
 it('records a completed user revoke without a causer when Passport names no user provider it can build', function (): void {

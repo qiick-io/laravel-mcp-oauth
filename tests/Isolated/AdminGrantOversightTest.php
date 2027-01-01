@@ -151,8 +151,8 @@ it('enforces organisation policy, scoped filters, target protection and step-up 
     $stepUp->afterConfirmation = null;
     $operation = PendingRevocationsService::claim($grant, RevocationReasonEnum::User, static fn (): bool => true);
     $this->deleteJson($mutation)->assertConflict();
-    expect(PendingRevocationsService::isClaimed($operation->id))->toBeTrue();
-    PendingRevocationsService::close($operation->id);
+    expect(PendingRevocationsService::isClaimed($operation->id()))->toBeTrue();
+    PendingRevocationsService::close($operation->id());
     $this->deleteJson($mutation)->assertNoContent();
     expect($this->grantStore()->find($grant->id)?->revocationReason)->toBe(RevocationReasonEnum::AdminGrant)
         ->and($auditLog->entries[0]['causer'])->toBe((string) $admin->getKey())

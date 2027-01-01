@@ -31,7 +31,7 @@ use Illuminate\Contracts\Auth\Authenticatable;
  * store on Passport's connection with the rest. A store that commits on its
  * own keeps the grant revoked: the package completes the revoke from the
  * operation at once or, once its lease ran out, in
- * mcp-oauth:complete-revocations, with the claim's `operation_id`.
+ * mcp-oauth:complete-revocations, with an opaque `operation_id` UUID for the claim.
  *
  * Exactly one `oauth_grant_revoked` entry per Connected apps revoke holds for
  * a sink on Passport's connection (or an outbox on it): the entry commits with

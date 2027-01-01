@@ -91,7 +91,9 @@ Bearer or other API authorization headers cannot approve consent.
 
 ## Props
 
-The props mirror `Qiick\McpOAuth\Data\ConsentPageData` one to one. As TypeScript:
+The default view builds its props from `Qiick\McpOAuth\Data\ConsentPageData`.
+Custom views should read `$page->authToken` explicitly when building the form
+props because generic JSON encoding omits it.
 
 ```ts
 interface ConsentOptionData {

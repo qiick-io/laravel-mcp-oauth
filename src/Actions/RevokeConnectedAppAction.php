@@ -19,7 +19,9 @@ use Qiick\McpOAuth\Events\McpGrantRevokedEvent;
 use Qiick\McpOAuth\Exceptions\RevocationClaimLostException;
 use Qiick\McpOAuth\Internal\PassportUserIdentifier;
 use Qiick\McpOAuth\Models\OAuthConsentRecord;
+use Qiick\McpOAuth\Services\OAuthExceptionReportService;
 use Qiick\McpOAuth\Services\PendingRevocationsService;
+use SensitiveParameter;
 use Throwable;
 
 /**
@@ -131,14 +133,14 @@ final class RevokeConnectedAppAction
             // Still active: the grant write rolled back with the rest, or never ran. Release the claim
             // so a retry starts over; a claim left behind is completed once its lease runs out.
             if ($this->hasActiveGrant($grant)) {
-                rescue(static fn () => PendingRevocationsService::close($operation->id));
+                rescue(static fn () => PendingRevocationsService::close($operation->id()));
 
                 throw $transactionFailure;
             }
 
             // A store on a connection of its own committed the revoke. Complete it now; should that
             // fail too, the claim stays for mcp-oauth:complete-revocations.
-            app(ExceptionHandler::class)->report($transactionFailure);
+            app(ExceptionHandler::class)->report(OAuthExceptionReportService::forReporting('connected app revocation', $transactionFailure));
             $revokedGrant = $this->complete($operation, $user);
         }
 
@@ -200,7 +202,7 @@ final class RevokeConnectedAppAction
         $revokedGrant = Passport::token()->getConnection()->transaction(function () use ($operation, $user): ?GrantRecordData {
             PendingRevocationsService::lockClient($operation->clientId);
 
-            if (! PendingRevocationsService::isClaimed($operation->id)) {
+            if (! PendingRevocationsService::isClaimed($operation->id())) {
                 return null;
             }
 
@@ -213,17 +215,17 @@ final class RevokeConnectedAppAction
                 : $grant->revocationReason === $operation->reason);
 
             if (! $isRevokedHere) {
-                PendingRevocationsService::close($operation->id);
+                PendingRevocationsService::close($operation->id());
 
                 return null;
             }
 
             // Connected apps revokes the user's own grant, so for that reason the actor is its user.
             $causer = $user ?? ($operation->reason === RevocationReasonEnum::User ? $this->userOf($grant) : null);
-            $this->revokeCredentialsAndRecord($grant, $causer, $operation->reason, $operation->id);
+            $this->revokeCredentialsAndRecord($grant, $causer, $operation->reason, $operation->auditId);
 
             // An erasure may have deleted the claim meanwhile: roll the entry back with the rest.
-            if (! PendingRevocationsService::close($operation->id)) {
+            if (! PendingRevocationsService::close($operation->id())) {
                 throw new RevocationClaimLostException;
             }
 
@@ -238,7 +240,7 @@ final class RevokeConnectedAppAction
      *
      * @internal
      */
-    public function completeExpired(string $operationId, string $clientId, string $grantId): bool
+    public function completeExpired(#[SensitiveParameter] string $operationId, string $clientId, string $grantId): bool
     {
         $operation = Passport::token()->getConnection()->transaction(static function () use ($operationId, $clientId, $grantId): ?PendingRevocationData {
             PendingRevocationsService::lockClient($clientId);
@@ -303,6 +305,7 @@ final class RevokeConnectedAppAction
             'client_id' => $grant->clientId,
             'redirect_host' => OAuthConsentRecord::redirectHostOfGrant($grant->id),
             'reason' => $reason->value,
+            // Correlate retries without publishing the active lease credential to audit sinks.
             'operation_id' => $operationId,
             ...($grant->installation === null ? [] : ['install_id' => $grant->installation->installId]),
         ]);

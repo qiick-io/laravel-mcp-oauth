@@ -17,6 +17,7 @@ use Qiick\McpOAuth\Data\AccessTokenClaimsData;
 use Qiick\McpOAuth\Data\ManagedSigningKeysData;
 use RuntimeException;
 use SensitiveParameter;
+use SensitiveParameterValue;
 
 /**
  * Passport's access token, signed with any key source. With claims (a client
@@ -31,7 +32,7 @@ final class McpOAuthAccessToken extends AccessToken
 {
     public const string TYPE = 'at+jwt';
 
-    private CryptKeyInterface $signingKey;
+    private SensitiveParameterValue $signingKey;
 
     /**
      * @param  non-empty-string|null  $userIdentifier
@@ -48,30 +49,32 @@ final class McpOAuthAccessToken extends AccessToken
             throw new LogicException('A managed access token requires the issuer signing key.');
         }
 
-        $this->signingKey = $privateKey;
+        $this->signingKey = new SensitiveParameterValue($privateKey);
     }
 
     public function toString(): string
     {
         $keyId = null;
+        /** @var CryptKeyInterface $signingKey */
+        $signingKey = $this->signingKey->getValue();
 
-        if ($this->signingKey instanceof ManagedPassportCryptKey) {
+        if ($signingKey instanceof ManagedPassportCryptKey) {
             // Take the PEM and its kid from a single read even if another replica rotates now.
-            $keys = $this->signingKey->signingKeys();
+            $keys = $signingKey->signingKeys();
             $privateKey = InMemory::plainText($keys->privateKey());
             $keyId = ManagedSigningKeysData::jwk($keys->publicKey)['kid'];
         } else {
-            $contents = $this->signingKey->getKeyContents();
+            $contents = $signingKey->getKeyContents();
 
             if ($contents === '') {
                 throw new RuntimeException('Private key is empty');
             }
 
-            $privateKey = InMemory::plainText($contents, (string) $this->signingKey->getPassPhrase());
+            $privateKey = InMemory::plainText($contents, (string) $signingKey->getPassPhrase());
         }
 
         // The builder only signs; the verification key is never read here.
-        $configuration = Configuration::forAsymmetricSigner(new Sha256, $privateKey, InMemory::plainText('empty', 'empty'));
+        $configuration = Configuration::forAsymmetricSigner(new Sha256, new ProtectedJwtSigningKey($privateKey), InMemory::plainText('empty', 'empty'));
         $clientIdentifier = $this->getClient()->getIdentifier();
         $now = new DateTimeImmutable;
         $builder = $configuration->builder()

@@ -18,6 +18,7 @@ use Qiick\McpOAuth\Data\ConsentOptionsData;
 use Qiick\McpOAuth\Data\GrantInstallationData;
 use Qiick\McpOAuth\Data\PendingAuthorizationRequestData;
 use Qiick\McpOAuth\Internal\PassportUserIdentifier;
+use SensitiveParameter;
 use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
 
@@ -51,7 +52,7 @@ final class ConsentDecisionService
     ) {}
 
     /** Recheck the live product perimeter before approval or an access preview. */
-    public function validate(Request $request, PendingAuthorizationRequestData $pending, ClientInfoData $client): ConsentDecisionData
+    public function validate(#[SensitiveParameter] Request $request, PendingAuthorizationRequestData $pending, ClientInfoData $client): ConsentDecisionData
     {
         $options = $this->consentPages->options($request, $pending->user, $client);
 
@@ -69,7 +70,7 @@ final class ConsentDecisionService
 
         $decision = $this->fromRequest(
             $request, $options, $pending, $client->id, PassportUserIdentifier::of($pending->user),
-            $pending->authorizationRequest->getRedirectUri() ?? $client->redirectUris[0],
+            $pending->authorizationRequest()->getRedirectUri() ?? $client->redirectUris[0],
         );
         $this->consentProvider->validate($request, $pending->user, $decision);
 
@@ -79,7 +80,7 @@ final class ConsentDecisionService
     /**
      * @throws ValidationException 422 field errors
      */
-    public function fromRequest(Request $request, ConsentOptionsData $consentOptions, PendingAuthorizationRequestData $pendingAuthorizationRequest, string $clientId, string $userIdentifier, string $redirectUri): ConsentDecisionData
+    public function fromRequest(#[SensitiveParameter] Request $request, ConsentOptionsData $consentOptions, PendingAuthorizationRequestData $pendingAuthorizationRequest, string $clientId, string $userIdentifier, string $redirectUri): ConsentDecisionData
     {
         $organisations = $consentOptions->organisations;
         // Closure rules compare strictly against the grantable values, so they
