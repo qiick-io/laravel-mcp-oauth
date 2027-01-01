@@ -153,6 +153,36 @@ it('records one entry when a request stopped after its claim and another revokes
     Event::assertDispatchedTimes(McpGrantRevokedEvent::class, 1);
 })->with(['within the lease' => false, 'after the lease' => true]);
 
+it('keeps account revocation attribution when a retry takes over the claim', function (bool $hasCommittedGrantWrite): void {
+    Event::fake([McpGrantRevokedEvent::class]);
+    $auditLogger = recordingAuditLogger();
+    $grant = pendingGrant($this);
+    $actor = (string) $this->createUser()->getKey();
+    $retryingActor = $this->createUser();
+    $reason = RevocationReasonEnum::SessionsRevoked;
+    $operation = claimOperation($this, $grant, $reason);
+
+    if ($hasCommittedGrantWrite) {
+        // The product store committed before the original request stopped.
+        $this->grantStore()->revoke($grant->id, $actor, $reason);
+    }
+
+    $this->travel(PendingRevocationsService::leaseSeconds() + 1)->seconds();
+    $isRevoked = app(RevokeConnectedAppAction::class)->revokeAfterAccountSecurityChange($grant, $reason, actor: $retryingActor);
+
+    expect($isRevoked)->toBeTrue()
+        ->and($this->grantStore()->revocations)->toBe([[
+            'grantId' => $grant->id,
+            'actorIdentifier' => $hasCommittedGrantWrite ? $actor : null,
+            'reason' => $reason,
+        ]])
+        ->and($auditLogger->entries)->toHaveCount(1)
+        ->and($auditLogger->entries[0]['causer'])->toBeNull()
+        ->and($auditLogger->entries[0]['properties']['operation_id'])->not->toBe($operation?->id)
+        ->and(PendingRevocationsService::query()->where('grant_id', $grant->id)->exists())->toBeFalse();
+    Event::assertDispatched(McpGrantRevokedEvent::class, static fn (McpGrantRevokedEvent $event): bool => $event->actorIdentifier === null);
+})->with(['grant write committed' => true, 'grant write pending' => false]);
+
 it('records nothing for a grant another path revoked or erased after the operation opened', function (?RevocationReasonEnum $otherPath): void {
     Event::fake([McpGrantRevokedEvent::class]);
     $auditLogger = recordingAuditLogger();

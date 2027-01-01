@@ -23,6 +23,7 @@ use Qiick\McpOAuth\Data\GrantRecordData;
 use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Events\McpGrantRevokedEvent;
 use Qiick\McpOAuth\Exceptions\AccountGrantRevocationException;
+use Qiick\McpOAuth\Internal\PassportUserIdentifier;
 use Qiick\McpOAuth\McpOAuthRoutes;
 use Qiick\McpOAuth\McpOAuthSettingsRoutes;
 use Qiick\McpOAuth\Models\OAuthConsentRecord;
@@ -280,6 +281,7 @@ it('revokes all of the subject’s OAuth credentials when a product invalidates 
 
     expect($this->grantStore()->find($first->id)?->revocationReason)->toBe($reason)
         ->and($this->grantStore()->find($second->id)?->revocationReason)->toBe($reason)
+        ->and(array_column($this->grantStore()->revocations, 'actorIdentifier'))->toBe([null, null])
         ->and(DB::table('oauth_access_tokens')->whereIn('id', [$firstAccessToken, $secondAccessToken])->where('revoked', true)->count())->toBe(2)
         ->and(DB::table('oauth_refresh_tokens')->whereIn('access_token_id', [$firstAccessToken, $secondAccessToken])->where('revoked', true)->count())->toBe(2)
         ->and(DB::table('oauth_access_tokens')->where('id', $otherAccessToken)->value('revoked'))->toBeFalsy();
@@ -290,6 +292,27 @@ it('revokes all of the subject’s OAuth credentials when a product invalidates 
     RevocationReasonEnum::TwoFactorDisabled,
     RevocationReasonEnum::SessionsRevoked,
 ]);
+
+it('attributes account security revocation to the initiating actor', function (): void {
+    Event::fake([McpGrantRevokedEvent::class]);
+    $auditLogger = new FakeAuditLogger;
+    app()->instance(AuditLoggerContract::class, $auditLogger);
+    $user = $this->createUser();
+    $actor = $this->createUser();
+    ['grant' => $grant] = connectedApp($this, $user);
+    $action = app(RevokeUserOAuthGrantsAction::class);
+
+    $action->execute($user, RevocationReasonEnum::SessionsRevoked, actor: $actor);
+
+    expect($this->grantStore()->revocations)->toBe([[
+        'grantId' => $grant->id,
+        'actorIdentifier' => (string) $actor->getKey(),
+        'reason' => RevocationReasonEnum::SessionsRevoked,
+    ]])->and(array_column($auditLogger->entries, 'causer'))->toBe([(string) $actor->getKey()]);
+    Event::assertDispatchedTimes(McpGrantRevokedEvent::class, 1);
+    $actorPseudonym = PassportUserIdentifier::pseudonym((string) $actor->getKey());
+    Event::assertDispatched(McpGrantRevokedEvent::class, static fn (McpGrantRevokedEvent $event): bool => $event->actorIdentifier === $actorPseudonym);
+});
 
 it('refuses an account store that can only list the currently selected organisation', function (): void {
     $user = $this->createUser();
