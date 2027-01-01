@@ -5,7 +5,17 @@ The first release candidate, `1.0.0-rc.1`, freezes the package's
 betas used disposable schemas and could change the public API. From
 `1.0.0` on, the API follows Semantic Versioning and the deprecation policy.
 
-## Unreleased
+## 1.0.0-rc.14
+
+From `1.0.0-rc.13`, run:
+
+```bash
+composer require qiick/laravel-mcp-oauth:1.0.0-rc.14 --with-all-dependencies
+php artisan mcp-oauth:check
+```
+
+Rebuild the config and route caches and restart long-lived workers after
+deploying. No migrations or configuration changes are required.
 
 ### Attribute account security revocations
 

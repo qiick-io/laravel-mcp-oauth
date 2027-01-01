@@ -8,6 +8,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-rc.14] - 2027-01-01
+
+### Added
+
+- Account security revocations can record the initiating actor on OAuth grants and in audit entries and revocation events.
+
+### Upgrade notes
+
+- Run `php artisan mcp-oauth:check` after upgrading. No migrations or configuration changes are required. See [UPGRADING](UPGRADING.md#100-rc14) for deployment steps and actor attribution.
+
 ## [1.0.0-rc.13] - 2026-12-31
 
 ### Fixed
@@ -1003,7 +1013,8 @@ migrations (`UPGRADING.md`).
   `composer.json` `require` entry with constraint rationale, usage,
   maintainer, license, known risk and an in-package exit plan.
 
-[Unreleased]: https://github.com/qiick-io/laravel-mcp-oauth/compare/v1.0.0-rc.13...develop
+[Unreleased]: https://github.com/qiick-io/laravel-mcp-oauth/compare/v1.0.0-rc.14...develop
+[1.0.0-rc.14]: https://github.com/qiick-io/laravel-mcp-oauth/compare/v1.0.0-rc.13...v1.0.0-rc.14
 [1.0.0-rc.13]: https://github.com/qiick-io/laravel-mcp-oauth/compare/v1.0.0-rc.12...v1.0.0-rc.13
 [1.0.0-rc.12]: https://github.com/qiick-io/laravel-mcp-oauth/compare/v1.0.0-rc.11...v1.0.0-rc.12
 [1.0.0-rc.11]: https://github.com/qiick-io/laravel-mcp-oauth/compare/v1.0.0-rc.10...v1.0.0-rc.11
