@@ -35,12 +35,14 @@ use Qiick\McpOAuth\Data\ConsentPageData;
 use Qiick\McpOAuth\Data\PendingAuthorizationRequestData;
 use Qiick\McpOAuth\Data\PendingRevocationData;
 use Qiick\McpOAuth\Enums\RevocationReasonEnum;
+use Qiick\McpOAuth\Exceptions\OAuthReportException;
 use Qiick\McpOAuth\Http\Controllers\IssueTokenController;
 use Qiick\McpOAuth\McpBearerTokenResponse;
 use Qiick\McpOAuth\McpOAuthServer;
 use Qiick\McpOAuth\RedirectUriGuard;
 use Qiick\McpOAuth\Services\AuthorizationResponseService;
 use Qiick\McpOAuth\Services\GrantBindingsService;
+use Qiick\McpOAuth\Services\OAuthExceptionReportService;
 use Qiick\McpOAuth\Services\ResourceIndicatorsService;
 use Qiick\McpOAuth\Services\TokenErrorResponseService;
 use Qiick\McpOAuth\Testing\FakeApiKeyAuthenticator;
@@ -51,6 +53,7 @@ use Symfony\Component\HttpKernel\Exception\HttpException;
 use Symfony\Component\VarDumper\Cloner\AbstractCloner;
 use Symfony\Component\VarDumper\Cloner\VarCloner;
 use Symfony\Component\VarDumper\Dumper\CliDumper;
+use Symfony\Component\VarDumper\VarDumper;
 
 const DIAGNOSTIC_SECRET = 'ak_diagnostic_fixture';
 
@@ -126,6 +129,21 @@ function diagnosticSecretHolders(): array
     return [diagnosticConsentPage(), $pending, $revocation, $bearer, $binder, $token, $codeGrant, $refreshGrant, $mcpServer, new AuthorizationResponseService($leagueServer, $mcpServer), $response];
 }
 
+it('keeps the public consent token out of the cloner used by Laravel dump', function (): void {
+    $handler = VarDumper::setHandler(null);
+    VarDumper::setHandler($handler);
+
+    expect($handler)->toBeInstanceOf(Closure::class);
+    $cloner = array_find(
+        (new ReflectionFunction($handler))->getClosureUsedVariables(),
+        static fn (mixed $value): bool => $value instanceof AbstractCloner,
+    );
+    expect($cloner)->toBeInstanceOf(AbstractCloner::class);
+
+    $dump = (new CliDumper)->dump($cloner->cloneVar(diagnosticConsentPage()), true);
+    expect($dump)->toContain('Local client')->not->toContain(DIAGNOSTIC_SECRET);
+});
+
 it('keeps secrets out of native dumps, exports and Symfony dumps', function (): void {
     foreach (diagnosticSecretHolders() as $holder) {
         ob_start();
@@ -147,10 +165,6 @@ it('keeps secrets out of native dumps, exports and Symfony dumps', function (): 
             expect(str_contains(var_export($holder, true), DIAGNOSTIC_SECRET))->toBeFalse("var_export exposed a secret in {$class}.");
         }
     }
-
-    $page = diagnosticConsentPage();
-    $caster = AbstractCloner::$defaultCasters[ConsentPageData::class];
-    expect($caster($page, (array) $page))->not->toHaveKey('authToken')->toHaveKey('client');
 });
 
 it('keeps secrets out of PHP and JSON serialization and preserves direct consent and fake access', function (): void {
@@ -248,7 +262,14 @@ it('keeps secrets out of normalized log context and token outage reports', funct
     $server = Mockery::mock(AuthorizationServer::class);
     $driverError = new TypeError(DIAGNOSTIC_SECRET);
     $cause = new PDOException(DIAGNOSTIC_SECRET, 4321, $driverError);
+    $cause->errorInfo = ['HY000', 4321, DIAGNOSTIC_SECRET];
     $failure = new QueryException('testing', 'select ?', [DIAGNOSTIC_SECRET], $cause);
+    $queryClass = new ReflectionClass(QueryException::class);
+
+    if ($queryClass->hasProperty('connectionDetails')) {
+        $queryClass->getProperty('connectionDetails')->setValue($failure, ['database' => DIAGNOSTIC_SECRET]);
+    }
+
     $reports = [];
     app(ExceptionHandler::class)->reportable(static function (QueryException $reported) use (&$reports): void {
         $reports[] = $reported;
@@ -260,16 +281,90 @@ it('keeps secrets out of normalized log context and token outage reports', funct
 
     expect($response->getStatusCode())->toBe(503)
         ->and($reports)->toHaveCount(1)
+        ->and($reports[0])->toBe($failure)
         ->and($reports[0]->getFile())->toBe($failure->getFile())
         ->and($reports[0]->getLine())->toBe($failure->getLine())
         ->and($reports[0]->getConnectionName())->toBe('testing')
         ->and($reports[0]->getBindings())->toBe([])
         ->and($reports[0]->getSql())->toBe('[redacted]')
+        ->and($reports[0]->errorInfo)->toBeNull()
         ->and($reports[0]->getPrevious())->toBeInstanceOf(PDOException::class)
         ->and($reports[0]->getPrevious()->getFile())->toBe($cause->getFile())
         ->and($reports[0]->getPrevious()->getLine())->toBe($cause->getLine())
         ->and($reports[0]->getPrevious()->getCode())->toBe(4321)
+        ->and($cause->errorInfo)->toBeNull()
         ->and($reports[0]->getPrevious()->getPrevious())->toBeInstanceOf(TypeError::class)
         ->and(print_r($reports[0], true))->not->toContain(DIAGNOSTIC_SECRET)
         ->and(json_encode($messages, JSON_THROW_ON_ERROR))->toContain(PDOException::class)->not->toContain(DIAGNOSTIC_SECRET);
+});
+
+it('reports a final internal exception with the original class and cause', function (): void {
+    $cause = new LogicException(DIAGNOSTIC_SECRET);
+    $previous = ini_set('zend.exception_ignore_args', '0');
+
+    try {
+        $makeFailure = static fn (string $message): DOMException => new DOMException($message, 12, $cause);
+        $failure = $makeFailure(DIAGNOSTIC_SECRET);
+    } finally {
+        ini_set('zend.exception_ignore_args', (string) $previous);
+    }
+
+    expect($failure->getTrace()[0]['args'])->toBe([DIAGNOSTIC_SECRET]);
+    $file = $failure->getFile();
+    $line = $failure->getLine();
+    $reports = [];
+    app(ExceptionHandler::class)->reportable(static function (DOMException $reported) use (&$reports): void {
+        $reports[] = $reported;
+    });
+
+    report(OAuthExceptionReportService::forReporting('cache check', $failure));
+
+    expect($reports)->toBe([$failure])
+        ->and($failure->getFile())->toBe($file)
+        ->and($failure->getLine())->toBe($line)
+        ->and($failure->getPrevious())->toBe($cause)
+        ->and($failure->getTrace()[0])->not->toHaveKey('args')
+        ->and(print_r($failure, true))->not->toContain(DIAGNOSTIC_SECRET);
+});
+
+it('preserves typed properties for host reportable callbacks', function (): void {
+    $failure = new class('audit sink', DIAGNOSTIC_SECRET) extends RuntimeException
+    {
+        public function __construct(public readonly string $component, string $message)
+        {
+            parent::__construct($message);
+        }
+    };
+    $reports = [];
+    app(ExceptionHandler::class)->reportable(static function (RuntimeException $reported) use (&$reports): void {
+        $reports[] = [$reported, $reported->component];
+    });
+
+    report(OAuthExceptionReportService::forReporting('connected app revocation', $failure));
+
+    expect($reports)->toBe([[$failure, 'audit sink']]);
+});
+
+it('uses an explicit log projection when a previous error supplies its own JSON', function (): void {
+    $cause = new class(DIAGNOSTIC_SECRET) extends RuntimeException implements JsonSerializable
+    {
+        public function __construct(private readonly string $detail)
+        {
+            parent::__construct($detail);
+        }
+
+        /** @return array{detail: string} */
+        public function jsonSerialize(): array
+        {
+            return ['detail' => $this->detail];
+        }
+    };
+    $failure = new RuntimeException(DIAGNOSTIC_SECRET, previous: $cause);
+
+    $report = OAuthExceptionReportService::forReporting('cache check', $failure);
+
+    expect($report)->toBeInstanceOf(OAuthReportException::class)
+        ->and($report->getPrevious())->toBe($failure)
+        ->and($failure->getPrevious())->toBe($cause)
+        ->and(json_encode((new NormalizerFormatter)->normalizeValue($report), JSON_THROW_ON_ERROR))->not->toContain(DIAGNOSTIC_SECRET);
 });

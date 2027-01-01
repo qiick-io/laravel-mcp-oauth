@@ -7,6 +7,9 @@ namespace Qiick\McpOAuth\Services;
 use Error;
 use Exception;
 use Illuminate\Database\QueryException;
+use JsonSerializable;
+use PDOException;
+use Qiick\McpOAuth\Exceptions\OAuthReportException;
 use ReflectionClass;
 use ReflectionProperty;
 use SensitiveParameter;
@@ -20,40 +23,50 @@ use Throwable;
 final class OAuthExceptionReportService
 {
     /**
-     * The original remains available for control flow. A report contains the
-     * origin, code and cause chain, with untrusted messages and arguments removed.
-     *
-     * @template Failure of Throwable
-     *
-     * @param  Failure  $failure
-     * @return Failure
+     * Redact failures handed off for reporting after recovery has been chosen.
+     * Keep the original objects so driver errors and host exception state remain usable.
      */
     public static function forReporting(string $stage, #[SensitiveParameter] Throwable $failure): Throwable
     {
-        $report = (new ReflectionClass($failure))->newInstanceWithoutConstructor();
-        $previous = $failure->getPrevious();
+        $requiresEnvelope = method_exists($failure, 'context') || method_exists($failure, 'report');
+
+        for ($cause = $failure; $cause !== null; $cause = $cause->getPrevious()) {
+            self::redact($stage, $cause);
+            // Monolog calls jsonSerialize() on exceptions, including previous causes.
+            $requiresEnvelope = $requiresEnvelope || $cause instanceof JsonSerializable;
+        }
+
+        return $requiresEnvelope ? new OAuthReportException($failure) : $failure;
+    }
+
+    private static function redact(string $stage, #[SensitiveParameter] Throwable $failure): void
+    {
         $base = $failure instanceof Error ? Error::class : Exception::class;
 
         foreach ([
             'message' => 'MCP OAuth '.$stage.' failed ('.$failure::class.').',
-            'code' => $failure->getCode(),
-            'file' => $failure->getFile(),
-            'line' => $failure->getLine(),
             'trace' => array_map(static fn (#[SensitiveParameter] array $frame): array => array_intersect_key(
                 $frame, ['file' => true, 'line' => true, 'function' => true, 'class' => true, 'type' => true],
             ), $failure->getTrace()),
-            'previous' => $previous === null ? null : self::forReporting($stage, $previous),
         ] as $property => $value) {
-            (new ReflectionProperty($base, $property))->setValue($report, $value);
+            (new ReflectionProperty($base, $property))->setValue($failure, $value);
+        }
+
+        if ($failure instanceof PDOException) {
+            $failure->errorInfo = null;
         }
 
         if ($failure instanceof QueryException) {
-            // Host report handlers can still call the query accessors.
-            (new ReflectionProperty(QueryException::class, 'connectionName'))->setValue($report, $failure->getConnectionName());
-            (new ReflectionProperty(QueryException::class, 'sql'))->setValue($report, '[redacted]');
-            (new ReflectionProperty(QueryException::class, 'bindings'))->setValue($report, []);
-        }
+            $queryClass = new ReflectionClass(QueryException::class);
 
-        return $report;
+            // Older Laravel 12 releases do not store connection details.
+            foreach (array_intersect_key([
+                'sql' => '[redacted]',
+                'bindings' => [],
+                'connectionDetails' => [],
+            ], $queryClass->getDefaultProperties()) as $property => $value) {
+                $queryClass->getProperty($property)->setValue($failure, $value);
+            }
+        }
     }
 }

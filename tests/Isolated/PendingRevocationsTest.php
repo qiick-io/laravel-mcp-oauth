@@ -3,12 +3,15 @@
 declare(strict_types=1);
 
 use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Str;
 use Laravel\Passport\Passport;
+use Monolog\Formatter\NormalizerFormatter;
 use Qiick\McpOAuth\Actions\RevokeConnectedAppAction;
 use Qiick\McpOAuth\Contracts\AuditLoggerContract;
 use Qiick\McpOAuth\Contracts\GrantStoreContract;
@@ -17,6 +20,7 @@ use Qiick\McpOAuth\Data\PendingRevocationData;
 use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Erasure\McpOAuthEraser;
 use Qiick\McpOAuth\Events\McpGrantRevokedEvent;
+use Qiick\McpOAuth\Exceptions\OAuthReportException;
 use Qiick\McpOAuth\McpOAuthRoutes;
 use Qiick\McpOAuth\Services\ConnectedAppsService;
 use Qiick\McpOAuth\Services\GrantBindingsService;
@@ -325,18 +329,47 @@ it('keeps every grant revoked since the oldest open operation through retention'
 
 it('keeps completing the other operations when one fails again, and reports it', function (): void {
     Event::fake([McpGrantRevokedEvent::class]);
-    Exceptions::fake();
     $failing = pendingGrant($this);
     $completing = pendingGrant($this);
     $recorded = new FakeAuditLogger;
-    app()->instance(AuditLoggerContract::class, new class($recorded, $failing->id) implements AuditLoggerContract
+
+    $failure = new class('audit-sink-diagnostic-fixture') extends RuntimeException
     {
-        public function __construct(private readonly FakeAuditLogger $recorded, private readonly string $failingGrantId) {}
+        public function __construct(public readonly string $privateDetail)
+        {
+            parent::__construct($privateDetail, 42, new LogicException($privateDetail));
+        }
+
+        /** @return array{detail: string} */
+        public function context(): array
+        {
+            return ['detail' => $this->privateDetail];
+        }
+    };
+    $file = $failure->getFile();
+    $line = $failure->getLine();
+    $cause = $failure->getPrevious();
+    $reports = [];
+    app(ExceptionHandler::class)->reportable(static function (OAuthReportException $reported) use (&$reports): void {
+        $reports[] = $reported;
+    });
+    $logged = [];
+    Event::listen(MessageLogged::class, static function (MessageLogged $event) use (&$logged): void {
+        $logged[] = [$event->message, (new NormalizerFormatter)->normalizeValue($event->context)];
+    });
+
+    app()->instance(AuditLoggerContract::class, new class($recorded, $failing->id, $failure) implements AuditLoggerContract
+    {
+        public function __construct(
+            private readonly FakeAuditLogger $recorded,
+            private readonly string $failingGrantId,
+            private readonly Throwable $failure,
+        ) {}
 
         public function record(string $event, ?Authenticatable $causer, ?string $grantId, array $properties): void
         {
             if ($grantId === $this->failingGrantId) {
-                throw new RuntimeException('The audit sink rejects this entry.');
+                throw $this->failure;
             }
 
             $this->recorded->record($event, $causer, $grantId, $properties);
@@ -354,8 +387,17 @@ it('keeps completing the other operations when one fails again, and reports it',
     expect(array_column($recorded->entries, 'grantId'))->toBe([$completing->id])
         ->and(DB::table('oauth_pending_revocations')->whereNotNull('grant_id')->pluck('grant_id')->all())->toBe([$failing->id]);
     Event::assertDispatchedTimes(McpGrantRevokedEvent::class, 1);
-    Exceptions::assertReported(static fn (RuntimeException $exception): bool => $exception->getMessage() === 'MCP OAuth pending revocation failed (RuntimeException).'
-        && $exception->getPrevious() === null);
+    expect($reports)->toHaveCount(1)
+        ->and($reports[0]->getPrevious())->toBe($failure)
+        ->and($reports[0]->getFile())->toBe($file)
+        ->and($reports[0]->getLine())->toBe($line)
+        ->and($reports[0]->getCode())->toBe(42)
+        ->and($failure->getPrevious())->toBe($cause)
+        ->and($failure->context())->toBe(['detail' => $failure->privateDetail])
+        ->and((string) $reports[0])->toContain($file.':'.$line)->not->toContain($failure->privateDetail)
+        ->and(print_r($reports[0], true))->not->toContain($failure->privateDetail)
+        ->and(fn () => serialize($reports[0]))->toThrow(LogicException::class, 'An OAuth failure report cannot be serialized.')
+        ->and(json_encode($logged, JSON_THROW_ON_ERROR))->toContain('pending revocation failed')->not->toContain($failure->privateDetail);
 });
 
 it('records a completed user revoke without a causer when Passport names no user provider it can build', function (): void {

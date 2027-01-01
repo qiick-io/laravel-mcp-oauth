@@ -19,6 +19,10 @@ object as sensitive because they can expose that public property.
 OAuth failure reports retain the exception type, origin, code, and cause chain.
 Reports use a stage-specific summary in place of free-form exception messages
 and omit trace arguments and SQL details that could contain credentials.
+Reports for exceptions with custom context, reporting, or JSON serialization
+hooks carry the original exception as their previous cause. Host report
+callbacks can inspect that cause explicitly. Treat its host-defined properties
+as sensitive.
 
 ## 1.0.0-rc.14
 
