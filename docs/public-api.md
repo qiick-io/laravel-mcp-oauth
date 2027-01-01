@@ -181,9 +181,11 @@ own page resolves these two classes from the container instead:
   answer 404 on null. `pendingRevocationsOf($grantIds)` returns the ids whose
   revocation has started and is not recorded yet.
 - `RevokeConnectedAppAction::execute($grant, $user)` revokes the user's own
-  grant and throws `AuthorizationException` for another user's. `revokeAfterAccountSecurityChange($grant, $reason)` does it without a
-  user, for a password or two-factor change or a retry job. Both return false
-  while another request holds the revocation: the credentials are already
+  grant and throws `AuthorizationException` for another user's.
+  `revokeAfterAccountSecurityChange($grant, $reason, actor: $actor)` revokes
+  a grant after a product account security change. The optional `actor` gives
+  the initiating user, with `null` for unattended changes. Both return false
+  while another request holds the revocation. The credentials are already
   disabled and `mcp-oauth:complete-revocations` finishes it.
 
 `PendingRevocationsService`, its table and the other Connected apps classes

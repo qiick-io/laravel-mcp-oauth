@@ -72,7 +72,7 @@ callback URL, authorization header or request body. The causer is the
 | --- | --- | --- | --- |
 | `oauth_consent_approved` | the user | the new grant | `client_id`, `redirect_host`, `scopes`, `resources`, and nonempty `sensitive_scopes` |
 | `oauth_consent_denied` | the user | null | `client_id`, `redirect_host` |
-| `oauth_grant_revoked` | the user, the administrator on the interactive request, or null for a client, expiry, an account security change or deferred admin completion | the grant | `client_id`, `redirect_host` (from the approval's consent record), `reason`; claimed revocations include `operation_id` |
+| `oauth_grant_revoked` | the grant owner for self-revocation, the initiating actor when supplied, or null for unattended revocations | the grant | `client_id`, `redirect_host` (from the approval's consent record), `reason`; claimed revocations include `operation_id` |
 | `oauth_refresh_token_reused` | null | the affected grant | `client_id`, `revoked_token_count`, optional `install_id` |
 | `oauth_client_blocked` | the admin | null | `client_id` |
 | `oauth_cimd_credentials_revoked` | null (the operator command or a refetch) | null | `client_id`, `cause` (`operator`, `metadata_document_changed` when a refetched document changes its callbacks or grant types, `metadata_document_client_id_mismatch` when a refetched document names another `client_id` (CIMD draft §6.1), `companion_definition_changed` when a shipped Companion definition changes) |
@@ -109,8 +109,10 @@ activity writer. [RFC 9700 §4.14.2](https://www.rfc-editor.org/rfc/rfc9700.html
 
 After the product commits a global sign-out, a two-factor reset or disable,
 or an administrator session revocation, call
-`RevokeUserOAuthGrantsAction::execute($subject, $reason)` synchronously for
-the account across all its organisations and installations. Implement
+`RevokeUserOAuthGrantsAction::execute($subject, $reason, actor: $actor)`
+synchronously for the account across all its organisations and installations.
+The optional `actor` identifies the initiating user. Omit it or pass `null`
+for unattended changes. Implement
 `AccountGrantStoreContract` on the same bound grant store. Its dedicated
 account-wide query runs on the primary and must include grants outside the
 selected organisation. Use `SignedOutEverywhere`,
@@ -131,10 +133,11 @@ session revocation, including protected users, and records the initiating
 actor on the session or factor activity entry.
 
 The administrator grant route writes `admin_grant` and the current actor.
-If the existing durable revoke operation is recovered by the maintenance
-command, the completion has a null actor. The operation retains only the
-grant subject and reason. Keep the product's step-up and administrator
-audit entries for attribution in that case.
+Pending operations store the grant subject and reason. If the maintenance
+command recovers an account security or administrator revocation, completion
+uses a null actor and preserves the actor on any grant row already revoked.
+Keep the product's step-up and administrator audit entries for attribution in
+that case.
 
 ## Keeping the 1.5 activity log
 

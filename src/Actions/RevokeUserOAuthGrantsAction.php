@@ -27,8 +27,8 @@ final class RevokeUserOAuthGrantsAction
         private readonly RevokeConnectedAppAction $revokeGrant,
     ) {}
 
-    /** Call synchronously after committing the product's browser session or factor change. */
-    public function execute(Authenticatable $user, RevocationReasonEnum $reason): void
+    /** Call synchronously after the browser session or factor change commits, with its initiating actor when known. */
+    public function execute(Authenticatable $user, RevocationReasonEnum $reason, ?Authenticatable $actor = null): void
     {
         if (! $reason->isAccountSecurityChange()) {
             throw new InvalidArgumentException('Use an account security revocation reason.');
@@ -41,7 +41,7 @@ final class RevokeUserOAuthGrantsAction
         }
 
         $userIdentifier = PassportUserIdentifier::of($user);
-        $this->pending->duringGrantLifecycle($userIdentifier, function () use ($user, $userIdentifier, $reason, $grantStore): void {
+        $this->pending->duringGrantLifecycle($userIdentifier, function () use ($user, $userIdentifier, $reason, $grantStore, $actor): void {
             $this->pending->invalidateAfterAccountChange($userIdentifier);
             $failures = [];
             $pendingGrantIds = [];
@@ -52,7 +52,7 @@ final class RevokeUserOAuthGrantsAction
                         throw new LogicException('The account grant store returned a grant for another account.');
                     }
 
-                    if (! $this->revokeGrant->revokeAfterAccountSecurityChange($grant, $reason)) {
+                    if (! $this->revokeGrant->revokeAfterAccountSecurityChange($grant, $reason, $actor)) {
                         $pendingGrantIds[] = $grant->id;
                     }
                 } catch (Throwable $failure) {

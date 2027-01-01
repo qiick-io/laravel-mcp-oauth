@@ -70,12 +70,13 @@ final class RevokeConnectedAppAction
 
     /**
      * The product has invalidated the associated browser sessions or authentication state.
+     * Pass the initiating actor for attribution, or null for unattended changes.
      *
      * @return bool as {@see execute()}
      */
-    public function revokeAfterAccountSecurityChange(GrantRecordData $grant, RevocationReasonEnum $reason): bool
+    public function revokeAfterAccountSecurityChange(GrantRecordData $grant, RevocationReasonEnum $reason, ?Authenticatable $actor = null): bool
     {
-        return $this->revoke($grant, null, $reason);
+        return $this->revoke($grant, $actor, $reason);
     }
 
     /**
@@ -256,11 +257,11 @@ final class RevokeConnectedAppAction
 
     private function actorOf(GrantRecordData $grant, RevocationReasonEnum $reason, ?Authenticatable $actor = null): ?string
     {
-        return match ($reason) {
-            RevocationReasonEnum::User => $grant->userIdentifier,
-            RevocationReasonEnum::AdminGrant => $actor === null ? null : PassportUserIdentifier::of($actor),
-            default => null,
-        };
+        if ($actor !== null) {
+            return PassportUserIdentifier::of($actor);
+        }
+
+        return $reason === RevocationReasonEnum::User ? $grant->userIdentifier : null;
     }
 
     private function announce(GrantRecordData $grant, RevocationReasonEnum $reason, ?Authenticatable $actor = null): void
