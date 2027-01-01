@@ -16,10 +16,10 @@ use Qiick\McpOAuth\ClientThrottleKey;
 use Qiick\McpOAuth\Contracts\ApiKeyAuthenticatorContract;
 use Qiick\McpOAuth\Contracts\McpCredentialBinderContract;
 use Qiick\McpOAuth\Data\AuthorizationDecisionData;
-use Qiick\McpOAuth\Exceptions\OAuthDiagnosticException;
 use Qiick\McpOAuth\Internal\BoundedPositiveInt;
 use Qiick\McpOAuth\McpOAuthServer;
 use Qiick\McpOAuth\Services\McpRequestMemoService;
+use Qiick\McpOAuth\Services\OAuthExceptionReportService;
 use SensitiveParameter;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
@@ -193,7 +193,7 @@ final class McpBearerAuthenticationMiddleware
 
     private function cacheUnavailable(#[SensitiveParameter] Throwable $exception): JsonResponse
     {
-        $this->container->make(ExceptionHandler::class)->report(new OAuthDiagnosticException('bearer rate limiter', $exception));
+        $this->container->make(ExceptionHandler::class)->report(OAuthExceptionReportService::forReporting('bearer rate limiter', $exception));
 
         return EnsureCacheAvailableMiddleware::unavailable();
     }

@@ -4,20 +4,17 @@ declare(strict_types=1);
 
 namespace Qiick\McpOAuth\Data;
 
+use JsonSerializable;
+use LogicException;
 use SensitiveParameter;
-use SensitiveParameterValue;
 
 /**
  * Prop shape the default ConsentViewContract renders for the authorize page.
  *
  * @api
- *
- * @property-read string $authToken
  */
-final readonly class ConsentPageData
+final readonly class ConsentPageData implements JsonSerializable
 {
-    private SensitiveParameterValue $authToken;
-
     /**
      * @param  list<array{key: string, label: string, value: string}>  $advanced  the Advanced section's rows, closed by default
      * @param  array{id: string, name: string, redirectHost: string, isNameSelfAsserted: bool, isRedirectLoopback: bool, metadataDocumentHost?: string, operatorName?: string}  $client
@@ -26,30 +23,38 @@ final readonly class ConsentPageData
      */
     public function __construct(
         public array $client,
-        #[SensitiveParameter] string $authToken,
+        #[SensitiveParameter] public string $authToken,
         public ConsentOptionsData $options,
         public array $advanced = [],
         public array $resourceScopes = [],
         public bool $isInstallationPairing = false,
         public array $requestedProductScopes = [],
         public bool $isApprovalStepUpRequired = false,
-    ) {
-        $this->authToken = new SensitiveParameterValue($authToken);
+    ) {}
+
+    /** @return array<string, mixed> */
+    public function __debugInfo(): array
+    {
+        return $this->jsonSerialize();
     }
 
-    public function __get(string $name): mixed
+    /** @return array<string, mixed> */
+    public function jsonSerialize(): array
     {
-        if ($name !== 'authToken') {
-            trigger_error('Undefined property: '.self::class.'::$'.$name, E_USER_WARNING);
-
-            return null;
-        }
-
-        return $this->authToken->getValue();
+        return [
+            'client' => $this->client,
+            'options' => $this->options,
+            'advanced' => $this->advanced,
+            'resourceScopes' => $this->resourceScopes,
+            'isInstallationPairing' => $this->isInstallationPairing,
+            'requestedProductScopes' => $this->requestedProductScopes,
+            'isApprovalStepUpRequired' => $this->isApprovalStepUpRequired,
+        ];
     }
 
-    public function __isset(string $name): bool
+    /** @throws LogicException A live consent form token must only be sent by its view. */
+    public function __serialize(): never
     {
-        return $name === 'authToken';
+        throw new LogicException('A live consent page cannot be serialized.');
     }
 }

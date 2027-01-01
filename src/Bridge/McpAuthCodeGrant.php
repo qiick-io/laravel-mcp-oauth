@@ -11,6 +11,7 @@ use League\OAuth2\Server\Grant\AuthCodeGrant;
 use League\OAuth2\Server\Repositories\AuthCodeRepositoryInterface;
 use League\OAuth2\Server\Repositories\RefreshTokenRepositoryInterface;
 use League\OAuth2\Server\RequestEvent;
+use League\OAuth2\Server\ResponseTypes\ResponseTypeInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Qiick\McpOAuth\RedirectUriGuard;
 use SensitiveParameter;
@@ -32,6 +33,14 @@ final class McpAuthCodeGrant extends AuthCodeGrant
         private readonly RedirectUriGuard $redirectUriGuard,
     ) {
         parent::__construct($authCodes, $refreshTokens, $authCodeTtl);
+    }
+
+    public function respondToAccessTokenRequest(
+        #[SensitiveParameter] ServerRequestInterface $request,
+        #[SensitiveParameter] ResponseTypeInterface $responseType,
+        DateInterval $accessTokenTTL,
+    ): ResponseTypeInterface {
+        return parent::respondToAccessTokenRequest($request, $responseType, $accessTokenTTL);
     }
 
     protected function validateRedirectUri(string $redirectUri, ClientEntityInterface $client, #[SensitiveParameter] ServerRequestInterface $request): void

@@ -11,7 +11,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response as IlluminateResponse;
 use Illuminate\Support\Facades\RateLimiter;
-use Qiick\McpOAuth\Exceptions\OAuthDiagnosticException;
+use Qiick\McpOAuth\Services\OAuthExceptionReportService;
 use SensitiveParameter;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Exception\ServiceUnavailableHttpException;
@@ -37,7 +37,7 @@ final class EnsureCacheAvailableMiddleware
         try {
             RateLimiter::attempts('mcp-oauth:cache-probe');
         } catch (Throwable $exception) {
-            $this->exceptions->report(new OAuthDiagnosticException('cache check', $exception));
+            $this->exceptions->report(OAuthExceptionReportService::forReporting('cache check', $exception));
 
             return self::refuse($request);
         }

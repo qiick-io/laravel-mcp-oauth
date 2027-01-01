@@ -17,7 +17,6 @@ use Qiick\McpOAuth\Data\PendingRevocationData;
 use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Erasure\McpOAuthEraser;
 use Qiick\McpOAuth\Events\McpGrantRevokedEvent;
-use Qiick\McpOAuth\Exceptions\OAuthDiagnosticException;
 use Qiick\McpOAuth\McpOAuthRoutes;
 use Qiick\McpOAuth\Services\ConnectedAppsService;
 use Qiick\McpOAuth\Services\GrantBindingsService;
@@ -355,7 +354,7 @@ it('keeps completing the other operations when one fails again, and reports it',
     expect(array_column($recorded->entries, 'grantId'))->toBe([$completing->id])
         ->and(DB::table('oauth_pending_revocations')->whereNotNull('grant_id')->pluck('grant_id')->all())->toBe([$failing->id]);
     Event::assertDispatchedTimes(McpGrantRevokedEvent::class, 1);
-    Exceptions::assertReported(static fn (OAuthDiagnosticException $exception): bool => $exception->getMessage() === 'MCP OAuth pending revocation failed (RuntimeException).'
+    Exceptions::assertReported(static fn (RuntimeException $exception): bool => $exception->getMessage() === 'MCP OAuth pending revocation failed (RuntimeException).'
         && $exception->getPrevious() === null);
 });
 

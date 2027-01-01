@@ -11,8 +11,8 @@ use PDOException;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Qiick\McpOAuth\Actions\RevokeAuthCodeTokensAction;
-use Qiick\McpOAuth\Exceptions\OAuthDiagnosticException;
 use Qiick\McpOAuth\Http\Middleware\EnsureCacheAvailableMiddleware;
+use Qiick\McpOAuth\Services\OAuthExceptionReportService;
 use Qiick\McpOAuth\Services\TokenErrorResponseService;
 use SensitiveParameter;
 use Symfony\Component\HttpFoundation\Response;
@@ -58,7 +58,7 @@ final class IssueTokenController extends AccessTokenController
             return $this->tokenErrorResponses->fromException($exception);
         } catch (PDOException $exception) {
             // A lock wait, a deadlock or a lost database. A refresh was rolled back whole, so its token still works.
-            report(new OAuthDiagnosticException('token exchange', $exception));
+            report(OAuthExceptionReportService::forReporting('token exchange', $exception));
 
             return EnsureCacheAvailableMiddleware::unavailable();
         }

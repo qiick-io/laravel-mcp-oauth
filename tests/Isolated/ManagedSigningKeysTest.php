@@ -14,6 +14,7 @@ use Laravel\Passport\Bridge\Client as PassportClient;
 use Laravel\Passport\Passport;
 use Lcobucci\JWT\Encoding\JoseEncoder;
 use Lcobucci\JWT\Token\Parser;
+use League\OAuth2\Server\AuthorizationServer;
 use League\OAuth2\Server\CryptKey;
 use League\OAuth2\Server\Exception\OAuthServerException;
 use League\OAuth2\Server\ResourceServer;
@@ -22,6 +23,7 @@ use Qiick\McpOAuth\Actions\SwitchMcpOAuthAction;
 use Qiick\McpOAuth\Bridge\ManagedPassportCryptKey;
 use Qiick\McpOAuth\Bridge\McpOAuthAccessToken;
 use Qiick\McpOAuth\Bridge\McpResourceServer;
+use Qiick\McpOAuth\Bridge\ProtectedPassportCryptKey;
 use Qiick\McpOAuth\Bridge\ResourceAccessTokenRepository;
 use Qiick\McpOAuth\Contracts\AdminSwitchContract;
 use Qiick\McpOAuth\Contracts\GrantAuthorizerContract;
@@ -329,6 +331,27 @@ it('keeps an existing external pair authoritative and verifies it in the check',
 
     config()->set('passport.public_key', $current->publicKey);
     $this->artisan('mcp-oauth:check')->expectsOutput('Passport keys: env, missing or unusable')->assertFailed();
+});
+
+it('keeps a configured file signing key opaque through the Passport provider', function (): void {
+    $keys = app(ManagedSigningKeysService::class)->keys();
+    $path = tempnam(sys_get_temp_dir(), 'oauth-signing-key-');
+    chmod($path, 0600);
+
+    try {
+        file_put_contents($path, $keys->privateKey());
+        config()->set(['passport.private_key' => 'file://'.$path, 'passport.public_key' => $keys->publicKey]);
+
+        $server = app(AuthorizationServer::class);
+        $key = (new ReflectionProperty(AuthorizationServer::class, 'privateKey'))->getValue($server);
+        expect($key)->toBeInstanceOf(ProtectedPassportCryptKey::class)
+            ->and($key->getKeyPath())->toBe('file://'.$path)
+            ->and($key->getKeyContents())->toBe($keys->privateKey())
+            ->and(print_r($key, true))->not->toContain('PRIVATE KEY')
+            ->and(fn () => serialize($key))->toThrow(Exception::class);
+    } finally {
+        unlink($path);
+    }
 });
 
 it('keeps an incomplete or broken mounted key pair authoritative', function (): void {

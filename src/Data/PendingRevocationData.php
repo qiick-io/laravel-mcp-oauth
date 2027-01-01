@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Qiick\McpOAuth\Data;
 
+use Illuminate\Support\Str;
 use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use SensitiveParameter;
 use SensitiveParameterValue;
@@ -18,6 +19,8 @@ final readonly class PendingRevocationData
 {
     private SensitiveParameterValue $claimId;
 
+    public string $auditId;
+
     public function __construct(
         #[SensitiveParameter] string $id,
         public string $clientId,
@@ -26,6 +29,7 @@ final readonly class PendingRevocationData
         public bool $isNew = true,
     ) {
         $this->claimId = new SensitiveParameterValue($id);
+        $this->auditId = (string) Str::uuid();
     }
 
     public function id(): string

@@ -8,7 +8,6 @@ use Illuminate\Cache\Repository;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Route;
 use Qiick\McpOAuth\Contracts\ClientMetadataDocumentFetcherContract;
-use Qiick\McpOAuth\Exceptions\OAuthDiagnosticException;
 use Qiick\McpOAuth\Http\Middleware\EnsureCacheAvailableMiddleware;
 use Qiick\McpOAuth\Http\Middleware\McpBearerAuthenticationMiddleware;
 use Qiick\McpOAuth\McpOAuthRoutes;
@@ -55,13 +54,8 @@ function breakLimiterStore(string $method, string $keyPart = ''): void
 
 function assertOutageReportedOnce(string $message = 'Connection refused'): void
 {
-    if ($message === 'Connection refused') {
-        Exceptions::assertReported(static fn (RuntimeException $exception): bool => $exception->getMessage() === $message);
-    } else {
-        Exceptions::assertReported(static fn (OAuthDiagnosticException $exception): bool => $exception->getMessage() === $message
-            && $exception->getPrevious() === null);
-    }
-
+    Exceptions::assertReported(static fn (RuntimeException $exception): bool => $exception->getMessage() === $message
+        && $exception->getPrevious() === null);
     Exceptions::assertReportedCount(1);
 }
 

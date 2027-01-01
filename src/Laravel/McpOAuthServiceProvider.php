@@ -60,6 +60,7 @@ use Qiick\McpOAuth\Contracts\GrantAuthorizerContract;
 use Qiick\McpOAuth\Contracts\GrantCeilingContract;
 use Qiick\McpOAuth\Contracts\GrantStoreContract;
 use Qiick\McpOAuth\Contracts\McpCredentialBinderContract;
+use Qiick\McpOAuth\Data\ConsentPageData;
 use Qiick\McpOAuth\Exceptions\InvalidMcpOAuthConfigException;
 use Qiick\McpOAuth\Http\Controllers\AuthorizeClientController;
 use Qiick\McpOAuth\Internal\BlockedHostCatalog;
@@ -84,6 +85,7 @@ use Qiick\McpOAuth\Views\InertiaConsentView;
 use ReflectionProperty;
 use SensitiveParameter;
 use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\VarDumper\Cloner\AbstractCloner;
 
 /**
  * Registers the package in a Laravel app. Auto-discovered through
@@ -348,6 +350,14 @@ final class McpOAuthServiceProvider extends ServiceProvider
         $this->pinAuthorizationServer();
         Passport::useAuthorizationServerResponseType(new McpBearerTokenResponse);
         $this->renderConsentWithThePackage();
+
+        if (class_exists(AbstractCloner::class)) {
+            AbstractCloner::$defaultCasters[ConsentPageData::class] = static function (ConsentPageData $page, array $properties): array {
+                unset($properties['authToken']);
+
+                return $properties;
+            };
+        }
         $this->configureRateLimiters();
         $this->validateRemainingIntegerConfig();
         InstallationGrantLifetimeService::maximumAgeDays($this->app->make(ConfigRepository::class));

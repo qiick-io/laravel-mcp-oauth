@@ -16,12 +16,11 @@ use Qiick\McpOAuth\Data\GrantRecordData;
 use Qiick\McpOAuth\Data\PendingRevocationData;
 use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Events\McpGrantRevokedEvent;
-use Qiick\McpOAuth\Exceptions\OAuthDiagnosticException;
 use Qiick\McpOAuth\Exceptions\RevocationClaimLostException;
 use Qiick\McpOAuth\Internal\PassportUserIdentifier;
 use Qiick\McpOAuth\Models\OAuthConsentRecord;
+use Qiick\McpOAuth\Services\OAuthExceptionReportService;
 use Qiick\McpOAuth\Services\PendingRevocationsService;
-use Ramsey\Uuid\Uuid;
 use SensitiveParameter;
 use Throwable;
 
@@ -141,7 +140,7 @@ final class RevokeConnectedAppAction
 
             // A store on a connection of its own committed the revoke. Complete it now; should that
             // fail too, the claim stays for mcp-oauth:complete-revocations.
-            app(ExceptionHandler::class)->report(new OAuthDiagnosticException('connected app revocation', $transactionFailure));
+            app(ExceptionHandler::class)->report(OAuthExceptionReportService::forReporting('connected app revocation', $transactionFailure));
             $revokedGrant = $this->complete($operation, $user);
         }
 
@@ -223,7 +222,7 @@ final class RevokeConnectedAppAction
 
             // Connected apps revokes the user's own grant, so for that reason the actor is its user.
             $causer = $user ?? ($operation->reason === RevocationReasonEnum::User ? $this->userOf($grant) : null);
-            $this->revokeCredentialsAndRecord($grant, $causer, $operation->reason, $operation->id());
+            $this->revokeCredentialsAndRecord($grant, $causer, $operation->reason, $operation->auditId);
 
             // An erasure may have deleted the claim meanwhile: roll the entry back with the rest.
             if (! PendingRevocationsService::close($operation->id())) {
@@ -298,7 +297,7 @@ final class RevokeConnectedAppAction
      * The grant's tokens and unexchanged codes, and its audit entry: every
      * write of the revoke except the grant's own.
      */
-    private function revokeCredentialsAndRecord(GrantRecordData $grant, ?Authenticatable $user, RevocationReasonEnum $reason, #[SensitiveParameter] string $operationId): void
+    private function revokeCredentialsAndRecord(GrantRecordData $grant, ?Authenticatable $user, RevocationReasonEnum $reason, string $operationId): void
     {
         $this->revokeGrantTokens->execute($grant, $reason);
 
@@ -307,7 +306,7 @@ final class RevokeConnectedAppAction
             'redirect_host' => OAuthConsentRecord::redirectHostOfGrant($grant->id),
             'reason' => $reason->value,
             // Correlate retries without publishing the active lease credential to audit sinks.
-            'operation_id' => Uuid::uuid5(Uuid::NAMESPACE_OID, 'mcp-oauth:revocation:'.$operationId)->toString(),
+            'operation_id' => $operationId,
             ...($grant->installation === null ? [] : ['install_id' => $grant->installation->installId]),
         ]);
     }
