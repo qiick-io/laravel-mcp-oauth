@@ -80,7 +80,11 @@ final class BlockedHostCatalog
                 $hostQuery->whereNull('expires_at')
                     ->orWhere('expires_at', '>', now('UTC'));
             })
-            ->get(['host', 'match_mode']);
+            // shortcut: reads a page at a time but keeps every active block in memory for the
+            // request; query only the candidate host and its suffixes once stored hosts are
+            // guaranteed to be in normalised form.
+            ->select(['id', 'host', 'match_mode'])
+            ->lazyById(KeysetPages::$rowsPerPage);
         $blockedHosts = [];
 
         foreach ($blockedHostRows as $blockedHostRow) {

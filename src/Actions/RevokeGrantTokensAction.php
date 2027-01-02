@@ -10,6 +10,7 @@ use Qiick\McpOAuth\Contracts\GrantStoreContract;
 use Qiick\McpOAuth\Data\GrantRecordData;
 use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Internal\GrantBindingColumn;
+use Qiick\McpOAuth\Internal\KeysetPages;
 use Qiick\McpOAuth\Models\OAuthAuthCodeExchange;
 use Qiick\McpOAuth\Services\GrantBindingsService;
 
@@ -57,15 +58,17 @@ final class RevokeGrantTokensAction
     /** Revokes the token family without relying on the package bookkeeping tables. */
     private function revokePassportTokens(GrantRecordData $grant): void
     {
-        // Ids read first: MySQL refuses an UPDATE whose subquery reads the same table (error 1093).
-        $grantAccessTokenIds = Passport::token()->newQuery()->useWritePdo()
+        // Ids read first, a page at a time: MySQL refuses an UPDATE whose subquery reads the same
+        // table (error 1093), and a long-lived grant has too many tokens for one statement.
+        $grantAccessTokens = Passport::token()->newQuery()->useWritePdo()
             ->where('client_id', $grant->clientId)
             ->where(GrantBindingColumn::from($this->config), $this->grantStore->bindingKey($grant))
-            ->pluck('id')
-            ->all();
+            ->toBase();
 
-        Passport::refreshToken()->newQuery()->whereIn('access_token_id', $grantAccessTokenIds)->update(['revoked' => true]);
-        Passport::token()->newQuery()->whereIn('id', $grantAccessTokenIds)->update(['revoked' => true]);
+        KeysetPages::each($grantAccessTokens, 'id', static function (array $grantAccessTokenIds): void {
+            Passport::refreshToken()->newQuery()->whereIn('access_token_id', $grantAccessTokenIds)->update(['revoked' => true]);
+            Passport::token()->newQuery()->whereIn('id', $grantAccessTokenIds)->update(['revoked' => true]);
+        });
     }
 
     /** The caller holds the client metadata lock in a transaction on the Passport primary. */

@@ -12,6 +12,7 @@ use Laravel\Passport\Passport;
 use Qiick\McpOAuth\Contracts\GrantStoreContract;
 use Qiick\McpOAuth\Data\BlockedRedirectHostData;
 use Qiick\McpOAuth\Internal\BlockedHostCatalog;
+use Qiick\McpOAuth\Internal\KeysetPages;
 use Qiick\McpOAuth\Models\OAuthBlockedRedirectHost;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Qiick\McpOAuth\RedirectUriGuard;
@@ -91,12 +92,15 @@ final class ClientAdminService
     }
 
     /**
+     * shortcut: every block, read a page at a time; the list itself is the public return
+     * shape, so a capped admin page waits for a post-1.0 contract.
+     *
      * @return list<array{id: string|null, host: string, matchMode: string, reason: mixed, expiresAt: string|null, createdAt: string|null}>
      */
     public function blockedHosts(): array
     {
         /** @var list<array{id: string|null, host: string, matchMode: string, reason: mixed, expiresAt: string|null, createdAt: string|null}> $blockedHosts */
-        $blockedHosts = OAuthBlockedRedirectHost::query()->orderBy('host')->get()->map(
+        $blockedHosts = OAuthBlockedRedirectHost::query()->lazyById(KeysetPages::$rowsPerPage, 'host')->map(
             static fn (OAuthBlockedRedirectHost $blockedHost): array => [
                 'id' => $blockedHost->public_id,
                 'host' => $blockedHost->host,

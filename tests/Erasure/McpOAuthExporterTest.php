@@ -26,6 +26,7 @@ use Laravel\Passport\Token;
 use Qiick\McpOAuth\Erasure\McpOAuthEraser;
 use Qiick\McpOAuth\Exceptions\AmbiguousSubjectAttributionException;
 use Qiick\McpOAuth\Export\McpOAuthExporter;
+use Qiick\McpOAuth\Internal\KeysetPages;
 use Qiick\McpOAuth\Models\OAuthBlockedRedirectHost;
 use Qiick\McpOAuth\Models\OAuthConsentRecord;
 use Qiick\McpOAuth\Tests\Support\TestUser;
@@ -518,7 +519,8 @@ it('exports and erases the person\'s credentials of a client without metadata, f
         ->and($report->stores['oauth_auth_codes']['deleted'])->toBe(2);
 });
 
-it('refuses export and erasure while clients serve another user provider, touching nothing', function (): void {
+it('refuses export and erasure while clients serve another user provider, touching nothing', function (int $rowsPerPage): void {
+    KeysetPages::$rowsPerPage = $rowsPerPage;
     config(['auth.providers.customers' => ['driver' => 'eloquent', 'model' => TestUser::class]]);
     $usersClientId = (string) Str::uuid();
     $customersClientId = (string) Str::uuid();
@@ -538,7 +540,7 @@ it('refuses export and erasure while clients serve another user provider, touchi
         ->and(fn () => app(McpOAuthEraser::class)->erase('7', (string) Str::uuid(), McpOAuthEraser::DELETE))
         ->toThrow(AmbiguousSubjectAttributionException::class)
         ->and(DB::table('oauth_access_tokens')->count())->toBe(2);
-});
+})->with(['one page' => KeysetPages::ROWS_PER_PAGE, 'a page of one' => 1]);
 
 it('refuses while providerless clients exist and more than one user provider is configured', function (): void {
     // Passport serves a providerless client to whichever guard authenticates:

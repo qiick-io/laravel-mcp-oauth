@@ -18,6 +18,7 @@ use Qiick\McpOAuth\Actions\RevokeTokenAction;
 use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Events\McpRefreshTokenReusedEvent;
 use Qiick\McpOAuth\Events\McpTokenRevokedEvent;
+use Qiick\McpOAuth\Internal\KeysetPages;
 use Qiick\McpOAuth\Internal\TokenEncryptionKeyService;
 use Qiick\McpOAuth\McpOAuthRoutes;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
@@ -155,7 +156,8 @@ it('revokes a refresh token while the replica is missing its newly registered cl
         ->and(DB::table('oauth_refresh_tokens')->exists())->toBeFalse();
 });
 
-it('revokes a refresh token with its family and grant', function (): void {
+it('revokes a refresh token with its family and grant', function (int $rowsPerPage): void {
+    KeysetPages::$rowsPerPage = $rowsPerPage;
     Event::fake([McpTokenRevokedEvent::class, McpRefreshTokenReusedEvent::class]);
     $this->enableOAuth();
     McpOAuthRoutes::register();
@@ -187,7 +189,7 @@ it('revokes a refresh token with its family and grant', function (): void {
     refreshWith($this, $client, (string) $rotated->json('refresh_token'))->assertStatus(400)->assertJsonPath('error', 'invalid_grant');
     Event::assertNotDispatched(McpRefreshTokenReusedEvent::class);
     expect(collect($this->grantStore()->revocations)->pluck('reason'))->not->toContain(RevocationReasonEnum::Reuse);
-});
+})->with(['one page' => KeysetPages::ROWS_PER_PAGE, 'a page of one' => 1]);
 
 it('revokes an unbound refresh token and its access token without changing the product grant', function (): void {
     Event::fake([McpTokenRevokedEvent::class]);

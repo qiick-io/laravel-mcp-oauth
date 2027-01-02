@@ -22,6 +22,7 @@ use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Events\McpRefreshTokenReusedEvent;
 use Qiick\McpOAuth\Internal\ConsumedAuthCodeGrant;
 use Qiick\McpOAuth\Internal\GrantBindingColumn;
+use Qiick\McpOAuth\Internal\KeysetPages;
 use Qiick\McpOAuth\Internal\PassportUserIdentifier;
 use Qiick\McpOAuth\Services\GrantBindingsService;
 use Qiick\McpOAuth\Services\InstallationGrantLifetimeService;
@@ -313,8 +314,11 @@ final class FamilyRevokingRefreshTokenRepository extends RefreshTokenRepository
                     ->where('client_id', $clientId)->where('user_identifier', $userIdentifier), RevocationReasonEnum::Reuse);
             }
 
-            $familyAccessTokenIds = $familyQuery->pluck('id')->all();
-            $revokedTokenCount = $this->revokeFamilyTokens($familyAccessTokenIds);
+            $revokedTokenCount = 0;
+            // A page of ids at a time: a long-lived family has too many tokens for one statement.
+            KeysetPages::each($familyQuery->toBase(), 'id', function (array $familyAccessTokenIds) use (&$revokedTokenCount): void {
+                $revokedTokenCount += $this->revokeFamilyTokens($familyAccessTokenIds);
+            });
 
             // A purged grant may leave an internal binding key. Only a public grant UUID can enter the event.
             if ($canRevokeGrant) {

@@ -187,6 +187,16 @@ final readonly class SubjectStores
         ], $clientMetadata->getTable(), $blockedHost->getTable(), $subjectBlocks, $consent->getTable(), $subjectConsent);
     }
 
+    /** The primary key a store's rows are paged and written by. */
+    public function keyOf(string $table): string
+    {
+        return match ($table) {
+            $this->tables['bindings'] => 'grant_id',
+            $this->tables['exchanges'] => 'auth_code_id',
+            default => 'id',
+        };
+    }
+
     /**
      * Refresh tokens whose access token is gone, on the primary: Passport's own
      * purge deletes an expired access token before its refresh token, which then

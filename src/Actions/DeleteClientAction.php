@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Qiick\McpOAuth\Actions;
 
 use Laravel\Passport\Passport;
+use Qiick\McpOAuth\Internal\KeysetPages;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Qiick\McpOAuth\Services\GrantBindingsService;
 use Qiick\McpOAuth\Services\PendingRevocationsService;
@@ -33,11 +34,12 @@ final class DeleteClientAction
     {
         PendingRevocationsService::lockClient($clientId);
 
-        // Ids read first: MySQL refuses an UPDATE or DELETE whose subquery reads the same table.
-        $accessTokenIds = Passport::token()->newQuery()->useWritePdo()->where('client_id', $clientId)->pluck('id')->all();
-
-        Passport::refreshToken()->newQuery()->whereIn('access_token_id', $accessTokenIds)->delete();
-        Passport::token()->newQuery()->whereIn('id', $accessTokenIds)->delete();
+        // Ids read first, a page at a time: MySQL refuses an UPDATE or DELETE whose subquery reads
+        // the same table, and a widely used client has too many tokens for one statement.
+        KeysetPages::each(Passport::token()->newQuery()->useWritePdo()->where('client_id', $clientId)->toBase(), 'id', static function (array $accessTokenIds): void {
+            Passport::refreshToken()->newQuery()->whereIn('access_token_id', $accessTokenIds)->delete();
+            Passport::token()->newQuery()->whereIn('id', $accessTokenIds)->delete();
+        });
         Passport::authCode()->newQuery()->where('client_id', $clientId)->delete();
         GrantBindingsService::query()->where('client_id', $clientId)->delete();
         OAuthClientMetadata::query()->where('client_id', $clientId)->delete();

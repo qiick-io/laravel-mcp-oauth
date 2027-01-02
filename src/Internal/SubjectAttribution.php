@@ -46,13 +46,20 @@ final readonly class SubjectAttribution
         $client = Passport::client();
         // The primary, as the subject queries read it: a replica may lag behind.
         $clients = $client->getConnection()->table($client->getTable())->useWritePdo();
-        /** @var list<string> $namedProviders every stored value, not DISTINCT: a case-folding collation would merge them */
-        $namedProviders = (clone $clients)->whereNotNull('provider')->pluck('provider')->all();
-        // SORT_STRING: names compare as exact strings, never as numbers.
-        $otherProviders = array_unique(
-            array_filter($namedProviders, static fn (string $provider): bool => $provider !== $subjectProvider),
-            SORT_STRING,
-        );
+        $keyName = $client->getKeyName();
+        $otherProviders = [];
+
+        // Every stored value, not DISTINCT: a case-folding collation would merge them. Read a page
+        // of clients at a time; only the distinct other names, a handful, are kept.
+        foreach ((clone $clients)->whereNotNull('provider')->select([$keyName, 'provider'])->lazyById(KeysetPages::$rowsPerPage, $keyName) as $namedClient) {
+            /** @var object{provider: string} $namedClient */
+            $provider = $namedClient->provider;
+
+            // Strict: names compare as exact strings, never as numbers.
+            if ($provider !== $subjectProvider && ! in_array($provider, $otherProviders, true)) {
+                $otherProviders[] = $provider;
+            }
+        }
         $problems = [];
 
         if ($otherProviders !== []) {

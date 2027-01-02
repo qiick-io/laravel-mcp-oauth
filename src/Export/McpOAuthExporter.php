@@ -12,6 +12,7 @@ use LogicException;
 use PDOException;
 use Qiick\McpOAuth\Erasure\McpOAuthEraser;
 use Qiick\McpOAuth\Exceptions\AmbiguousSubjectAttributionException;
+use Qiick\McpOAuth\Internal\KeysetPages;
 use Qiick\McpOAuth\Internal\SubjectStores;
 use Qiick\McpOAuth\Models\OAuthConsentRecord;
 use RuntimeException;
@@ -38,6 +39,8 @@ use SensitiveParameter;
  */
 final class McpOAuthExporter
 {
+    private const string PAGE_KEY = 'mcp_oauth_page_key';
+
     /**
      * Takes the eraser's arguments, minus the mode, the identifiers (the
      * package stores no free-text identifier to search) and the dry run.
@@ -95,7 +98,7 @@ final class McpOAuthExporter
 
                     $registration = self::registration($subjectStores, $role);
                     $storageTimezone = $registration === null ? 'UTC' : date_default_timezone_get();
-                    $export[$table] = ['basis' => $store['basis'], 'rows' => self::rows($queries[$table], $store, $registration, $storageTimezone)];
+                    $export[$table] = ['basis' => $store['basis'], 'rows' => self::rows($queries[$table], $subjectStores->keyOf($table), $store, $registration, $storageTimezone)];
                 }
 
                 return $export;
@@ -203,19 +206,24 @@ final class McpOAuthExporter
     }
 
     /**
+     * Reads the store a page of primary keys at a time, in key order, so no
+     * statement loads a person's whole history. The pages share the export's
+     * transaction, as the attribution check requires.
+     *
      * @param  array{columns: list<string>, booleans: list<string>, instants: list<string>, reference?: string}  $store
      * @return list<array<string, scalar|null>>
      */
-    private static function rows(Builder $query, array $store, ?Builder $registration, string $storageTimezone): array
+    private static function rows(Builder $query, string $key, array $store, ?Builder $registration, string $storageTimezone): array
     {
         $rows = [];
-        $projection = (clone $query)->select($store['columns']);
+        // The key under an alias of its own: not every store exports its key.
+        $projection = (clone $query)->select($store['columns'])->addSelect("{$key} as ".self::PAGE_KEY);
 
         if ($registration !== null) {
             $projection->addSelect(['client_registered' => $registration]);
         }
 
-        foreach ($projection->get() as $record) {
+        foreach ($projection->lazyById(KeysetPages::$rowsPerPage, $key, self::PAGE_KEY) as $record) {
             $row = [];
 
             foreach ($store['columns'] as $column) {

@@ -23,6 +23,7 @@ use Qiick\McpOAuth\Data\GrantRecordData;
 use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Events\McpTokenRevokedEvent;
 use Qiick\McpOAuth\Internal\GrantBindingColumn;
+use Qiick\McpOAuth\Internal\KeysetPages;
 use Qiick\McpOAuth\Internal\PassportUserIdentifier;
 use Qiick\McpOAuth\Internal\RefreshTokenPayloadData;
 use Qiick\McpOAuth\Models\OAuthConsentRecord;
@@ -199,18 +200,22 @@ final class RevokeTokenAction
     private function revokeFamilyTokens(Token $accessToken): int
     {
         $bindingColumn = GrantBindingColumn::from($this->config);
-        $familyAccessTokenIds = Passport::token()->newQuery()
+        $familyAccessTokens = Passport::token()->newQuery()
             ->where('client_id', $accessToken->getAttribute('client_id'))
             ->where('user_id', $accessToken->getAttribute('user_id'))
             ->where($bindingColumn, $accessToken->getAttribute($bindingColumn))
-            ->pluck('id')
-            ->all();
+            ->toBase();
+        $changedCount = 0;
 
-        /** @var int $removedRefreshTokenCount */
-        $removedRefreshTokenCount = Passport::refreshToken()->newQuery()->whereIn('access_token_id', $familyAccessTokenIds)->delete();
+        // A page of ids at a time: a long-lived family has too many tokens for one statement.
+        KeysetPages::each($familyAccessTokens, 'id', static function (array $familyAccessTokenIds) use (&$changedCount): void {
+            /** @var int $removedRefreshTokenCount */
+            $removedRefreshTokenCount = Passport::refreshToken()->newQuery()->whereIn('access_token_id', $familyAccessTokenIds)->delete();
+            $changedCount += $removedRefreshTokenCount
+                + Passport::token()->newQuery()->whereIn('id', $familyAccessTokenIds)->where('revoked', false)->update(['revoked' => true]);
+        });
 
-        return $removedRefreshTokenCount
-            + Passport::token()->newQuery()->whereIn('id', $familyAccessTokenIds)->where('revoked', false)->update(['revoked' => true]);
+        return $changedCount;
     }
 
     private function recordGrantRevokedByClient(GrantRecordData $grant): void

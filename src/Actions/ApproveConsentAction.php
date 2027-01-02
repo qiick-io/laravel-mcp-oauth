@@ -27,6 +27,7 @@ use Qiick\McpOAuth\Data\PendingAuthorizationRequestData;
 use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Events\McpConsentApprovedEvent;
 use Qiick\McpOAuth\Internal\BrowserAuthorizationService;
+use Qiick\McpOAuth\Internal\KeysetPages;
 use Qiick\McpOAuth\Internal\PassportUserIdentifier;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Qiick\McpOAuth\Services\AuthorizationResponseService;
@@ -291,19 +292,22 @@ final class ApproveConsentAction
         if ($decision->installation === null) {
             // The product replaces within this principal's boundary. Other tenants
             // and other users of a global client keep their independent grants.
-            $previousGrantIds = (clone $bindings)->where('client_id', $grant->clientId)->where('principal_id', $principalId)
-                ->whereNull('revoked_at')->pluck('grant_id');
+            // Normally one; a page at a time in case automation left many.
+            $previousBindings = (clone $bindings)->where('client_id', $grant->clientId)->where('principal_id', $principalId)
+                ->whereNull('revoked_at');
 
-            foreach ($previousGrantIds as $previousGrantId) {
-                /** @var string $previousGrantId */
-                $previousGrant = $this->grantStore->find($previousGrantId);
+            KeysetPages::each($previousBindings, 'grant_id', function (array $previousGrantIds) use ($bindings): void {
+                foreach ($previousGrantIds as $previousGrantId) {
+                    /** @var string $previousGrantId */
+                    $previousGrant = $this->grantStore->find($previousGrantId);
 
-                if ($previousGrant !== null) {
-                    $this->revokeGrantTokens->execute($previousGrant, RevocationReasonEnum::Reconsent);
+                    if ($previousGrant !== null) {
+                        $this->revokeGrantTokens->execute($previousGrant, RevocationReasonEnum::Reconsent);
+                    }
                 }
-            }
 
-            GrantBindingsService::retire((clone $bindings)->whereIn('grant_id', $previousGrantIds), RevocationReasonEnum::Reconsent);
+                GrantBindingsService::retire((clone $bindings)->whereIn('grant_id', $previousGrantIds), RevocationReasonEnum::Reconsent);
+            });
         }
 
         $approvedAt = Date::now('UTC');

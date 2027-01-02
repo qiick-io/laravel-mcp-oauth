@@ -17,6 +17,7 @@ use PDOException;
 use Qiick\McpOAuth\Events\SubjectErasedEvent;
 use Qiick\McpOAuth\Exceptions\AmbiguousSubjectAttributionException;
 use Qiick\McpOAuth\Internal\BoundedPositiveInt;
+use Qiick\McpOAuth\Internal\KeysetPages;
 use Qiick\McpOAuth\Internal\SubjectStores;
 use Qiick\McpOAuth\Models\OAuthConsentRecord;
 use Qiick\McpOAuth\Services\PendingAuthorizationRequestService;
@@ -131,14 +132,9 @@ final class McpOAuthEraser
                 self::writeEachRow($subjectCredentials[$authCodesTable], 'id', $lock);
             }
 
-            $key = match ($table) {
-                $bindingsTable => 'grant_id',
-                $exchangesTable => 'auth_code_id',
-                default => 'id',
-            };
             $stores[$table] = self::counts(deleted: $dryRun
                 ? $query->count()
-                : self::writeEachRow($query, $key, static fn (Builder $row): int => $row->delete()));
+                : self::writeEachRow($query, $subjectStores->keyOf($table), static fn (Builder $row): int => $row->delete()));
         }
 
         $stores[$subjectStores->blockedHostsTable] = self::counts(anonymised: $dryRun
@@ -170,9 +166,13 @@ final class McpOAuthEraser
     }
 
     /**
-     * Reads the rows without a lock, then writes them one by one by primary key.
-     * InnoDB locks every row and gap a write scans, also of other users, until
-     * the commit, and scans a small table even for a list of primary keys.
+     * Reads the rows without a lock, a page of primary keys at a time, then
+     * writes them one by one by primary key. InnoDB locks every row and gap a
+     * write scans, also of other users, until the commit, and scans a small
+     * table even for a list of primary keys. The pages stay inside the one
+     * transaction: the attribution check, the binding locks and every write
+     * must commit together, and a row that joins behind the cursor is caught
+     * by eraseStragglers() as before.
      *
      * @param  Closure(Builder): int  $write
      * @return int how many rows were written
@@ -181,7 +181,7 @@ final class McpOAuthEraser
     {
         $writtenCount = 0;
 
-        foreach ((clone $rows)->orderBy($key)->pluck($key) as $identifier) {
+        foreach (KeysetPages::keys($rows, $key) as $identifier) {
             $writtenCount += $write($rows->newQuery()->from($rows->from)->where($key, $identifier));
         }
 

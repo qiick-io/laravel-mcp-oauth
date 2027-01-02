@@ -19,6 +19,7 @@ use Qiick\McpOAuth\Contracts\GrantAuthorizerContract;
 use Qiick\McpOAuth\Contracts\GrantCeilingContract;
 use Qiick\McpOAuth\Contracts\GrantStoreContract;
 use Qiick\McpOAuth\Contracts\McpCredentialBinderContract;
+use Qiick\McpOAuth\Internal\KeysetPages;
 use Qiick\McpOAuth\Laravel\McpOAuthServiceProvider;
 use Qiick\McpOAuth\Testing\FakeAdminSwitch;
 use Qiick\McpOAuth\Testing\FakeApiKeyAuthenticator;
@@ -57,6 +58,9 @@ abstract class PackageTestCase extends TestCase
         try {
             parent::tearDown();
         } finally {
+            // A test that lowered the page size to cross page boundaries leaves no trace.
+            KeysetPages::$rowsPerPage = KeysetPages::ROWS_PER_PAGE;
+
             // Testbench applications can keep one another alive through event
             // and reconnection closures until the cycle collector runs.
             foreach ($database?->getConnections() ?? [] as $connection) {
