@@ -152,19 +152,22 @@ it('deletes every token of a deleted client from one id read, every refresh toke
 
 it('pages a scoped query by its own key, whatever sort the scope adds', function (): void {
     $clientId = (string) $this->createClient()->getKey();
+
     // Stored in descending id order, and the newest has the highest id: a cursor under the scope's
     // sort, or under no sort at all, would stop after it.
-    $tokenIds = array_map(static fn (string $id): string => boundedToken($clientId, $id, accessTokenId: $id), ['token-c', 'token-b', 'token-a']);
+    foreach (['token-c', 'token-b', 'token-a'] as $tokenId) {
+        boundedToken($clientId, (string) Str::uuid7(), accessTokenId: $tokenId);
+    }
+
     DB::table('oauth_access_tokens')->where('id', 'token-c')->update(['created_at' => now()->addMinute()]);
     $pages = [];
 
-    (new KeysetPages(1))->each(NewestFirstToken::query()->where('client_id', $clientId)->toBase(), 'id', static function (array $ids) use (&$pages): void {
+    (new KeysetPages(2))->each(NewestFirstToken::query()->where('client_id', $clientId)->toBase(), 'id', static function (array $ids) use (&$pages): void {
         $pages[] = $ids;
     });
 
-    sort($tokenIds);
-
-    expect($pages)->toBe(array_map(static fn (string $id): array => [$id], $tokenIds));
+    // Pages of two: each page resumes after the last key of the one before.
+    expect($pages)->toBe([['token-a', 'token-b'], ['token-c']]);
 });
 
 it('revokes every token of a grant for the selected resource, a page at a time', function (): void {

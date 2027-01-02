@@ -185,15 +185,25 @@ it('reports the rows the straggler pass erases, in the result and the event', fu
     // A token committed after the first pass read the person's access tokens, sorting before all of
     // them so no later read of that pass could reach it: only the straggler pass sees it.
     $lateTokenId = null;
+    $lateConsentId = '00000000-0000-7000-8000-000000000000';
     afterFirst('/^select id from oauth_access_tokens where/', static function () use ($subject, &$lateTokenId): void {
         $lateTokenId = laterAccessTokenOf($subject, '0');
+    });
+    // And a consent decision recorded after the first pass read the consent keys.
+    afterFirst('/^select id from oauth_consent_records where/', static function () use ($subject, $lateConsentId): void {
+        $consent = (array) DB::table('oauth_consent_records')->where('user_identifier', $subject->userId)->first();
+        DB::table('oauth_consent_records')->insert([...$consent, 'id' => $lateConsentId]);
     });
 
     $report = app(McpOAuthEraser::class)->erase(...$subject->arguments(McpOAuthEraser::DELETE));
     $expected = $planned->stores['oauth_access_tokens']['deleted'] + 1;
+    $plannedConsent = $planned->stores['oauth_consent_records'];
 
     expect(DB::table('oauth_access_tokens')->where('id', $lateTokenId)->exists())->toBeFalse()
         ->and($report->stores['oauth_access_tokens']['deleted'])->toBe($expected)
+        ->and(DB::table('oauth_consent_records')->where('id', $lateConsentId)->value('user_identifier'))->toBeNull()
+        ->and($report->stores['oauth_consent_records'])->toBe([...$plannedConsent, 'anonymised' => $plannedConsent['anonymised'] + 1, 'kept' => $plannedConsent['kept'] + 1])
+        ->and($events[0]->report->dryRun)->toBeFalse()
         ->and($events)->toHaveCount(1)
         ->and($events[0]->report->stores)->toBe($report->stores);
 });

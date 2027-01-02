@@ -81,13 +81,14 @@ final class McpOAuthEraser
             // transaction on the primary.
             $connection->transaction(function () use ($connection, $userId, $publicIds, $mode, $organisationId, $dryRun, &$stores): void {
                 $subjectStores = SubjectStores::of($userId, $publicIds, 'erasure', $organisationId === null ? null : strtolower($organisationId));
-                $stores = $this->eraseStores($subjectStores, $organisationId !== null, $dryRun);
+                $isOrganisationScoped = $organisationId !== null;
+                $stores = $this->eraseStores($subjectStores, $isOrganisationScoped, $dryRun);
                 // Pending consent and its cancellation version belong to the account, so an
                 // organisation-scoped run leaves both cache keys alone.
                 $pendingKey = PendingAuthorizationRequestService::pendingKey($userId);
                 $lifecycleKey = PendingAuthorizationRequestService::lifecycleKey($userId);
                 $pendingCount = (int) $this->cache->has($pendingKey) + (int) $this->cache->has($lifecycleKey);
-                $isPendingErased = $organisationId === null;
+                $isPendingErased = ! $isOrganisationScoped;
                 $stores['cache:pending-authorization'] = $isPendingErased
                     ? self::counts(deleted: $pendingCount)
                     : ['deleted' => 0, 'anonymised' => 0, 'kept' => $pendingCount, 'reason' => 'outside_organisation_scope'];
@@ -100,11 +101,11 @@ final class McpOAuthEraser
 
                     // The event reports both passes. Under a caller's transaction these run at its
                     // commit, after erase() has returned the first pass.
-                    $connection->afterCommit(function () use ($subjectStores, $organisationId, &$stores): void {
-                        $stores = self::withStragglers($stores, $this->eraseStragglers($subjectStores, $organisationId !== null));
+                    $connection->afterCommit(function () use ($subjectStores, $isOrganisationScoped, &$stores): void {
+                        $stores = self::withStragglers($stores, $this->eraseStragglers($subjectStores, $isOrganisationScoped));
                     });
-                    $connection->afterCommit(function () use ($mode, &$stores): void {
-                        $this->events->dispatch(new SubjectErasedEvent(new ErasureReport('qiick/laravel-mcp-oauth', $mode, false, $stores)));
+                    $connection->afterCommit(function () use ($mode, $dryRun, &$stores): void {
+                        $this->events->dispatch(new SubjectErasedEvent(new ErasureReport('qiick/laravel-mcp-oauth', $mode, $dryRun, $stores)));
                     });
                 }
             });
