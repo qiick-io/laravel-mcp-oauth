@@ -189,7 +189,7 @@ it('revokes a refresh token with its family and grant', function (int $rowsPerPa
     refreshWith($this, $client, (string) $rotated->json('refresh_token'))->assertStatus(400)->assertJsonPath('error', 'invalid_grant');
     Event::assertNotDispatched(McpRefreshTokenReusedEvent::class);
     expect(collect($this->grantStore()->revocations)->pluck('reason'))->not->toContain(RevocationReasonEnum::Reuse);
-})->with(['one page' => KeysetPages::ROWS_PER_PAGE, 'a page of one' => 1]);
+})->with(['one page' => 1000, 'a page of one' => 1]);
 
 it('revokes an unbound refresh token and its access token without changing the product grant', function (): void {
     Event::fake([McpTokenRevokedEvent::class]);

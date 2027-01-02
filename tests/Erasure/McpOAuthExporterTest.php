@@ -540,7 +540,7 @@ it('refuses export and erasure while clients serve another user provider, touchi
         ->and(fn () => app(McpOAuthEraser::class)->erase('7', (string) Str::uuid(), McpOAuthEraser::DELETE))
         ->toThrow(AmbiguousSubjectAttributionException::class)
         ->and(DB::table('oauth_access_tokens')->count())->toBe(2);
-})->with(['one page' => KeysetPages::ROWS_PER_PAGE, 'a page of one' => 1]);
+})->with(['one page' => 1000, 'a page of one' => 1]);
 
 it('refuses while providerless clients exist and more than one user provider is configured', function (): void {
     // Passport serves a providerless client to whichever guard authenticates:

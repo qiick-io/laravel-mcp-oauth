@@ -202,7 +202,7 @@ it('revokes the token family and throws invalid_grant when a used refresh token 
             && $event->userIdentifier === hash_hmac('sha256', 'mcp-oauth:access-token-subject:'.('42'), (string) config('app.key'))
             && $event->revokedTokenCount === 3;
     });
-})->with(['one page' => KeysetPages::ROWS_PER_PAGE, 'a page of one' => 1]);
+})->with(['one page' => 1000, 'a page of one' => 1]);
 
 it('audits detected refresh reuse through an opted-in product activity sink', function (): void {
     $auditLog = new FakeAuditLogger;

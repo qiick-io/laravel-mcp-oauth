@@ -22,10 +22,19 @@ use Illuminate\Support\LazyCollection;
  */
 final readonly class KeysetPages
 {
-    public const int ROWS_PER_PAGE = 1000;
+    /** @var positive-int */
+    public int $rowsPerPage;
 
-    /** @param  positive-int  $rowsPerPage */
-    public function __construct(public int $rowsPerPage = self::ROWS_PER_PAGE) {}
+    /**
+     * The default is computed, not a constant: pcov never covers a constant,
+     * so mutation testing could not reach it.
+     *
+     * @param  positive-int|null  $rowsPerPage
+     */
+    public function __construct(?int $rowsPerPage = null)
+    {
+        $this->rowsPerPage = $rowsPerPage ?? 1000;
+    }
 
     public static function current(): self
     {
