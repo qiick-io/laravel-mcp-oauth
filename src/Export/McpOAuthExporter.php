@@ -215,6 +215,8 @@ final class McpOAuthExporter
             $projection->addSelect(['client_registered' => $registration]);
         }
 
+        // shortcut: one subject-filtered projection per store, so each store is one consistent read;
+        // the limit is one subject's rows per store in memory; upgrade to a bounded export contract after 1.0.
         foreach ($projection->get() as $record) {
             $row = [];
 

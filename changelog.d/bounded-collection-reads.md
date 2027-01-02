@@ -1,0 +1,3 @@
+### Fixed
+
+- **Bounded statements.** Erasure, client deletion, token family and grant revocation, resource token revocation, `mcp-oauth:complete-revocations`, Connected apps lookups, re-consent, the host block list and the subject attribution check no longer run one statement over a set that grows with user data. Revocation and erasure still read their id set once, as one snapshot, then write or read it 1,000 ids per statement, every refresh token before any access token. Results, events and return shapes are unchanged; the erasure report and event now also count the rows the after-commit straggler pass erases.

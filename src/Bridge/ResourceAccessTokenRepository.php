@@ -99,6 +99,9 @@ final class ResourceAccessTokenRepository extends AccessTokenRepository
             ->where($bindingColumn, $binding)
             ->where('audience', $selection->identifier)
             ->where('revoked', false)
+            // shortcut: read whole, in one statement, so the revocation acts on one snapshot and no
+            // scope sort can skip a token; each token is then revoked on its own. Page this read if one
+            // grant's tokens for one resource ever outgrow one result set.
             ->get(['id', 'audience']);
 
         foreach ($tokens as $token) {

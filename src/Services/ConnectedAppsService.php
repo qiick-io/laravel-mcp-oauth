@@ -6,12 +6,14 @@ namespace Qiick\McpOAuth\Services;
 
 use DateTimeInterface;
 use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Date;
 use Laravel\Passport\Client;
 use Laravel\Passport\Passport;
 use Qiick\McpOAuth\Contracts\GrantStoreContract;
 use Qiick\McpOAuth\Contracts\RevokedGrantHistoryContract;
 use Qiick\McpOAuth\Data\GrantRecordData;
+use Qiick\McpOAuth\Internal\KeysetPages;
 use Qiick\McpOAuth\Internal\PassportUserIdentifier;
 use Qiick\McpOAuth\RedirectUriGuard;
 
@@ -79,10 +81,15 @@ final class ConnectedAppsService
      */
     private function summaries(array $grants): array
     {
-        $clientsById = Passport::client()->newQuery()
-            ->whereKey(array_map(static fn (GrantRecordData $grant): string => $grant->clientId, $grants))
-            ->get()
-            ->keyBy('id');
+        $clientIds = array_map(static fn (GrantRecordData $grant): string => $grant->clientId, $grants);
+        /** @var Collection<array-key, Client> $clientsById */
+        $clientsById = new Collection;
+
+        // shortcut: the grant list comes whole from GrantStoreContract; only the client join is paged, so
+        // no statement binds more than a page of ids. A paged grant-store contract is a post-1.0 addition.
+        foreach (KeysetPages::current()->chunks($clientIds) as $pageClientIds) {
+            $clientsById = $clientsById->replace(Passport::client()->newQuery()->whereKey($pageClientIds)->get()->keyBy('id'));
+        }
 
         return array_map(fn (GrantRecordData $grant): array => [
             'id' => $grant->id,
@@ -118,10 +125,19 @@ final class ConnectedAppsService
      */
     public function pendingRevocationsOf(array $grantIds): array
     {
-        /** @var list<string> $pendingGrantIds */
-        $pendingGrantIds = PendingRevocationsService::query()->whereIn('grant_id', $grantIds)->pluck('grant_id')->all();
+        $pendingGrantIds = [];
 
-        return $pendingGrantIds;
+        // A page of the given ids per statement: the caller passes a whole grant list. Keyed by the
+        // stored id, so one grant asked for twice, or under two spellings PostgreSQL's uuid type
+        // treats as equal, is named once.
+        foreach (KeysetPages::current()->chunks($grantIds) as $pageGrantIds) {
+            foreach (PendingRevocationsService::query()->whereIn('grant_id', $pageGrantIds)->pluck('grant_id') as $pendingGrantId) {
+                /** @var string $pendingGrantId */
+                $pendingGrantIds[$pendingGrantId] = $pendingGrantId;
+            }
+        }
+
+        return array_values($pendingGrantIds);
     }
 
     /**

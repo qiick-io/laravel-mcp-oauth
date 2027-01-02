@@ -119,10 +119,10 @@ it('takes an operation over only once its lease ran out, as a new claim with its
 
     $this->travel(299)->seconds();
     expect(PendingRevocationsService::takeOver((string) $operation?->id(), $grant->clientId, $grant->id))->toBeNull()
-        ->and(PendingRevocationsService::expired())->toBe([]);
+        ->and(iterator_to_array(PendingRevocationsService::expired()))->toBe([]);
 
     $this->travel(1)->seconds();
-    expect(array_column(PendingRevocationsService::expired(), 'id'))->toBe([$operation?->id()]);
+    expect(array_column(iterator_to_array(PendingRevocationsService::expired()), 'id'))->toBe([$operation?->id()]);
     $takenOver = PendingRevocationsService::takeOver((string) $operation?->id(), $grant->clientId, $grant->id);
 
     expect($takenOver?->reason)->toBe(RevocationReasonEnum::Expired)
@@ -131,7 +131,7 @@ it('takes an operation over only once its lease ran out, as a new claim with its
         ->and(PendingRevocationsService::isClaimed((string) $operation?->id()))->toBeFalse()
         ->and(PendingRevocationsService::isClaimed((string) $takenOver?->id()))->toBeTrue()
         ->and(DB::table('oauth_pending_revocations')->where('grant_id', $grant->id)->value('created_at'))->toBe($openedAt)
-        ->and(PendingRevocationsService::expired())->toBe([]);
+        ->and(iterator_to_array(PendingRevocationsService::expired()))->toBe([]);
 });
 
 it('records one entry when a request stopped after its claim and another revokes the grant meanwhile', function (bool $isLeaseOver): void {

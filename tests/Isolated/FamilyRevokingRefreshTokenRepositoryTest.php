@@ -19,6 +19,7 @@ use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Events\McpRefreshTokenReusedEvent;
 use Qiick\McpOAuth\Exceptions\InvalidMcpOAuthConfigException;
 use Qiick\McpOAuth\Internal\ConsumedAuthCodeGrant;
+use Qiick\McpOAuth\Internal\KeysetPages;
 use Qiick\McpOAuth\Listeners\RecordRefreshTokenReuseListener;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use Qiick\McpOAuth\Services\GrantBindingsService;
@@ -172,7 +173,8 @@ it('marks a live refresh token revoked without touching the family on first revo
         ->and($grantStore->revocations)->toBe([]);
 });
 
-it('revokes the token family and throws invalid_grant when a used refresh token is presented again', function (): void {
+it('revokes the token family and throws invalid_grant when a used refresh token is presented again', function (int $rowsPerPage): void {
+    app()->instance(KeysetPages::class, new KeysetPages($rowsPerPage));
     Event::fake([McpRefreshTokenReusedEvent::class]);
 
     /** @var FakeGrantStore $grantStore */
@@ -200,7 +202,7 @@ it('revokes the token family and throws invalid_grant when a used refresh token 
             && $event->userIdentifier === hash_hmac('sha256', 'mcp-oauth:access-token-subject:'.('42'), (string) config('app.key'))
             && $event->revokedTokenCount === 3;
     });
-});
+})->with(['one page' => 1000, 'a page of one' => 1]);
 
 it('audits detected refresh reuse through an opted-in product activity sink', function (): void {
     $auditLog = new FakeAuditLogger;

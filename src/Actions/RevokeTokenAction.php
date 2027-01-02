@@ -23,6 +23,7 @@ use Qiick\McpOAuth\Data\GrantRecordData;
 use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Events\McpTokenRevokedEvent;
 use Qiick\McpOAuth\Internal\GrantBindingColumn;
+use Qiick\McpOAuth\Internal\KeysetPages;
 use Qiick\McpOAuth\Internal\PassportUserIdentifier;
 use Qiick\McpOAuth\Internal\RefreshTokenPayloadData;
 use Qiick\McpOAuth\Models\OAuthConsentRecord;
@@ -199,18 +200,27 @@ final class RevokeTokenAction
     private function revokeFamilyTokens(Token $accessToken): int
     {
         $bindingColumn = GrantBindingColumn::from($this->config);
-        $familyAccessTokenIds = Passport::token()->newQuery()
+        // shortcut: the id set is read whole, in one statement, so every write acts on one snapshot; page this read too if a family ever outgrows one result set.
+        $familyAccessTokenPages = KeysetPages::current()->chunks(Passport::token()->newQuery()
             ->where('client_id', $accessToken->getAttribute('client_id'))
             ->where('user_id', $accessToken->getAttribute('user_id'))
             ->where($bindingColumn, $accessToken->getAttribute($bindingColumn))
             ->pluck('id')
-            ->all();
+            ->all());
+        $changedCount = 0;
 
-        /** @var int $removedRefreshTokenCount */
-        $removedRefreshTokenCount = Passport::refreshToken()->newQuery()->whereIn('access_token_id', $familyAccessTokenIds)->delete();
+        // Every refresh token before any access token: erasure and revocation lock in that order.
+        foreach ($familyAccessTokenPages as $familyAccessTokenIds) {
+            /** @var int $removedRefreshTokenCount */
+            $removedRefreshTokenCount = Passport::refreshToken()->newQuery()->whereIn('access_token_id', $familyAccessTokenIds)->delete();
+            $changedCount += $removedRefreshTokenCount;
+        }
 
-        return $removedRefreshTokenCount
-            + Passport::token()->newQuery()->whereIn('id', $familyAccessTokenIds)->where('revoked', false)->update(['revoked' => true]);
+        foreach ($familyAccessTokenPages as $familyAccessTokenIds) {
+            $changedCount += Passport::token()->newQuery()->whereIn('id', $familyAccessTokenIds)->where('revoked', false)->update(['revoked' => true]);
+        }
+
+        return $changedCount;
     }
 
     private function recordGrantRevokedByClient(GrantRecordData $grant): void

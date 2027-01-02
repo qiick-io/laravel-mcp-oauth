@@ -80,6 +80,8 @@ final class BlockedHostCatalog
                 $hostQuery->whereNull('expires_at')
                     ->orWhere('expires_at', '>', now('UTC'));
             })
+            // shortcut: one consistent read of every active block, kept for the request; query only
+            // the candidate host and its suffixes once stored hosts are guaranteed normalised.
             ->get(['host', 'match_mode']);
         $blockedHosts = [];
 

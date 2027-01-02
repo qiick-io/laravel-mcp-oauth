@@ -74,22 +74,24 @@ final class McpOAuthEraser
 
         $connection = (new OAuthConsentRecord)->getConnection();
 
+        $stores = [];
+
         try {
             // The attribution check and every statement after it share one
             // transaction on the primary.
-            return $connection->transaction(function () use ($connection, $userId, $publicIds, $mode, $organisationId, $dryRun): ErasureReport {
+            $connection->transaction(function () use ($connection, $userId, $publicIds, $mode, $organisationId, $dryRun, &$stores): void {
                 $subjectStores = SubjectStores::of($userId, $publicIds, 'erasure', $organisationId === null ? null : strtolower($organisationId));
-                $stores = $this->eraseStores($subjectStores, $organisationId !== null, $dryRun);
+                $isOrganisationScoped = $organisationId !== null;
+                $stores = $this->eraseStores($subjectStores, $isOrganisationScoped, $dryRun);
                 // Pending consent and its cancellation version belong to the account, so an
                 // organisation-scoped run leaves both cache keys alone.
                 $pendingKey = PendingAuthorizationRequestService::pendingKey($userId);
                 $lifecycleKey = PendingAuthorizationRequestService::lifecycleKey($userId);
                 $pendingCount = (int) $this->cache->has($pendingKey) + (int) $this->cache->has($lifecycleKey);
-                $isPendingErased = $organisationId === null;
+                $isPendingErased = ! $isOrganisationScoped;
                 $stores['cache:pending-authorization'] = $isPendingErased
                     ? self::counts(deleted: $pendingCount)
                     : ['deleted' => 0, 'anonymised' => 0, 'kept' => $pendingCount, 'reason' => 'outside_organisation_scope'];
-                $report = new ErasureReport('qiick/laravel-mcp-oauth', $mode, $dryRun, $stores);
 
                 if (! $dryRun) {
                     if ($isPendingErased) {
@@ -97,16 +99,42 @@ final class McpOAuthEraser
                         $connection->afterCommit(fn () => $this->pendingRequests->forgetFor($userId));
                     }
 
-                    $connection->afterCommit(fn () => $this->eraseStragglers($subjectStores, $organisationId !== null));
-                    $connection->afterCommit(fn () => $this->events->dispatch(new SubjectErasedEvent($report)));
+                    // The event reports both passes. Under a caller's transaction these run at its
+                    // commit, after erase() has returned the first pass.
+                    $connection->afterCommit(function () use ($subjectStores, $isOrganisationScoped, &$stores): void {
+                        $stores = self::withStragglers($stores, $this->eraseStragglers($subjectStores, $isOrganisationScoped));
+                    });
+                    $connection->afterCommit(function () use ($mode, $dryRun, &$stores): void {
+                        $this->events->dispatch(new SubjectErasedEvent(new ErasureReport('qiick/laravel-mcp-oauth', $mode, $dryRun, $stores)));
+                    });
                 }
-
-                return $report;
             });
         } catch (PDOException) {
             // QueryException and DeadlockException (inside a caller transaction) repeat the bound subject values.
             throw new RuntimeException('MCP OAuth erasure could not access its data stores.');
         }
+
+        return new ErasureReport('qiick/laravel-mcp-oauth', $mode, $dryRun, $stores);
+    }
+
+    /**
+     * Adds the rows the straggler pass wrote to the first pass's counts.
+     *
+     * @param  array<string, array{deleted: int, anonymised: int, kept: int, reason: ?string}>  $stores
+     * @param  array<string, array{deleted: int, anonymised: int, kept: int, reason: ?string}>  $stragglers
+     * @return array<string, array{deleted: int, anonymised: int, kept: int, reason: ?string}>
+     */
+    private static function withStragglers(array $stores, array $stragglers): array
+    {
+        foreach ($stragglers as $store => $counts) {
+            $stores[$store] = self::counts(
+                deleted: $stores[$store]['deleted'] + $counts['deleted'],
+                anonymised: $stores[$store]['anonymised'] + $counts['anonymised'],
+                kept: $stores[$store]['kept'] + $counts['kept'],
+            );
+        }
+
+        return $stores;
     }
 
     /** @return array<string, array{deleted: int, anonymised: int, kept: int, reason: ?string}> */
@@ -131,14 +159,9 @@ final class McpOAuthEraser
                 self::writeEachRow($subjectCredentials[$authCodesTable], 'id', $lock);
             }
 
-            $key = match ($table) {
-                $bindingsTable => 'grant_id',
-                $exchangesTable => 'auth_code_id',
-                default => 'id',
-            };
             $stores[$table] = self::counts(deleted: $dryRun
                 ? $query->count()
-                : self::writeEachRow($query, $key, static fn (Builder $row): int => $row->delete()));
+                : self::writeEachRow($query, $subjectStores->keyOf($table), static fn (Builder $row): int => $row->delete()));
         }
 
         $stores[$subjectStores->blockedHostsTable] = self::counts(anonymised: $dryRun
@@ -158,11 +181,13 @@ final class McpOAuthEraser
      * Under MySQL's REPEATABLE READ the erasure read its rows as of the first
      * read of its transaction, or of the caller's. A refresh that committed
      * between that read and the binding lock left tokens it could not see.
+     *
+     * @return array<string, array{deleted: int, anonymised: int, kept: int, reason: ?string}>
      */
-    private function eraseStragglers(SubjectStores $subjectStores, bool $isOrganisationScoped): void
+    private function eraseStragglers(SubjectStores $subjectStores, bool $isOrganisationScoped): array
     {
         try {
-            $subjectStores->connection->transaction(fn (): array => $this->eraseStores($subjectStores, $isOrganisationScoped, dryRun: false));
+            return $subjectStores->connection->transaction(fn (): array => $this->eraseStores($subjectStores, $isOrganisationScoped, dryRun: false));
         } catch (PDOException) {
             // As in erase(): the message carries subject values, and the caller's commit would rethrow it.
             throw new RuntimeException('MCP OAuth erasure could not access its data stores.');
@@ -170,9 +195,14 @@ final class McpOAuthEraser
     }
 
     /**
-     * Reads the rows without a lock, then writes them one by one by primary key.
-     * InnoDB locks every row and gap a write scans, also of other users, until
-     * the commit, and scans a small table even for a list of primary keys.
+     * Reads the rows' primary keys once without a lock, then writes them one by
+     * one by primary key. InnoDB locks every row and gap a write scans, also of
+     * other users, until the commit, and scans a small table even for a list of
+     * primary keys. The keys are one snapshot: a refresh token attributed through
+     * its access token stays attributed when that access token goes meanwhile.
+     *
+     * shortcut: the keys are read whole, in one statement, for that snapshot (each
+     * write is one row); page the read if one person's rows ever outgrow one result set.
      *
      * @param  Closure(Builder): int  $write
      * @return int how many rows were written

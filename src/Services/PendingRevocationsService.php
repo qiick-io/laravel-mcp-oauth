@@ -7,6 +7,7 @@ namespace Qiick\McpOAuth\Services;
 use Closure;
 use DateTimeImmutable;
 use DateTimeZone;
+use Generator;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Str;
@@ -14,6 +15,7 @@ use Laravel\Passport\Passport;
 use Qiick\McpOAuth\Data\GrantRecordData;
 use Qiick\McpOAuth\Data\PendingRevocationData;
 use Qiick\McpOAuth\Enums\RevocationReasonEnum;
+use Qiick\McpOAuth\Internal\KeysetPages;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
 use SensitiveParameter;
 
@@ -138,17 +140,37 @@ final class PendingRevocationsService
     }
 
     /**
-     * Operations whose lease ran out: their revoke failed or stopped.
+     * Operations whose lease ran out when the read began: their revoke failed or stopped. Oldest
+     * first, read a page at a time by (created_at, id), as the caller iterates: a worker outage
+     * can leave thousands. A completed operation leaves the set (deleted, or leased again under a
+     * new id), and one that failed again stays behind the cursor, so every operation comes once.
      *
-     * @return list<object{id: string, client_id: string, grant_id: string}>
+     * @return Generator<int, object{id: string, client_id: string, grant_id: string, created_at: string}>
      */
-    public static function expired(): array
+    public static function expired(): Generator
     {
-        /** @var list<object{id: string, client_id: string, grant_id: string}> $operations */
-        $operations = self::query()->whereNotNull('grant_id')->where('leased_until', '<=', Date::now('UTC'))
-            ->orderBy('created_at')->get(['id', 'client_id', 'grant_id'])->all();
+        $now = Date::now('UTC');
+        $rowsPerPage = KeysetPages::current()->rowsPerPage;
+        $last = null;
 
-        return $operations;
+        do {
+            $operations = self::query()->whereNotNull('grant_id')->where('leased_until', '<=', $now);
+
+            if ($last !== null) {
+                $operations->where(static fn (Builder $after) => $after->where('created_at', '>', $last->created_at)
+                    ->orWhere(static fn (Builder $sameInstant) => $sameInstant->where('created_at', $last->created_at)->where('id', '>', $last->id)));
+            }
+
+            /** @var list<object{id: string, client_id: string, grant_id: string, created_at: string}> $page */
+            $page = $operations->orderBy('created_at')->orderBy('id')->limit($rowsPerPage)
+                ->get(['id', 'client_id', 'grant_id', 'created_at'])->all();
+
+            foreach ($page as $operation) {
+                yield $operation;
+            }
+
+            $last = $page === [] ? null : $page[array_key_last($page)];
+        } while (count($page) === $rowsPerPage);
     }
 
     /** When the oldest unfinished operation was opened: retention keeps every grant revoked since. */
