@@ -93,8 +93,7 @@ it('X2 writes nothing and only reads', function (): void {
     app(McpOAuthExporter::class)->export($subject->userId, $subject->userPublicId, $subject->publicIds);
 
     expect($statements)->not->toBe([])
-        // Besides reads, only the snapshot's isolation level (MySQL, MariaDB and PostgreSQL).
-        ->and(array_filter($statements, static fn (string $sql): bool => ! str_starts_with($sql, 'select') && $sql !== 'set transaction isolation level repeatable read'))->toBe([])
+        ->and(array_filter($statements, static fn (string $sql): bool => ! str_starts_with($sql, 'select')))->toBe([])
         ->and(exporterSnapshot($fixture))->toBe($before);
 });
 

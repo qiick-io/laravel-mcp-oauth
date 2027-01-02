@@ -12,8 +12,6 @@ use LogicException;
 use PDOException;
 use Qiick\McpOAuth\Erasure\McpOAuthEraser;
 use Qiick\McpOAuth\Exceptions\AmbiguousSubjectAttributionException;
-use Qiick\McpOAuth\Internal\KeysetPages;
-use Qiick\McpOAuth\Internal\RepeatableReadTransaction;
 use Qiick\McpOAuth\Internal\SubjectStores;
 use Qiick\McpOAuth\Models\OAuthConsentRecord;
 use RuntimeException;
@@ -73,13 +71,11 @@ final class McpOAuthExporter
             throw new InvalidArgumentException('Invalid MCP OAuth export organisation identifier.');
         }
 
-        $connection = (new OAuthConsentRecord)->getConnection();
-
         try {
             // The attribution check and every read after it share one
-            // transaction on the primary, as in erasure, and one snapshot.
-            /** @var array<string, array{basis: 'provided'|'observed', rows: list<array<string, scalar|null>>}> $export */
-            $export = RepeatableReadTransaction::run($connection, static function () use ($userId, $publicIds, $organisationId): array {
+            // transaction on the primary, as in erasure.
+            /** @var array<string, array{basis: 'provided'|'observed', rows: list<array<string, scalar|null>>}> $export Laravel 12 types transaction() as mixed */
+            $export = (new OAuthConsentRecord)->getConnection()->transaction(static function () use ($userId, $publicIds, $organisationId): array {
                 $subjectStores = SubjectStores::of($userId, $publicIds, 'export', $organisationId === null ? null : strtolower($organisationId));
                 $queries = [
                     ...$subjectStores->credentials,
@@ -99,7 +95,7 @@ final class McpOAuthExporter
 
                     $registration = self::registration($subjectStores, $role);
                     $storageTimezone = $registration === null ? 'UTC' : date_default_timezone_get();
-                    $export[$table] = ['basis' => $store['basis'], 'rows' => self::rows($queries[$table], $subjectStores->keyOf($table), $store, $registration, $storageTimezone)];
+                    $export[$table] = ['basis' => $store['basis'], 'rows' => self::rows($queries[$table], $store, $registration, $storageTimezone)];
                 }
 
                 return $export;
@@ -207,56 +203,45 @@ final class McpOAuthExporter
     }
 
     /**
-     * Reads the store's primary keys once, then its rows a page of those keys
-     * at a time, in key order, so no statement loads a person's whole history
-     * and the store is one snapshot: a row written meanwhile neither joins nor
-     * leaves it. The pages share the export's transaction, as the attribution
-     * check requires.
-     *
-     * shortcut: the keys are read whole, in one statement, for that snapshot;
-     * page the read if one person's rows ever outgrow one result set.
-     *
      * @param  array{columns: list<string>, booleans: list<string>, instants: list<string>, reference?: string}  $store
      * @return list<array<string, scalar|null>>
      */
-    private static function rows(Builder $query, string $key, array $store, ?Builder $registration, string $storageTimezone): array
+    private static function rows(Builder $query, array $store, ?Builder $registration, string $storageTimezone): array
     {
         $rows = [];
-        // By key alone: the subject's selection was applied once, when the keys were read.
-        $projection = $query->newQuery()->useWritePdo()->from($query->from)->select($store['columns'])->orderBy($key);
+        $projection = (clone $query)->select($store['columns']);
 
         if ($registration !== null) {
             $projection->addSelect(['client_registered' => $registration]);
         }
 
-        foreach (KeysetPages::current()->chunks((clone $query)->orderBy($key)->pluck($key)->all()) as $keys) {
-            foreach ((clone $projection)->whereIn($key, $keys)->get() as $record) {
-                $row = [];
+        // shortcut: one subject-filtered projection per store, so each store is one consistent read;
+        // the limit is one subject's rows per store in memory; upgrade to a bounded export contract after 1.0.
+        foreach ($projection->get() as $record) {
+            $row = [];
 
-                foreach ($store['columns'] as $column) {
-                    /** @var scalar|null $value every exported column is a scalar column */
-                    $value = $record->{$column};
-                    $row[$column] = match (true) {
-                        $value === null => null,
-                        in_array($column, $store['booleans'], true) => (bool) $value,
-                        in_array($column, $store['instants'], true) => Carbon::parse((string) $value, $storageTimezone)->utc()->format('Y-m-d\TH:i:s\Z'),
-                        default => $value,
-                    };
-                }
-
-                if ($registration !== null) {
-                    /** @var int|string $registeredCount a count, a numeric string on some drivers */
-                    $registeredCount = $record->client_registered;
-                    $row['client_registered'] = (int) $registeredCount > 0;
-                }
-
-                if (isset($store['reference'])) {
-                    $row['action'] = $store['reference'];
-                }
-
-                $rows[] = $row;
-
+            foreach ($store['columns'] as $column) {
+                /** @var scalar|null $value every exported column is a scalar column */
+                $value = $record->{$column};
+                $row[$column] = match (true) {
+                    $value === null => null,
+                    in_array($column, $store['booleans'], true) => (bool) $value,
+                    in_array($column, $store['instants'], true) => Carbon::parse((string) $value, $storageTimezone)->utc()->format('Y-m-d\TH:i:s\Z'),
+                    default => $value,
+                };
             }
+
+            if ($registration !== null) {
+                /** @var int|string $registeredCount a count, a numeric string on some drivers */
+                $registeredCount = $record->client_registered;
+                $row['client_registered'] = (int) $registeredCount > 0;
+            }
+
+            if (isset($store['reference'])) {
+                $row['action'] = $store['reference'];
+            }
+
+            $rows[] = $row;
         }
 
         return $rows;

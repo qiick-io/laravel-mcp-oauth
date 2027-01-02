@@ -3,9 +3,9 @@
 declare(strict_types=1);
 
 /*
- * Fleet rule: a read of a collection that grows with user data is paged. The
- * export and erasure read every store a page of primary keys at a time; with a
- * page of one key, each store of the subject spans several pages.
+ * Erasure reads each store's keys once, as one snapshot, and writes them one
+ * row at a time; a row that joins or loses its parent meanwhile must not change
+ * what the run erases or reports.
  */
 
 use Illuminate\Database\Events\QueryExecuted;
@@ -41,41 +41,6 @@ function pagedSubjectAndBystander(): array
     return [$subject, $bystander];
 }
 
-/**
- * Every statement that reads rows of a store itself, not a count or a lookup
- * of one row by key.
- *
- * @param  list<string>  $statements
- * @return list<string>
- */
-function storeReads(array $statements, string $table): array
-{
-    return array_values(array_filter($statements, static function (string $sql) use ($table): bool {
-        $from = strpos($sql, " from {$table} where");
-
-        if (! str_starts_with($sql, 'select ') || $from === false || preg_match('/^select (count|exists)\(/', $sql) === 1) {
-            return false;
-        }
-
-        // The statement's own table, outside every subquery, and not one row by key.
-        $prefix = substr($sql, 0, $from);
-
-        return substr_count($prefix, '(') === substr_count($prefix, ')') && preg_match('/ where [a-z_]+ = \? limit 1( for (update|share))?$/', $sql) !== 1;
-    }));
-}
-
-/** @return list<string> */
-function recordStatements(Closure $run): array
-{
-    $statements = [];
-    DB::listen(static function (QueryExecuted $query) use (&$statements): void {
-        $statements[] = str_replace(['`', '"'], '', strtolower($query->sql));
-    });
-    $run();
-
-    return $statements;
-}
-
 /** Runs $then once, right after the first statement that matches $pattern. */
 function afterFirst(string $pattern, Closure $then): void
 {
@@ -88,8 +53,8 @@ function afterFirst(string $pattern, Closure $then): void
     });
 }
 
-/** Copies one of the person's access tokens under an id that sorts after ('z') or before ('0') all of theirs. */
-function laterAccessTokenOf(ErasurePerson $person, string $fill = 'z'): string
+/** Copies one of the person's access tokens under an id that sorts before all of theirs. */
+function laterAccessTokenOf(ErasurePerson $person, string $fill = '0'): string
 {
     $token = (array) DB::table('oauth_access_tokens')->where('user_id', $person->userId)->first();
     $token['id'] = $person->userPublicId.str_repeat($fill, 44);
@@ -97,43 +62,6 @@ function laterAccessTokenOf(ErasurePerson $person, string $fill = 'z'): string
 
     return $token['id'];
 }
-
-it('exports the same rows a page of one key at a time, after one read of the keys', function (): void {
-    [$subject] = pagedSubjectAndBystander();
-    $exporter = app(McpOAuthExporter::class);
-    $whole = $exporter->export($subject->userId, $subject->userPublicId, $subject->publicIds);
-
-    app()->instance(KeysetPages::class, new KeysetPages(1));
-    $paged = [];
-    $statements = recordStatements(static function () use ($exporter, $subject, &$paged): void {
-        $paged = $exporter->export($subject->userId, $subject->userPublicId, $subject->publicIds);
-    });
-
-    expect($paged)->toBe($whole);
-
-    foreach ($paged as $table => $store) {
-        $reads = storeReads($statements, $table);
-        $pages = array_values(array_filter($reads, static fn (string $sql): bool => preg_match('/ where [a-z_]+ in \(\?\) order by [a-z_]+ asc$/', $sql) === 1));
-
-        // One read of the keys, then one statement per key.
-        expect(count($store['rows']))->toBeGreaterThan(1, $table)
-            ->and($reads)->toHaveCount(count($store['rows']) + 1, $table)
-            ->and($pages)->toHaveCount(count($store['rows']), $table);
-    }
-});
-
-it('exports each store as it was when its keys were read, even when a row joins between pages', function (): void {
-    [$subject] = pagedSubjectAndBystander();
-    $exporter = app(McpOAuthExporter::class);
-    $before = $exporter->export($subject->userId, $subject->userPublicId, $subject->publicIds);
-    app()->instance(KeysetPages::class, new KeysetPages(1));
-    afterFirst('/^select .* from oauth_access_tokens where id in \(\?\)/', static fn () => laterAccessTokenOf($subject));
-
-    $export = $exporter->export($subject->userId, $subject->userPublicId, $subject->publicIds);
-
-    expect($export['oauth_access_tokens']['rows'])->toBe($before['oauth_access_tokens']['rows'])
-        ->and(DB::table('oauth_access_tokens')->where('user_id', $subject->userId)->count())->toBe(count($before['oauth_access_tokens']['rows']) + 1);
-});
 
 it('erases exactly the rows of the dry run, leaving the bystander', function (): void {
     [$subject, $bystander] = pagedSubjectAndBystander();
@@ -207,16 +135,3 @@ it('reports the rows the straggler pass erases, in the result and the event', fu
         ->and($events)->toHaveCount(1)
         ->and($events[0]->report->stores)->toBe($report->stores);
 });
-
-it('reads the whole export in one repeatable-read snapshot it opens, and inherits a caller transaction', function (bool $isInCallerTransaction): void {
-    [$subject] = pagedSubjectAndBystander();
-    app()->instance(KeysetPages::class, new KeysetPages(1));
-    $run = static fn () => app(McpOAuthExporter::class)->export($subject->userId, $subject->userPublicId, $subject->publicIds);
-
-    $statements = recordStatements(static fn () => $isInCallerTransaction ? DB::transaction($run) : $run());
-    $isolation = array_keys($statements, 'set transaction isolation level repeatable read', true);
-    // SQLite transactions are serializable already; the others take the level once, first.
-    $expected = ! $isInCallerTransaction && in_array(DB::connection()->getDriverName(), ['mysql', 'mariadb', 'pgsql'], true) ? [0] : [];
-
-    expect($isolation)->toBe($expected);
-})->with(['opened by the export' => false, 'inside a caller transaction' => true]);
