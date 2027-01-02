@@ -7,6 +7,7 @@ namespace Qiick\McpOAuth\Services;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use League\OAuth2\Server\Exception\OAuthServerException;
+use SensitiveParameter;
 
 /**
  * The one error body of `POST oauth/token` (RFC 6749 §5.2): `error` and a
@@ -51,7 +52,7 @@ final class TokenErrorResponseService
      * it sent an Authorization header (league's rule, so a package refusal
      * cannot be told apart from league's own).
      */
-    public function invalidClient(Request $request): JsonResponse
+    public function invalidClient(#[SensitiveParameter] Request $request): JsonResponse
     {
         $authorization = $request->headers->get('Authorization');
         $headers = $authorization === null

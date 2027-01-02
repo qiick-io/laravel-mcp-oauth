@@ -19,6 +19,7 @@ use Qiick\McpOAuth\Internal\GrantBindingColumn;
 use Qiick\McpOAuth\Internal\RefreshTokenPayloadData;
 use Qiick\McpOAuth\Services\ResourceIndicatorsService;
 use SensitiveParameter;
+use SensitiveParameterValue;
 
 /**
  * RFC 8707 refresh across audiences consented in one grant. League validates
@@ -31,15 +32,22 @@ use SensitiveParameter;
  */
 final class ResourceRefreshGrant extends RefreshTokenGrant
 {
+    use ProtectsGrantKeysTrait {
+        decrypt as private decryptRefreshToken;
+    }
+
     /** The PSR request attribute that carries what was validated before the transaction. */
     private const string VALIDATED_ATTRIBUTE = 'mcp-oauth.validated-refresh';
 
+    private readonly SensitiveParameterValue $config;
+
     public function __construct(
         private readonly FamilyRevokingRefreshTokenRepository $refreshTokens,
-        private readonly ConfigRepository $config,
+        #[SensitiveParameter] ConfigRepository $config,
         private readonly ResourceIndicatorsService $resourceIndicators,
     ) {
         parent::__construct($refreshTokens);
+        $this->config = new SensitiveParameterValue($config);
     }
 
     /**
@@ -47,7 +55,7 @@ final class ResourceRefreshGrant extends RefreshTokenGrant
      * Validation runs first, on its own: it revokes the family of a reused token,
      * and that must commit although the request is refused.
      */
-    public function respondToAccessTokenRequest(ServerRequestInterface $request, ResponseTypeInterface $responseType, DateInterval $accessTokenTTL): ResponseTypeInterface
+    public function respondToAccessTokenRequest(#[SensitiveParameter] ServerRequestInterface $request, #[SensitiveParameter] ResponseTypeInterface $responseType, DateInterval $accessTokenTTL): ResponseTypeInterface
     {
         $client = $this->validateClient($request);
         $oldRefreshToken = $this->validateOldRefreshToken($request, $client->getIdentifier());
@@ -58,7 +66,7 @@ final class ResourceRefreshGrant extends RefreshTokenGrant
         );
     }
 
-    protected function validateClient(ServerRequestInterface $request): ClientEntityInterface
+    protected function validateClient(#[SensitiveParameter] ServerRequestInterface $request): ClientEntityInterface
     {
         /** @var array{client: ClientEntityInterface}|null $validated */
         $validated = $request->getAttribute(self::VALIDATED_ATTRIBUTE);
@@ -69,7 +77,7 @@ final class ResourceRefreshGrant extends RefreshTokenGrant
     /** Validate the payload before League reads its refresh-specific fields. */
     protected function decrypt(#[SensitiveParameter] string $encryptedData): string
     {
-        $plaintext = parent::decrypt($encryptedData);
+        $plaintext = $this->decryptRefreshToken($encryptedData);
 
         if (! RefreshTokenPayloadData::isValid(json_decode($plaintext, true))) {
             throw OAuthServerException::invalidRefreshToken();
@@ -79,7 +87,7 @@ final class ResourceRefreshGrant extends RefreshTokenGrant
     }
 
     /** @return array<string, mixed> League's decrypted and validated refresh credential */
-    protected function validateOldRefreshToken(ServerRequestInterface $request, string $clientId): array
+    protected function validateOldRefreshToken(#[SensitiveParameter] ServerRequestInterface $request, string $clientId): array
     {
         /** @var array{old_refresh_token: array<string, mixed>}|null $validated */
         $validated = $request->getAttribute(self::VALIDATED_ATTRIBUTE);
@@ -98,7 +106,9 @@ final class ResourceRefreshGrant extends RefreshTokenGrant
 
         /** @var Token|null $accessToken */
         $accessToken = Passport::token()->newQuery()->useWritePdo()->find($oldRefreshToken['access_token_id']);
-        $binding = $accessToken?->getAttribute(GrantBindingColumn::from($this->config));
+        /** @var ConfigRepository $config */
+        $config = $this->config->getValue();
+        $binding = $accessToken?->getAttribute(GrantBindingColumn::from($config));
         $userIdentifier = $oldRefreshToken['user_id'];
         $grant = is_string($binding) || is_int($binding) ? app(GrantStoreContract::class)->find((string) $binding) : null;
 

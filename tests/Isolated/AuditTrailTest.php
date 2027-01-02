@@ -408,18 +408,19 @@ it('completes a Connected apps revoke forward with one entry when the audit sink
     ['user_id' => $userIdentifier] = auditedTokensFor($this, $client);
     $grant = $this->grantStore()->activeFor((string) $client->getKey(), $userIdentifier);
     $recorded = $this->auditLogger;
-    app()->instance(AuditLoggerContract::class, new class($recorded) implements AuditLoggerContract
+    $failure = new RuntimeException('The audit sink is down.');
+    app()->instance(AuditLoggerContract::class, new class($recorded, $failure) implements AuditLoggerContract
     {
         private bool $hasFailed = false;
 
-        public function __construct(private readonly FakeAuditLogger $recorded) {}
+        public function __construct(private readonly FakeAuditLogger $recorded, private readonly RuntimeException $failure) {}
 
         public function record(string $event, ?Authenticatable $causer, ?string $grantId, array $properties): void
         {
             if (! $this->hasFailed) {
                 $this->hasFailed = true;
 
-                throw new RuntimeException('The audit sink is down.');
+                throw $this->failure;
             }
 
             $this->recorded->record($event, $causer, $grantId, $properties);
@@ -433,7 +434,8 @@ it('completes a Connected apps revoke forward with one entry when the audit sink
         ->and(Passport::token()->newQuery()->where('revoked', false)->count())->toBe(0)
         ->and(array_column($this->auditLogger->entries, 'event'))->toBe(['oauth_consent_approved', 'oauth_grant_revoked']);
     Event::assertDispatchedTimes(McpGrantRevokedEvent::class, 1);
-    Exceptions::assertReported(static fn (RuntimeException $exception): bool => $exception->getMessage() === 'The audit sink is down.');
+    Exceptions::assertReported(static fn (RuntimeException $exception): bool => $exception === $failure
+        && $exception->getMessage() === 'MCP OAuth connected app revocation failed (RuntimeException).');
 });
 
 it('records a grant revoke once when two Connected apps requests revoke the same grant', function (): void {
@@ -583,8 +585,9 @@ it('completes a revoke forward when the grant committed on its own connection an
     ['refresh_token' => $refreshToken, 'user_id' => $userIdentifier] = auditedTokensFor($this, $client);
     $grant = $this->grantStore()->activeFor((string) $client->getKey(), $userIdentifier);
     $hookedGrantStore = new HookedGrantStore($this->grantStore());
-    $hookedGrantStore->afterNextRevoke = static function (): never {
-        throw new RuntimeException('The Passport commit failed.');
+    $failure = new RuntimeException('The Passport commit failed.');
+    $hookedGrantStore->afterNextRevoke = static function () use ($failure): never {
+        throw $failure;
     };
     app()->instance(GrantStoreContract::class, $hookedGrantStore);
     app()->instance(AuditLoggerContract::class, transactionalAuditLogger($this->auditLogger));
@@ -606,7 +609,9 @@ it('completes a revoke forward when the grant committed on its own connection an
     $path === 'Connected apps'
         ? Event::assertDispatchedTimes(McpGrantRevokedEvent::class, 1)
         : Event::assertDispatchedTimes(McpTokenRevokedEvent::class, 1);
-    Exceptions::assertReported(static fn (RuntimeException $exception): bool => $exception->getMessage() === 'The Passport commit failed.');
+    $stage = $path === 'Connected apps' ? 'connected app revocation' : 'refresh token revocation';
+    Exceptions::assertReported(static fn (RuntimeException $exception): bool => $exception === $failure
+        && $exception->getMessage() === "MCP OAuth {$stage} failed (RuntimeException).");
 })->with(['Connected apps', 'RFC 7009']);
 
 it('never completes forward a revoke that failed before its grant write, even once the grant went inactive meanwhile', function (): void {

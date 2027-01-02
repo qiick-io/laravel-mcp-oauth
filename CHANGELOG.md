@@ -8,6 +8,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-rc.15] - 2027-01-02
+
+### Security
+
+- Protect OAuth signing keys, pending consent and revocation data, and test credential histories from diagnostic dumps, serialization, exception traces, and logs.
+
+### Upgrade notes
+
+- Read `$page->authToken` explicitly when building custom consent form props. Generic JSON encoding omits it.
+- Run `php artisan mcp-oauth:check` after upgrading. No migrations or configuration changes are required. Consent pages and OAuth failure reports refuse PHP serialization, reported exceptions carry redacted messages and traces, and the `operation_id` of claimed revocation audit entries is an opaque UUID. See [UPGRADING](UPGRADING.md#100-rc15) for the JSON shapes and the remaining boundaries.
+
 ## [1.0.0-rc.14] - 2027-01-01
 
 ### Added
@@ -1013,7 +1024,8 @@ migrations (`UPGRADING.md`).
   `composer.json` `require` entry with constraint rationale, usage,
   maintainer, license, known risk and an in-package exit plan.
 
-[Unreleased]: https://github.com/qiick-io/laravel-mcp-oauth/compare/v1.0.0-rc.14...develop
+[Unreleased]: https://github.com/qiick-io/laravel-mcp-oauth/compare/v1.0.0-rc.15...develop
+[1.0.0-rc.15]: https://github.com/qiick-io/laravel-mcp-oauth/compare/v1.0.0-rc.14...v1.0.0-rc.15
 [1.0.0-rc.14]: https://github.com/qiick-io/laravel-mcp-oauth/compare/v1.0.0-rc.13...v1.0.0-rc.14
 [1.0.0-rc.13]: https://github.com/qiick-io/laravel-mcp-oauth/compare/v1.0.0-rc.12...v1.0.0-rc.13
 [1.0.0-rc.12]: https://github.com/qiick-io/laravel-mcp-oauth/compare/v1.0.0-rc.11...v1.0.0-rc.12

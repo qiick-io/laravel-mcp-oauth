@@ -19,6 +19,8 @@ use Qiick\McpOAuth\Data\AuthorizationDecisionData;
 use Qiick\McpOAuth\Internal\BoundedPositiveInt;
 use Qiick\McpOAuth\McpOAuthServer;
 use Qiick\McpOAuth\Services\McpRequestMemoService;
+use Qiick\McpOAuth\Services\OAuthExceptionReportService;
+use SensitiveParameter;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 use Throwable;
@@ -60,7 +62,7 @@ final class McpBearerAuthenticationMiddleware
     /**
      * @param  Closure(Request): Response  $next
      */
-    public function handle(Request $request, Closure $next): Response
+    public function handle(#[SensitiveParameter] Request $request, Closure $next): Response
     {
         $failureKey = 'mcp-auth-failures:v1:'.ClientThrottleKey::fromRequest($request);
         $maxFailures = BoundedPositiveInt::require(
@@ -92,7 +94,7 @@ final class McpBearerAuthenticationMiddleware
         $request->attributes->set(McpRequestMemoService::class, new McpRequestMemoService);
 
         try {
-            $response = $this->admit($request, static function (Request $request) use ($next): Response {
+            $response = $this->admit($request, static function (#[SensitiveParameter] Request $request) use ($next): Response {
                 $request->attributes->remove(McpRequestMemoService::class);
 
                 return $next($request);
@@ -109,7 +111,7 @@ final class McpBearerAuthenticationMiddleware
     /**
      * @param  Closure(Request): Response  $next
      */
-    private function admit(Request $request, Closure $next): Response
+    private function admit(#[SensitiveParameter] Request $request, Closure $next): Response
     {
         $bearer = $request->bearerToken();
 
@@ -189,9 +191,9 @@ final class McpBearerAuthenticationMiddleware
         return null;
     }
 
-    private function cacheUnavailable(Throwable $exception): JsonResponse
+    private function cacheUnavailable(#[SensitiveParameter] Throwable $exception): JsonResponse
     {
-        $this->container->make(ExceptionHandler::class)->report($exception);
+        $this->container->make(ExceptionHandler::class)->report(OAuthExceptionReportService::forReporting('bearer rate limiter', $exception));
 
         return EnsureCacheAvailableMiddleware::unavailable();
     }

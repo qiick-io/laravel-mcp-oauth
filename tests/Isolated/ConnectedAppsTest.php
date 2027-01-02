@@ -172,7 +172,7 @@ it('disables credentials for a held grant and reports Connected apps revocation 
     $operation = PendingRevocationsService::claim($grant, RevocationReasonEnum::User, static fn (): bool => true);
 
     $this->actingAs($user)->deleteJson("/settings/connected-apps/{$grant->id}")->assertConflict();
-    expect(PendingRevocationsService::isClaimed($operation->id))->toBeTrue()
+    expect(PendingRevocationsService::isClaimed($operation->id()))->toBeTrue()
         ->and($this->grantStore()->find($grant->id)?->isRevoked)->toBeFalse()
         ->and(DB::table('oauth_access_tokens')->where('id', $accessToken)->value('revoked'))->toBeTruthy()
         ->and(DB::table('oauth_refresh_tokens')->where('access_token_id', $accessToken)->value('revoked'))->toBeTruthy();

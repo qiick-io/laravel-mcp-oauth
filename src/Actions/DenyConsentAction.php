@@ -13,6 +13,7 @@ use Qiick\McpOAuth\Internal\PassportUserIdentifier;
 use Qiick\McpOAuth\Models\OAuthConsentRecord;
 use Qiick\McpOAuth\Services\ConsentPageService;
 use Qiick\McpOAuth\Services\PendingAuthorizationRequestService;
+use SensitiveParameter;
 
 /**
  * The signed-in user denied the client: no grant
@@ -33,9 +34,9 @@ final class DenyConsentAction
         private readonly PendingAuthorizationRequestService $pendingAuthorizationRequests,
     ) {}
 
-    public function execute(Request $request, PendingAuthorizationRequestData $pendingAuthorizationRequest): void
+    public function execute(#[SensitiveParameter] Request $request, PendingAuthorizationRequestData $pendingAuthorizationRequest): void
     {
-        $authorizationRequest = $pendingAuthorizationRequest->authorizationRequest;
+        $authorizationRequest = $pendingAuthorizationRequest->authorizationRequest();
         $clientInfo = $this->consentPages->clientInfo($pendingAuthorizationRequest->client, $authorizationRequest->getRedirectUri());
         $redirectUri = $authorizationRequest->getRedirectUri() ?? $clientInfo->redirectUris[0];
 

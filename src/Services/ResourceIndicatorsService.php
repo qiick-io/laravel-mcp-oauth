@@ -7,6 +7,7 @@ namespace Qiick\McpOAuth\Services;
 use Qiick\McpOAuth\Data\GrantRecordData;
 use Qiick\McpOAuth\McpOAuthServer;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
+use SensitiveParameter;
 
 /**
  * Resolves RFC 8707 indicators against registered resources and the server's
@@ -26,7 +27,7 @@ final readonly class ResourceIndicatorsService
      *
      * @return list<string>|null Empty for an absent field, null for an ambiguous field.
      */
-    public function parse(string $encodedParameters, mixed $parsedValue, string $field): ?array
+    public function parse(#[SensitiveParameter] string $encodedParameters, mixed $parsedValue, string $field): ?array
     {
         if ($encodedParameters === '') {
             return match (true) {

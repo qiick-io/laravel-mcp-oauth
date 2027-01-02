@@ -11,6 +11,8 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response as IlluminateResponse;
 use Illuminate\Support\Facades\RateLimiter;
+use Qiick\McpOAuth\Services\OAuthExceptionReportService;
+use SensitiveParameter;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Exception\ServiceUnavailableHttpException;
 use Throwable;
@@ -30,21 +32,21 @@ final class EnsureCacheAvailableMiddleware
     /**
      * @param  Closure(Request): Response  $next
      */
-    public function handle(Request $request, Closure $next): Response
+    public function handle(#[SensitiveParameter] Request $request, Closure $next): Response
     {
         try {
             RateLimiter::attempts('mcp-oauth:cache-probe');
         } catch (Throwable $exception) {
-            $this->exceptions->report($exception);
+            $this->exceptions->report(OAuthExceptionReportService::forReporting('cache check', $exception));
 
-            return self::refuse($request, $exception);
+            return self::refuse($request);
         }
 
         $response = $next($request);
         // The router has already reported and rendered what a later middleware threw.
         $exception = $response instanceof IlluminateResponse || $response instanceof JsonResponse ? $response->exception : null;
 
-        return $exception !== null && self::isLimiterFailure($exception) ? self::refuse($request, $exception) : $response;
+        return $exception !== null && self::isLimiterFailure($exception) ? self::refuse($request) : $response;
     }
 
     /** The store answered the check above, then failed inside a rate limiter call: a write refused, or an outage in between. */
@@ -53,11 +55,11 @@ final class EnsureCacheAvailableMiddleware
         return array_any($exception->getTrace(), static fn (array $frame): bool => ($frame['class'] ?? null) === CacheRateLimiter::class);
     }
 
-    private static function refuse(Request $request, Throwable $exception): JsonResponse
+    private static function refuse(#[SensitiveParameter] Request $request): JsonResponse
     {
         // A browser on the consent flow gets the application's 503 page.
         if ($request->routeIs('passport.authorizations.*') && ! $request->expectsJson()) {
-            throw new ServiceUnavailableHttpException(message: 'Connecting apps is temporarily unavailable. Try again later.', previous: $exception);
+            throw new ServiceUnavailableHttpException(message: 'Connecting apps is temporarily unavailable. Try again later.');
         }
 
         return self::unavailable();

@@ -5,6 +5,91 @@ The first release candidate, `1.0.0-rc.1`, freezes the package's
 betas used disposable schemas and could change the public API. From
 `1.0.0` on, the API follows Semantic Versioning and the deprecation policy.
 
+## 1.0.0-rc.15
+
+From `1.0.0-rc.14`, run:
+
+```bash
+composer require qiick/laravel-mcp-oauth:1.0.0-rc.15 --with-all-dependencies
+php artisan mcp-oauth:check
+```
+
+Rebuild the config and route caches and restart long-lived workers after
+deploying. No migrations or configuration changes are required.
+
+This release keeps credentials out of diagnostics. Check the behaviour
+changes below against custom consent views, exception reporting, audit sinks
+and tests that use the package fakes.
+
+### Custom consent views
+
+Build the consent page props explicitly and read `$page->authToken` for the
+form's `auth_token` value. The default Inertia view already does this.
+Direct access to the public readonly property remains available.
+
+`ConsentPageData` now implements `JsonSerializable`:
+
+- `json_encode($page)` returns `client`, `options`, `advanced`,
+  `resourceScopes`, `isInstallationPairing`, `requestedProductScopes` and
+  `isApprovalStepUpRequired`. It omits `authToken`, so props built by
+  encoding the whole object no longer carry the form token.
+- `serialize($page)` throws a `LogicException`. Do not put a live consent
+  page in the session, the cache or a queued job.
+- `var_dump()`, `print_r()`, `dump()` and `dd()` show the JSON shape without
+  the token.
+
+Treat `var_export()`, array casts, `get_object_vars()` and reflection on the
+object as sensitive: they still expose the public property.
+
+### Exception reports
+
+OAuth failures that the package reports keep the exception class, origin
+file and line, code and cause chain. Each exception in the chain changes in
+place before it reaches the exception handler:
+
+- The message becomes a stage summary, such as
+  `MCP OAuth connected app revocation failed (RuntimeException).`, in place of
+  the free-form message.
+- Trace frames keep `file`, `line`, `function`, `class` and `type` and drop
+  `args`.
+- A `PDOException` loses its `errorInfo`. A `QueryException` reports its SQL
+  as `[redacted]` with no bindings or connection details.
+
+An exception with its own `context()` or `report()` method, or any
+`JsonSerializable` exception in the chain, reaches the handler wrapped in an
+internal report exception. The original exception is its previous cause, so
+`reportable()` callbacks typed to the original class do not match. Inspect
+`$e->getPrevious()` to reach it and treat its host-defined properties as
+sensitive. The wrapper encodes to JSON as
+`{"causes": [{"class", "message", "code", "file", "line", "trace"}, …]}` with
+the redacted values above, and `serialize()` refuses it with a
+`LogicException`.
+
+### Audit `operation_id`
+
+The `operation_id` of a claimed `oauth_grant_revoked` entry is now an opaque
+UUID generated for the claim. It is no longer the
+`oauth_pending_revocations` row id, which is the active lease credential.
+Audit sinks and reports must not join `operation_id` to that table.
+
+### Signing keys and internal data
+
+Passport signing keys, the token encryption key, pending authorization
+requests and pending revocation claims are held in `SensitiveParameterValue`
+wrappers. Dumps and traces show them as opaque, and PHP `serialize()` of an
+object that holds one throws an `Exception`. These are internal classes, so
+only code that reached into them is affected.
+
+### Testing fakes
+
+`FakeApiKeyAuthenticator` keeps its valid and forbidden keys and the
+`authenticatedBearers` history out of dumps and serialization, and
+`FakeMcpCredentialBinder` does the same for `boundApiKeys`. Reading,
+appending to, assigning and cloning these properties work as before.
+`serialize()` of either fake now throws, `get_object_vars()`, array casts
+and reflection no longer show the histories, and assigning a non-array or an
+undeclared property throws a `TypeError`. `boundGrants` is unchanged.
+
 ## 1.0.0-rc.14
 
 From `1.0.0-rc.13`, run:

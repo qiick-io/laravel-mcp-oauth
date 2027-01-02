@@ -70,7 +70,8 @@ it('lets a client retry a refresh that failed halfway', function (string $failin
         ->assertJsonPath('error', 'temporarily_unavailable')
         ->assertJsonMissingPath('access_token');
     // The client only learns that it can retry, so the operator has to.
-    Exceptions::assertReported(QueryException::class);
+    Exceptions::assertReported(static fn (QueryException $exception): bool => $exception->getMessage() === 'MCP OAuth token exchange failed (Illuminate\\Database\\QueryException).'
+        && $exception->getPrevious() instanceof PDOException);
 
     expect(DB::table('oauth_access_tokens')->where('revoked', false)->count())->toBe(1)
         ->and(DB::table('oauth_refresh_tokens')->where('revoked', false)->count())->toBe(1);

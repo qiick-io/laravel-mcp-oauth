@@ -16,6 +16,7 @@ use Qiick\McpOAuth\RedirectUriGuard;
 use Qiick\McpOAuth\Services\ClientMetadataRegistryService;
 use Qiick\McpOAuth\Services\ResourceIndicatorsService;
 use Qiick\McpOAuth\Services\TokenErrorResponseService;
+use SensitiveParameter;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
@@ -50,7 +51,7 @@ final class ValidateTokenRequestMiddleware
     /**
      * @param  Closure(Request): Response  $next
      */
-    public function handle(Request $request, Closure $next): Response
+    public function handle(#[SensitiveParameter] Request $request, Closure $next): Response
     {
         $bodyParameters = $request->request->all();
 
@@ -126,7 +127,7 @@ final class ValidateTokenRequestMiddleware
      * Only previously associated public clients can exchange a code or refresh;
      * token requests cannot create a registration or use a client secret.
      */
-    private function resolveMetadataClient(Request $request, string $clientId, ?string $basicClientId): string|Response
+    private function resolveMetadataClient(#[SensitiveParameter] Request $request, string $clientId, ?string $basicClientId): string|Response
     {
         $parameters = $request->request->all();
 

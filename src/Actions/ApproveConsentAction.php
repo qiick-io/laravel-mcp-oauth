@@ -35,6 +35,7 @@ use Qiick\McpOAuth\Services\ConsentPageService;
 use Qiick\McpOAuth\Services\GrantBindingsService;
 use Qiick\McpOAuth\Services\InstallationGrantLifetimeService;
 use Qiick\McpOAuth\Services\PendingAuthorizationRequestService;
+use SensitiveParameter;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
@@ -89,7 +90,7 @@ final class ApproveConsentAction
      * @throws ConflictHttpException when the consent text changed after the page was rendered
      * @throws OAuthServerException when code issuance fails and approval rolls back
      */
-    public function execute(Request $request, PendingAuthorizationRequestData $pendingAuthorizationRequest): Response
+    public function execute(#[SensitiveParameter] Request $request, PendingAuthorizationRequestData $pendingAuthorizationRequest): Response
     {
         if (app()->bound(ConsentStepUpContract::class)) {
             if (! BrowserAuthorizationService::hasAllowedHeaders($request->headers->all('Authorization'))) {
@@ -101,7 +102,7 @@ final class ApproveConsentAction
             );
         }
 
-        $authorizationRequest = $pendingAuthorizationRequest->authorizationRequest;
+        $authorizationRequest = $pendingAuthorizationRequest->authorizationRequest();
         $client = $this->consentPages->clientInfo(
             $pendingAuthorizationRequest->client, $authorizationRequest->getRedirectUri(),
             $pendingAuthorizationRequest->requestedProductScopes,

@@ -53,7 +53,7 @@ final class RecordConsentDecisionAction
         ?GrantRecordData $grant,
         ?string $approvedPrincipalId = null,
     ): OAuthConsentRecord {
-        $authorizationRequest = $pendingAuthorizationRequest->authorizationRequest;
+        $authorizationRequest = $pendingAuthorizationRequest->authorizationRequest();
         $isDenied = $decision === null;
         $userAgent = $request->userAgent();
         // The width of oauth_consent_records.user_agent, cut on a UTF-8 boundary.

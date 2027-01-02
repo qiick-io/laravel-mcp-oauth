@@ -60,7 +60,9 @@ use Qiick\McpOAuth\Contracts\GrantAuthorizerContract;
 use Qiick\McpOAuth\Contracts\GrantCeilingContract;
 use Qiick\McpOAuth\Contracts\GrantStoreContract;
 use Qiick\McpOAuth\Contracts\McpCredentialBinderContract;
+use Qiick\McpOAuth\Data\ConsentPageData;
 use Qiick\McpOAuth\Exceptions\InvalidMcpOAuthConfigException;
+use Qiick\McpOAuth\Exceptions\OAuthReportException;
 use Qiick\McpOAuth\Http\Controllers\AuthorizeClientController;
 use Qiick\McpOAuth\Internal\BlockedHostCatalog;
 use Qiick\McpOAuth\Internal\BoundedPositiveInt;
@@ -81,8 +83,12 @@ use Qiick\McpOAuth\Services\InstallationGrantLifetimeService;
 use Qiick\McpOAuth\Services\PendingAuthorizationRequestService;
 use Qiick\McpOAuth\Services\ResourceIndicatorsService;
 use Qiick\McpOAuth\Views\InertiaConsentView;
+use ReflectionFunction;
 use ReflectionProperty;
+use SensitiveParameter;
 use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\VarDumper\Cloner\AbstractCloner;
+use Symfony\Component\VarDumper\VarDumper;
 
 /**
  * Registers the package in a Laravel app. Auto-discovered through
@@ -347,6 +353,7 @@ final class McpOAuthServiceProvider extends ServiceProvider
         $this->pinAuthorizationServer();
         Passport::useAuthorizationServerResponseType(new McpBearerTokenResponse);
         $this->renderConsentWithThePackage();
+        $this->registerDumpCasters();
         $this->configureRateLimiters();
         $this->validateRemainingIntegerConfig();
         InstallationGrantLifetimeService::maximumAgeDays($this->app->make(ConfigRepository::class));
@@ -365,11 +372,38 @@ final class McpOAuthServiceProvider extends ServiceProvider
     }
 
     /**
+     * Symfony inspects raw properties and Laravel may already have registered its cloner.
+     */
+    private function registerDumpCasters(): void
+    {
+        if (! class_exists(AbstractCloner::class)) {
+            return;
+        }
+
+        $casters = array_fill_keys(
+            [ConsentPageData::class, OAuthReportException::class],
+            static fn (#[SensitiveParameter] ConsentPageData|OAuthReportException $holder): array => $holder->__debugInfo(),
+        );
+        AbstractCloner::$defaultCasters = array_replace(AbstractCloner::$defaultCasters, $casters);
+
+        $handler = VarDumper::setHandler(null);
+        VarDumper::setHandler($handler);
+
+        if ($handler instanceof Closure) {
+            foreach ((new ReflectionFunction($handler))->getClosureUsedVariables() as $capturedValue) {
+                if ($capturedValue instanceof AbstractCloner) {
+                    $capturedValue->addCasters($casters);
+                }
+            }
+        }
+    }
+
+    /**
      * Passport's authorize controller renders the package's consent page.
      */
     private function renderConsentWithThePackage(): void
     {
-        Passport::authorizationView(function (array $parameters): Response {
+        Passport::authorizationView(function (#[SensitiveParameter] array $parameters): Response {
             // The shape AuthorizationController passes to withParameters().
             /** @var array{request: Request, user: Authenticatable, client: Client, scopes: list<Scope>, authToken: string} $parameters */
             return app(ConsentPageService::class)->render($parameters);
