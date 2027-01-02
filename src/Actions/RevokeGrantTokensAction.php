@@ -58,17 +58,22 @@ final class RevokeGrantTokensAction
     /** Revokes the token family without relying on the package bookkeeping tables. */
     private function revokePassportTokens(GrantRecordData $grant): void
     {
-        // Ids read first, a page at a time: MySQL refuses an UPDATE whose subquery reads the same
-        // table (error 1093), and a long-lived grant has too many tokens for one statement.
-        $grantAccessTokens = Passport::token()->newQuery()->useWritePdo()
+        // Ids read first: MySQL refuses an UPDATE whose subquery reads the same table (error 1093).
+        // shortcut: the id set is read whole, in one statement, so every write acts on one snapshot; page this read too if a grant's token list ever outgrows one result set.
+        $grantAccessTokenPages = KeysetPages::current()->chunks(Passport::token()->newQuery()->useWritePdo()
             ->where('client_id', $grant->clientId)
             ->where(GrantBindingColumn::from($this->config), $this->grantStore->bindingKey($grant))
-            ->toBase();
+            ->pluck('id')
+            ->all());
 
-        KeysetPages::current()->each($grantAccessTokens, 'id', static function (array $grantAccessTokenIds): void {
+        // Every refresh token before any access token: erasure and revocation lock in that order.
+        foreach ($grantAccessTokenPages as $grantAccessTokenIds) {
             Passport::refreshToken()->newQuery()->whereIn('access_token_id', $grantAccessTokenIds)->update(['revoked' => true]);
+        }
+
+        foreach ($grantAccessTokenPages as $grantAccessTokenIds) {
             Passport::token()->newQuery()->whereIn('id', $grantAccessTokenIds)->update(['revoked' => true]);
-        });
+        }
     }
 
     /** The caller holds the client metadata lock in a transaction on the Passport primary. */

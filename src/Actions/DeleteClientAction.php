@@ -34,12 +34,18 @@ final class DeleteClientAction
     {
         PendingRevocationsService::lockClient($clientId);
 
-        // Ids read first, a page at a time: MySQL refuses an UPDATE or DELETE whose subquery reads
-        // the same table, and a widely used client has too many tokens for one statement.
-        KeysetPages::current()->each(Passport::token()->newQuery()->useWritePdo()->where('client_id', $clientId)->toBase(), 'id', static function (array $accessTokenIds): void {
+        // Ids read first: MySQL refuses an UPDATE or DELETE whose subquery reads the same table.
+        // shortcut: the id set is read whole, in one statement, so every write acts on one snapshot; page this read too if a client's token list ever outgrows one result set.
+        $accessTokenPages = KeysetPages::current()->chunks(Passport::token()->newQuery()->useWritePdo()->where('client_id', $clientId)->pluck('id')->all());
+
+        // Every refresh token before any access token: erasure and revocation lock in that order.
+        foreach ($accessTokenPages as $accessTokenIds) {
             Passport::refreshToken()->newQuery()->whereIn('access_token_id', $accessTokenIds)->delete();
+        }
+
+        foreach ($accessTokenPages as $accessTokenIds) {
             Passport::token()->newQuery()->whereIn('id', $accessTokenIds)->delete();
-        });
+        }
         Passport::authCode()->newQuery()->where('client_id', $clientId)->delete();
         GrantBindingsService::query()->where('client_id', $clientId)->delete();
         OAuthClientMetadata::query()->where('client_id', $clientId)->delete();

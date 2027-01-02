@@ -39,8 +39,6 @@ use SensitiveParameter;
  */
 final class McpOAuthExporter
 {
-    private const string PAGE_KEY = 'mcp_oauth_page_key';
-
     /**
      * Takes the eraser's arguments, minus the mode, the identifiers (the
      * package stores no free-text identifier to search) and the dry run.
@@ -206,9 +204,14 @@ final class McpOAuthExporter
     }
 
     /**
-     * Reads the store a page of primary keys at a time, in key order, so no
-     * statement loads a person's whole history. The pages share the export's
-     * transaction, as the attribution check requires.
+     * Reads the store's primary keys once, then its rows a page of those keys
+     * at a time, in key order, so no statement loads a person's whole history
+     * and the store is one snapshot: a row written meanwhile neither joins nor
+     * leaves it. The pages share the export's transaction, as the attribution
+     * check requires.
+     *
+     * shortcut: the keys are read whole, in one statement, for that snapshot;
+     * page the read if one person's rows ever outgrow one result set.
      *
      * @param  array{columns: list<string>, booleans: list<string>, instants: list<string>, reference?: string}  $store
      * @return list<array<string, scalar|null>>
@@ -216,38 +219,41 @@ final class McpOAuthExporter
     private static function rows(Builder $query, string $key, array $store, ?Builder $registration, string $storageTimezone): array
     {
         $rows = [];
-        // The key under an alias of its own: not every store exports its key.
-        $projection = (clone $query)->select($store['columns'])->addSelect("{$key} as ".self::PAGE_KEY);
+        // By key alone: the subject's selection was applied once, when the keys were read.
+        $projection = $query->newQuery()->useWritePdo()->from($query->from)->select($store['columns'])->orderBy($key);
 
         if ($registration !== null) {
             $projection->addSelect(['client_registered' => $registration]);
         }
 
-        foreach ($projection->lazyById(KeysetPages::current()->rowsPerPage, $key, self::PAGE_KEY) as $record) {
-            $row = [];
+        foreach (KeysetPages::current()->chunks((clone $query)->orderBy($key)->pluck($key)->all()) as $keys) {
+            foreach ((clone $projection)->whereIn($key, $keys)->get() as $record) {
+                $row = [];
 
-            foreach ($store['columns'] as $column) {
-                /** @var scalar|null $value every exported column is a scalar column */
-                $value = $record->{$column};
-                $row[$column] = match (true) {
-                    $value === null => null,
-                    in_array($column, $store['booleans'], true) => (bool) $value,
-                    in_array($column, $store['instants'], true) => Carbon::parse((string) $value, $storageTimezone)->utc()->format('Y-m-d\TH:i:s\Z'),
-                    default => $value,
-                };
+                foreach ($store['columns'] as $column) {
+                    /** @var scalar|null $value every exported column is a scalar column */
+                    $value = $record->{$column};
+                    $row[$column] = match (true) {
+                        $value === null => null,
+                        in_array($column, $store['booleans'], true) => (bool) $value,
+                        in_array($column, $store['instants'], true) => Carbon::parse((string) $value, $storageTimezone)->utc()->format('Y-m-d\TH:i:s\Z'),
+                        default => $value,
+                    };
+                }
+
+                if ($registration !== null) {
+                    /** @var int|string $registeredCount a count, a numeric string on some drivers */
+                    $registeredCount = $record->client_registered;
+                    $row['client_registered'] = (int) $registeredCount > 0;
+                }
+
+                if (isset($store['reference'])) {
+                    $row['action'] = $store['reference'];
+                }
+
+                $rows[] = $row;
+
             }
-
-            if ($registration !== null) {
-                /** @var int|string $registeredCount a count, a numeric string on some drivers */
-                $registeredCount = $record->client_registered;
-                $row['client_registered'] = (int) $registeredCount > 0;
-            }
-
-            if (isset($store['reference'])) {
-                $row['action'] = $store['reference'];
-            }
-
-            $rows[] = $row;
         }
 
         return $rows;

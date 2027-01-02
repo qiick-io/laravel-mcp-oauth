@@ -378,7 +378,10 @@ Passport credentials in one tenant. Unscoped Passport credentials, detached
 refresh tokens and the instance-wide blocklist are outside a scoped run.
 Use `dryRun: true` to preview the counts. A real run dispatches
 `Qiick\McpOAuth\Events\SubjectErasedEvent` after commit with the counts-only
-`ErasureReport`. The product owns the user row, grants and sessions.
+`ErasureReport`. After commit a second pass also erases rows that a concurrent
+refresh committed meanwhile; the event counts both passes. Called inside your
+own transaction, `erase()` returns before that commit, so its returned report
+holds the first pass only. The product owns the user row, grants and sessions.
 
 ## Personal data export
 

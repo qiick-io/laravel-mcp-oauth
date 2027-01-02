@@ -314,11 +314,8 @@ final class FamilyRevokingRefreshTokenRepository extends RefreshTokenRepository
                     ->where('client_id', $clientId)->where('user_identifier', $userIdentifier), RevocationReasonEnum::Reuse);
             }
 
-            $revokedTokenCount = 0;
-            // A page of ids at a time: a long-lived family has too many tokens for one statement.
-            KeysetPages::current()->each($familyQuery->toBase(), 'id', function (array $familyAccessTokenIds) use (&$revokedTokenCount): void {
-                $revokedTokenCount += $this->revokeFamilyTokens($familyAccessTokenIds);
-            });
+            // shortcut: the id set is read whole, in one statement, so every write acts on one snapshot; page this read too if a family ever outgrows one result set.
+            $revokedTokenCount = $this->revokeFamilyTokens(KeysetPages::current()->chunks($familyQuery->pluck('id')->all()));
 
             // A purged grant may leave an internal binding key. Only a public grant UUID can enter the event.
             if ($canRevokeGrant) {
@@ -339,21 +336,31 @@ final class FamilyRevokingRefreshTokenRepository extends RefreshTokenRepository
 
     /**
      * Revokes the family's refresh and access tokens under the caller's primary
-     * transaction and returns how many were still live.
+     * transaction, a page of ids per statement, and returns how many were still
+     * live. Every refresh token before any access token: erasure and revocation
+     * lock in that order.
      *
-     * @param  array<array-key, mixed>  $familyAccessTokenIds
+     * @param  list<list<mixed>>  $familyAccessTokenPages
      */
-    private function revokeFamilyTokens(array $familyAccessTokenIds): int
+    private function revokeFamilyTokens(array $familyAccessTokenPages): int
     {
-        $revokedRefreshTokens = Passport::refreshToken()->newQuery()
-            ->whereIn('access_token_id', $familyAccessTokenIds)
-            ->where('revoked', false)
-            ->update(['revoked' => true]);
+        $revokedTokenCount = 0;
 
-        return $revokedRefreshTokens + Passport::token()->newQuery()
-            ->whereIn('id', $familyAccessTokenIds)
-            ->where('revoked', false)
-            ->update(['revoked' => true]);
+        foreach ($familyAccessTokenPages as $familyAccessTokenIds) {
+            $revokedTokenCount += Passport::refreshToken()->newQuery()
+                ->whereIn('access_token_id', $familyAccessTokenIds)
+                ->where('revoked', false)
+                ->update(['revoked' => true]);
+        }
+
+        foreach ($familyAccessTokenPages as $familyAccessTokenIds) {
+            $revokedTokenCount += Passport::token()->newQuery()
+                ->whereIn('id', $familyAccessTokenIds)
+                ->where('revoked', false)
+                ->update(['revoked' => true]);
+        }
+
+        return $revokedTokenCount;
     }
 
     /**

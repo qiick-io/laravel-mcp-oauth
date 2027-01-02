@@ -6,14 +6,12 @@ namespace Qiick\McpOAuth\Internal;
 
 use Closure;
 use Illuminate\Database\Query\Builder;
-use Illuminate\Support\Collection;
-use Illuminate\Support\LazyCollection;
 
 /**
- * Reads the keys a query selects in ascending pages of one indexed key
- * (`where key > last order by key limit n`), so no statement loads a set that
- * grows with user data (a person's tokens, a client's tokens, a grant's family).
- * A row written or deleted behind the cursor never shifts a later page.
+ * Bounds the statements that touch a set growing with user data. Revocation,
+ * erasure and export read their id set once, for one snapshot, and write or
+ * read it a page of ids at a time (chunks()). Other reads page by one indexed
+ * key as they go (each(): `where key > last order by key limit n`).
  *
  * Resolved from the container: tests bind a smaller page to cross page
  * boundaries with a few rows.
@@ -22,6 +20,8 @@ use Illuminate\Support\LazyCollection;
  */
 final readonly class KeysetPages
 {
+    private const string CURSOR = 'mcp_oauth_keyset_key';
+
     /** @var positive-int */
     public int $rowsPerPage;
 
@@ -42,26 +42,46 @@ final readonly class KeysetPages
     }
 
     /**
-     * The keys, one page per statement, read as the caller iterates.
+     * Splits a fixed set of ids, read once, into pages for the writes or reads
+     * that follow, so no statement binds more than a page of them.
      *
-     * @return LazyCollection<int, mixed>
+     * @param  array<array-key, mixed>  $ids
+     * @return list<list<mixed>>
      */
-    public function keys(Builder $rows, string $key): LazyCollection
+    public function chunks(array $ids): array
     {
-        return (clone $rows)->select($key)->lazyById($this->rowsPerPage, $key)->map(static fn (object $row): mixed => $row->{$key});
+        return array_chunk($ids, $this->rowsPerPage);
     }
 
     /**
-     * Calls $each with the keys of one page at a time.
+     * Calls $each with the keys of one page at a time, read as the pages go. The
+     * cursor column is qualified and aliased, and every other order is dropped:
+     * a model scope's own sort would otherwise lead the ORDER BY and make the
+     * `key > last` cursor skip rows. The query's filters all stay.
      *
      * @param  Closure(list<mixed>): void  $each
      */
     public function each(Builder $rows, string $key, Closure $each): void
     {
-        (clone $rows)->select($key)->chunkById($this->rowsPerPage, static function (Collection $page) use ($key, $each): void {
-            /** @var list<mixed> $keys a chunk is a list, and so is its pluck */
-            $keys = $page->pluck($key)->all();
-            $each($keys);
-        }, $key);
+        /** @var string $table every caller pages a plain table, never an alias or a subquery */
+        $table = $rows->from;
+        $column = "{$table}.{$key}";
+        $last = null;
+
+        do {
+            $page = (clone $rows)->reorder()->select("{$column} as ".self::CURSOR)->orderBy($column)->limit($this->rowsPerPage);
+
+            if ($last !== null) {
+                $page->where($column, '>', $last);
+            }
+
+            /** @var list<mixed> $keys */
+            $keys = $page->pluck(self::CURSOR)->all();
+
+            if ($keys !== []) {
+                $each($keys);
+                $last = $keys[array_key_last($keys)];
+            }
+        } while (count($keys) === $this->rowsPerPage);
     }
 }

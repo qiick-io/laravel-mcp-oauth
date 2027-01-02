@@ -15,7 +15,6 @@ use League\OAuth2\Server\Exception\OAuthServerException;
 use Qiick\McpOAuth\Data\AccessTokenClaimsData;
 use Qiick\McpOAuth\Data\TokenResourceSelectionData;
 use Qiick\McpOAuth\Internal\GrantBindingColumn;
-use Qiick\McpOAuth\Internal\KeysetPages;
 use Qiick\McpOAuth\Internal\PassportUserIdentifier;
 use Qiick\McpOAuth\McpOAuthServer;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
@@ -100,9 +99,10 @@ final class ResourceAccessTokenRepository extends AccessTokenRepository
             ->where($bindingColumn, $binding)
             ->where('audience', $selection->identifier)
             ->where('revoked', false)
-            ->select(['id', 'audience'])
-            // A page of ids at a time: a heavy client identity can hold many audience tokens.
-            ->lazyById(KeysetPages::current()->rowsPerPage);
+            // shortcut: read whole, in one statement, so the revocation acts on one snapshot and no
+            // scope sort can skip a token; each token is then revoked on its own. Page this read if one
+            // grant's tokens for one resource ever outgrow one result set.
+            ->get(['id', 'audience']);
 
         foreach ($tokens as $token) {
             // The audience comparison is case-sensitive on every supported database.

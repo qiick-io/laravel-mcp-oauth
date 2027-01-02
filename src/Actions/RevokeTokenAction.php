@@ -200,20 +200,25 @@ final class RevokeTokenAction
     private function revokeFamilyTokens(Token $accessToken): int
     {
         $bindingColumn = GrantBindingColumn::from($this->config);
-        $familyAccessTokens = Passport::token()->newQuery()
+        // shortcut: the id set is read whole, in one statement, so every write acts on one snapshot; page this read too if a family ever outgrows one result set.
+        $familyAccessTokenPages = KeysetPages::current()->chunks(Passport::token()->newQuery()
             ->where('client_id', $accessToken->getAttribute('client_id'))
             ->where('user_id', $accessToken->getAttribute('user_id'))
             ->where($bindingColumn, $accessToken->getAttribute($bindingColumn))
-            ->toBase();
+            ->pluck('id')
+            ->all());
         $changedCount = 0;
 
-        // A page of ids at a time: a long-lived family has too many tokens for one statement.
-        KeysetPages::current()->each($familyAccessTokens, 'id', static function (array $familyAccessTokenIds) use (&$changedCount): void {
+        // Every refresh token before any access token: erasure and revocation lock in that order.
+        foreach ($familyAccessTokenPages as $familyAccessTokenIds) {
             /** @var int $removedRefreshTokenCount */
             $removedRefreshTokenCount = Passport::refreshToken()->newQuery()->whereIn('access_token_id', $familyAccessTokenIds)->delete();
-            $changedCount += $removedRefreshTokenCount
-                + Passport::token()->newQuery()->whereIn('id', $familyAccessTokenIds)->where('revoked', false)->update(['revoked' => true]);
-        });
+            $changedCount += $removedRefreshTokenCount;
+        }
+
+        foreach ($familyAccessTokenPages as $familyAccessTokenIds) {
+            $changedCount += Passport::token()->newQuery()->whereIn('id', $familyAccessTokenIds)->where('revoked', false)->update(['revoked' => true]);
+        }
 
         return $changedCount;
     }

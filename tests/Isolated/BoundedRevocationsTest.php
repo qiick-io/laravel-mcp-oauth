@@ -2,11 +2,13 @@
 
 declare(strict_types=1);
 
+use Illuminate\Database\Eloquent\Builder as EloquentBuilder;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Laravel\Passport\Client;
 use Laravel\Passport\Passport;
+use Laravel\Passport\Token;
 use Qiick\McpOAuth\Actions\DeleteClientAction;
 use Qiick\McpOAuth\Actions\RevokeGrantTokensAction;
 use Qiick\McpOAuth\Bridge\ResourceAccessTokenRepository;
@@ -15,6 +17,8 @@ use Qiick\McpOAuth\Data\PendingRevocationData;
 use Qiick\McpOAuth\Data\TokenResourceSelectionData;
 use Qiick\McpOAuth\Enums\RevocationReasonEnum;
 use Qiick\McpOAuth\Internal\KeysetPages;
+use Qiick\McpOAuth\Models\OAuthBlockedRedirectHost;
+use Qiick\McpOAuth\RedirectUriGuard;
 use Qiick\McpOAuth\Services\ConnectedAppsService;
 use Qiick\McpOAuth\Services\PendingRevocationsService;
 use Qiick\McpOAuth\Tests\Support\AuthorizeFlowTestCase;
@@ -29,9 +33,9 @@ uses(AuthorizeFlowTestCase::class);
  */
 
 /** Seeds an access token with its refresh token, as Passport stores them. */
-function boundedToken(string $clientId, string $bindingKey, string $audience = AuthorizeFlowTestCase::RESOURCE): string
+function boundedToken(string $clientId, string $bindingKey, string $audience = AuthorizeFlowTestCase::RESOURCE, ?string $accessTokenId = null): string
 {
-    $accessTokenId = Str::random(80);
+    $accessTokenId ??= Str::random(80);
     DB::table('oauth_access_tokens')->insert([
         'id' => $accessTokenId, 'user_id' => 7, 'client_id' => $clientId, 'name' => null, 'scopes' => '["mcp:use"]', 'revoked' => false,
         'grant_binding_id' => $bindingKey, 'audience' => $audience, 'created_at' => now(), 'updated_at' => now(), 'expires_at' => now()->addHour(),
@@ -73,39 +77,63 @@ function countedSelects(string $table, Closure $run): int
     return $count;
 }
 
-/** @return list<string> every statement that reads access token ids */
-function accessTokenIdReads(Closure $run): array
+/**
+ * The token statements a run makes, in order: `read` for a read of access token
+ * ids, else the written table and how many ids the statement binds.
+ *
+ * @return list<string>
+ */
+function tokenStatements(Closure $run): array
 {
-    $reads = [];
-    DB::listen(static function (QueryExecuted $query) use (&$reads): void {
+    $statements = [];
+    DB::listen(static function (QueryExecuted $query) use (&$statements): void {
         $sql = str_replace(['`', '"'], '', strtolower($query->sql));
 
         if (str_starts_with($sql, 'select id from oauth_access_tokens where')) {
-            $reads[] = $sql;
+            $statements[] = str_contains($sql, ' limit ') ? 'paged read' : 'read';
+        } elseif (preg_match('/^(update|delete from) (oauth_refresh_tokens|oauth_access_tokens) /', $sql, $match) === 1) {
+            $statements[] = $match[2].' x'.count($query->bindings);
         }
     });
     $run();
 
-    return $reads;
+    return $statements;
 }
 
-it('revokes every token of a grant, a page of ids at a time', function (): void {
+/** A Passport token model whose scope sorts newest first, as a product's might. */
+final class NewestFirstToken extends Token
+{
+    protected static function booted(): void
+    {
+        self::addGlobalScope('newest-first', static fn (EloquentBuilder $tokens) => $tokens->orderByDesc('created_at'));
+    }
+}
+
+it('revokes every token of a grant from one id read, every refresh token before any access token', function (): void {
     $client = $this->createClient();
     $grant = new GrantRecordData((string) Str::uuid7(), (string) $client->getKey(), '7', false, ['mcp:use'], new DateTimeImmutable, null);
     $grantTokenIds = [boundedToken($grant->clientId, $grant->id), boundedToken($grant->clientId, $grant->id), boundedToken($grant->clientId, $grant->id)];
     $otherTokenId = boundedToken($grant->clientId, (string) Str::uuid7());
+    // Newer tokens first, whatever their id: a scope sort must not make a page skip one.
+    DB::table('oauth_access_tokens')->where('id', $grantTokenIds[0])->update(['created_at' => now()->addMinute()]);
+    Passport::useTokenModel(NewestFirstToken::class);
     app()->instance(KeysetPages::class, new KeysetPages(1));
 
-    $reads = accessTokenIdReads(static fn () => app(RevokeGrantTokensAction::class)->revokePassportCredentials($grant));
+    try {
+        $statements = tokenStatements(static fn () => app(RevokeGrantTokensAction::class)->revokePassportCredentials($grant));
+    } finally {
+        Passport::useTokenModel(Token::class);
+    }
 
-    expect(DB::table('oauth_access_tokens')->whereIn('id', $grantTokenIds)->where('revoked', true)->count())->toBe(3)
+    // The revoked flag is one binding of each update, and Eloquent adds updated_at to the access token's.
+    expect($statements)->toBe(['read', ...array_fill(0, 3, 'oauth_refresh_tokens x2'), ...array_fill(0, 3, 'oauth_access_tokens x3')])
+        ->and(DB::table('oauth_access_tokens')->whereIn('id', $grantTokenIds)->where('revoked', true)->count())->toBe(3)
         ->and(DB::table('oauth_refresh_tokens')->whereIn('access_token_id', $grantTokenIds)->where('revoked', true)->count())->toBe(3)
         ->and(DB::table('oauth_access_tokens')->where('id', $otherTokenId)->value('revoked'))->toBeFalsy()
-        ->and(DB::table('oauth_refresh_tokens')->where('access_token_id', $otherTokenId)->value('revoked'))->toBeFalsy()
-        ->and($reads)->toHaveCount(4)->each->toEndWith(' limit 1');
+        ->and(DB::table('oauth_refresh_tokens')->where('access_token_id', $otherTokenId)->value('revoked'))->toBeFalsy();
 });
 
-it('deletes every token of a deleted client, a page of ids at a time', function (): void {
+it('deletes every token of a deleted client from one id read, every refresh token before any access token', function (): void {
     $client = $this->createClient();
     $clientId = (string) $client->getKey();
     $bindingKey = (string) Str::uuid7();
@@ -113,13 +141,30 @@ it('deletes every token of a deleted client, a page of ids at a time', function 
     $otherTokenId = boundedToken((string) $this->createClient()->getKey(), $bindingKey);
     app()->instance(KeysetPages::class, new KeysetPages(1));
 
-    $reads = accessTokenIdReads(static fn () => app(DeleteClientAction::class)->execute($clientId));
+    $statements = tokenStatements(static fn () => app(DeleteClientAction::class)->execute($clientId));
 
-    expect(DB::table('oauth_access_tokens')->whereIn('id', $clientTokenIds)->exists())->toBeFalse()
+    expect($statements)->toBe(['read', ...array_fill(0, 3, 'oauth_refresh_tokens x1'), ...array_fill(0, 3, 'oauth_access_tokens x1')])
+        ->and(DB::table('oauth_access_tokens')->whereIn('id', $clientTokenIds)->exists())->toBeFalse()
         ->and(DB::table('oauth_refresh_tokens')->whereIn('access_token_id', $clientTokenIds)->exists())->toBeFalse()
         ->and(DB::table('oauth_access_tokens')->pluck('id')->all())->toBe([$otherTokenId])
-        ->and(DB::table('oauth_refresh_tokens')->where('access_token_id', $otherTokenId)->exists())->toBeTrue()
-        ->and($reads)->toHaveCount(4)->each->toEndWith(' limit 1');
+        ->and(DB::table('oauth_refresh_tokens')->where('access_token_id', $otherTokenId)->exists())->toBeTrue();
+});
+
+it('pages a scoped query by its own key, whatever sort the scope adds', function (): void {
+    $clientId = (string) $this->createClient()->getKey();
+    // Stored in descending id order, and the newest has the highest id: a cursor under the scope's
+    // sort, or under no sort at all, would stop after it.
+    $tokenIds = array_map(static fn (string $id): string => boundedToken($clientId, $id, accessTokenId: $id), ['token-c', 'token-b', 'token-a']);
+    DB::table('oauth_access_tokens')->where('id', 'token-c')->update(['created_at' => now()->addMinute()]);
+    $pages = [];
+
+    (new KeysetPages(1))->each(NewestFirstToken::query()->where('client_id', $clientId)->toBase(), 'id', static function (array $ids) use (&$pages): void {
+        $pages[] = $ids;
+    });
+
+    sort($tokenIds);
+
+    expect($pages)->toBe(array_map(static fn (string $id): array => [$id], $tokenIds));
 });
 
 it('revokes every token of a grant for the selected resource, a page at a time', function (): void {
@@ -183,6 +228,15 @@ it('names every pending revocation among more asked grants than one page', funct
         ->and($lookups)->toBe(2);
 });
 
+it('names a pending revocation once when its grant is asked for on several pages', function (): void {
+    $pendingGrant = boundedPendingGrant($this);
+    $activeGrant = boundedPendingGrant($this);
+    boundedClaim($pendingGrant);
+    app()->instance(KeysetPages::class, new KeysetPages(1));
+
+    expect(app(ConnectedAppsService::class)->pendingRevocationsOf([$pendingGrant->id, $activeGrant->id, $pendingGrant->id]))->toBe([$pendingGrant->id]);
+});
+
 it('names the client of every connected app when the clients span several pages', function (): void {
     $user = (fn (): TestUser => $this->createUser())->call($this);
     $clients = [$this->createClient(), $this->createClient(), $this->createClient()];
@@ -206,4 +260,18 @@ it('names the client of every connected app when the clients span several pages'
 
 it('reads a thousand rows per page unless a test binds a smaller page', function (): void {
     expect(app(KeysetPages::class)->rowsPerPage)->toBe(1000);
+});
+
+it('blocks a host whose block sits on the last page of the catalog', function (): void {
+    foreach (['first.example', 'second.example', 'third.example'] as $host) {
+        OAuthBlockedRedirectHost::query()->create(['host' => $host]);
+    }
+
+    app()->instance(KeysetPages::class, new KeysetPages(1));
+    $guard = new RedirectUriGuard;
+
+    expect($guard->isHostBlocked('third.example'))->toBeTrue()
+        ->and($guard->isHostBlocked('app.third.example'))->toBeTrue()
+        ->and($guard->isHostBlocked('first.example'))->toBeTrue()
+        ->and($guard->isHostBlocked('fourth.example'))->toBeFalse();
 });

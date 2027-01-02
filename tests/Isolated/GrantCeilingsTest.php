@@ -32,6 +32,7 @@ use Qiick\McpOAuth\Erasure\McpOAuthEraser;
 use Qiick\McpOAuth\Events\McpClientOrganisationReassignedEvent;
 use Qiick\McpOAuth\Export\McpOAuthExporter;
 use Qiick\McpOAuth\Internal\ConsumedAuthCodeGrant;
+use Qiick\McpOAuth\Internal\KeysetPages;
 use Qiick\McpOAuth\McpOAuthRoutes;
 use Qiick\McpOAuth\Models\OAuthAuthCodeExchange;
 use Qiick\McpOAuth\Models\OAuthClientMetadata;
@@ -330,6 +331,39 @@ it('retires the prior witness on re-consent when the product has already removed
     approveCeilingGrant($this, $client, $user, $organisation);
 
     expect(GrantBindingsService::query()->where('grant_id', $previousGrantId)->value('revoked_at'))->not->toBeNull();
+});
+
+it('retires and revokes every earlier grant of the principal on re-consent, past the first page', function (): void {
+    $organisation = (string) Str::uuid7();
+    $this->enableOAuth(ceilingConsentOptions([$organisation]));
+    McpOAuthRoutes::register();
+    $client = $this->createClient();
+    $user = $this->createUser();
+    approveCeilingGrant($this, $client, $user, $organisation);
+    $first = (array) GrantBindingsService::query()->sole();
+    $earlierGrantIds = [$first['grant_id']];
+
+    // Automation left two more active grants of the same principal, on later pages.
+    foreach ([1, 2] as $copy) {
+        // Revoked in the product already, so the store never hands it back as the new grant. The ids
+        // sort after every generated one, so the grants sit on the last pages.
+        $grant = new GrantRecordData("ffffffff-ffff-7fff-bfff-fffffffffff{$copy}", (string) $client->getKey(), (string) $user->getKey(), true, ['mcp:read'], new DateTimeImmutable, null);
+        $this->grantStore()->seed($grant);
+        // Seeding binds the grant; move that binding under the first grant's principal, still active.
+        GrantBindingsService::query()->where('grant_id', $grant->id)->update(['client_id' => $first['client_id'], 'principal_id' => $first['principal_id'], 'organisation_id' => $first['organisation_id'], 'revoked_at' => null]);
+        $earlierGrantIds[] = $grant->id;
+    }
+
+    $lastTokenId = Str::random(80);
+    DB::table('oauth_access_tokens')->insert(['id' => $lastTokenId, 'user_id' => $user->getKey(), 'client_id' => $client->getKey(), 'grant_binding_id' => end($earlierGrantIds), 'scopes' => '["mcp:use"]', 'revoked' => false, 'created_at' => now(), 'updated_at' => now(), 'expires_at' => now()->addHour()]);
+    app()->instance(KeysetPages::class, new KeysetPages(1));
+
+    approveCeilingGrant($this, $client, $user, $organisation);
+
+    expect(GrantBindingsService::query()->whereIn('grant_id', $earlierGrantIds)->whereNull('revoked_at')->exists())->toBeFalse()
+        ->and(GrantBindingsService::query()->whereIn('grant_id', $earlierGrantIds)->distinct()->pluck('revocation_reason')->all())->toBe(['reconsent'])
+        ->and(DB::table('oauth_access_tokens')->where('id', $lastTokenId)->value('revoked'))->toBeTruthy()
+        ->and(GrantBindingsService::query()->whereNull('revoked_at')->count())->toBe(1);
 });
 
 it('rejects a product grant that does not match the approved client and owner', function (string $mismatch): void {

@@ -10,8 +10,10 @@ declare(strict_types=1);
 
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Str;
 use Qiick\McpOAuth\Erasure\McpOAuthEraser;
+use Qiick\McpOAuth\Events\SubjectErasedEvent;
 use Qiick\McpOAuth\Export\McpOAuthExporter;
 use Qiick\McpOAuth\Internal\KeysetPages;
 use Qiick\Standards\Erasure\Support\ErasureFixture;
@@ -74,7 +76,29 @@ function recordStatements(Closure $run): array
     return $statements;
 }
 
-it('exports the same rows a page of one key at a time, with no statement reading a whole store', function (): void {
+/** Runs $then once, right after the first statement that matches $pattern. */
+function afterFirst(string $pattern, Closure $then): void
+{
+    $isDone = false;
+    DB::listen(static function (QueryExecuted $query) use ($pattern, $then, &$isDone): void {
+        if (! $isDone && preg_match($pattern, str_replace(['`', '"'], '', strtolower($query->sql))) === 1) {
+            $isDone = true;
+            $then();
+        }
+    });
+}
+
+/** Copies one of the person's access tokens under an id that sorts after ('z') or before ('0') all of theirs. */
+function laterAccessTokenOf(ErasurePerson $person, string $fill = 'z'): string
+{
+    $token = (array) DB::table('oauth_access_tokens')->where('user_id', $person->userId)->first();
+    $token['id'] = $person->userPublicId.str_repeat($fill, 44);
+    DB::table('oauth_access_tokens')->insert($token);
+
+    return $token['id'];
+}
+
+it('exports the same rows a page of one key at a time, after one read of the keys', function (): void {
     [$subject] = pagedSubjectAndBystander();
     $exporter = app(McpOAuthExporter::class);
     $whole = $exporter->export($subject->userId, $subject->userPublicId, $subject->publicIds);
@@ -88,39 +112,88 @@ it('exports the same rows a page of one key at a time, with no statement reading
     expect($paged)->toBe($whole);
 
     foreach ($paged as $table => $store) {
+        $reads = storeReads($statements, $table);
+        $pages = array_values(array_filter($reads, static fn (string $sql): bool => preg_match('/ where [a-z_]+ in \(\?\) order by [a-z_]+ asc$/', $sql) === 1));
+
+        // One read of the keys, then one statement per key.
         expect(count($store['rows']))->toBeGreaterThan(1, $table)
-            ->and(storeReads($statements, $table))->toHaveCount(count($store['rows']) + 1, $table)
-            ->each->toEndWith(' limit 1');
+            ->and($reads)->toHaveCount(count($store['rows']) + 1, $table)
+            ->and($pages)->toHaveCount(count($store['rows']), $table);
     }
 });
 
-it('erases exactly the rows of a whole-set read a page of one key at a time, leaving the bystander', function (): void {
+it('exports each store as it was when its keys were read, even when a row joins between pages', function (): void {
+    [$subject] = pagedSubjectAndBystander();
+    $exporter = app(McpOAuthExporter::class);
+    $before = $exporter->export($subject->userId, $subject->userPublicId, $subject->publicIds);
+    app()->instance(KeysetPages::class, new KeysetPages(1));
+    afterFirst('/^select .* from oauth_access_tokens where id in \(\?\)/', static fn () => laterAccessTokenOf($subject));
+
+    $export = $exporter->export($subject->userId, $subject->userPublicId, $subject->publicIds);
+
+    expect($export['oauth_access_tokens']['rows'])->toBe($before['oauth_access_tokens']['rows'])
+        ->and(DB::table('oauth_access_tokens')->where('user_id', $subject->userId)->count())->toBe(count($before['oauth_access_tokens']['rows']) + 1);
+});
+
+it('erases exactly the rows of the dry run, leaving the bystander', function (): void {
     [$subject, $bystander] = pagedSubjectAndBystander();
     $exporter = app(McpOAuthExporter::class);
     $eraser = app(McpOAuthEraser::class);
     $bystanderExport = $exporter->export($bystander->userId, $bystander->userPublicId, $bystander->publicIds);
     $planned = $eraser->erase(...$subject->arguments(McpOAuthEraser::DELETE, isDryRun: true));
 
-    app()->instance(KeysetPages::class, new KeysetPages(1));
-    $report = null;
-    $statements = recordStatements(static function () use ($eraser, $subject, &$report): void {
-        $report = $eraser->erase(...$subject->arguments(McpOAuthEraser::DELETE));
-    });
+    $report = $eraser->erase(...$subject->arguments(McpOAuthEraser::DELETE));
 
-    expect($report?->stores)->toBe($planned->stores)
+    expect($report->stores)->toBe($planned->stores)
         ->and($exporter->export($bystander->userId, $bystander->userPublicId, $bystander->publicIds))->toBe($bystanderExport);
 
     $left = $exporter->export($subject->userId, $subject->userPublicId, $subject->publicIds);
 
     foreach ($planned->stores as $table => $counts) {
-        if (str_contains($table, ':')) {
-            continue;
+        if (! str_contains($table, ':')) {
+            // Consent evidence stays, unlinked from the person; everything else goes.
+            expect($left[$table]['rows'])->toBe([], $table)
+                ->and($counts['deleted'] + $counts['anonymised'])->toBeGreaterThan(1, $table);
         }
-
-        // Consent evidence stays, unlinked from the person; everything else goes.
-        expect($left[$table]['rows'])->toBe([], $table)
-            ->and($counts['deleted'] + $counts['anonymised'])->toBeGreaterThan(1, $table)
-            ->and(storeReads($statements, $table))->not->toBe([], $table)
-            ->each->toEndWith(' limit 1');
     }
+});
+
+it('erases a refresh token it attributed even when its access token goes before the refresh token is reached', function (): void {
+    [$subject] = pagedSubjectAndBystander();
+    $refreshTokenIds = DB::table('oauth_refresh_tokens')->whereIn('access_token_id', DB::table('oauth_access_tokens')->where('user_id', $subject->userId)->select('id'))->pluck('id')->all();
+    app()->instance(KeysetPages::class, new KeysetPages(1));
+    // Passport's purge removes the access token of the last refresh token meanwhile: it now names no one.
+    afterFirst('/^select id from oauth_refresh_tokens where/', static function () use ($refreshTokenIds): void {
+        $accessTokenId = DB::table('oauth_refresh_tokens')->where('id', max($refreshTokenIds))->value('access_token_id');
+        DB::table('oauth_access_tokens')->where('id', $accessTokenId)->delete();
+    });
+
+    $report = app(McpOAuthEraser::class)->erase(...$subject->arguments(McpOAuthEraser::DELETE));
+
+    expect(DB::table('oauth_refresh_tokens')->whereIn('id', $refreshTokenIds)->exists())->toBeFalse()
+        ->and($report->stores['oauth_refresh_tokens']['deleted'])->toBe(count($refreshTokenIds));
+});
+
+it('reports the rows the straggler pass erases, in the result and the event', function (): void {
+    [$subject] = pagedSubjectAndBystander();
+    $planned = app(McpOAuthEraser::class)->erase(...$subject->arguments(McpOAuthEraser::DELETE, isDryRun: true));
+    $events = [];
+    Event::listen(SubjectErasedEvent::class, static function (SubjectErasedEvent $event) use (&$events): void {
+        $events[] = $event;
+    });
+    app()->instance(KeysetPages::class, new KeysetPages(1));
+    // A token committed after the first pass read the person's access tokens, sorting before all of
+    // them so no later read of that pass could reach it: only the straggler pass sees it.
+    $lateTokenId = null;
+    afterFirst('/^select id from oauth_access_tokens where/', static function () use ($subject, &$lateTokenId): void {
+        $lateTokenId = laterAccessTokenOf($subject, '0');
+    });
+
+    $report = app(McpOAuthEraser::class)->erase(...$subject->arguments(McpOAuthEraser::DELETE));
+    $expected = $planned->stores['oauth_access_tokens']['deleted'] + 1;
+
+    expect(DB::table('oauth_access_tokens')->where('id', $lateTokenId)->exists())->toBeFalse()
+        ->and($report->stores['oauth_access_tokens']['deleted'])->toBe($expected)
+        ->and($events)->toHaveCount(1)
+        ->and($events[0]->report->stores)->toBe($report->stores);
 });
