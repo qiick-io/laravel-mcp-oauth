@@ -127,14 +127,17 @@ final class ConnectedAppsService
     {
         $pendingGrantIds = [];
 
-        // A page of the distinct given ids per statement: the caller passes a whole grant list.
-        foreach (KeysetPages::current()->chunks(array_unique($grantIds)) as $pageGrantIds) {
-            /** @var list<string> $pagePendingGrantIds */
-            $pagePendingGrantIds = PendingRevocationsService::query()->whereIn('grant_id', $pageGrantIds)->pluck('grant_id')->all();
-            $pendingGrantIds = [...$pendingGrantIds, ...$pagePendingGrantIds];
+        // A page of the given ids per statement: the caller passes a whole grant list. Keyed by the
+        // stored id, so one grant asked for twice, or under two spellings PostgreSQL's uuid type
+        // treats as equal, is named once.
+        foreach (KeysetPages::current()->chunks($grantIds) as $pageGrantIds) {
+            foreach (PendingRevocationsService::query()->whereIn('grant_id', $pageGrantIds)->pluck('grant_id') as $pendingGrantId) {
+                /** @var string $pendingGrantId */
+                $pendingGrantIds[$pendingGrantId] = $pendingGrantId;
+            }
         }
 
-        return $pendingGrantIds;
+        return array_values($pendingGrantIds);
     }
 
     /**

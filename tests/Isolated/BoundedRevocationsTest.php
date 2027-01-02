@@ -232,13 +232,16 @@ it('names every pending revocation among more asked grants than one page', funct
         ->and($lookups)->toBe(2);
 });
 
-it('names a pending revocation once when its grant is asked for on several pages', function (): void {
+it('names a pending revocation once when its grant is asked for on several pages, in any spelling', function (): void {
     $pendingGrant = boundedPendingGrant($this);
     $activeGrant = boundedPendingGrant($this);
     boundedClaim($pendingGrant);
     app()->instance(KeysetPages::class, new KeysetPages(1));
 
-    expect(app(ConnectedAppsService::class)->pendingRevocationsOf([$pendingGrant->id, $activeGrant->id, $pendingGrant->id]))->toBe([$pendingGrant->id]);
+    // PostgreSQL's uuid type, and MySQL's case-insensitive collation, match the upper-case spelling too.
+    $asked = [$pendingGrant->id, $activeGrant->id, strtoupper($pendingGrant->id), $pendingGrant->id];
+
+    expect(app(ConnectedAppsService::class)->pendingRevocationsOf($asked))->toBe([$pendingGrant->id]);
 });
 
 it('names the client of every connected app when the clients span several pages', function (): void {

@@ -207,3 +207,16 @@ it('reports the rows the straggler pass erases, in the result and the event', fu
         ->and($events)->toHaveCount(1)
         ->and($events[0]->report->stores)->toBe($report->stores);
 });
+
+it('reads the whole export in one repeatable-read snapshot it opens, and inherits a caller transaction', function (bool $isInCallerTransaction): void {
+    [$subject] = pagedSubjectAndBystander();
+    app()->instance(KeysetPages::class, new KeysetPages(1));
+    $run = static fn () => app(McpOAuthExporter::class)->export($subject->userId, $subject->userPublicId, $subject->publicIds);
+
+    $statements = recordStatements(static fn () => $isInCallerTransaction ? DB::transaction($run) : $run());
+    $isolation = array_keys($statements, 'set transaction isolation level repeatable read', true);
+    // SQLite transactions are serializable already; the others take the level once, first.
+    $expected = ! $isInCallerTransaction && in_array(DB::connection()->getDriverName(), ['mysql', 'mariadb', 'pgsql'], true) ? [0] : [];
+
+    expect($isolation)->toBe($expected);
+})->with(['opened by the export' => false, 'inside a caller transaction' => true]);

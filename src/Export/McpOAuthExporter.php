@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Qiick\McpOAuth\Export;
 
+use Illuminate\Database\Connection;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
@@ -39,6 +40,8 @@ use SensitiveParameter;
  */
 final class McpOAuthExporter
 {
+    private const string REPEATABLE_READ = 'SET TRANSACTION ISOLATION LEVEL REPEATABLE READ';
+
     /**
      * Takes the eraser's arguments, minus the mode, the identifiers (the
      * package stores no free-text identifier to search) and the dry run.
@@ -72,11 +75,15 @@ final class McpOAuthExporter
             throw new InvalidArgumentException('Invalid MCP OAuth export organisation identifier.');
         }
 
+        $connection = (new OAuthConsentRecord)->getConnection();
+
         try {
+            self::beforeSnapshot($connection);
             // The attribution check and every read after it share one
-            // transaction on the primary, as in erasure.
+            // transaction on the primary, as in erasure, and one snapshot.
             /** @var array<string, array{basis: 'provided'|'observed', rows: list<array<string, scalar|null>>}> $export Laravel 12 types transaction() as mixed */
-            $export = (new OAuthConsentRecord)->getConnection()->transaction(static function () use ($userId, $publicIds, $organisationId): array {
+            $export = $connection->transaction(static function () use ($connection, $userId, $publicIds, $organisationId): array {
+                self::startSnapshot($connection);
                 $subjectStores = SubjectStores::of($userId, $publicIds, 'export', $organisationId === null ? null : strtolower($organisationId));
                 $queries = [
                     ...$subjectStores->credentials,
@@ -107,6 +114,29 @@ final class McpOAuthExporter
         }
 
         return $export;
+    }
+
+    /**
+     * The export reads every store in pages, so all of them must see one
+     * snapshot: under READ COMMITTED a later page could see a revocation that an
+     * earlier page did not. Only the transaction the export opens is raised to
+     * REPEATABLE READ; inside a caller's transaction the export inherits that
+     * transaction's snapshot and isolation. MySQL and MariaDB take the level
+     * before the transaction starts, PostgreSQL as its first statement. SQLite
+     * transactions are serializable already.
+     */
+    private static function beforeSnapshot(Connection $connection): void
+    {
+        if ($connection->transactionLevel() === 0 && in_array($connection->getDriverName(), ['mysql', 'mariadb'], true)) {
+            $connection->statement(self::REPEATABLE_READ);
+        }
+    }
+
+    private static function startSnapshot(Connection $connection): void
+    {
+        if ($connection->transactionLevel() === 1 && $connection->getDriverName() === 'pgsql') {
+            $connection->statement(self::REPEATABLE_READ);
+        }
     }
 
     /**
