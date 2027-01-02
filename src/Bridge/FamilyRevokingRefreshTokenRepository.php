@@ -316,7 +316,7 @@ final class FamilyRevokingRefreshTokenRepository extends RefreshTokenRepository
 
             $revokedTokenCount = 0;
             // A page of ids at a time: a long-lived family has too many tokens for one statement.
-            KeysetPages::each($familyQuery->toBase(), 'id', function (array $familyAccessTokenIds) use (&$revokedTokenCount): void {
+            KeysetPages::current()->each($familyQuery->toBase(), 'id', function (array $familyAccessTokenIds) use (&$revokedTokenCount): void {
                 $revokedTokenCount += $this->revokeFamilyTokens($familyAccessTokenIds);
             });
 

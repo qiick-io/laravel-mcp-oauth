@@ -84,7 +84,7 @@ final class BlockedHostCatalog
             // request; query only the candidate host and its suffixes once stored hosts are
             // guaranteed to be in normalised form.
             ->select(['id', 'host', 'match_mode'])
-            ->lazyById(KeysetPages::$rowsPerPage);
+            ->lazyById(KeysetPages::current()->rowsPerPage);
         $blockedHosts = [];
 
         foreach ($blockedHostRows as $blockedHostRow) {

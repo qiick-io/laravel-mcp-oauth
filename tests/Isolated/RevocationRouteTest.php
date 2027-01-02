@@ -157,7 +157,7 @@ it('revokes a refresh token while the replica is missing its newly registered cl
 });
 
 it('revokes a refresh token with its family and grant', function (int $rowsPerPage): void {
-    KeysetPages::$rowsPerPage = $rowsPerPage;
+    app()->instance(KeysetPages::class, new KeysetPages($rowsPerPage));
     Event::fake([McpTokenRevokedEvent::class, McpRefreshTokenReusedEvent::class]);
     $this->enableOAuth();
     McpOAuthRoutes::register();

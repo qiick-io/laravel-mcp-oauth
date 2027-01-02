@@ -51,7 +51,7 @@ final readonly class SubjectAttribution
 
         // Every stored value, not DISTINCT: a case-folding collation would merge them. Read a page
         // of clients at a time; only the distinct other names, a handful, are kept.
-        foreach ((clone $clients)->whereNotNull('provider')->select([$keyName, 'provider'])->lazyById(KeysetPages::$rowsPerPage, $keyName) as $namedClient) {
+        foreach ((clone $clients)->whereNotNull('provider')->select([$keyName, 'provider'])->lazyById(KeysetPages::current()->rowsPerPage, $keyName) as $namedClient) {
             /** @var object{provider: string} $namedClient */
             $provider = $namedClient->provider;
 

@@ -81,13 +81,13 @@ final class ConnectedAppsService
      */
     private function summaries(array $grants): array
     {
-        $clientIds = array_values(array_unique(array_map(static fn (GrantRecordData $grant): string => $grant->clientId, $grants)));
+        $clientIds = array_map(static fn (GrantRecordData $grant): string => $grant->clientId, $grants);
         /** @var Collection<array-key, Client> $clientsById */
         $clientsById = new Collection;
 
         // shortcut: the grant list comes whole from GrantStoreContract; only the client join is paged, so
         // no statement binds more than a page of ids. A paged grant-store contract is a post-1.0 addition.
-        foreach (array_chunk($clientIds, KeysetPages::$rowsPerPage) as $pageClientIds) {
+        foreach (array_chunk($clientIds, KeysetPages::current()->rowsPerPage) as $pageClientIds) {
             $clientsById = $clientsById->replace(Passport::client()->newQuery()->whereKey($pageClientIds)->get()->keyBy('id'));
         }
 
@@ -128,7 +128,7 @@ final class ConnectedAppsService
         $pendingGrantIds = [];
 
         // A page of the given ids per statement: the caller passes a whole grant list.
-        foreach (array_chunk($grantIds, KeysetPages::$rowsPerPage) as $pageGrantIds) {
+        foreach (array_chunk($grantIds, KeysetPages::current()->rowsPerPage) as $pageGrantIds) {
             /** @var list<string> $pagePendingGrantIds */
             $pagePendingGrantIds = PendingRevocationsService::query()->whereIn('grant_id', $pageGrantIds)->pluck('grant_id')->all();
             $pendingGrantIds = [...$pendingGrantIds, ...$pagePendingGrantIds];

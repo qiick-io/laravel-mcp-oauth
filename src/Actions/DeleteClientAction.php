@@ -36,7 +36,7 @@ final class DeleteClientAction
 
         // Ids read first, a page at a time: MySQL refuses an UPDATE or DELETE whose subquery reads
         // the same table, and a widely used client has too many tokens for one statement.
-        KeysetPages::each(Passport::token()->newQuery()->useWritePdo()->where('client_id', $clientId)->toBase(), 'id', static function (array $accessTokenIds): void {
+        KeysetPages::current()->each(Passport::token()->newQuery()->useWritePdo()->where('client_id', $clientId)->toBase(), 'id', static function (array $accessTokenIds): void {
             Passport::refreshToken()->newQuery()->whereIn('access_token_id', $accessTokenIds)->delete();
             Passport::token()->newQuery()->whereIn('id', $accessTokenIds)->delete();
         });

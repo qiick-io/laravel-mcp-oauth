@@ -150,6 +150,7 @@ final class PendingRevocationsService
     public static function expired(): Generator
     {
         $now = Date::now('UTC');
+        $rowsPerPage = KeysetPages::current()->rowsPerPage;
         $last = null;
 
         do {
@@ -161,7 +162,7 @@ final class PendingRevocationsService
             }
 
             /** @var list<object{id: string, client_id: string, grant_id: string, created_at: string}> $page */
-            $page = $operations->orderBy('created_at')->orderBy('id')->limit(KeysetPages::$rowsPerPage)
+            $page = $operations->orderBy('created_at')->orderBy('id')->limit($rowsPerPage)
                 ->get(['id', 'client_id', 'grant_id', 'created_at'])->all();
 
             foreach ($page as $operation) {
@@ -169,7 +170,7 @@ final class PendingRevocationsService
             }
 
             $last = $page === [] ? null : $page[array_key_last($page)];
-        } while (count($page) === KeysetPages::$rowsPerPage);
+        } while (count($page) === $rowsPerPage);
     }
 
     /** When the oldest unfinished operation was opened: retention keeps every grant revoked since. */

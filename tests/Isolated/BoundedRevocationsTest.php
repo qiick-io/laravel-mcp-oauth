@@ -61,6 +61,18 @@ function boundedClaim(GrantRecordData $grant): ?PendingRevocationData
     });
 }
 
+/** How many statements select from the table itself. */
+function countedSelects(string $table, Closure $run): int
+{
+    $count = 0;
+    DB::listen(static function (QueryExecuted $query) use ($table, &$count): void {
+        $count += preg_match('/^select [a-z_*.]+ from '.preg_quote($table, '/').' where/', str_replace(['`', '"'], '', strtolower($query->sql)));
+    });
+    $run();
+
+    return $count;
+}
+
 /** @return list<string> every statement that reads access token ids */
 function accessTokenIdReads(Closure $run): array
 {
@@ -82,7 +94,7 @@ it('revokes every token of a grant, a page of ids at a time', function (): void 
     $grant = new GrantRecordData((string) Str::uuid7(), (string) $client->getKey(), '7', false, ['mcp:use'], new DateTimeImmutable, null);
     $grantTokenIds = [boundedToken($grant->clientId, $grant->id), boundedToken($grant->clientId, $grant->id), boundedToken($grant->clientId, $grant->id)];
     $otherTokenId = boundedToken($grant->clientId, (string) Str::uuid7());
-    KeysetPages::$rowsPerPage = 1;
+    app()->instance(KeysetPages::class, new KeysetPages(1));
 
     $reads = accessTokenIdReads(static fn () => app(RevokeGrantTokensAction::class)->revokePassportCredentials($grant));
 
@@ -99,7 +111,7 @@ it('deletes every token of a deleted client, a page of ids at a time', function 
     $bindingKey = (string) Str::uuid7();
     $clientTokenIds = [boundedToken($clientId, $bindingKey), boundedToken($clientId, $bindingKey), boundedToken($clientId, (string) Str::uuid7())];
     $otherTokenId = boundedToken((string) $this->createClient()->getKey(), $bindingKey);
-    KeysetPages::$rowsPerPage = 1;
+    app()->instance(KeysetPages::class, new KeysetPages(1));
 
     $reads = accessTokenIdReads(static fn () => app(DeleteClientAction::class)->execute($clientId));
 
@@ -116,7 +128,7 @@ it('revokes every token of a grant for the selected resource, a page at a time',
     $resourceTokenIds = [boundedToken((string) $client->getKey(), $grantId), boundedToken((string) $client->getKey(), $grantId), boundedToken((string) $client->getKey(), $grantId)];
     $otherResourceTokenId = boundedToken((string) $client->getKey(), $grantId, 'https://companion.example.test');
     request()->attributes->set(TokenResourceSelectionData::REQUEST_ATTRIBUTE, new TokenResourceSelectionData(AuthorizeFlowTestCase::RESOURCE, 'mcp:use', $grantId));
-    KeysetPages::$rowsPerPage = 1;
+    app()->instance(KeysetPages::class, new KeysetPages(1));
 
     app(ResourceAccessTokenRepository::class)->revokeAccessToken($resourceTokenIds[1]);
 
@@ -134,7 +146,7 @@ it('hands every expired revocation to completion once, a page at a time, oldest 
     }
 
     $this->travel(PendingRevocationsService::leaseSeconds())->seconds();
-    KeysetPages::$rowsPerPage = 1;
+    app()->instance(KeysetPages::class, new KeysetPages(1));
     $handedIds = [];
 
     foreach (PendingRevocationsService::expired() as $operation) {
@@ -158,10 +170,17 @@ it('names every pending revocation among more asked grants than one page', funct
         boundedClaim($grant);
     }
 
-    KeysetPages::$rowsPerPage = 1;
+    app()->instance(KeysetPages::class, new KeysetPages(2));
     $pendingGrantIds = array_map(static fn (GrantRecordData $grant): string => $grant->id, $pendingGrants);
+    $pendingGrantIdsNamed = [];
 
-    expect(app(ConnectedAppsService::class)->pendingRevocationsOf([...$pendingGrantIds, $activeGrant->id]))->toEqualCanonicalizing($pendingGrantIds);
+    // Four asked ids in pages of two: two statements, each binding one page.
+    $lookups = countedSelects('oauth_pending_revocations', static function () use ($pendingGrantIds, $activeGrant, &$pendingGrantIdsNamed): void {
+        $pendingGrantIdsNamed = app(ConnectedAppsService::class)->pendingRevocationsOf([...$pendingGrantIds, $activeGrant->id]);
+    });
+
+    expect($pendingGrantIdsNamed)->toEqualCanonicalizing($pendingGrantIds)
+        ->and($lookups)->toBe(2);
 });
 
 it('names the client of every connected app when the clients span several pages', function (): void {
@@ -172,8 +191,19 @@ it('names the client of every connected app when the clients span several pages'
         $this->grantStore()->seed(new GrantRecordData((string) Str::uuid7(), (string) $client->getKey(), (string) $user->getKey(), false, ['mcp:use'], new DateTimeImmutable, null));
     }
 
-    KeysetPages::$rowsPerPage = 1;
+    app()->instance(KeysetPages::class, new KeysetPages(2));
+    $connectedApps = [];
 
-    expect(array_map(static fn (array $app): array => $app['client'], app(ConnectedAppsService::class)->forUser($user)))
+    // Three clients in pages of two: two statements.
+    $lookups = countedSelects('oauth_clients', static function () use ($user, &$connectedApps): void {
+        $connectedApps = app(ConnectedAppsService::class)->forUser($user);
+    });
+
+    expect($lookups)->toBe(2)
+        ->and(array_map(static fn (array $app): array => $app['client'], $connectedApps))
         ->toEqualCanonicalizing(array_map(static fn (Client $client): array => ['id' => (string) $client->getKey(), 'name' => $client->name, 'redirectHosts' => ['app.example']], $clients));
+});
+
+it('reads a thousand rows per page unless a test binds a smaller page', function (): void {
+    expect(app(KeysetPages::class)->rowsPerPage)->toBe(1000);
 });

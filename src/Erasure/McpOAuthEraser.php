@@ -181,7 +181,7 @@ final class McpOAuthEraser
     {
         $writtenCount = 0;
 
-        foreach (KeysetPages::keys($rows, $key) as $identifier) {
+        foreach (KeysetPages::current()->keys($rows, $key) as $identifier) {
             $writtenCount += $write($rows->newQuery()->from($rows->from)->where($key, $identifier));
         }
 

@@ -223,7 +223,7 @@ final class McpOAuthExporter
             $projection->addSelect(['client_registered' => $registration]);
         }
 
-        foreach ($projection->lazyById(KeysetPages::$rowsPerPage, $key, self::PAGE_KEY) as $record) {
+        foreach ($projection->lazyById(KeysetPages::current()->rowsPerPage, $key, self::PAGE_KEY) as $record) {
             $row = [];
 
             foreach ($store['columns'] as $column) {

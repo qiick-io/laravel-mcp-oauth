@@ -174,7 +174,7 @@ it('marks a live refresh token revoked without touching the family on first revo
 });
 
 it('revokes the token family and throws invalid_grant when a used refresh token is presented again', function (int $rowsPerPage): void {
-    KeysetPages::$rowsPerPage = $rowsPerPage;
+    app()->instance(KeysetPages::class, new KeysetPages($rowsPerPage));
     Event::fake([McpRefreshTokenReusedEvent::class]);
 
     /** @var FakeGrantStore $grantStore */

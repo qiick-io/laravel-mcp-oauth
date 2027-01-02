@@ -102,7 +102,7 @@ final class ResourceAccessTokenRepository extends AccessTokenRepository
             ->where('revoked', false)
             ->select(['id', 'audience'])
             // A page of ids at a time: a heavy client identity can hold many audience tokens.
-            ->lazyById(KeysetPages::$rowsPerPage);
+            ->lazyById(KeysetPages::current()->rowsPerPage);
 
         foreach ($tokens as $token) {
             // The audience comparison is case-sensitive on every supported database.

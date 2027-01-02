@@ -296,7 +296,7 @@ final class ApproveConsentAction
             $previousBindings = (clone $bindings)->where('client_id', $grant->clientId)->where('principal_id', $principalId)
                 ->whereNull('revoked_at');
 
-            KeysetPages::each($previousBindings, 'grant_id', function (array $previousGrantIds) use ($bindings): void {
+            KeysetPages::current()->each($previousBindings, 'grant_id', function (array $previousGrantIds) use ($bindings): void {
                 foreach ($previousGrantIds as $previousGrantId) {
                     /** @var string $previousGrantId */
                     $previousGrant = $this->grantStore->find($previousGrantId);

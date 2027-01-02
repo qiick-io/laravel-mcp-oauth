@@ -520,7 +520,7 @@ it('exports and erases the person\'s credentials of a client without metadata, f
 });
 
 it('refuses export and erasure while clients serve another user provider, touching nothing', function (int $rowsPerPage): void {
-    KeysetPages::$rowsPerPage = $rowsPerPage;
+    app()->instance(KeysetPages::class, new KeysetPages($rowsPerPage));
     config(['auth.providers.customers' => ['driver' => 'eloquent', 'model' => TestUser::class]]);
     $usersClientId = (string) Str::uuid();
     $customersClientId = (string) Str::uuid();

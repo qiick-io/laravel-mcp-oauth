@@ -100,7 +100,7 @@ final class ClientAdminService
     public function blockedHosts(): array
     {
         /** @var list<array{id: string|null, host: string, matchMode: string, reason: mixed, expiresAt: string|null, createdAt: string|null}> $blockedHosts */
-        $blockedHosts = OAuthBlockedRedirectHost::query()->lazyById(KeysetPages::$rowsPerPage, 'host')->map(
+        $blockedHosts = OAuthBlockedRedirectHost::query()->lazyById(KeysetPages::current()->rowsPerPage, 'host')->map(
             static fn (OAuthBlockedRedirectHost $blockedHost): array => [
                 'id' => $blockedHost->public_id,
                 'host' => $blockedHost->host,

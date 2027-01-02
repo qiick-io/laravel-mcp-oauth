@@ -65,7 +65,7 @@ final class RevokeGrantTokensAction
             ->where(GrantBindingColumn::from($this->config), $this->grantStore->bindingKey($grant))
             ->toBase();
 
-        KeysetPages::each($grantAccessTokens, 'id', static function (array $grantAccessTokenIds): void {
+        KeysetPages::current()->each($grantAccessTokens, 'id', static function (array $grantAccessTokenIds): void {
             Passport::refreshToken()->newQuery()->whereIn('access_token_id', $grantAccessTokenIds)->update(['revoked' => true]);
             Passport::token()->newQuery()->whereIn('id', $grantAccessTokenIds)->update(['revoked' => true]);
         });

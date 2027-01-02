@@ -58,7 +58,7 @@ function storeReads(array $statements, string $table): array
         // The statement's own table, outside every subquery, and not one row by key.
         $prefix = substr($sql, 0, $from);
 
-        return substr_count($prefix, '(') === substr_count($prefix, ')') && preg_match('/ where [a-z_]+ = \? limit 1$/', $sql) !== 1;
+        return substr_count($prefix, '(') === substr_count($prefix, ')') && preg_match('/ where [a-z_]+ = \? limit 1( for (update|share))?$/', $sql) !== 1;
     }));
 }
 
@@ -79,7 +79,7 @@ it('exports the same rows a page of one key at a time, with no statement reading
     $exporter = app(McpOAuthExporter::class);
     $whole = $exporter->export($subject->userId, $subject->userPublicId, $subject->publicIds);
 
-    KeysetPages::$rowsPerPage = 1;
+    app()->instance(KeysetPages::class, new KeysetPages(1));
     $paged = [];
     $statements = recordStatements(static function () use ($exporter, $subject, &$paged): void {
         $paged = $exporter->export($subject->userId, $subject->userPublicId, $subject->publicIds);
@@ -101,7 +101,7 @@ it('erases exactly the rows of a whole-set read a page of one key at a time, lea
     $bystanderExport = $exporter->export($bystander->userId, $bystander->userPublicId, $bystander->publicIds);
     $planned = $eraser->erase(...$subject->arguments(McpOAuthEraser::DELETE, isDryRun: true));
 
-    KeysetPages::$rowsPerPage = 1;
+    app()->instance(KeysetPages::class, new KeysetPages(1));
     $report = null;
     $statements = recordStatements(static function () use ($eraser, $subject, &$report): void {
         $report = $eraser->erase(...$subject->arguments(McpOAuthEraser::DELETE));

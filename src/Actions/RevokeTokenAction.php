@@ -208,7 +208,7 @@ final class RevokeTokenAction
         $changedCount = 0;
 
         // A page of ids at a time: a long-lived family has too many tokens for one statement.
-        KeysetPages::each($familyAccessTokens, 'id', static function (array $familyAccessTokenIds) use (&$changedCount): void {
+        KeysetPages::current()->each($familyAccessTokens, 'id', static function (array $familyAccessTokenIds) use (&$changedCount): void {
             /** @var int $removedRefreshTokenCount */
             $removedRefreshTokenCount = Passport::refreshToken()->newQuery()->whereIn('access_token_id', $familyAccessTokenIds)->delete();
             $changedCount += $removedRefreshTokenCount
